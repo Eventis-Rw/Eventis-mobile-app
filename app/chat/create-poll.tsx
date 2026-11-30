@@ -184,7 +184,10 @@ export default function CreatePollScreen() {
             accessibilityLabel="Create poll"
             style={[
               styles.submit,
-              { backgroundColor: canSubmit ? colors.primary : colors.border },
+              {
+                backgroundColor: canSubmit ? colors.primary : colors.border,
+                marginBottom: insets.bottom + 16,
+              },
             ]}
           >
             {busy ? (
@@ -246,7 +249,8 @@ const styles = StyleSheet.create({
   addOptionText: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
   hint: { fontSize: 12.5, fontFamily: "Inter_400Regular" },
   submit: {
-    margin: 16,
+    marginHorizontal: 16,
+    marginTop: 16,
     minHeight: 50,
     borderRadius: 25,
     alignItems: "center",

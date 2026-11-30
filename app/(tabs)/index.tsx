@@ -699,11 +699,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderWidth: 1,
   },
-  profileIconImg: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-  },
   notifBadge: {
     position: "absolute",
     top: -1,

@@ -48,10 +48,7 @@ export default function ChatScreen() {
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [joinGroupOpen, setJoinGroupOpen] = useState(false);
   const [groupTitle, setGroupTitle] = useState("");
-  const [groupDescription, setGroupDescription] = useState("");
-  const [groupCategory, setGroupCategory] = useState("");
   const [groupIsPublic, setGroupIsPublic] = useState(true);
-  const [groupRequiresApproval, setGroupRequiresApproval] = useState(false);
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
   const [searchGroupQuery, setSearchGroupQuery] = useState("");
   const [groupBusy, setGroupBusy] = useState(false);
@@ -153,10 +150,7 @@ export default function ChatScreen() {
     setMemberSearchResults([]);
     setMemberSearchError(null);
     setGroupTitle("");
-    setGroupDescription("");
-    setGroupCategory("");
     setGroupIsPublic(true);
-    setGroupRequiresApproval(false);
     setSelectedMembers([]);
   };
 
@@ -165,14 +159,19 @@ export default function ChatScreen() {
       setGroupModalError("Please enter a group name.");
       return;
     }
+    if (selectedMembers.length === 0) {
+      setGroupModalError("Add at least one member.");
+      return;
+    }
     setGroupBusy(true);
     setGroupModalError(null);
     try {
       const convo = await chat.createGroup(groupTitle.trim(), selectedMembers, {
-        description: groupDescription.trim() || undefined,
-        category: groupCategory.trim() || undefined,
         isPublic: groupIsPublic,
-        requiresApproval: groupIsPublic ? groupRequiresApproval : false,
+        // Private groups are invite/admin-add only (see joinGroup's isPublic
+        // check); "requires approval" only has meaning for public groups, and
+        // the UI no longer exposes that as a separate choice.
+        requiresApproval: false,
       });
       resetCreateGroupForm();
       router.navigate({
@@ -503,6 +502,67 @@ export default function ChatScreen() {
                 />
               );
             }}
+            ListHeaderComponent={
+              chat.justJoinedContacts.length > 0 ? (
+                <View style={[styles.newlyJoinedSection, { borderBottomColor: colors.border }]}>
+                  <View style={styles.newlyJoinedHeader}>
+                    <Ionicons name="person-add" size={12} color={colors.primary} />
+                    <Text style={[styles.newlyJoinedTitle, { color: colors.mutedForeground }]}>
+                      Newly joined ({chat.justJoinedContacts.length})
+                    </Text>
+                  </View>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.newlyJoinedScroll}
+                  >
+                    {chat.justJoinedContacts.map((contact) => (
+                      <Pressable
+                        key={contact.id}
+                        style={styles.newlyJoinedItem}
+                        onPress={() => {
+                          void chat.startConversation(contact.id).then((convo) => {
+                            router.navigate({ pathname: "/chat/[id]", params: { id: convo.id } });
+                          });
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Chat with ${contact.name}, just joined Eventis`}
+                      >
+                        <View style={styles.activeAvatarBox}>
+                          {contact.avatarUrl ? (
+                            <Image source={{ uri: contact.avatarUrl }} style={styles.activeAvatarImg} />
+                          ) : (
+                            <View
+                              style={[
+                                styles.activeAvatarImg,
+                                styles.activeAvatarFallback,
+                                { backgroundColor: colors.secondary },
+                              ]}
+                            >
+                              <Ionicons name="person" size={20} color={colors.mutedForeground} />
+                            </View>
+                          )}
+                          <View
+                            style={[
+                              styles.newlyJoinedBadge,
+                              { backgroundColor: colors.primary, borderColor: colors.card },
+                            ]}
+                          >
+                            <Ionicons name="sparkles" size={8} color="#FFFFFF" />
+                          </View>
+                        </View>
+                        <Text
+                          style={[styles.activeContactName, { color: colors.foreground }]}
+                          numberOfLines={1}
+                        >
+                          {contact.name.split(" ")[0]}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                </View>
+              ) : undefined
+            }
             ListEmptyComponent={
               <View style={styles.empty}>
                 <Ionicons
@@ -812,89 +872,47 @@ export default function ChatScreen() {
                 autoFocus
               />
 
-              <TextInput
-                value={groupDescription}
-                onChangeText={setGroupDescription}
-                placeholder="Description (optional)"
-                placeholderTextColor={colors.mutedForeground}
-                style={[
-                  styles.modalInput,
-                  {
-                    backgroundColor: colors.input,
-                    borderColor: colors.border,
-                    color: colors.foreground,
-                    marginTop: 8,
-                  },
-                ]}
-              />
-
-              <TextInput
-                value={groupCategory}
-                onChangeText={setGroupCategory}
-                placeholder="Category (e.g. Sports, Tech, Nightlife)"
-                placeholderTextColor={colors.mutedForeground}
-                style={[
-                  styles.modalInput,
-                  {
-                    backgroundColor: colors.input,
-                    borderColor: colors.border,
-                    color: colors.foreground,
-                    marginTop: 8,
-                  },
-                ]}
-              />
-
-              <Pressable
-                onPress={() => setGroupIsPublic((value) => !value)}
-                style={[styles.groupToggleRow, { borderColor: colors.border }]}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.foreground, fontFamily: "Inter_600SemiBold", fontSize: 14 }}>
-                    Public group
-                  </Text>
-                  <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                    Discoverable by search. Turn off for an invite-only group.
-                  </Text>
-                </View>
-                <View
+              <View style={styles.privacySegmentRow}>
+                <Pressable
+                  onPress={() => setGroupIsPublic(true)}
                   style={[
-                    styles.checkbox,
+                    styles.privacySegmentBtn,
                     {
-                      borderColor: groupIsPublic ? colors.primary : colors.mutedForeground,
-                      backgroundColor: groupIsPublic ? colors.primary : "transparent",
+                      backgroundColor: groupIsPublic ? colors.primary : colors.input,
+                      borderColor: groupIsPublic ? colors.primary : colors.border,
                     },
                   ]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: groupIsPublic }}
                 >
-                  {groupIsPublic ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
-                </View>
-              </Pressable>
-
-              {groupIsPublic ? (
-                <Pressable
-                  onPress={() => setGroupRequiresApproval((value) => !value)}
-                  style={[styles.groupToggleRow, { borderColor: colors.border }]}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.foreground, fontFamily: "Inter_600SemiBold", fontSize: 14 }}>
-                      Require approval to join
-                    </Text>
-                    <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                      New members wait for an owner or admin to approve them.
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.checkbox,
-                      {
-                        borderColor: groupRequiresApproval ? colors.primary : colors.mutedForeground,
-                        backgroundColor: groupRequiresApproval ? colors.primary : "transparent",
-                      },
-                    ]}
-                  >
-                    {groupRequiresApproval ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
-                  </View>
+                  <Ionicons name="globe-outline" size={16} color={groupIsPublic ? "#FFFFFF" : colors.mutedForeground} />
+                  <Text style={{ color: groupIsPublic ? "#FFFFFF" : colors.foreground, fontFamily: "Inter_600SemiBold", fontSize: 14 }}>
+                    Public
+                  </Text>
                 </Pressable>
-              ) : null}
+                <Pressable
+                  onPress={() => setGroupIsPublic(false)}
+                  style={[
+                    styles.privacySegmentBtn,
+                    {
+                      backgroundColor: !groupIsPublic ? colors.primary : colors.input,
+                      borderColor: !groupIsPublic ? colors.primary : colors.border,
+                    },
+                  ]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: !groupIsPublic }}
+                >
+                  <Ionicons name="lock-closed-outline" size={16} color={!groupIsPublic ? "#FFFFFF" : colors.mutedForeground} />
+                  <Text style={{ color: !groupIsPublic ? "#FFFFFF" : colors.foreground, fontFamily: "Inter_600SemiBold", fontSize: 14 }}>
+                    Private
+                  </Text>
+                </Pressable>
+              </View>
+              <Text style={[styles.privacyHint, { color: colors.mutedForeground }]}>
+                {groupIsPublic
+                  ? "Anyone on Eventis can find this group and join directly."
+                  : "Only invited members can join. Not discoverable by search."}
+              </Text>
 
               <View style={styles.sectionHeaderRow}>
                 <Text style={[styles.sectionHeading, { color: colors.mutedForeground }]}>
@@ -1005,8 +1023,14 @@ export default function ChatScreen() {
               </Pressable>
               <Pressable
                 onPress={handleCreateGroup}
-                disabled={groupBusy}
-                style={[styles.modalActionBtn, { backgroundColor: colors.primary }]}
+                disabled={groupBusy || !groupTitle.trim() || selectedMembers.length === 0}
+                style={[
+                  styles.modalActionBtn,
+                  {
+                    backgroundColor: colors.primary,
+                    opacity: !groupBusy && (!groupTitle.trim() || selectedMembers.length === 0) ? 0.6 : 1,
+                  },
+                ]}
               >
                 {groupBusy ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
@@ -1412,6 +1436,43 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
     textAlign: "center",
   },
+  newlyJoinedSection: {
+    paddingTop: 10,
+    paddingBottom: 14,
+    paddingHorizontal: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  newlyJoinedHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 10,
+  },
+  newlyJoinedTitle: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.5,
+    textTransform: "uppercase",
+  },
+  newlyJoinedScroll: {
+    gap: 12,
+  },
+  newlyJoinedItem: {
+    alignItems: "center",
+    width: 58,
+    gap: 4,
+  },
+  newlyJoinedBadge: {
+    position: "absolute",
+    bottom: 0,
+    right: 0,
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 2,
+  },
   empty: {
     flex: 1,
     alignItems: "center",
@@ -1599,13 +1660,25 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  groupToggleRow: {
+  privacySegmentRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 10,
+  },
+  privacySegmentBtn: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    marginTop: 4,
+    justifyContent: "center",
+    gap: 6,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  privacyHint: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    marginTop: 6,
   },
   modalErrorText: {
     fontSize: 12,

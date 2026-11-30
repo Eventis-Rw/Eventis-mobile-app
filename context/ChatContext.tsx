@@ -52,6 +52,14 @@ interface IncomingRealtimeMessage {
   content?: string | null;
 }
 
+interface IncomingContactJoined {
+  userId: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  displayName?: string | null;
+  avatarUrl?: string | null;
+}
+
 function realtimePreview(payload: IncomingRealtimeMessage) {
   const content = payload.content?.trim();
   if (content) return content;
@@ -112,6 +120,11 @@ interface ChatContextValue {
   typingConversationId: string | null;
   notification: { conversationId: string; text: string; senderId?: string; previews?: string[] } | null;
   dismissNotification: (expected?: NonNullable<ChatContextValue["notification"]>) => void;
+  /** Telegram-style "X joined Eventis" top banner, for a just-registered contact. */
+  contactJoined: { contactId: string; name: string; avatarUrl?: string } | null;
+  dismissContactJoined: () => void;
+  /** Contacts who joined during this session, with no conversation yet — for a "newly joined" chat-list row. */
+  justJoinedContacts: ChatContact[];
   setActiveConversation: (id: string | null) => void;
   inviteContact: (contactId: string) => Promise<void>;
   updateContactName: (contactId: string, name: string) => Promise<void>;
@@ -207,6 +220,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     senderId?: string;
     previews?: string[];
   } | null>(null);
+  const [contactJoined, setContactJoined] = useState<{
+    contactId: string;
+    name: string;
+    avatarUrl?: string;
+  } | null>(null);
+  const [justJoinedContactIds, setJustJoinedContactIds] = useState<Set<string>>(new Set());
+  const seenContactJoined = useRef<Set<string>>(new Set());
+  const dismissContactJoined = useCallback(() => setContactJoined(null), []);
   const activeConversation = useRef<string | null>(null);
   const conversationsRef = useRef<ChatConversation[]>(conversations);
   useEffect(() => {
@@ -270,6 +291,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     [conversations],
   );
 
+  const justJoinedContacts = useMemo(
+    () => contacts.filter((contact) => justJoinedContactIds.has(contact.id)),
+    [contacts, justJoinedContactIds],
+  );
+
   const historyRequests = useRef(new Map<string, Set<string>>());
   const loadAttachment = useCallback(async (messageId: string) => {
     return await serviceRef.current.loadAttachment?.(messageId) ?? {};
@@ -305,6 +331,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         ? current
         : sortConversations([conversation, ...current]),
     );
+    setJustJoinedContactIds((current) => {
+      if (!current.has(contactId)) return current;
+      const next = new Set(current);
+      next.delete(contactId);
+      return next;
+    });
     return conversation;
   }, []);
 
@@ -315,19 +347,30 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         memberContactIds,
         settings,
       );
-      await refresh(true);
+      // The mutation response already is the authoritative new conversation;
+      // upsert it locally (like startConversation) instead of blocking on a
+      // full-list refetch.
+      setConversations((current) =>
+        current.some((item) => item.id === conversation.id)
+          ? sortConversations(current.map((item) => (item.id === conversation.id ? conversation : item)))
+          : sortConversations([conversation, ...current]),
+      );
       return conversation;
     },
-    [refresh],
+    [],
   );
 
   const addMembersToGroup = useCallback(
     async (conversationId: string, contactIds: string[]) => {
       const conversation = await serviceRef.current.addMembersToGroup(conversationId, contactIds);
-      await refresh(true);
+      setConversations((current) =>
+        current.some((item) => item.id === conversation.id)
+          ? current.map((item) => (item.id === conversation.id ? conversation : item))
+          : sortConversations([conversation, ...current]),
+      );
       return conversation;
     },
-    [refresh],
+    [],
   );
 
   const searchGroups = useCallback(
@@ -849,6 +892,27 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       client.on("chat:avatar:updated", () => {
         if (!cancelled) void refresh();
       });
+      client.on("chat:contact:joined", (payload: IncomingContactJoined) => {
+        if (cancelled || !payload.userId) return;
+        if (seenContactJoined.current.has(payload.userId)) return;
+        seenContactJoined.current.add(payload.userId);
+        const name =
+          [payload.firstName, payload.lastName].filter(Boolean).join(" ").trim() ||
+          payload.displayName ||
+          "Someone";
+        setJustJoinedContactIds((current) => {
+          const next = new Set(current);
+          next.add(payload.userId);
+          return next;
+        });
+        setContactJoined({
+          contactId: payload.userId,
+          name,
+          ...(payload.avatarUrl ? { avatarUrl: payload.avatarUrl } : {}),
+        });
+        // Picks up the now-matched ContactAlias (and the new user as a contact).
+        void refresh();
+      });
       client.on("chat:message:new", onNewMessage);
       for (const event of REALTIME_SYNC_EVENTS) client.on(event, sync);
     });
@@ -919,6 +983,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       typingConversationId,
       notification,
       dismissNotification,
+      contactJoined,
+      dismissContactJoined,
+      justJoinedContacts,
       setActiveConversation,
       inviteContact,
       updateContactName,
@@ -974,6 +1041,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       typingConversationId,
       notification,
       dismissNotification,
+      contactJoined,
+      dismissContactJoined,
+      justJoinedContacts,
       setActiveConversation,
       inviteContact,
       updateContactName,

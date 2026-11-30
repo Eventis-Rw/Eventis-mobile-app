@@ -216,7 +216,11 @@ export function ChatActionSheet({
         accessibilityViewIsModal
         style={[
           styles.inlinePanel,
-          { backgroundColor: colors.card, borderColor: colors.border },
+          {
+            backgroundColor: colors.card,
+            borderColor: colors.border,
+            paddingBottom: Math.max(insets.bottom, 10),
+          },
         ]}
       >
         {body}

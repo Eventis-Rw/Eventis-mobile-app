@@ -14,6 +14,7 @@ import {
 } from "react-native";
 
 import { notificationPalette } from "@/constants/colors";
+import { useChatOptional } from "@/context/ChatContext";
 import { useTheme } from "@/context/ThemeContext";
 import { useNotificationsOptional } from "@/context/NotificationsContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -34,6 +35,7 @@ export interface AppNotification {
   iconBg: string;
   eventId?: string;
   actorAvatarUrl?: string;
+  contactId?: string;
 }
 
 const DEMO_NOTIFICATIONS: AppNotification[] = [
@@ -133,6 +135,7 @@ function iconFor(cat: "events" | "activity" | "organizers", type?: string): { na
   if (cat === "events" || t.includes("TICKET") || t.includes("BOOKING")) return { name: "ticket", color: "#10B981", bg: "rgba(16,185,129,0.16)" };
   if (cat === "organizers") return { name: "megaphone", color: "#F59E0B", bg: "rgba(245,158,11,0.16)" };
   if (t.includes("REMINDER")) return { name: "calendar", color: "#6E96FF", bg: "rgba(110,150,255,0.16)" };
+  if (t.includes("CONTACT_JOINED")) return { name: "person-add", color: "#22C55E", bg: "rgba(34,197,94,0.16)" };
   return { name: "notifications", color: "#8B5CF6", bg: "rgba(139,92,246,0.16)" };
 }
 
@@ -143,6 +146,7 @@ export default function NotificationsScreen() {
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const ctx = useNotificationsOptional();
+  const chat = useChatOptional();
   const refreshNotifications = ctx?.refresh;
 
   const apiMode = !!ctx && USE_NOTIFICATIONS_API;
@@ -161,6 +165,7 @@ export default function NotificationsScreen() {
       const icon = iconFor(category, n.type);
       const eventId = typeof n.data?.eventId === "string" ? n.data.eventId : typeof n.data?.event_id === "string" ? n.data.event_id : undefined;
       const actorAvatarUrl = typeof n.data?.actorAvatarUrl === "string" ? n.data.actorAvatarUrl : undefined;
+      const contactId = typeof n.data?.contactId === "string" ? n.data.contactId : undefined;
       return {
         id: n.id,
         category,
@@ -173,6 +178,7 @@ export default function NotificationsScreen() {
         iconBg: icon.bg,
         eventId,
         actorAvatarUrl,
+        contactId,
       };
     });
   }, [apiMode, ctx]);
@@ -221,8 +227,14 @@ export default function NotificationsScreen() {
       }
       setDemoNotifications((prev) => prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n)));
       if (item.eventId) router.push(`/event/${item.eventId}` as any);
+      else if (item.contactId) {
+        void chat
+          ?.startConversation(item.contactId)
+          .then((convo) => router.navigate({ pathname: "/chat/[id]", params: { id: convo.id } }))
+          .catch(() => undefined);
+      }
     },
-    [apiMode, apiNotifications.length, ctx, router]
+    [apiMode, apiNotifications.length, chat, ctx, router]
   );
 
   const onRefresh = useCallback(async () => {
