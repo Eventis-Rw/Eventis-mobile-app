@@ -40,6 +40,7 @@ import {
   api,
   ApiError,
   clearToken,
+  EMAIL_DISPATCH_TIMEOUT_MS,
   getRefreshToken,
   getSessionGeneration,
   getToken,
@@ -191,7 +192,11 @@ interface AuthContextType {
    * Deletes the account after the identity check (`deletionToken`) and the
    * typed confirmation. Throws if the server refuses; nothing is cleared then.
    */
-  deleteAccount: (deletionToken: string, confirmation: string) => Promise<void>;
+  deleteAccount: (
+    challengeId: string,
+    code: string,
+    confirmation: string,
+  ) => Promise<{ scheduledPurgeAt?: string }>;
   signInWithPhoneSession: (phone: string, fullName?: string) => Promise<void>;
   verifyOTP: (code: string, phone?: string, fullName?: string) => Promise<boolean>;
   requestOTP: (purpose: "register" | "payment" | "chat", eventId?: string) => void;
@@ -452,22 +457,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user]);
 
   const deleteAccount = useCallback(
-    async (deletionToken: string, confirmation: string) => {
+    async (challengeId: string, code: string, confirmation: string) => {
       const token = await getToken();
       const localOnly = !user || user.isDemo || !token || token.startsWith("demo_token_");
-      // Real accounts: the server must confirm first. If it fails, the error
-      // reaches the screen and the user stays signed in.
-      if (!localOnly) await requestAccountDeletion(deletionToken, confirmation);
+      // Real accounts: the server must confirm first (schedules a 30-day
+      // recovery window rather than deleting immediately). If it fails, the
+      // error reaches the screen and the user stays signed in.
+      let scheduledPurgeAt: string | undefined;
+      if (!localOnly) {
+        scheduledPurgeAt = (
+          await requestAccountDeletion(challengeId, code, confirmation)
+        ).scheduledPurgeAt;
+      }
 
       const userId = user?.id;
       userRevision.current += 1;
       userRef.current = null;
       setUser(null);
       setHasCompletedOnboarding(false);
+      if (!localOnly) await unregisterDevicePush().catch(() => undefined);
       await clearToken();
       await AsyncStorage.multiRemove([USER_CACHE_KEY, ONBOARDING_KEY, ONBOARDING_COMPLETE_KEY, BOOKINGS_CACHE_KEY]);
       if (userId) await clearLocalProfileData(userId).catch(() => undefined);
       if (userId) await deleteAccountAnalytics(userId).catch(() => undefined);
+      return { scheduledPurgeAt };
     },
     [user],
   );
@@ -540,7 +553,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     return api.post<{ challengeId: string; retryAfterSeconds: number }>("/api/v1/auth/email/send-code", {
       ...input, email: input.email.trim().toLowerCase(),
-    });
+    }, EMAIL_DISPATCH_TIMEOUT_MS);
   }, []);
 
   const verifyEmailCode = useCallback(async (input: { email: string; challengeId: string; code: string }) => {

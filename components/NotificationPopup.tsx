@@ -25,7 +25,8 @@ export function NotificationPopupHost() {
   const chat = useChatOptional();
   const popup = ctx?.popup;
   const message = chat?.notification;
-  const visible = Boolean(message || popup);
+  const joined = !message ? chat?.contactJoined : null;
+  const visible = Boolean(message || joined || popup);
   const colors = useColors();
   const { scheme } = useTheme();
   const palette = notificationPalette[scheme];
@@ -49,7 +50,11 @@ export function NotificationPopupHost() {
       : undefined) ??
     (conversation ? chat?.getContact(conversation.contactId)?.name : undefined);
 
-  const dismiss = message ? chat?.dismissNotification : ctx?.dismissPopup;
+  const dismiss = message
+    ? chat?.dismissNotification
+    : joined
+      ? chat?.dismissContactJoined
+      : ctx?.dismissPopup;
   const swipeResponder = useMemo(() => {
     const reset = () =>
       Animated.parallel(
@@ -81,9 +86,19 @@ export function NotificationPopupHost() {
   useEffect(() => {
     swipeX.setValue(0);
     swipeY.setValue(0);
-  }, [message, popup, swipeX, swipeY]);
+  }, [message, joined, popup, swipeX, swipeY]);
 
   useEffect(() => setReply(""), [message?.conversationId]);
+
+  // Ambient, non-actionable banner — auto-dismiss like the generic popup does.
+  useEffect(() => {
+    if (!joined) return;
+    const timer = setTimeout(() => {
+      chat?.dismissContactJoined();
+    }, 4500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [joined?.contactId]);
 
   useEffect(() => {
     if (visible) {
@@ -158,7 +173,7 @@ export function NotificationPopupHost() {
           },
         ]}
       >
-        {message || popup ? (
+        {message || joined || popup ? (
           <View
             style={[
               styles.card,
@@ -167,38 +182,67 @@ export function NotificationPopupHost() {
           >
             <View style={styles.row}>
               <View style={[styles.icon, { backgroundColor: palette.input }]}>
-                {message && senderPhoto ? <Image source={{ uri: senderPhoto }} style={{ width: 40, height: 40, borderRadius: 20 }} /> : <Ionicons
-                  name={
-                    message ? "chatbubble-ellipses" : "notifications-outline"
-                  }
-                  size={20}
-                  color={colors.primary}
-                />}
+                {(message && senderPhoto) || (joined && joined.avatarUrl) ? (
+                  <Image
+                    source={{ uri: (message ? senderPhoto : joined?.avatarUrl)! }}
+                    style={{ width: 40, height: 40, borderRadius: 20 }}
+                  />
+                ) : (
+                  <Ionicons
+                    name={
+                      message
+                        ? "chatbubble-ellipses"
+                        : joined
+                          ? "person-add"
+                          : "notifications-outline"
+                    }
+                    size={20}
+                    color={colors.primary}
+                  />
+                )}
               </View>
               <Pressable
                 accessibilityRole="button"
                 style={styles.body}
                 onPress={() => {
                   dismiss?.();
-                  if (message)
+                  if (message) {
                     router.navigate({
                       pathname: "/chat/[id]",
                       params: { id: message.conversationId },
                     });
-                  else router.push("/notifications");
+                  } else if (joined) {
+                    void chat
+                      ?.startConversation(joined.contactId)
+                      .then((convo) =>
+                        router.navigate({
+                          pathname: "/chat/[id]",
+                          params: { id: convo.id },
+                        }),
+                      )
+                      .catch(() => undefined);
+                  } else router.push("/notifications");
                 }}
               >
                 <Text
                   style={[styles.title, { color: colors.foreground }]}
                   numberOfLines={1}
                 >
-                  {message ? senderName || "New message" : popup?.title}
+                  {message
+                    ? senderName || "New message"
+                    : joined
+                      ? "New on Eventis"
+                      : popup?.title}
                 </Text>
                 <Text
                   style={[styles.text, { color: colors.mutedForeground }]}
                   numberOfLines={3}
                 >
-                  {message ? message.previews?.join("\n") ?? message.text : popup?.body}
+                  {message
+                    ? (message.previews?.join("\n") ?? message.text)
+                    : joined
+                      ? `${joined.name} has joined Eventis!`
+                      : popup?.body}
                 </Text>
               </Pressable>
               <Pressable

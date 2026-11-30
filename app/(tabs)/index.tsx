@@ -376,19 +376,6 @@ export default function HomeScreen() {
                   </Pressable>
 
                   <Pressable
-                    onPress={() => router.push("/profile" as any)}
-                    style={[styles.iconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Your profile and settings"
-                  >
-                    {user?.avatarUrl ? (
-                      <Image source={{ uri: user.avatarUrl }} style={styles.profileIconImg} />
-                     ) : (
-                      <Ionicons name="person-circle-outline" size={19} color={colors.foreground} />
-                    )}
-                  </Pressable>
-
-                  <Pressable
                     onPress={handleOrganizerPress}
                     style={[
                       styles.organizerPill,
@@ -711,11 +698,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-  },
-  profileIconImg: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
   },
   notifBadge: {
     position: "absolute",

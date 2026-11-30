@@ -5,10 +5,24 @@ import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { GlassSurface } from "@/components/GlassSurface";
 import { SettingsGroup, SettingsRow } from "@/components/settings/SettingsPrimitives";
-import type { AccountType, User } from "@/context/AuthContext";
+import { useAuth, type AccountType, type User } from "@/context/AuthContext";
 import { useColors } from "@/hooks/useColors";
 import { useOrganiserAccess } from "@/hooks/useOrganiserAccess";
 import type { AccountCapabilities } from "@/utils/accountCapabilities";
+
+function subscriptionSublabel(subscription: User["organiserSubscription"]): string {
+  if (!subscription) return "No active plan — subscribe to keep posting";
+  if (subscription.renewsAt) {
+    const renews = new Date(subscription.renewsAt).toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    return `Active · renews ${renews}`;
+  }
+  const posts = subscription.postsRemaining ?? 0;
+  return `Active · ${posts} ${posts === 1 ? "post" : "posts"} remaining`;
+}
 
 const ACCOUNT_LABEL: Record<AccountType, string> = {
   customer: "Customer account",
@@ -56,6 +70,7 @@ export function AccountSummary({ user, accountType }: { user: User; accountType:
 /** Group 1: profile, business details and organiser access. */
 export function AccountSettings({ capabilities }: { capabilities: AccountCapabilities }) {
   const router = useRouter();
+  const { user } = useAuth();
   const { hasOrganiserAccess, openOrganiserFlow } = useOrganiserAccess();
   const isBusiness = capabilities.accountType === "business";
 
@@ -87,6 +102,14 @@ export function AccountSettings({ capabilities }: { capabilities: AccountCapabil
           label="Organiser portal"
           sublabel="Your events and stories"
           onPress={() => openOrganiserFlow()}
+        />
+      ) : null}
+      {hasOrganiserAccess ? (
+        <SettingsRow
+          icon="card-outline"
+          label="Subscription"
+          sublabel={subscriptionSublabel(user?.organiserSubscription)}
+          onPress={() => router.push("/organiser/subscribe" as any)}
         />
       ) : !capabilities.isPublisher ? (
         <SettingsRow

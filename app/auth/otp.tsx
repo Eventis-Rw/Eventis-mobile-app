@@ -5,6 +5,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   StyleSheet,
@@ -174,7 +175,10 @@ export default function OTPScreen() {
         </Pressable>
       </View>
 
-      <View style={[styles.container, { paddingBottom: Math.max(insets.bottom, 16) + 20 }]}>
+      <KeyboardAvoidingView
+        style={[styles.container, { paddingBottom: Math.max(insets.bottom, 16) + 20 }]}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
         {/* Verification Icon Badge */}
         <Animated.View
           entering={Platform.OS !== "web" ? FadeInDown.delay(60).duration(500).springify() : undefined}
@@ -248,7 +252,7 @@ export default function OTPScreen() {
             </Text>
           )}
         </Animated.View>
-      </View>
+      </KeyboardAvoidingView>
     </View>
   );
 }

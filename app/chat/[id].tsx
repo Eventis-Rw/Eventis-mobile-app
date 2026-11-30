@@ -61,6 +61,7 @@ import { useChatBottomInset } from "@/hooks/useChatBottomInset";
 import {
   chatMessagePreview,
   DEMO_SELF_ID,
+  type ChatContact,
   type ChatMessage,
 } from "@/services/chatService";
 import { extractSharedEventId } from "@/utils/shareEvent";
@@ -520,11 +521,120 @@ export default function ConversationScreen() {
   const [addMembersBusy, setAddMembersBusy] = useState(false);
   const [addMembersError, setAddMembersError] = useState<string | null>(null);
 
-  const toggleNewMember = (contactId: string) => {
+  // Looks up every Eventis account, not just existing/synced contacts — same
+  // pattern as the create-group member picker in app/chat/index.tsx.
+  const [addMemberSearchQuery, setAddMemberSearchQuery] = useState("");
+  const [addMemberSearchResults, setAddMemberSearchResults] = useState<ChatContact[]>([]);
+  const [addMemberSearchLoading, setAddMemberSearchLoading] = useState(false);
+  const [addMemberSearchError, setAddMemberSearchError] = useState<string | null>(null);
+  const [addMemberSearchHasMore, setAddMemberSearchHasMore] = useState(false);
+  const addMemberSearchRequest = useRef(0);
+  const addMemberSearchPage = useRef(1);
+
+  useEffect(() => {
+    if (!addMembersOpen) return;
+    const needle = addMemberSearchQuery.trim();
+    if (!needle) {
+      addMemberSearchRequest.current += 1;
+      setAddMemberSearchResults([]);
+      setAddMemberSearchLoading(false);
+      setAddMemberSearchError(null);
+      setAddMemberSearchHasMore(false);
+      addMemberSearchPage.current = 1;
+      return;
+    }
+    const requestId = ++addMemberSearchRequest.current;
+    const timeout = setTimeout(() => {
+      setAddMemberSearchLoading(true);
+      setAddMemberSearchError(null);
+      addMemberSearchPage.current = 1;
+      void chat
+        .searchUsers(needle, 1)
+        .then((result) => {
+          if (requestId !== addMemberSearchRequest.current) return;
+          setAddMemberSearchResults(result.items);
+          setAddMemberSearchHasMore(result.hasMore);
+        })
+        .catch((err) => {
+          if (requestId !== addMemberSearchRequest.current) return;
+          setAddMemberSearchResults([]);
+          setAddMemberSearchHasMore(false);
+          setAddMemberSearchError(
+            err instanceof Error ? err.message : "Could not search Eventis users.",
+          );
+        })
+        .finally(() => {
+          if (requestId === addMemberSearchRequest.current) setAddMemberSearchLoading(false);
+        });
+    }, 300);
+    return () => clearTimeout(timeout);
+  }, [addMembersOpen, addMemberSearchQuery, chat]);
+
+  const loadMoreAddMemberResults = async () => {
+    if (addMemberSearchLoading || !addMemberSearchHasMore) return;
+    const needle = addMemberSearchQuery.trim();
+    if (!needle) return;
+    const requestId = addMemberSearchRequest.current;
+    const nextPage = addMemberSearchPage.current + 1;
+    setAddMemberSearchLoading(true);
+    setAddMemberSearchError(null);
+    try {
+      const result = await chat.searchUsers(needle, nextPage);
+      if (requestId !== addMemberSearchRequest.current) return;
+      setAddMemberSearchResults((current) => {
+        const known = new Set(current.map((c) => c.id));
+        return [...current, ...result.items.filter((c) => !known.has(c.id))];
+      });
+      addMemberSearchPage.current = nextPage;
+      setAddMemberSearchHasMore(result.hasMore);
+    } catch (err) {
+      if (requestId !== addMemberSearchRequest.current) return;
+      setAddMemberSearchError(
+        err instanceof Error ? err.message : "More Eventis users could not be loaded.",
+      );
+    } finally {
+      if (requestId === addMemberSearchRequest.current) setAddMemberSearchLoading(false);
+    }
+  };
+
+  // Known/synced contacts by default; once the admin searches, show every matching Eventis account.
+  const addMembersPickerContacts = useMemo(() => {
+    const currentMemberIds = new Set(conversation?.memberIds ?? []);
+    const needle = addMemberSearchQuery.trim();
+    if (!needle) return nonMemberContacts;
+    const known = new Set(nonMemberContacts.map((c) => c.id));
+    return [
+      ...nonMemberContacts.filter((c) => c.name.toLowerCase().includes(needle.toLowerCase())),
+      ...addMemberSearchResults.filter(
+        (c) => !c.blocked && !known.has(c.id) && !currentMemberIds.has(c.id),
+      ),
+    ];
+  }, [addMemberSearchResults, addMemberSearchQuery, conversation?.memberIds, nonMemberContacts]);
+
+  const resetAddMembersForm = () => {
+    addMemberSearchRequest.current += 1;
+    selectedMemberContacts.current.clear();
+    setAddMembersOpen(false);
+    setSelectedNewMembers([]);
+    setAddMembersError(null);
+    setAddMemberSearchQuery("");
+    setAddMemberSearchResults([]);
+    setAddMemberSearchError(null);
+    setAddMemberSearchHasMore(false);
+    addMemberSearchPage.current = 1;
+  };
+
+  // Keeps the chosen contact's display details around even after it scrolls
+  // out of addMembersPickerContacts (e.g. the search query changes), so the
+  // "selected members" chips can still render a name/avatar.
+  const selectedMemberContacts = useRef<Map<string, ChatContact>>(new Map());
+
+  const toggleNewMember = (contact: ChatContact) => {
+    selectedMemberContacts.current.set(contact.id, contact);
     setSelectedNewMembers((prev) =>
-      prev.includes(contactId)
-        ? prev.filter((item) => item !== contactId)
-        : [...prev, contactId],
+      prev.includes(contact.id)
+        ? prev.filter((item) => item !== contact.id)
+        : [...prev, contact.id],
     );
   };
 
@@ -537,8 +647,7 @@ export default function ConversationScreen() {
     setAddMembersError(null);
     try {
       await chat.addMembersToGroup(id, selectedNewMembers);
-      setAddMembersOpen(false);
-      setSelectedNewMembers([]);
+      resetAddMembersForm();
       setNotice(
         `Added ${selectedNewMembers.length} member${selectedNewMembers.length > 1 ? "s" : ""} to the group`,
       );
@@ -2140,7 +2249,7 @@ export default function ConversationScreen() {
         visible={addMembersOpen}
         animationType="slide"
         transparent
-        onRequestClose={() => setAddMembersOpen(false)}
+        onRequestClose={resetAddMembersForm}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -2155,21 +2264,79 @@ export default function ConversationScreen() {
               Select contacts to invite to {contactDisplayName}.
             </Text>
 
+            {selectedNewMembers.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.selectedMembersRow}
+                contentContainerStyle={styles.selectedMembersRowContent}
+              >
+                {selectedNewMembers.map((memberId) => {
+                  const contact = selectedMemberContacts.current.get(memberId);
+                  return (
+                    <Pressable
+                      key={memberId}
+                      onPress={() => contact && toggleNewMember(contact)}
+                      style={[
+                        styles.selectedChip,
+                        { backgroundColor: colors.input, borderColor: colors.border },
+                      ]}
+                    >
+                      <Text
+                        style={[styles.selectedChipText, { color: colors.foreground }]}
+                        numberOfLines={1}
+                      >
+                        {contact?.name ?? "Member"}
+                      </Text>
+                      <Ionicons name="close-circle" size={16} color={colors.mutedForeground} />
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+
+            <View
+              style={[
+                styles.addMemberSearchBox,
+                { backgroundColor: colors.input, borderColor: colors.border },
+              ]}
+            >
+              <Ionicons name="search" size={16} color={colors.mutedForeground} />
+              <TextInput
+                value={addMemberSearchQuery}
+                onChangeText={setAddMemberSearchQuery}
+                placeholder="Search all Eventis users by name or username"
+                placeholderTextColor={colors.mutedForeground}
+                style={[styles.addMemberSearchInput, { color: colors.foreground }]}
+              />
+              {addMemberSearchLoading ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : null}
+            </View>
+
+            {addMemberSearchError ? (
+              <Text style={[styles.modalErrorText, { color: colors.destructive }]}>
+                {addMemberSearchError}
+              </Text>
+            ) : null}
+
             <ScrollView
               style={{ maxHeight: 260, marginVertical: 6 }}
               showsVerticalScrollIndicator={false}
             >
-              {nonMemberContacts.length === 0 ? (
+              {addMembersPickerContacts.length === 0 ? (
                 <Text style={[styles.emptyPrompt, { color: colors.mutedForeground }]}>
-                  All your contacts are already in this group.
+                  {addMemberSearchQuery.trim()
+                    ? `No Eventis users matching "${addMemberSearchQuery.trim()}"`
+                    : "All your contacts are already in this group — search above to find any Eventis user."}
                 </Text>
               ) : (
-                nonMemberContacts.map((c) => {
+                addMembersPickerContacts.map((c) => {
                   const isSelected = selectedNewMembers.includes(c.id);
                   return (
                     <Pressable
                       key={c.id}
-                      onPress={() => toggleNewMember(c.id)}
+                      onPress={() => toggleNewMember(c)}
                       style={[
                         styles.contactRowSelect,
                         { borderBottomColor: colors.border },
@@ -2217,6 +2384,21 @@ export default function ConversationScreen() {
                   );
                 })
               )}
+              {addMemberSearchHasMore && addMemberSearchQuery.trim() ? (
+                <Pressable
+                  disabled={addMemberSearchLoading}
+                  onPress={() => void loadMoreAddMemberResults()}
+                  style={[styles.loadMoreBtn, { borderColor: colors.border }]}
+                >
+                  {addMemberSearchLoading ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold", fontSize: 13 }}>
+                      Load more
+                    </Text>
+                  )}
+                </Pressable>
+              ) : null}
             </ScrollView>
 
             {addMembersError ? (
@@ -2227,7 +2409,7 @@ export default function ConversationScreen() {
 
             <View style={styles.modalBtnRow}>
               <Pressable
-                onPress={() => setAddMembersOpen(false)}
+                onPress={resetAddMembersForm}
                 disabled={addMembersBusy}
                 style={[styles.modalActionBtn, { backgroundColor: colors.secondary }]}
               >
@@ -2237,12 +2419,12 @@ export default function ConversationScreen() {
               </Pressable>
               <Pressable
                 onPress={handleAddMembersSubmit}
-                disabled={addMembersBusy || nonMemberContacts.length === 0}
+                disabled={addMembersBusy || selectedNewMembers.length === 0}
                 style={[
                   styles.modalActionBtn,
                   {
                     backgroundColor: colors.primary,
-                    opacity: nonMemberContacts.length === 0 ? 0.6 : 1,
+                    opacity: selectedNewMembers.length === 0 ? 0.6 : 1,
                   },
                 ]}
               >
@@ -2546,6 +2728,53 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     paddingVertical: 16,
     textAlign: "center",
+  },
+  addMemberSearchBox: {
+    height: 44,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    marginBottom: 6,
+  },
+  addMemberSearchInput: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: "Inter_500Medium",
+    minHeight: 40,
+  },
+  selectedMembersRow: {
+    marginTop: 8,
+    maxHeight: 36,
+  },
+  selectedMembersRowContent: {
+    gap: 6,
+    paddingRight: 4,
+  },
+  selectedChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: 32,
+    paddingLeft: 12,
+    paddingRight: 8,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  selectedChipText: {
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+    maxWidth: 120,
+  },
+  loadMoreBtn: {
+    alignItems: "center",
+    justifyContent: "center",
+    height: 40,
+    marginTop: 4,
+    borderRadius: 10,
+    borderWidth: 1,
   },
   contactRowSelect: {
     flexDirection: "row",

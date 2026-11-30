@@ -205,6 +205,8 @@ function ManualSubscribeCheckout() {
   }, [submitting]);
 
   const activePlan = plans.find((p) => p.id === selectedPlanId) ?? null;
+  /** A returning organiser managing an existing plan, vs. a first-time subscriber. */
+  const isChangingPlan = !!user?.organiserSubscription || !!user?.organisation;
 
   if (!isLoading && !user?.isDemo && !user?.serverRoles?.includes("organizer_owner") && user?.organiserApplication?.status !== "PENDING_PAYMENT") {
     return <Redirect href={"/organiser" as any} />;
@@ -840,10 +842,17 @@ function ManualSubscribeCheckout() {
   return (
     <View style={[styles.root, { backgroundColor: palette.canvas }]}>
       <OrganiserAtmosphere />
-      <OrganiserFlowHeader title="Choose packages" step={2} />
+      <OrganiserFlowHeader title={isChangingPlan ? "Change plan" : "Choose access"} step={2} />
       <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 40 }]} showsVerticalScrollIndicator={false}>
         <View style={styles.headerBlock}>
-          <Text style={[styles.title, { color: palette.text, fontSize: 19, letterSpacing: -0.3 }]}>Choose packages</Text>
+          <Text style={[styles.title, { color: palette.text, fontSize: 19, letterSpacing: -0.3 }]}>
+            {isChangingPlan ? "Change your plan" : "Choose your organiser access"}
+          </Text>
+          <Text style={[styles.subtitle, { color: palette.muted }]}>
+            {isChangingPlan
+              ? "Pick a new plan to replace your current one. It starts as soon as we confirm payment."
+              : "Pay once for a few posts, or subscribe to keep posting. Complete payment with Mobile Money."}
+          </Text>
         </View>
 
         {plansLoading ? (

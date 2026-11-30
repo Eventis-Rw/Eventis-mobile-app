@@ -243,6 +243,9 @@ export class ApiChatService implements ChatService {
   private readonly blockedIds = new Set<string>();
   private readonly attachmentDownloads = new Map<string, Promise<string>>();
   private readonly webAttachmentUrls = new Map<string, string>();
+  private readonly userSearchCache = new Map<string, { result: ChatUserSearchPage; ts: number }>();
+  private readonly userSearchInFlight = new Map<string, Promise<ChatUserSearchPage>>();
+  private static readonly USER_SEARCH_CACHE_MS = 60_000;
   private selfId = "";
   private directoryLoadedAt = 0;
 
@@ -831,29 +834,49 @@ export class ApiChatService implements ChatService {
   }
 
   async searchUsers(query: string, page = 1): Promise<ChatUserSearchPage> {
-    const result = await api.get<{
-      items: ApiDiscoverableUser[];
-      page: number;
-      limit: number;
-      hasMore: boolean;
-    }>(`/api/v1/chat/users/search?query=${encodeURIComponent(query)}&page=${page}&limit=20`);
-    const items = result.items.map((profile): ChatContact => {
-      const username = profile.username?.trim() || undefined;
-      return {
-        id: profile.id,
-        username,
-        name: displayName(profile, username ? `@${username}` : "Eventis user"),
-        phone: "",
-        avatarUrl: profile.avatarUrl ?? FALLBACK_AVATAR,
-        headline: username ? `@${username} · On Eventis` : "On Eventis",
-        isEventisUser: true,
-        firstName: profile.firstName ?? undefined,
-        lastName: profile.lastName ?? undefined,
-        isInAddressBook: false,
-      };
-    });
-    for (const contact of items) this.contacts.set(contact.id, contact);
-    return { items, page: result.page, hasMore: result.hasMore };
+    const key = `${query.trim().toLowerCase()}|${page}`;
+    const cached = this.userSearchCache.get(key);
+    if (cached && Date.now() - cached.ts < ApiChatService.USER_SEARCH_CACHE_MS) {
+      return cached.result;
+    }
+    // Shares one request across callers searching the same term at once
+    // (e.g. the same debounce tick from multiple mounted search screens).
+    const inFlight = this.userSearchInFlight.get(key);
+    if (inFlight) return inFlight;
+
+    const request = (async (): Promise<ChatUserSearchPage> => {
+      const result = await api.get<{
+        items: ApiDiscoverableUser[];
+        page: number;
+        limit: number;
+        hasMore: boolean;
+      }>(`/api/v1/chat/users/search?query=${encodeURIComponent(query)}&page=${page}&limit=20`);
+      const items = result.items.map((profile): ChatContact => {
+        const username = profile.username?.trim() || undefined;
+        return {
+          id: profile.id,
+          username,
+          name: displayName(profile, username ? `@${username}` : "Eventis user"),
+          phone: "",
+          avatarUrl: profile.avatarUrl ?? FALLBACK_AVATAR,
+          headline: username ? `@${username} · On Eventis` : "On Eventis",
+          isEventisUser: true,
+          firstName: profile.firstName ?? undefined,
+          lastName: profile.lastName ?? undefined,
+          isInAddressBook: false,
+        };
+      });
+      for (const contact of items) this.contacts.set(contact.id, contact);
+      const page_: ChatUserSearchPage = { items, page: result.page, hasMore: result.hasMore };
+      this.userSearchCache.set(key, { result: page_, ts: Date.now() });
+      return page_;
+    })();
+    this.userSearchInFlight.set(key, request);
+    try {
+      return await request;
+    } finally {
+      this.userSearchInFlight.delete(key);
+    }
   }
 
   async acceptInvitation(token: string): Promise<ChatConversation> {
