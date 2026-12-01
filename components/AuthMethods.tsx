@@ -76,7 +76,8 @@ export function AuthMethods({
           Continue with email
         </Text>
       </Pressable>
-      {Platform.OS !== "web" ? (
+      {Platform.OS !== "web" &&
+      (Platform.OS !== "ios" || Boolean(process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID?.trim())) ? (
         <Pressable
           accessibilityRole="button"
           disabled={busy}
