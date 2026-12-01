@@ -59,7 +59,9 @@ export function LoveProfileForm({ values, errors, onChange, onBlur, phone, showA
   const colors = useColors();
   const selectedInterval = values.membershipInterval ?? "month";
   const priceLabel = (type: LoveAccountType) => {
+    if (type === "public") return "Free";
     if (!USE_FINDLOVE_API) return periodPrice(type, selectedInterval);
+    if (!membershipPlans && !membershipPlansLoading && !membershipPlansError) return "Paid membership";
     const plan = membershipPlans?.find((row) => row.accountType === type && row.interval === selectedInterval);
     return plan ? `${formatMinorAmount(plan.priceMinor, plan.currency)} / ${MEMBERSHIP_INTERVALS.find((row) => row.id === selectedInterval)?.periodLabel}`
       : membershipPlansLoading ? "Loading prices…" : "Not available";
@@ -169,7 +171,7 @@ export function LoveProfileForm({ values, errors, onChange, onBlur, phone, showA
             </View>
             {errors.interestedIn ? <InlineError message={errors.interestedIn} /> : null}
             <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-              We'll show you these people first. You can still change the filter on Home.
+              Let people know who you would like to meet.
             </Text>
           </View>
 
@@ -183,7 +185,7 @@ export function LoveProfileForm({ values, errors, onChange, onBlur, phone, showA
             disabled={disabled}
           />
           <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-            You'll see people from this country only.
+            Your location appears on your profile.
           </Text>
 
           <View style={styles.group}>
@@ -223,7 +225,7 @@ export function LoveProfileForm({ values, errors, onChange, onBlur, phone, showA
           />
           {errors.accountType ? <InlineError message={errors.accountType} /> : null}
 
-          {values.accountType ? (
+          {values.accountType === "private" ? (
             <>
               <Text style={[styles.periodHeading, { color: colors.foreground }]}>Choose a billing period</Text>
               <View style={styles.periods} accessibilityRole="radiogroup">

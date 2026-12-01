@@ -4,6 +4,7 @@ import type { MyLoveProfile, MyLoveProfileInput } from "@/constants/loveProfiles
 import { useAuth } from "@/context/AuthContext";
 import { describeError } from "@/services/organiserService";
 import {
+  USE_FINDLOVE_API,
   buyMembership,
   fetchAgeVerification,
   fetchMyLoveProfile,
@@ -24,6 +25,9 @@ import {
   type MembershipInterval,
 } from "@/utils/findLoveMembership";
 
+import { apiFetchLoveOnboarding } from "@/services/findLoveApi";
+import { loveOnboardingStep, type LoveOnboardingStep } from "@/utils/findLoveOnboarding";
+
 type Status = "idle" | "loading" | "ready" | "error";
 
 interface MyLoveProfileContextValue {
@@ -41,6 +45,7 @@ interface MyLoveProfileContextValue {
   /** Whether a paid plan is active. Public interactions are free after age approval. */
   hasMembership: boolean;
   canInteract: boolean;
+  onboardingStep: LoveOnboardingStep;
   requiresPayment: boolean;
   /** Pays for a plan, then reloads the profile so the membership comes from the server. */
   buyMembership: (
@@ -66,6 +71,10 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState<string | null>(null);
   const [verification, setVerification] = useState<AgeVerification>(AGE_VERIFICATION_NOT_STARTED);
+  const [onboardingStep, setOnboardingStep] = useState<LoveOnboardingStep>("verification");
+  const demoPaymentSubmitted = useRef(false);
+  const currentUser = useRef(userId);
+  currentUser.current = userId;
   const loadedFor = useRef<string | null>(null);
 
   // A different account must never see the previous one's profile.
@@ -73,6 +82,8 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
     if (loadedFor.current && loadedFor.current !== userId) {
       loadedFor.current = null;
       setMyProfile(null);
+      setOnboardingStep("verification");
+      demoPaymentSubmitted.current = false;
       setVerification(AGE_VERIFICATION_NOT_STARTED);
       setStatus("idle");
       setError(null);
@@ -86,11 +97,17 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
     setError(null);
     try {
       // The ID check belongs to the account and comes before the profile exists.
-      const [profile, ageCheck] = await Promise.all([fetchMyLoveProfile(userId), fetchAgeVerification(userId)]);
+      const [profile, ageCheck, serverStep] = await Promise.all([
+        fetchMyLoveProfile(userId), fetchAgeVerification(userId),
+        USE_FINDLOVE_API ? apiFetchLoveOnboarding() : Promise.resolve(null),
+      ]);
+      if (currentUser.current !== userId) return;
+      setOnboardingStep(serverStep ?? loveOnboardingStep(profile, ageCheck, demoPaymentSubmitted.current));
       setVerification(ageCheck);
       setMyProfile(profile);
       setStatus("ready");
     } catch (err) {
+      if (currentUser.current !== userId) return;
       setError(describeError(err, "We couldn't load your FindLove profile. Please try again."));
       setStatus("error");
     }
@@ -104,11 +121,14 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
     async (input: MyLoveProfileInput) => {
       if (!userId) throw new Error("Sign in to create your FindLove profile.");
       const saved = await saveMyLoveProfile(userId, input, myProfile === null);
+      const step = USE_FINDLOVE_API ? await apiFetchLoveOnboarding() : loveOnboardingStep(saved, verification, demoPaymentSubmitted.current);
+      if (currentUser.current !== userId) return saved;
       setMyProfile(saved);
+      setOnboardingStep(step);
       setStatus("ready");
       return saved;
     },
-    [userId, myProfile],
+    [userId, myProfile, verification],
   );
 
   const buyPlan = useCallback(
@@ -120,41 +140,61 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
       const result = await buyMembership(userId, input, demoOutcome);
       if (result.status === "succeeded" || result.status === "pending") {
         try {
-          setMyProfile(await fetchMyLoveProfile(userId));
+          const profile = await fetchMyLoveProfile(userId);
+          if (!USE_FINDLOVE_API) demoPaymentSubmitted.current = true;
+          const step = USE_FINDLOVE_API ? await apiFetchLoveOnboarding() : loveOnboardingStep(profile, verification, demoPaymentSubmitted.current);
+          if (currentUser.current === userId) {
+            setMyProfile(profile);
+            setOnboardingStep(step);
+          }
         } catch {
           // The payment result stands; the next reload picks up the membership.
         }
       }
       return result;
     },
-    [userId],
+    [userId, verification],
   );
 
   const submitVerification = useCallback(
     async (input: AgeVerificationInput, demoOutcome?: LoveDemoVerificationOutcome) => {
       if (!userId) throw new Error("Sign in to use FindLove.");
       const next = await submitAgeVerification(userId, input, demoOutcome);
-      setVerification(next);
+      const step = USE_FINDLOVE_API ? await apiFetchLoveOnboarding() : loveOnboardingStep(myProfile, next, demoPaymentSubmitted.current);
+      if (currentUser.current === userId) {
+        setVerification(next);
+        setOnboardingStep(step);
+      }
       return next;
     },
-    [userId],
+    [userId, myProfile],
   );
 
   const refreshVerification = useCallback(async () => {
     if (!userId) return;
-    setVerification(await fetchAgeVerification(userId));
-  }, [userId]);
+    const next = await fetchAgeVerification(userId);
+    const step = USE_FINDLOVE_API ? await apiFetchLoveOnboarding() : loveOnboardingStep(myProfile, next, demoPaymentSubmitted.current);
+    if (currentUser.current === userId) {
+      setVerification(next);
+      setOnboardingStep(step);
+    }
+  }, [userId, myProfile]);
 
   const resetDemoVerification = useCallback(async () => {
     if (!userId) return;
     await resetDemoAgeVerification(userId);
-    setVerification(await fetchAgeVerification(userId));
-  }, [userId]);
+    const next = await fetchAgeVerification(userId);
+    const step = USE_FINDLOVE_API ? await apiFetchLoveOnboarding() : loveOnboardingStep(myProfile, next, demoPaymentSubmitted.current);
+    if (currentUser.current === userId) {
+      setVerification(next);
+      setOnboardingStep(step);
+    }
+  }, [userId, myProfile]);
 
   const accountType = activeAccountType(myProfile?.membership);
   const hasMembership = hasActiveMembership(myProfile?.membership);
   const requiresPayment = myProfile?.membership.type === "private" && !hasMembership;
-  const canInteract = !!myProfile && verification.status === "verified" && !requiresPayment;
+  const canInteract = onboardingStep === "complete" && !!myProfile && verification.status === "verified" && !requiresPayment;
 
   const value = useMemo(
     () => ({
@@ -167,6 +207,7 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
       accountType,
       hasMembership,
       canInteract,
+      onboardingStep,
       requiresPayment,
       buyMembership: buyPlan,
       verification,
@@ -174,7 +215,7 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
       refreshVerification,
       resetDemoVerification,
     }),
-    [myProfile, status, error, ensureLoaded, reload, save, accountType, hasMembership, canInteract, requiresPayment, buyPlan, verification, submitVerification, refreshVerification, resetDemoVerification],
+    [myProfile, status, error, ensureLoaded, reload, save, accountType, hasMembership, canInteract, onboardingStep, requiresPayment, buyPlan, verification, submitVerification, refreshVerification, resetDemoVerification],
   );
 
   return <MyLoveProfileContext.Provider value={value}>{children}</MyLoveProfileContext.Provider>;

@@ -668,9 +668,6 @@ function demoDateOfBirth(now: Date): string {
   return dob.toISOString().slice(0, 10);
 }
 
-const VERIFICATION_POLL_MS = 3000;
-const VERIFICATION_POLL_LIMIT_MS = 60 * 1000;
-
 async function readDemoVerifications(): Promise<Record<string, AgeVerification>> {
   try {
     const stored = await AsyncStorage.getItem(DEMO_AGE_VERIFICATION_KEY);
@@ -702,9 +699,9 @@ export async function fetchAgeVerification(userId: string): Promise<AgeVerificat
 //   POST /api/v1/findlove/age-verification { documentType, frontKey, backKey, dateOfBirth, adultConfirmed }
 // The server has no OCR yet: an admin approves it (or FINDLOVE_AGE_AUTO_APPROVE in
 // dev). The date of birth is typed by the member and checked against 18+; once
-// verified it is the one the profile uses. The server must also refuse FindLove requests (including creating a
-// profile) from members who aren't verified; the app's gate is only for the UI.
-// A "processing" reply is polled for up to a minute, then returned as is.
+// verified it is the one the profile uses. The server permits onboarding submissions
+// during review and requires approval before interactions.
+// Pending review returns immediately so the member can finish onboarding.
 export async function submitAgeVerification(
   userId: string,
   input: AgeVerificationInput,
@@ -731,7 +728,7 @@ export async function submitAgeVerification(
               updatedAt: now.toISOString(),
             }
           : demoOutcome === "manual_review"
-            ? { status: "manual_review", attemptsLeft: current.attemptsLeft, updatedAt: now.toISOString() }
+            ? { status: "manual_review", attemptsLeft: current.attemptsLeft, dateOfBirth: demoDateOfBirth(now), updatedAt: now.toISOString() }
             : afterFailedRead(current, "We couldn't read your ID. Make sure the whole card is in the photo, in focus and without glare.", now);
     await writeDemoVerification(userId, next);
     return next;
@@ -740,16 +737,11 @@ export async function submitAgeVerification(
   if (!input.dateOfBirth || !isAdult(input.dateOfBirth)) {
     throw new Error(`Enter the date of birth on your ID. FindLove is only for people aged ${MIN_LOVE_AGE} and over.`);
   }
-  let verification = await apiSubmitAgeVerification({
+  const verification = await apiSubmitAgeVerification({
     documentType: input.documentType,
     photos: input.photos,
     dateOfBirth: input.dateOfBirth,
   });
-  const startedAt = Date.now();
-  while (verification.status === "processing" && Date.now() - startedAt < VERIFICATION_POLL_LIMIT_MS) {
-    await wait(VERIFICATION_POLL_MS);
-    verification = await fetchAgeVerification(userId);
-  }
   return verification;
 }
 

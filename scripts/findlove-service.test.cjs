@@ -1088,3 +1088,57 @@ test("verified free browsing skips subscription-protected connections and follow
   assert.equal(apiCalls.length, 2);
   assert.ok(apiCalls.every(([, url]) => url.includes("/discover?") && url.includes("country=RW")));
 });
+
+
+const onboarding = load("utils/findLoveOnboarding.ts", {}, (name) => name === "@/utils/findLoveMembership" ? membership : undefined);
+
+test("onboarding requires ID submission, a profile, and Private payment submission in order", () => {
+  const pending = { status: "manual_review", attemptsLeft: 3 };
+  const publicProfile = { membership: { type: "public", status: "inactive" } };
+  const privateProfile = { membership: { type: "private", status: "inactive" } };
+  assert.equal(onboarding.loveOnboardingStep(null, ageCheck.AGE_VERIFICATION_NOT_STARTED), "verification");
+  assert.equal(onboarding.loveOnboardingStep(null, pending), "profile");
+  assert.equal(onboarding.loveOnboardingStep(publicProfile, pending), "complete", "Public skips payment");
+  assert.equal(onboarding.loveOnboardingStep(privateProfile, pending), "payment");
+  assert.equal(onboarding.loveOnboardingStep(privateProfile, pending, true), "complete", "pending receipt suffices for browsing");
+  for (const status of ["failed", "rejected", "not_started"]) {
+    assert.equal(onboarding.loveOnboardingStep(publicProfile, { ...pending, status }), "verification");
+  }
+  assert.equal(onboarding.loveOnboardingRoute("verification"), "/love/verify");
+  assert.equal(onboarding.loveOnboardingRoute("profile"), "/love/create");
+  assert.equal(onboarding.loveOnboardingRoute("payment"), "/love/membership");
+  assert.equal(onboarding.loveOnboardingRoute("complete"), "/love/(tabs)");
+});
+
+test("real onboarding API trusts only known steps and propagates server failures", async () => {
+  const client = loadApi({});
+  for (const step of ["verification", "profile", "payment", "complete"]) {
+    apiHandler = async () => ({ step });
+    assert.equal(await client.apiFetchLoveOnboarding(), step);
+    assert.deepEqual(apiCalls.at(-1), ["GET", "/api/v1/findlove/onboarding"]);
+  }
+  apiHandler = async () => ({ step: "unknown" });
+  await assert.rejects(client.apiFetchLoveOnboarding(), /check your FindLove onboarding/);
+  apiHandler = async () => { throw new ApiError(503, "unavailable"); };
+  await assert.rejects(client.apiFetchLoveOnboarding(), /unavailable/);
+});
+
+
+test("review banner shows only the approvals still needed", () => {
+  const pending = { status: "manual_review", attemptsLeft: 3 };
+  const approved = { ...pending, status: "verified" };
+  assert.equal(onboarding.loveReviewNotice(pending, false), "Waiting for age verification");
+  assert.equal(onboarding.loveReviewNotice(pending, true), "Waiting for age and payment verification");
+  assert.equal(onboarding.loveReviewNotice(approved, true), "Waiting for payment verification");
+  assert.equal(onboarding.loveReviewNotice(approved, false), null);
+});
+
+
+test("profile creation sends the chosen Public or Private account type to the server", async () => {
+  const client = loadApi({});
+  apiHandler = async (method, endpoint) => endpoint.endsWith("/subscription") ? { account_type: "public", has_active_subscription: false, subscription: null } : { id: "profile", username: "member", photos: [] };
+  for (const type of ["public", "private"]) {
+    await client.apiSaveMyProfile("member", { ...validInput, accountType: type, photoUrls: [] }, true);
+    assert.equal(apiCalls.findLast(([method, endpoint]) => method === "POST" && endpoint.endsWith("/profile"))[2].accountType, type.toUpperCase());
+  }
+});

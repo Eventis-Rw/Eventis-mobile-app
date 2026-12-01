@@ -28,6 +28,14 @@ import { LOVE_NEIGHBORHOODS, type LoveGender, type LoveInterestedIn, type LoveRe
 
 const BASE = "/api/v1/findlove";
 
+export async function apiFetchLoveOnboarding(): Promise<import("@/utils/findLoveOnboarding").LoveOnboardingStep> {
+  const result = await api.get<{ step: string }>(`${BASE}/onboarding`);
+  switch (result.step) {
+    case "verification": case "profile": case "payment": case "complete": return result.step;
+    default: throw new Error("We couldn't check your FindLove onboarding. Please try again.");
+  }
+}
+
 // ---- Enum mapping ----------------------------------------------------------------
 
 const GENDER_TO_API: Record<LoveGender, string> = {
@@ -314,7 +322,7 @@ export async function apiSaveMyProfile(userId: string, input: MyLoveProfileInput
 
   let row: Record<string, unknown>;
   if (isNew) {
-    row = await api.post<Record<string, unknown>>(`${BASE}/profile`, { username: input.username, ...fields, photoKeys });
+    row = await api.post<Record<string, unknown>>(`${BASE}/profile`, { username: input.username, accountType: input.accountType === "private" ? "PRIVATE" : "PUBLIC", ...fields, photoKeys });
   } else {
     await api.patch<Record<string, unknown>>(`${BASE}/profile`, fields);
     row = await api.put<Record<string, unknown>>(`${BASE}/profile/photos`, { photoKeys });
