@@ -259,49 +259,55 @@ export default function LoginScreen() {
             entering={Platform.OS !== "web" ? FadeInDown.delay(240).duration(450).springify() : undefined}
             style={styles.socialRow}
           >
-            <Pressable
-              onPress={() => handleSocialSignIn("google")}
-              disabled={loading || !!socialLoading}
-              style={({ pressed }) => [
-                styles.googleBtn,
-                { opacity: pressed || socialLoading === "google" ? 0.8 : 1 },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Continue with Google"
-            >
-              {socialLoading === "google" ? (
-                <ActivityIndicator size="small" color="#1F2937" />
-              ) : (
-                <>
-                  <GoogleIcon size={18} />
-                  <Text style={styles.googleBtnText}>Google</Text>
-                </>
-              )}
-            </Pressable>
+            {Platform.OS !== "ios" || Boolean(process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID?.trim()) ? (
+              <Pressable
+                onPress={() => handleSocialSignIn("google")}
+                disabled={loading || !!socialLoading}
+                style={({ pressed }) => [
+                  styles.googleBtn,
+                  { opacity: pressed || socialLoading === "google" ? 0.8 : 1 },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Continue with Google"
+              >
+                {socialLoading === "google" ? (
+                  <ActivityIndicator size="small" color="#1F2937" />
+                ) : (
+                  <>
+                    <GoogleIcon size={18} />
+                    <Text style={styles.googleBtnText}>
+                      {Platform.OS === "ios" ? "Google" : "Continue with Google"}
+                    </Text>
+                  </>
+                )}
+              </Pressable>
+            ) : null}
 
-            <Pressable
-              onPress={() => handleSocialSignIn("apple")}
-              disabled={loading || !!socialLoading}
-              style={({ pressed }) => [
-                styles.appleBtn,
-                {
-                  backgroundColor: isDark ? "#161616" : "#000000",
-                  borderColor: isDark ? "#2E2E2E" : "#000000",
-                  opacity: pressed || socialLoading === "apple" ? 0.8 : 1,
-                },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Continue with Apple"
-            >
-              {socialLoading === "apple" ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <>
-                  <Ionicons name="logo-apple" size={19} color="#FFFFFF" />
-                  <Text style={styles.appleBtnText}>Apple</Text>
-                </>
-              )}
-            </Pressable>
+            {Platform.OS === "ios" ? (
+              <Pressable
+                onPress={() => handleSocialSignIn("apple")}
+                disabled={loading || !!socialLoading}
+                style={({ pressed }) => [
+                  styles.appleBtn,
+                  {
+                    backgroundColor: isDark ? "#161616" : "#000000",
+                    borderColor: isDark ? "#2E2E2E" : "#000000",
+                    opacity: pressed || socialLoading === "apple" ? 0.8 : 1,
+                  },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Continue with Apple"
+              >
+                {socialLoading === "apple" ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <>
+                    <Ionicons name="logo-apple" size={19} color="#FFFFFF" />
+                    <Text style={styles.appleBtnText}>Continue with Apple</Text>
+                  </>
+                )}
+              </Pressable>
+            ) : null}
           </Animated.View>
         </View>
 
