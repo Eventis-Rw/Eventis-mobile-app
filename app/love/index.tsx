@@ -30,14 +30,14 @@ export default function LoveIndex() {
       try {
         const seen = await AsyncStorage.getItem(FINDLOVE_ONBOARDING_KEY);
         if (!mounted) return;
-        if (seen === "true" && myProfile) {
+        if (seen === "true") {
           setResolvedDestination("/love/(tabs)");
         } else {
           setResolvedDestination("/love/onboarding");
         }
       } catch {
         if (mounted) {
-          setResolvedDestination(myProfile ? "/love/(tabs)" : "/love/onboarding");
+          setResolvedDestination("/love/(tabs)");
         }
       }
     };
@@ -71,7 +71,7 @@ export default function LoveIndex() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: "#070814" }}>
+    <View style={{ flex: 1, backgroundColor: "#000000" }}>
       <FindLoveSplash onDone={handleSplashDone} />
     </View>
   );

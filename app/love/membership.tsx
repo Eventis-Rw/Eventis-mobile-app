@@ -91,7 +91,7 @@ function ManualMembershipCheckout() {
   const { myProfile, status, hasMembership, reload } = useMyLoveProfile();
 
   const [chosenType, setChosenType] = useState<LoveAccountType | null>(
-    requestedType === "public" || requestedType === "private" ? requestedType : null,
+    "private",
   );
   const [period, setPeriod] = useState<MembershipInterval>(
     MEMBERSHIP_INTERVALS.find((option) => option.id === interval)?.id ?? "month",
@@ -114,11 +114,8 @@ function ManualMembershipCheckout() {
     setPlanCatalogLoading(true);
     setPlanCatalogError(null);
     try {
-      const [publicPlans, privatePlans] = await Promise.all([
-        apiFetchInstallmentPlans("public"),
-        apiFetchInstallmentPlans("private"),
-      ]);
-      setPlanCatalog({ public: publicPlans, private: privatePlans });
+      const privatePlans = await apiFetchInstallmentPlans("private");
+      setPlanCatalog({ public: [], private: privatePlans });
     } catch (err) {
       setPlanCatalogError(describeError(err, "We couldn't load membership prices."));
     } finally {
@@ -178,7 +175,7 @@ function ManualMembershipCheckout() {
     );
   }
 
-  const type: LoveAccountType = chosenType ?? (from === "upgrade" ? "private" : myProfile.membership.type);
+  const type: LoveAccountType = chosenType ?? "private";
   const plan = planFor(type, period);
   const price = plan ? formatMinorAmount(plan.priceMinor, plan.currency) : null;
   const periodLabel = periodLabelFor(period);
@@ -267,7 +264,7 @@ function ManualMembershipCheckout() {
             need anything else.
           </Text>
           <PrimaryButton label="Track this payment" onPress={() => router.push("/love/payments" as any)} />
-          <TextButton label="Back to FindLove" onPress={leave} />
+          <TextButton label="Explore profiles while you wait" onPress={() => router.replace("/love/(tabs)" as any)} />
         </View>
       </LoveScreenShell>
     );
@@ -410,9 +407,12 @@ function ManualMembershipCheckout() {
         </View>
       ) : null}
 
-      <Section title="Account type">
+      <Text style={[styles.note, { color: colors.mutedForeground }]}>
+        Public accounts can connect and chat with Public members for free after age verification. Upgrade to Private for Private connection access.
+      </Text>
+      <Section title="Private membership">
         <View style={styles.types} accessibilityRole="radiogroup">
-          {(["public", "private"] as LoveAccountType[]).map((option) => {
+          {(["private"] as LoveAccountType[]).map((option) => {
             const selected = type === option;
             const optionPlan = planFor(option, period);
             return (
@@ -520,7 +520,7 @@ function DemoMembershipCheckout() {
   const [failure, setFailure] = useState("");
   const [checking, setChecking] = useState(false);
   const [demoOutcome, setDemoOutcome] = useState<LoveDemoOutcome>("succeeded");
-  const [chosenType, setChosenType] = useState<LoveAccountType | null>(null);
+  const [chosenType, setChosenType] = useState<LoveAccountType | null>("private");
   const [period, setPeriod] = useState<MembershipInterval>(
     MEMBERSHIP_INTERVALS.find((option) => option.id === interval)?.id ?? "month",
   );
@@ -557,7 +557,7 @@ function DemoMembershipCheckout() {
   }
 
   // Start on the member's current type; an upgrade prompt preselects Private.
-  const type: LoveAccountType = chosenType ?? (from === "upgrade" ? "private" : myProfile.membership.type);
+  const type: LoveAccountType = chosenType ?? "private";
   const plan = membershipPlan(type, period);
   const price = formatMembershipPrice(plan.price);
 
@@ -662,9 +662,12 @@ function DemoMembershipCheckout() {
 
   return (
     <LoveScreenShell title="Membership" onBack={leave} stepLabel={from === "create" ? "Last step" : undefined}>
-      <Section title="Account type">
+      <Text style={[styles.note, { color: colors.mutedForeground }]}>
+        Public accounts can connect and chat with Public members for free after age verification. Upgrade to Private for Private connection access.
+      </Text>
+      <Section title="Private membership">
         <View style={styles.types} accessibilityRole="radiogroup">
-          {(["public", "private"] as LoveAccountType[]).map((option) => {
+          {(["private"] as LoveAccountType[]).map((option) => {
             const selected = type === option;
             const optionPlan = membershipPlan(option, period);
             return (

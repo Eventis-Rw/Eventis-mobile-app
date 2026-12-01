@@ -1,3 +1,4 @@
+import type { MessageReaction } from "@/utils/messageReactions";
 /**
  * FindLove chat rules shared by the Inbox, the chat screen, the service and
  * the tests. No React or storage imports.
@@ -9,6 +10,7 @@ export type LoveChatContent =
   | { kind: "document"; name: string; size?: number };
 
 export type LoveChatMessage = {
+  reactions?: MessageReaction[];
   id: string;
   /** ISO timestamp. */
   sentAt: string;

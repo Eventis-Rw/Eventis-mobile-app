@@ -1,3 +1,4 @@
+import { publishMessageReactionUpdate, type MessageReaction, type MessageReactionUpdate } from "@/utils/messageReactions";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Contacts from "expo-contacts";
 import { useRouter } from "expo-router";
@@ -22,9 +23,14 @@ import {
   type ChatContact,
   type ChatConversation,
   type ChatContactUpdate,
+  type ChatGroupMember,
+  type ChatGroupSummary,
   type ChatMessage,
   type ChatService,
   type ChatUserSearchPage,
+  type GroupMemberRole,
+  type GroupSearchInput,
+  type GroupSettingsInput,
   type PhoneLookupResult,
   type SendMessageOptions,
 } from "@/services/chatService";
@@ -47,6 +53,14 @@ interface IncomingRealtimeMessage {
   content?: string | null;
 }
 
+interface IncomingContactJoined {
+  userId: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  displayName?: string | null;
+  avatarUrl?: string | null;
+}
+
 function realtimePreview(payload: IncomingRealtimeMessage) {
   const content = payload.content?.trim();
   if (content) return content;
@@ -67,6 +81,7 @@ interface ChatContextValue {
   refresh: () => Promise<void>;
   getContact: (contactId: string) => ChatContact | undefined;
   getConversation: (conversationId: string) => ChatConversation | undefined;
+  loadAttachment: (messageId: string) => Promise<Partial<ChatMessage>>;
   loadMessages: (conversationId: string) => Promise<void>;
   startConversation: (contactId: string) => Promise<ChatConversation>;
   sendMessage: (
@@ -74,12 +89,24 @@ interface ChatContextValue {
     text: string,
     options?: SendMessageOptions,
   ) => Promise<void>;
+  reactToMessage: (conversationId: string, messageId: string, emoji: string | null) => Promise<void>;
   editMessage: (
     conversationId: string,
     messageId: string,
     text: string,
   ) => Promise<void>;
   deleteMessage: (conversationId: string, messageId: string) => Promise<void>;
+  createPoll: (
+    conversationId: string,
+    question: string,
+    options: string[],
+  ) => Promise<void>;
+  votePoll: (
+    conversationId: string,
+    messageId: string,
+    pollOptionId: string,
+  ) => Promise<void>;
+  retractPollVote: (conversationId: string, messageId: string) => Promise<void>;
   clearConversation: (
     conversationId: string,
     remove?: boolean,
@@ -95,6 +122,11 @@ interface ChatContextValue {
   typingConversationId: string | null;
   notification: { conversationId: string; text: string; senderId?: string; previews?: string[] } | null;
   dismissNotification: (expected?: NonNullable<ChatContextValue["notification"]>) => void;
+  /** Telegram-style "X joined Eventis" top banner, for a just-registered contact. */
+  contactJoined: { contactId: string; name: string; avatarUrl?: string } | null;
+  dismissContactJoined: () => void;
+  /** Contacts who joined during this session, with no conversation yet — for a "newly joined" chat-list row. */
+  justJoinedContacts: ChatContact[];
   setActiveConversation: (id: string | null) => void;
   inviteContact: (contactId: string) => Promise<void>;
   updateContactName: (contactId: string, name: string) => Promise<void>;
@@ -107,6 +139,47 @@ interface ChatContextValue {
   markConversationRead: (conversationId: string) => Promise<void>;
   syncDeviceContacts: () => Promise<number>;
   acceptInvitation: (token: string) => Promise<ChatConversation>;
+  createGroup: (
+    title: string,
+    memberContactIds: string[],
+    settings?: GroupSettingsInput,
+  ) => Promise<ChatConversation>;
+  addMembersToGroup: (conversationId: string, contactIds: string[]) => Promise<ChatConversation>;
+  searchGroups: (
+    input: GroupSearchInput,
+  ) => Promise<{ items: ChatGroupSummary[]; total: number }>;
+  joinGroupById: (groupId: string) => Promise<ChatConversation>;
+  joinGroupByInviteCode: (inviteCode: string) => Promise<ChatConversation>;
+  leaveGroup: (conversationId: string) => Promise<void>;
+  listJoinRequests: (conversationId: string) => Promise<ChatGroupMember[]>;
+  approveJoinRequest: (conversationId: string, userId: string) => Promise<void>;
+  rejectJoinRequest: (conversationId: string, userId: string) => Promise<void>;
+  removeGroupMember: (conversationId: string, userId: string) => Promise<void>;
+  setGroupMemberBan: (
+    conversationId: string,
+    userId: string,
+    banned: boolean,
+  ) => Promise<void>;
+  setGroupMemberRole: (
+    conversationId: string,
+    userId: string,
+    role: Extract<GroupMemberRole, "ADMIN" | "MEMBER">,
+  ) => Promise<void>;
+  transferGroupOwnership: (conversationId: string, userId: string) => Promise<void>;
+  updateGroupSettings: (
+    conversationId: string,
+    input: GroupSettingsInput,
+  ) => Promise<ChatConversation>;
+  updateGroupAvatar: (conversationId: string, imageUri: string) => Promise<ChatConversation>;
+  refreshGroup: (
+    conversationId: string,
+  ) => Promise<{ conversation: ChatConversation; members: ChatGroupMember[] }>;
+  logCall: (
+    conversationId: string,
+    type: "VOICE" | "VIDEO",
+    status: "MISSED" | "ENDED" | "REJECTED",
+    durationSec?: number,
+  ) => Promise<ChatMessage>;
 }
 
 const ChatContext = createContext<ChatContextValue | null>(null);
@@ -124,7 +197,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const isDemoMode = !user || Boolean(user.isDemo);
   const service = useMemo<ChatService>(() => {
     if (user && !user.isDemo) {
-      return serializeChatService(createApiChatService(() => user.id));
+      return serializeChatService(createApiChatService(() => user.id), ["getMessages", "loadAttachment"]);
     }
     return chatService;
   }, [user?.id, user?.isDemo]);
@@ -149,6 +222,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     senderId?: string;
     previews?: string[];
   } | null>(null);
+  const [contactJoined, setContactJoined] = useState<{
+    contactId: string;
+    name: string;
+    avatarUrl?: string;
+  } | null>(null);
+  const [justJoinedContactIds, setJustJoinedContactIds] = useState<Set<string>>(new Set());
+  const seenContactJoined = useRef<Set<string>>(new Set());
+  const dismissContactJoined = useCallback(() => setContactJoined(null), []);
   const activeConversation = useRef<string | null>(null);
   const conversationsRef = useRef<ChatConversation[]>(conversations);
   useEffect(() => {
@@ -162,37 +243,48 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     setNotification(current => !expected || current === expected ? null : current);
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (reuseDirectory = false) => {
+    const source = serviceRef.current;
     setError(null);
     try {
-      const source = serviceRef.current;
-      const snapshot = await source.load();
+      const snapshot = await source.load(reuseDirectory);
       if (source !== serviceRef.current) return;
       setContacts(snapshot.contacts);
-      setConversations(snapshot.conversations);
+      setConversations(current => {
+        const pending = new Map(current.filter(item => item.lastMessageStatus === "pending").map(item => [item.id, item]));
+        if (!pending.size) return snapshot.conversations;
+        return sortConversations(snapshot.conversations.map(item => {
+          const sending = pending.get(item.id);
+          return sending ? { ...item, lastMessage: sending.lastMessage, lastMessageAt: sending.lastMessageAt, lastMessageStatus: sending.lastMessageStatus } : item;
+        }));
+      });
       setAllMessages(snapshot.messages);
     } catch (cause) {
+      if (source !== serviceRef.current) return;
       setError(
         cause instanceof Error
           ? cause.message
           : "Your conversations could not be loaded.",
       );
     } finally {
-      setIsLoading(false);
+      if (source === serviceRef.current) setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
     setIsLoading(true);
     setNotification(null);
+    setContacts([]);
+    setConversations([]);
     setMessagesByConversation({});
     setAllMessages([]);
     void refresh();
   }, [service, refresh]);
 
+  const contactsById = useMemo(() => new Map(contacts.map(contact => [contact.id, contact])), [contacts]);
   const getContact = useCallback(
-    (contactId: string) => contacts.find((contact) => contact.id === contactId),
-    [contacts],
+    (contactId: string) => contactsById.get(contactId),
+    [contactsById],
   );
 
   const getConversation = useCallback(
@@ -201,19 +293,36 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     [conversations],
   );
 
+  const justJoinedContacts = useMemo(
+    () => contacts.filter((contact) => justJoinedContactIds.has(contact.id)),
+    [contacts, justJoinedContactIds],
+  );
+
+  const historyRequests = useRef(new Map<string, Set<string>>());
+  const loadAttachment = useCallback(async (messageId: string) => {
+    return await serviceRef.current.loadAttachment?.(messageId) ?? {};
+  }, []);
   const loadMessages = useCallback(async (conversationId: string) => {
+    const source = serviceRef.current;
+    const sentDuringRequest = new Set<string>();
+    historyRequests.current.set(conversationId, sentDuringRequest);
+    const isCurrent = () => source === serviceRef.current && historyRequests.current.get(conversationId) === sentDuringRequest;
     try {
-      const source = serviceRef.current;
-      const messages = await source.getMessages(conversationId);
-      if (source !== serviceRef.current) return;
+      const messages = await source.getMessages(conversationId, true);
+      if (!isCurrent()) return;
+      const ids = new Set(messages.map(message => message.id));
       setError(null);
-      setMessagesByConversation((current) => ({
-        ...current,
-        [conversationId]: [...messages, ...(current[conversationId] ?? []).filter(item => item.status === "pending")],
-      }));
+      setMessagesByConversation(current => {
+        const local = (current[conversationId] ?? []).filter(item =>
+          !ids.has(item.id) && (item.status === "pending" || sentDuringRequest.has(item.id)));
+        return { ...current, [conversationId]: [...messages, ...local] };
+      });
     } catch {
+      if (!isCurrent()) return;
       setError("Messages could not be loaded.");
       throw new Error("Messages could not be loaded. Please try again.");
+    } finally {
+      if (isCurrent()) historyRequests.current.delete(conversationId);
     }
   }, []);
 
@@ -224,8 +333,194 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         ? current
         : sortConversations([conversation, ...current]),
     );
+    setJustJoinedContactIds((current) => {
+      if (!current.has(contactId)) return current;
+      const next = new Set(current);
+      next.delete(contactId);
+      return next;
+    });
     return conversation;
   }, []);
+
+  const createGroup = useCallback(
+    async (title: string, memberContactIds: string[], settings?: GroupSettingsInput) => {
+      const conversation = await serviceRef.current.createGroup(
+        title,
+        memberContactIds,
+        settings,
+      );
+      // The mutation response already is the authoritative new conversation;
+      // upsert it locally (like startConversation) instead of blocking on a
+      // full-list refetch.
+      setConversations((current) =>
+        current.some((item) => item.id === conversation.id)
+          ? sortConversations(current.map((item) => (item.id === conversation.id ? conversation : item)))
+          : sortConversations([conversation, ...current]),
+      );
+      return conversation;
+    },
+    [],
+  );
+
+  const addMembersToGroup = useCallback(
+    async (conversationId: string, contactIds: string[]) => {
+      const conversation = await serviceRef.current.addMembersToGroup(conversationId, contactIds);
+      setConversations((current) =>
+        current.some((item) => item.id === conversation.id)
+          ? current.map((item) => (item.id === conversation.id ? conversation : item))
+          : sortConversations([conversation, ...current]),
+      );
+      return conversation;
+    },
+    [],
+  );
+
+  const searchGroups = useCallback(
+    (input: GroupSearchInput) => serviceRef.current.searchGroups(input),
+    [],
+  );
+
+  const joinGroupById = useCallback(
+    async (groupId: string) => {
+      const conversation = await serviceRef.current.joinGroupById(groupId);
+      await refresh(true);
+      return conversation;
+    },
+    [refresh],
+  );
+
+  const joinGroupByInviteCode = useCallback(
+    async (inviteCode: string) => {
+      const conversation = await serviceRef.current.joinGroupByInviteCode(inviteCode);
+      await refresh(true);
+      return conversation;
+    },
+    [refresh],
+  );
+
+  const leaveGroup = useCallback(
+    async (conversationId: string) => {
+      await serviceRef.current.leaveGroup(conversationId);
+      await refresh(true);
+    },
+    [refresh],
+  );
+
+  const listJoinRequests = useCallback(
+    (conversationId: string) => serviceRef.current.listJoinRequests(conversationId),
+    [],
+  );
+
+  const approveJoinRequest = useCallback(
+    async (conversationId: string, userId: string) => {
+      await serviceRef.current.approveJoinRequest(conversationId, userId);
+      await refresh(true);
+    },
+    [refresh],
+  );
+
+  const rejectJoinRequest = useCallback(
+    async (conversationId: string, userId: string) => {
+      await serviceRef.current.rejectJoinRequest(conversationId, userId);
+      await refresh(true);
+    },
+    [refresh],
+  );
+
+  const removeGroupMember = useCallback(
+    async (conversationId: string, userId: string) => {
+      await serviceRef.current.removeGroupMember(conversationId, userId);
+      await refresh(true);
+    },
+    [refresh],
+  );
+
+  const setGroupMemberBan = useCallback(
+    async (conversationId: string, userId: string, banned: boolean) => {
+      await serviceRef.current.setGroupMemberBan(conversationId, userId, banned);
+      await refresh(true);
+    },
+    [refresh],
+  );
+
+  const setGroupMemberRole = useCallback(
+    async (
+      conversationId: string,
+      userId: string,
+      role: Extract<GroupMemberRole, "ADMIN" | "MEMBER">,
+    ) => {
+      await serviceRef.current.setGroupMemberRole(conversationId, userId, role);
+      await refresh(true);
+    },
+    [refresh],
+  );
+
+  const transferGroupOwnership = useCallback(
+    async (conversationId: string, userId: string) => {
+      await serviceRef.current.transferGroupOwnership(conversationId, userId);
+      await refresh(true);
+    },
+    [refresh],
+  );
+
+  const updateGroupSettings = useCallback(
+    async (conversationId: string, input: GroupSettingsInput) => {
+      const conversation = await serviceRef.current.updateGroupSettings(conversationId, input);
+      await refresh(true);
+      return conversation;
+    },
+    [refresh],
+  );
+
+  const updateGroupAvatar = useCallback(
+    async (conversationId: string, imageUri: string) => {
+      const conversation = await serviceRef.current.updateGroupAvatar(conversationId, imageUri);
+      await refresh(true);
+      return conversation;
+    },
+    [refresh],
+  );
+
+  const refreshGroup = useCallback(
+    (conversationId: string) => serviceRef.current.refreshGroup(conversationId),
+    [],
+  );
+
+  const logCall = useCallback(
+    async (
+      conversationId: string,
+      type: "VOICE" | "VIDEO",
+      status: "MISSED" | "ENDED" | "REJECTED",
+      durationSec?: number,
+    ) => {
+      const message = await serviceRef.current.logCall(
+        conversationId,
+        type,
+        status,
+        durationSec,
+      );
+      setAllMessages((curr) => [...curr, message]);
+      setMessagesByConversation((curr) => ({
+        ...curr,
+        [conversationId]: [...(curr[conversationId] ?? []), message],
+      }));
+      setConversations((curr) =>
+        sortConversations(
+          curr.map((c) =>
+            c.id === conversationId
+              ? {
+                  ...c,
+                  lastMessage: chatMessagePreview(message),
+                  lastMessageAt: message.sentAt,
+                }
+              : c,
+          ),
+        ),
+      );
+      return message;
+    },
+    [],
+  );
 
   const pendingId = useRef(0);
   const sendMessage = useCallback(
@@ -234,6 +529,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       text: string,
       options?: SendMessageOptions,
     ) => {
+      const source = serviceRef.current;
       const pendingMessage: ChatMessage = {
         id: `pending-${Date.now()}-${++pendingId.current}`,
         conversationId,
@@ -255,18 +551,24 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                   ...conversation,
                   lastMessage: chatMessagePreview(pendingMessage),
                   lastMessageAt: pendingMessage.sentAt,
-
+                  lastMessageStatus: "pending",
                 }
               : conversation,
           ),
         ),
       );
       try {
-        const message = await serviceRef.current.sendMessage(
+        const message = await source.sendMessage(
           conversationId,
           text,
           options,
         );
+        if (source !== serviceRef.current) return;
+        historyRequests.current.get(conversationId)?.add(message.id);
+        setConversations(current => current.map(item =>
+          item.id === conversationId && item.lastMessageAt === pendingMessage.sentAt && item.lastMessageStatus === "pending"
+            ? { ...item, lastMessageAt: message.sentAt, lastMessageStatus: message.status }
+            : item));
         setAllMessages((current) => [...current, message]);
         setMessagesByConversation((current) => ({
           ...current,
@@ -274,18 +576,31 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
             .sort((a, b) => Date.parse(a.sentAt) - Date.parse(b.sentAt)),
         }));
       } catch (error) {
+        if (source !== serviceRef.current) throw error;
         setMessagesByConversation((current) => ({
           ...current,
           [conversationId]: (current[conversationId] ?? []).filter(
             (item) => item.id !== pendingMessage.id,
           ),
         }));
+        setConversations(current => current.map(item =>
+          item.id === conversationId && item.lastMessageAt === pendingMessage.sentAt
+            ? { ...item, lastMessageStatus: undefined } : item));
         await refresh();
         throw error;
       }
     },
     [refresh],
   );
+
+  const reactToMessage = useCallback(async (conversationId: string, messageId: string, emoji: string | null) => {
+    const source = serviceRef.current;
+    const reactions: MessageReaction[] = await source.reactToMessage(conversationId, messageId, emoji);
+    if (source !== serviceRef.current) return;
+    const apply = (items: ChatMessage[]) => items.map(item => item.id === messageId ? { ...item, reactions } : item);
+    setMessagesByConversation(current => ({ ...current, [conversationId]: apply(current[conversationId] ?? []) }));
+    setAllMessages(apply);
+  }, []);
 
   const editMessage = useCallback(
     async (conversationId: string, messageId: string, text: string) => {
@@ -297,6 +612,27 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const deleteMessage = useCallback(
     async (conversationId: string, messageId: string) => {
       await serviceRef.current.deleteMessage(conversationId, messageId);
+      await Promise.all([loadMessages(conversationId), refresh()]);
+    },
+    [loadMessages, refresh],
+  );
+  const createPoll = useCallback(
+    async (conversationId: string, question: string, options: string[]) => {
+      await serviceRef.current.createPoll(conversationId, question, options);
+      await Promise.all([loadMessages(conversationId), refresh()]);
+    },
+    [loadMessages, refresh],
+  );
+  const votePoll = useCallback(
+    async (conversationId: string, messageId: string, pollOptionId: string) => {
+      await serviceRef.current.votePoll(messageId, pollOptionId);
+      await Promise.all([loadMessages(conversationId), refresh()]);
+    },
+    [loadMessages, refresh],
+  );
+  const retractPollVote = useCallback(
+    async (conversationId: string, messageId: string) => {
+      await serviceRef.current.retractPollVote(messageId);
       await Promise.all([loadMessages(conversationId), refresh()]);
     },
     [loadMessages, refresh],
@@ -504,8 +840,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         while (dirty && !cancelled) {
           dirty = false;
           const active = activeConversation.current;
-          if (active) await loadMessages(active).catch(() => undefined);
-          if (!cancelled) await refresh();
+          await Promise.all([
+            active ? loadMessages(active).catch(() => undefined) : undefined,
+            refresh(true),
+          ]);
         }
       } finally {
         syncing = false;
@@ -565,6 +903,35 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       client.on("chat:avatar:updated", () => {
         if (!cancelled) void refresh();
       });
+      client.on("chat:contact:joined", (payload: IncomingContactJoined) => {
+        if (cancelled || !payload.userId) return;
+        if (seenContactJoined.current.has(payload.userId)) return;
+        seenContactJoined.current.add(payload.userId);
+        const name =
+          [payload.firstName, payload.lastName].filter(Boolean).join(" ").trim() ||
+          payload.displayName ||
+          "Someone";
+        setJustJoinedContactIds((current) => {
+          const next = new Set(current);
+          next.add(payload.userId);
+          return next;
+        });
+        setContactJoined({
+          contactId: payload.userId,
+          name,
+          ...(payload.avatarUrl ? { avatarUrl: payload.avatarUrl } : {}),
+        });
+        // Picks up the now-matched ContactAlias (and the new user as a contact).
+        void refresh();
+      });
+      client.on("chat:message:reactions", (update: MessageReactionUpdate & { conversationId: string }) => {
+        if (cancelled || !Array.isArray(update.reactions)) return;
+        const apply = (items: ChatMessage[]) => items.map(item => item.id === update.messageId && !item.deleted ? { ...item, reactions: update.reactions } : item);
+        setAllMessages(apply);
+        setMessagesByConversation(current => current[update.conversationId]
+          ? { ...current, [update.conversationId]: apply(current[update.conversationId]) } : current);
+        publishMessageReactionUpdate(update);
+      });
       client.on("chat:message:new", onNewMessage);
       for (const event of REALTIME_SYNC_EVENTS) client.on(event, sync);
     });
@@ -618,11 +985,16 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       refresh,
       getContact,
       getConversation,
+      loadAttachment,
       loadMessages,
       startConversation,
       sendMessage,
+      reactToMessage,
       editMessage,
       deleteMessage,
+      createPoll,
+      votePoll,
+      retractPollVote,
       clearConversation,
       setMuted,
       setBlocked,
@@ -631,6 +1003,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       typingConversationId,
       notification,
       dismissNotification,
+      contactJoined,
+      dismissContactJoined,
+      justJoinedContacts,
       setActiveConversation,
       inviteContact,
       updateContactName,
@@ -640,6 +1015,23 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       markConversationRead,
       syncDeviceContacts,
       acceptInvitation,
+      createGroup,
+      addMembersToGroup,
+      searchGroups,
+      joinGroupById,
+      joinGroupByInviteCode,
+      leaveGroup,
+      listJoinRequests,
+      approveJoinRequest,
+      rejectJoinRequest,
+      removeGroupMember,
+      setGroupMemberBan,
+      setGroupMemberRole,
+      transferGroupOwnership,
+      updateGroupSettings,
+      updateGroupAvatar,
+      refreshGroup,
+      logCall,
     }),
     [
       contacts,
@@ -652,11 +1044,16 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       refresh,
       getContact,
       getConversation,
+      loadAttachment,
       loadMessages,
       startConversation,
       sendMessage,
+      reactToMessage,
       editMessage,
       deleteMessage,
+      createPoll,
+      votePoll,
+      retractPollVote,
       clearConversation,
       setMuted,
       setBlocked,
@@ -665,6 +1062,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       typingConversationId,
       notification,
       dismissNotification,
+      contactJoined,
+      dismissContactJoined,
+      justJoinedContacts,
       setActiveConversation,
       inviteContact,
       updateContactName,
@@ -674,6 +1074,23 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       markConversationRead,
       syncDeviceContacts,
       acceptInvitation,
+      createGroup,
+      addMembersToGroup,
+      searchGroups,
+      joinGroupById,
+      joinGroupByInviteCode,
+      leaveGroup,
+      listJoinRequests,
+      approveJoinRequest,
+      rejectJoinRequest,
+      removeGroupMember,
+      setGroupMemberBan,
+      setGroupMemberRole,
+      transferGroupOwnership,
+      updateGroupSettings,
+      updateGroupAvatar,
+      refreshGroup,
+      logCall,
     ],
   );
 

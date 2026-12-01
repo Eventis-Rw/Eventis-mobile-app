@@ -1,3 +1,4 @@
+import type { MessageReaction } from "@/utils/messageReactions";
 import { File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 
@@ -7,11 +8,16 @@ import type {
   ChatContact,
   ChatContactUpdate,
   ChatConversation,
+  ChatGroupMember,
+  ChatGroupSummary,
   ChatMessage,
   ChatReport,
   ChatUserSearchPage,
   ChatService,
   ChatSnapshot,
+  GroupMemberRole,
+  GroupSearchInput,
+  GroupSettingsInput,
   PhoneLookupResult,
 } from "./chatService";
 
@@ -25,6 +31,9 @@ interface ApiProfile {
 
 interface ApiParticipant {
   userId: string;
+  role: string;
+  status: string;
+  joinedAt: string;
   isOnline?: boolean;
   isArchived: boolean;
   isMuted: boolean;
@@ -48,7 +57,23 @@ interface ApiReceipt {
   status: string;
 }
 
+interface ApiPollOption {
+  id: string;
+  text: string;
+  position: number;
+  voterIds: string[];
+}
+
+interface ApiPoll {
+  id: string;
+  question: string;
+  createdAt: string;
+  options: ApiPollOption[];
+  totalVotes: number;
+}
+
 interface ApiMessage {
+  reactions?: MessageReaction[];
   id: string;
   conversationId: string;
   senderId: string;
@@ -61,6 +86,7 @@ interface ApiMessage {
   deletedAt: string | null;
   attachments: ApiAttachment[];
   receipts: ApiReceipt[];
+  poll: ApiPoll | null;
 }
 
 interface ApiConversation {
@@ -68,6 +94,13 @@ interface ApiConversation {
   type: string;
   service: string;
   title: string | null;
+  description: string | null;
+  category: string | null;
+  isPublic: boolean;
+  requiresApproval: boolean;
+  avatarUrl: string | null;
+  inviteCode: string | null;
+  status: string;
   createdAt: string;
   updatedAt: string;
   unreadCount: number;
@@ -135,6 +168,7 @@ function displayName(profile: ApiProfile | null, fallback: string) {
 function messagePreview(message: ApiMessage | null) {
   if (!message) return "Start a conversation";
   if (message.content?.trim()) return message.content;
+  if (message.type === "POLL") return `📊 ${message.poll?.question ?? "Poll"}`;
   if (message.type === "IMAGE") return "Photo";
   if (message.type === "VOICE") return "Voice message";
   if (message.attachments.some((item) => item.mimeType.startsWith("video/")))
@@ -211,7 +245,11 @@ export class ApiChatService implements ChatService {
   private readonly blockedIds = new Set<string>();
   private readonly attachmentDownloads = new Map<string, Promise<string>>();
   private readonly webAttachmentUrls = new Map<string, string>();
+  private readonly userSearchCache = new Map<string, { result: ChatUserSearchPage; ts: number }>();
+  private readonly userSearchInFlight = new Map<string, Promise<ChatUserSearchPage>>();
+  private static readonly USER_SEARCH_CACHE_MS = 60_000;
   private selfId = "";
+  private directoryLoadedAt = 0;
 
   constructor(private readonly getSelfId: () => string) {}
 
@@ -220,13 +258,11 @@ export class ApiChatService implements ChatService {
     return this.selfId;
   }
 
-  async load(): Promise<ChatSnapshot> {
-    this.aliases.clear();
-    this.aliasByUserId.clear();
-    this.contacts.clear();
-    this.blockedIds.clear();
-    this.invitedPhones.clear();
-    const [aliases, invitations, blocks] = await Promise.all([
+  async load(reuseDirectory = false): Promise<ChatSnapshot> {
+    if (reuseDirectory && Date.now() - this.directoryLoadedAt < 120_000) {
+      return this.mapInbox(await this.fetchConversations());
+    }
+    const [aliases, invitations, blocks, conversations] = await Promise.all([
       api
         .get<{ items: ApiAlias[] }>("/api/v1/chat/contacts/aliases")
         .catch(() => ({ items: [] as ApiAlias[] })),
@@ -234,7 +270,14 @@ export class ApiChatService implements ChatService {
       api
         .get<{ userIds: string[] }>("/api/v1/chat/blocks")
         .catch(() => ({ userIds: [] as string[] })),
+      this.fetchConversations(),
     ]);
+    this.directoryLoadedAt = Date.now();
+    this.aliases.clear();
+    this.aliasByUserId.clear();
+    this.contacts.clear();
+    this.blockedIds.clear();
+    this.invitedPhones.clear();
     for (const invitation of invitations) {
       if (invitation.status === "PENDING") {
         this.invitedPhones.add(normalizePhone(invitation.phoneNumber));
@@ -252,7 +295,10 @@ export class ApiChatService implements ChatService {
       this.contacts.set(contact.id, contact);
     }
 
-    const conversations = await this.fetchConversations();
+    return this.mapInbox(conversations);
+  }
+
+  private mapInbox(conversations: ApiConversation[]): ChatSnapshot {
     const mapped = conversations.map((conversation) =>
       this.mapConversation(conversation),
     );
@@ -267,7 +313,7 @@ export class ApiChatService implements ChatService {
     };
   }
 
-  async getMessages(conversationId: string): Promise<ChatMessage[]> {
+  async getMessages(conversationId: string, deferAttachments = false): Promise<ChatMessage[]> {
     const result = await api.get<{ items: ApiMessage[] }>(
       `/api/v1/chat/conversations/${conversationId}/messages?limit=100`,
     );
@@ -278,7 +324,7 @@ export class ApiChatService implements ChatService {
     return Promise.all(
       ascending
         .filter((message) => !message.deletedAt)
-        .map((message) => this.mapMessage(message)),
+        .map((message) => this.mapMessage(message, undefined, deferAttachments)),
     );
   }
 
@@ -293,6 +339,215 @@ export class ApiChatService implements ChatService {
       { userIds: [contactId], service: "EVENTIS" },
     );
     return this.mapConversation(conversation);
+  }
+
+  async createGroup(
+    title: string,
+    memberContactIds: string[],
+    settings?: GroupSettingsInput,
+  ): Promise<ChatConversation> {
+    const groupName = title.trim() || "Eventis Group";
+    const result = await api.post<ApiConversation>("/api/v1/chat/conversations", {
+      type: "GROUP",
+      title: groupName,
+      userIds: memberContactIds,
+      service: "EVENTIS",
+      ...(settings?.description !== undefined ? { description: settings.description } : {}),
+      ...(settings?.category !== undefined ? { category: settings.category } : {}),
+      ...(settings?.isPublic !== undefined ? { isPublic: settings.isPublic } : {}),
+      ...(settings?.requiresApproval !== undefined
+        ? { requiresApproval: settings.requiresApproval }
+        : {}),
+    });
+    return this.mapConversation(result);
+  }
+
+  async addMembersToGroup(conversationId: string, contactIds: string[]): Promise<ChatConversation> {
+    const result = await api.post<ApiConversation>(
+      `/api/v1/chat/conversations/${conversationId}/participants`,
+      { userIds: contactIds },
+    );
+    return this.mapConversation(result);
+  }
+
+  async searchGroups(
+    input: GroupSearchInput,
+  ): Promise<{ items: ChatGroupSummary[]; total: number }> {
+    const query = new URLSearchParams({
+      page: String(input.page ?? 1),
+      limit: String(input.limit ?? 20),
+    });
+    if (input.query) query.set("query", input.query);
+    if (input.category) query.set("category", input.category);
+    const result = await api.get<{
+      items: {
+        id: string;
+        title: string | null;
+        description: string | null;
+        category: string | null;
+        isPublic: boolean;
+        requiresApproval: boolean;
+        avatarUrl: string | null;
+        createdAt: string;
+        memberCount: number;
+        isMember: boolean;
+        hasPendingRequest: boolean;
+      }[];
+      total: number;
+    }>(`/api/v1/chat/groups/search?${query}`);
+    return {
+      items: result.items.map((item) => ({
+        id: item.id,
+        title: item.title?.trim() || "Group chat",
+        description: item.description ?? undefined,
+        category: item.category ?? undefined,
+        isPublic: item.isPublic,
+        requiresApproval: item.requiresApproval,
+        avatarUrl: item.avatarUrl ?? undefined,
+        memberCount: item.memberCount,
+        isMember: item.isMember,
+        hasPendingRequest: item.hasPendingRequest,
+      })),
+      total: result.total,
+    };
+  }
+
+  async joinGroupById(groupId: string): Promise<ChatConversation> {
+    const result = await api.post<ApiConversation>(
+      `/api/v1/chat/conversations/${groupId}/join`,
+      {},
+    );
+    return this.mapConversation(result);
+  }
+
+  async joinGroupByInviteCode(inviteCode: string): Promise<ChatConversation> {
+    const result = await api.post<ApiConversation>("/api/v1/chat/groups/join-by-code", {
+      inviteCode: inviteCode.trim(),
+    });
+    return this.mapConversation(result);
+  }
+
+  async leaveGroup(conversationId: string): Promise<void> {
+    await api.post(`/api/v1/chat/conversations/${conversationId}/leave`, {});
+  }
+
+  async listJoinRequests(conversationId: string): Promise<ChatGroupMember[]> {
+    const rows = await api.get<
+      { userId: string; requestedAt: string; profile: ApiProfile | null }[]
+    >(`/api/v1/chat/conversations/${conversationId}/requests`);
+    return rows.map((row) => ({
+      userId: row.userId,
+      name: displayName(row.profile, "Eventis user"),
+      avatarUrl: row.profile?.avatarUrl ?? undefined,
+      role: "MEMBER",
+      status: "PENDING_APPROVAL",
+      joinedAt: row.requestedAt,
+    }));
+  }
+
+  async approveJoinRequest(conversationId: string, userId: string): Promise<void> {
+    await api.post(
+      `/api/v1/chat/conversations/${conversationId}/requests/${userId}/approve`,
+      {},
+    );
+  }
+
+  async rejectJoinRequest(conversationId: string, userId: string): Promise<void> {
+    await api.post(
+      `/api/v1/chat/conversations/${conversationId}/requests/${userId}/reject`,
+      {},
+    );
+  }
+
+  async removeGroupMember(conversationId: string, userId: string): Promise<void> {
+    await api.delete(`/api/v1/chat/conversations/${conversationId}/participants/${userId}`);
+  }
+
+  async setGroupMemberBan(
+    conversationId: string,
+    userId: string,
+    banned: boolean,
+  ): Promise<void> {
+    await api.post(
+      `/api/v1/chat/conversations/${conversationId}/participants/${userId}/${banned ? "ban" : "unban"}`,
+      {},
+    );
+  }
+
+  async setGroupMemberRole(
+    conversationId: string,
+    userId: string,
+    role: Extract<GroupMemberRole, "ADMIN" | "MEMBER">,
+  ): Promise<void> {
+    await api.patch(
+      `/api/v1/chat/conversations/${conversationId}/participants/${userId}/role`,
+      { role },
+    );
+  }
+
+  async transferGroupOwnership(conversationId: string, userId: string): Promise<void> {
+    await api.post(`/api/v1/chat/conversations/${conversationId}/transfer-ownership`, {
+      userId,
+    });
+  }
+
+  async updateGroupSettings(
+    conversationId: string,
+    input: GroupSettingsInput,
+  ): Promise<ChatConversation> {
+    const result = await api.patch<ApiConversation>(
+      `/api/v1/chat/conversations/${conversationId}/group`,
+      input,
+    );
+    return this.mapConversation(result);
+  }
+
+  async updateGroupAvatar(conversationId: string, imageUri: string): Promise<ChatConversation> {
+    const form = new FormData();
+    await appendChatFile(form, imageUri, `avatar-${Date.now()}.jpg`, inferMimeType(imageUri, "image/jpeg"));
+    const result = await api.postForm<ApiConversation>(
+      `/api/v1/chat/conversations/${conversationId}/group/avatar`,
+      form,
+    );
+    return this.mapConversation(result);
+  }
+
+  async refreshGroup(
+    conversationId: string,
+  ): Promise<{ conversation: ChatConversation; members: ChatGroupMember[] }> {
+    const result = await api.get<ApiConversation>(
+      `/api/v1/chat/conversations/${conversationId}`,
+    );
+    const members = result.participants
+      .filter((participant) => participant.status !== "REMOVED")
+      .map((participant) => ({
+        userId: participant.userId,
+        name: displayName(participant.profile, "Eventis user"),
+        avatarUrl: participant.profile?.avatarUrl ?? undefined,
+        role: participant.role as GroupMemberRole,
+        status: participant.status as ChatGroupMember["status"],
+        joinedAt: participant.joinedAt,
+      }));
+    return { conversation: this.mapConversation(result), members };
+  }
+
+  async logCall(
+    conversationId: string,
+    type: "VOICE" | "VIDEO",
+    status: "MISSED" | "ENDED" | "REJECTED",
+    durationSec?: number,
+  ): Promise<ChatMessage> {
+    const text =
+      status === "MISSED"
+        ? type === "VIDEO"
+          ? "Missed video call"
+          : "Missed voice call"
+        : type === "VIDEO"
+          ? "Video call"
+          : "Voice call";
+    return this.sendMessage(conversationId, text, {
+      callInfo: { type, status, durationSec },
+    });
   }
 
   async sendMessage(
@@ -344,6 +599,54 @@ export class ApiChatService implements ChatService {
     );
     this.messageCache.set(message.id, message);
     return this.mapMessage(message);
+  }
+
+  async createPoll(
+    conversationId: string,
+    question: string,
+    options: string[],
+  ): Promise<ChatMessage> {
+    const message = await api.post<ApiMessage>(
+      `/api/v1/chat/conversations/${conversationId}/messages/poll`,
+      { question, options },
+    );
+    this.messageCache.set(message.id, message);
+    return this.mapMessage(message);
+  }
+
+  private pollIdFor(messageId: string): string {
+    const pollId = this.messageCache.get(messageId)?.poll?.id;
+    if (!pollId) throw new Error("This poll is no longer available.");
+    return pollId;
+  }
+
+  async votePoll(messageId: string, pollOptionId: string): Promise<ChatMessage> {
+    const message = await api.post<ApiMessage>(
+      `/api/v1/chat/polls/${this.pollIdFor(messageId)}/vote`,
+      { pollOptionId },
+    );
+    this.messageCache.set(message.id, message);
+    return this.mapMessage(message);
+  }
+
+  async retractPollVote(messageId: string): Promise<ChatMessage> {
+    const message = await api.delete<ApiMessage>(
+      `/api/v1/chat/polls/${this.pollIdFor(messageId)}/vote`,
+    );
+    this.messageCache.set(message.id, message);
+    return this.mapMessage(message);
+  }
+
+  async reactToMessage(_conversationId: string, messageId: string, emoji: string | null) {
+    const result = await api.put<{ reactions: MessageReaction[] }>(
+      `/api/v1/chat/messages/${encodeURIComponent(messageId)}/reaction`, { emoji },
+    ).catch(cause => {
+      if (cause instanceof Error && cause.message.startsWith("Cannot PUT /api/v1/chat/messages/")) {
+        throw new Error("Message reactions are temporarily unavailable. Please try again later.");
+      }
+      throw cause;
+    });
+    return result.reactions;
   }
 
   async editMessage(
@@ -545,29 +848,49 @@ export class ApiChatService implements ChatService {
   }
 
   async searchUsers(query: string, page = 1): Promise<ChatUserSearchPage> {
-    const result = await api.get<{
-      items: ApiDiscoverableUser[];
-      page: number;
-      limit: number;
-      hasMore: boolean;
-    }>(`/api/v1/chat/users/search?query=${encodeURIComponent(query)}&page=${page}&limit=20`);
-    const items = result.items.map((profile): ChatContact => {
-      const username = profile.username?.trim() || undefined;
-      return {
-        id: profile.id,
-        username,
-        name: displayName(profile, username ? `@${username}` : "Eventis user"),
-        phone: "",
-        avatarUrl: profile.avatarUrl ?? FALLBACK_AVATAR,
-        headline: username ? `@${username} · On Eventis` : "On Eventis",
-        isEventisUser: true,
-        firstName: profile.firstName ?? undefined,
-        lastName: profile.lastName ?? undefined,
-        isInAddressBook: false,
-      };
-    });
-    for (const contact of items) this.contacts.set(contact.id, contact);
-    return { items, page: result.page, hasMore: result.hasMore };
+    const key = `${query.trim().toLowerCase()}|${page}`;
+    const cached = this.userSearchCache.get(key);
+    if (cached && Date.now() - cached.ts < ApiChatService.USER_SEARCH_CACHE_MS) {
+      return cached.result;
+    }
+    // Shares one request across callers searching the same term at once
+    // (e.g. the same debounce tick from multiple mounted search screens).
+    const inFlight = this.userSearchInFlight.get(key);
+    if (inFlight) return inFlight;
+
+    const request = (async (): Promise<ChatUserSearchPage> => {
+      const result = await api.get<{
+        items: ApiDiscoverableUser[];
+        page: number;
+        limit: number;
+        hasMore: boolean;
+      }>(`/api/v1/chat/users/search?query=${encodeURIComponent(query)}&page=${page}&limit=20`);
+      const items = result.items.map((profile): ChatContact => {
+        const username = profile.username?.trim() || undefined;
+        return {
+          id: profile.id,
+          username,
+          name: displayName(profile, username ? `@${username}` : "Eventis user"),
+          phone: "",
+          avatarUrl: profile.avatarUrl ?? FALLBACK_AVATAR,
+          headline: username ? `@${username} · On Eventis` : "On Eventis",
+          isEventisUser: true,
+          firstName: profile.firstName ?? undefined,
+          lastName: profile.lastName ?? undefined,
+          isInAddressBook: false,
+        };
+      });
+      for (const contact of items) this.contacts.set(contact.id, contact);
+      const page_: ChatUserSearchPage = { items, page: result.page, hasMore: result.hasMore };
+      this.userSearchCache.set(key, { result: page_, ts: Date.now() });
+      return page_;
+    })();
+    this.userSearchInFlight.set(key, request);
+    try {
+      return await request;
+    } finally {
+      this.userSearchInFlight.delete(key);
+    }
   }
 
   async acceptInvitation(token: string): Promise<ChatConversation> {
@@ -612,26 +935,55 @@ export class ApiChatService implements ChatService {
     const self = conversation.participants.find(
       (participant) => participant.userId === this.currentUserId(),
     );
+    const isGroup = conversation.type === "GROUP";
+    const activeParticipants = conversation.participants.filter(
+      (participant) => participant.status === "ACTIVE",
+    );
     return {
       id: conversation.id,
       contactId: contact.id,
       lastMessage: messagePreview(conversation.lastMessage),
+      lastMessageStatus: conversation.lastMessage && conversation.lastMessage.senderId === this.currentUserId()
+        ? this.receiptStatus(conversation.lastMessage) : undefined,
       lastMessageAt:
         conversation.lastMessage?.createdAt ?? conversation.updatedAt,
       unreadCount: conversation.unreadCount,
       muted: self?.isMuted ?? false,
+      isGroup,
+      ...(isGroup
+        ? {
+            title: conversation.title ?? undefined,
+            description: conversation.description ?? undefined,
+            category: conversation.category ?? undefined,
+            isPublic: conversation.isPublic,
+            requiresApproval: conversation.requiresApproval,
+            avatarUrl: conversation.avatarUrl ?? undefined,
+            memberCount: activeParticipants.length,
+            memberIds: activeParticipants.map((participant) => participant.userId),
+            inviteCode: conversation.inviteCode ?? undefined,
+            ...(self?.role ? { myRole: self.role as ChatConversation["myRole"] } : {}),
+            ...(self?.status
+              ? { myStatus: self.status as ChatConversation["myStatus"] }
+              : {}),
+          }
+        : {}),
     };
   }
 
   private contactForConversation(conversation: ApiConversation): ChatContact {
     if (conversation.type === "GROUP") {
+      const activeCount = conversation.participants.filter(
+        (participant) => participant.status === "ACTIVE",
+      ).length;
       return {
         id: `group:${conversation.id}`,
         name: conversation.title?.trim() || "Group chat",
         phone: "",
-        avatarUrl: FALLBACK_AVATAR,
-        headline: `${conversation.participants.length} members`,
+        avatarUrl: conversation.avatarUrl ?? FALLBACK_AVATAR,
+        headline: `${activeCount} member${activeCount === 1 ? "" : "s"}`,
         isEventisUser: true,
+        isGroup: true,
+        memberCount: activeCount,
       };
     }
     const peer =
@@ -714,9 +1066,17 @@ export class ApiChatService implements ChatService {
     }
   }
 
+  async loadAttachment(messageId: string): Promise<Partial<ChatMessage>> {
+    const message = this.messageCache.get(messageId);
+    if (!message?.attachments.length) throw new Error("This attachment is unavailable.");
+    const { imageUri, audioUri, videoUri, attachmentError, audioDurationMs, videoDurationMs } = await this.mapMessage(message);
+    return { imageUri, audioUri, videoUri, attachmentError, audioDurationMs, videoDurationMs };
+  }
+
   private async mapMessage(
     message: ApiMessage,
     localMediaUri?: string,
+    deferAttachments = false,
   ): Promise<ChatMessage> {
     const reply = message.replyToId
       ? this.messageCache.get(message.replyToId)
@@ -724,7 +1084,7 @@ export class ApiChatService implements ChatService {
     const attachment = message.attachments[0];
     let uri = localMediaUri;
     let attachmentError: string | undefined;
-    if (!uri && attachment) {
+    if (!uri && attachment && !deferAttachments) {
       try {
         uri = await this.resolveAttachment(attachment);
       } catch (error) {
@@ -734,6 +1094,8 @@ export class ApiChatService implements ChatService {
     }
     const mimeType = attachment?.mimeType ?? "";
     const result: ChatMessage = {
+      reactions: message.reactions ?? [],
+      deleted: !!message.deletedAt,
       id: message.id,
       conversationId: message.conversationId,
       text: message.content ?? "",
@@ -755,8 +1117,10 @@ export class ApiChatService implements ChatService {
             },
           }
         : {}),
+      ...(message.poll ? { poll: message.poll } : {}),
     };
     if (attachment) {
+      if (deferAttachments) result.attachmentDeferred = true;
       result.attachmentName = attachment.fileName;
       result.attachmentMimeType = attachment.mimeType;
       if (attachmentError) result.attachmentError = attachmentError;
@@ -783,9 +1147,10 @@ export class ApiChatService implements ChatService {
     message: ApiMessage,
   ): "sent" | "delivered" | "read" {
     if (message.senderId !== this.currentUserId()) return "read";
-    const statuses = new Set(message.receipts.map((receipt) => receipt.status));
-    if (statuses.has("READ")) return "read";
-    if (statuses.has("DELIVERED")) return "delivered";
+    const receipts = message.receipts;
+    if (!receipts.length) return "sent";
+    if (receipts.every(receipt => receipt.status === "READ")) return "read";
+    if (receipts.every(receipt => receipt.status === "DELIVERED" || receipt.status === "READ")) return "delivered";
     return "sent";
   }
 }

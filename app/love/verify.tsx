@@ -31,6 +31,7 @@ import {
   sideLabel,
   type IdDocumentType,
   type IdSide,
+  isAgeVerified,
 } from "@/utils/findLoveAgeVerification";
 
 const SHOW_DEMO_CONTROLS = __DEV__ && !USE_FINDLOVE_API;
@@ -83,6 +84,12 @@ export default function VerifyAgeScreen() {
     return () => sub.remove();
   }, [sending]);
 
+  useEffect(() => {
+    if (status === "ready" && isAgeVerified(verification)) {
+      router.replace((myProfile ? "/love/(tabs)" : "/love/create") as any);
+    }
+  }, [status, verification, myProfile, router]);
+
   const leave = () => {
     if (from === "create" || !router.canGoBack()) router.replace("/love" as any);
     else router.back();
@@ -91,7 +98,7 @@ export default function VerifyAgeScreen() {
   // Verified: on to the profile, unless the member already has one.
   const continueAfterVerified = () => {
     if (!myProfile) router.replace("/love/create" as any);
-    else leave();
+    else router.replace("/love/(tabs)" as any);
   };
 
   const stepLabel = from === "create" ? "Step 1 of 2" : undefined;
@@ -163,6 +170,7 @@ export default function VerifyAgeScreen() {
       }
       setPhotos({});
       setCapturing(false);
+      if (result.status === "processing" || result.status === "manual_review") router.replace("/love/(tabs)" as any);
     } catch (err) {
       setError(describeError(err, "We couldn't send your ID. Check your connection and try again."));
     } finally {
@@ -234,7 +242,7 @@ export default function VerifyAgeScreen() {
                 onPress={() => void checkAgain()}
                 busy={checking}
               />
-              <TextButton label="Back to Eventis" onPress={() => router.replace("/(tabs)" as any)} />
+              <TextButton label="Explore people while you wait" onPress={() => router.replace("/love/(tabs)" as any)} />
             </>
           ) : (
             <PrimaryButton label="Back to events" onPress={() => router.replace("/(tabs)" as any)} />

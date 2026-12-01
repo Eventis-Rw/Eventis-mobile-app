@@ -31,6 +31,8 @@ export const API_BASE = getApiBase();
 const REQUEST_TIMEOUT_MS = 15_000;
 /** Uploads can be several MiB, so give media transfers more time. */
 const UPLOAD_TIMEOUT_MS = 90_000;
+/** Sending an OTP/code involves a synchronous, retried email-provider call server-side; give it room. */
+export const EMAIL_DISPATCH_TIMEOUT_MS = 20_000;
 
 export async function getToken(): Promise<string | null> {
   return AsyncStorage.getItem(TOKEN_KEY);
@@ -235,8 +237,8 @@ async function getBlob(path: string): Promise<Blob> {
 export const api = {
   get: <T>(path: string) => request<T>(path),
   getBlob,
-  post: <T>(path: string, body?: unknown) =>
-    request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) }),
+  post: <T>(path: string, body?: unknown, timeoutMs?: number) =>
+    request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) }, timeoutMs),
   /** Multipart upload, e.g. photos. */
   postForm: <T>(path: string, form: FormData) =>
     request<T>(path, { method: "POST", body: form }, UPLOAD_TIMEOUT_MS),

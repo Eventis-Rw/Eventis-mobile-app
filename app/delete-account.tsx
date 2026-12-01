@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -27,7 +28,6 @@ import {
   DELETE_CONFIRM_PHRASE,
   matchesDeletePhrase,
   requestDeletionChallenge,
-  verifyDeletionCode,
   type DeletionChallenge,
 } from "@/services/securityService";
 
@@ -36,8 +36,11 @@ const STEPS: Step[] = ["review", "verify", "confirm"];
 
 /**
  * Account deletion in three steps: see what will be lost, prove it's you with
- * a one-time code, then type DELETE. Nothing is removed until the last step
- * succeeds, and a failure leaves the account untouched.
+ * a one-time code, then type DELETE. The code is only actually checked at the
+ * final step (alongside the typed phrase) — the backend has a single
+ * challenge+confirm call, not a separate verify step — so "verify" just holds
+ * the entered code until confirm submits it. Nothing is removed until then,
+ * and the account has 30 days to be recovered by simply signing back in.
  */
 export default function DeleteAccountScreen() {
   const colors = useColors();
@@ -48,7 +51,7 @@ export default function DeleteAccountScreen() {
 
   const [step, setStep] = useState<Step>("review");
   const [challenge, setChallenge] = useState<DeletionChallenge | undefined>();
-  const [deletionToken, setDeletionToken] = useState<string | undefined>();
+  const [pendingCode, setPendingCode] = useState<string | undefined>();
   const [phrase, setPhrase] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -103,38 +106,45 @@ export default function DeleteAccountScreen() {
     }
   };
 
-  const verify = async (code: string) => {
+  // No network call: the code is only actually checked when "remove" submits
+  // it alongside the typed DELETE phrase.
+  const onCodeEntered = (code: string) => {
     if (busy || lockedOut) return;
+    setError(null);
+    setPendingCode(code);
+    setStep("confirm");
+  };
+
+  const remove = async () => {
+    if (!challenge || !pendingCode || !matchesDeletePhrase(phrase)) return;
     setBusy(true);
     setError(null);
     try {
-      setDeletionToken(await verifyDeletionCode(code));
-      setStep("confirm");
+      const { scheduledPurgeAt } = await deleteAccount(challenge.id, pendingCode, phrase);
+      if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      const until = scheduledPurgeAt
+        ? new Date(scheduledPurgeAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })
+        : undefined;
+      Alert.alert(
+        "Account scheduled for deletion",
+        until
+          ? `Your account will be permanently deleted on ${until}. Sign back in before then to cancel and recover it.`
+          : "Your account will be permanently deleted in 30 days. Sign back in before then to cancel and recover it.",
+        [{ text: "OK", onPress: () => router.replace("/onboarding" as any) }],
+      );
     } catch (err) {
+      if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       const next = attempts + 1;
       setAttempts(next);
+      setPendingCode(undefined);
+      setPhrase("");
       setCodeKey((k) => k + 1);
       setError(
         next >= PHONE_CODE_MAX_ATTEMPTS
           ? "Too many wrong codes. Request a new code to try again."
-          : describeProfileError(err, "That code didn't work."),
+          : describeProfileError(err, "That code didn't work. Enter it again."),
       );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const remove = async () => {
-    if (!deletionToken || !matchesDeletePhrase(phrase)) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await deleteAccount(deletionToken, phrase);
-      if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.replace("/onboarding" as any);
-    } catch (err) {
-      if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      setError(describeProfileError(err, "We couldn't delete your account. Nothing was removed; please try again."));
+      setStep("verify");
       setBusy(false);
     }
   };
@@ -163,7 +173,10 @@ export default function DeleteAccountScreen() {
               <Ionicons name="warning-outline" size={28} color={colors.destructive} />
             </View>
             <Text style={[styles.title, { color: colors.foreground }]}>Delete your Eventis account?</Text>
-            <Text style={[styles.body, { color: colors.mutedForeground }]}>This is permanent. You'll lose:</Text>
+            <Text style={[styles.body, { color: colors.mutedForeground }]}>
+              Your account will be deactivated immediately — hidden everywhere, and no one will be able to reach
+              you — and you'll be signed out. You'll lose:
+            </Text>
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
               {losses.map((item) => (
                 <View key={item} style={styles.lossRow}>
@@ -172,6 +185,10 @@ export default function DeleteAccountScreen() {
                 </View>
               ))}
             </View>
+            <Text style={[styles.note, { color: colors.mutedForeground }]}>
+              You have 30 days to change your mind — simply sign back in during that time to cancel and restore
+              your account. After 30 days, it's permanently deleted and cannot be recovered.
+            </Text>
             {upcoming ? (
               <Text style={[styles.note, { color: colors.mutedForeground }]}>
                 Tickets bought on an organiser's website are refunded by that organiser, not by Eventis.
@@ -200,7 +217,7 @@ export default function DeleteAccountScreen() {
               Enter the 6-digit code we sent {challenge.channel === "sms" ? "by SMS to" : "to"} {challenge.destination}.
             </Text>
             <View style={[styles.codeWrap, { opacity: lockedOut ? 0.4 : 1 }]} pointerEvents={lockedOut || busy ? "none" : "auto"}>
-              <OTPInput key={codeKey} onComplete={(code) => void verify(code)} error={!!error} />
+              <OTPInput key={codeKey} onComplete={onCodeEntered} error={!!error} />
             </View>
             {busy ? <ActivityIndicator color={colors.primary} /> : null}
             {error ? <InlineError message={error} /> : null}

@@ -1,3 +1,5 @@
+import { type InfiniteData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { fetchHomeEventPage, USE_EVENTS_API } from "@/services/eventApi";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import React, { type ComponentRef, useCallback, useMemo, useRef, useState } from "react";
@@ -6,7 +8,6 @@ import {
   Image,
   FlatList,
   Linking,
-  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -14,16 +15,13 @@ import {
   StyleSheet,
   Text,
   View,
-  type LayoutChangeEvent,
 } from "react-native";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
 import { CategoryPill } from "@/components/CategoryPill";
 import { EventCard } from "@/components/EventCard";
-import { getEventTiming } from "@/constants/eventPresentation";
-import { useEventClock } from "@/hooks/useEventClock";
+import { getEventStart } from "@/constants/eventPresentation";
 import { useNotificationsOptional } from "@/context/NotificationsContext";
-import { GlassSurface } from "@/components/GlassSurface";
 import { EventCardSkeleton } from "@/components/SkeletonLoader";
 import { StoriesBar } from "@/components/StoriesBar";
 import { useAuth } from "@/context/AuthContext";
@@ -37,6 +35,7 @@ import { useStories } from "@/context/StoriesContext";
 
 const PAGE_PADDING = 20;
 const FEED_PAGE_SIZE = 6;
+const ALL_EVENTS_SINCE = "1970-01-01";
 
 type EventsView = "nearby" | "all";
 
@@ -44,70 +43,177 @@ export default function HomeScreen() {
   const colors = useColors();
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, isRestoringOrganiser } = useAuth();
   const { step: organiserStep, openOrganiserFlow } = useOrganiserAccess();
   const application = user?.organiserApplication;
-  const organiserLabel = application?.status === "IN_REVIEW" ? "Application in review"
-    : application?.status === "REJECTED" ? "Application rejected"
-    : application?.status === "PENDING_PAYMENT" ? "Application pending payment"
-    : organiserStep === "ready" ? "Dashboard" : organiserStep === "setup" ? "Set up organizer" : "Become an organizer";
+  const organiserLabel = isRestoringOrganiser ? "Checking access…" : application?.status === "IN_REVIEW" ? "In Review"
+    : application?.status === "REJECTED" ? "Reapply"
+    : application?.status === "PENDING_PAYMENT" ? "Pending"
+    : organiserStep === "ready" ? "Dashboard" : organiserStep === "setup" ? "Set up organizer" : "Become organizer";
+
+  const organizerConfig = useMemo(() => {
+    if (isRestoringOrganiser) {
+      return {
+        label: "Checking access…",
+        icon: "time-outline" as const,
+        bg: "rgba(255, 255, 255, 0.08)",
+        border: "rgba(255, 255, 255, 0.2)",
+        color: colors.foreground,
+      };
+    }
+    if (application?.status === "IN_REVIEW") {
+      return {
+        label: "In Review",
+        icon: "time-outline" as const,
+        bg: "rgba(255, 179, 0, 0.12)",
+        border: "rgba(255, 179, 0, 0.35)",
+        color: "#FFB300",
+      };
+    }
+    if (application?.status === "PENDING_PAYMENT") {
+      return {
+        label: "Pending",
+        icon: "card-outline" as const,
+        bg: "rgba(255, 179, 0, 0.12)",
+        border: "rgba(255, 179, 0, 0.35)",
+        color: "#FFB300",
+      };
+    }
+    if (application?.status === "REJECTED") {
+      return {
+        label: "Reapply",
+        icon: "alert-circle-outline" as const,
+        bg: "rgba(255, 45, 85, 0.12)",
+        border: "rgba(255, 45, 85, 0.35)",
+        color: colors.primary,
+      };
+    }
+    if (organiserStep === "ready") {
+      return {
+        label: "Dashboard",
+        icon: "grid-outline" as const,
+        bg: "rgba(0, 163, 255, 0.12)",
+        border: "rgba(0, 163, 255, 0.32)",
+        color: "#00A3FF",
+      };
+    }
+    return {
+      label: "Become organizer",
+      icon: "briefcase-outline" as const,
+      bg: "rgba(255, 45, 85, 0.12)",
+      border: "rgba(255, 45, 85, 0.32)",
+      color: colors.primary,
+    };
+  }, [application?.status, organiserStep, colors.primary, colors.foreground, isRestoringOrganiser]);
+
+  const handleOrganizerPress = useCallback(() => {
+    openOrganiserFlow();
+  }, [openOrganiserFlow]);
+
+  const flatListRef = useRef<FlatList<any>>(null);
   const notifications = useNotificationsOptional();
   const unreadNotifications = notifications?.unreadCount ?? 0;
-  const { events, categories, isLoading, error, refreshEvents } = useEvents();
+  const catalogue = useEvents(!USE_EVENTS_API);
+  const { categories } = catalogue;
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [refreshing, setRefreshing] = useState(false);
   const [visibleCount, setVisibleCount] = useState(FEED_PAGE_SIZE);
-  const [showOrganizerModal, setShowOrganizerModal] = useState(false);
-  const { viewerOpen } = useStories();
+  const { viewerOpen, refresh: refreshStories } = useStories();
   const [cardCovered, setCardCovered] = useState(false);
-  const feedAnalytics = useFeedAnalytics(selectedCategory === "All" ? "home" : "category", viewerOpen || showOrganizerModal || cardCovered);
+  const feedAnalytics = useFeedAnalytics(selectedCategory === "All" ? "home" : "category", viewerOpen || cardCovered);
   const location = useLocationPermission();
-  const [headerHeight, setHeaderHeight] = useState(0);
 
-  // Keep visible events during refresh. Empty feeds show skeletons until the request settles.
-  const showSkeletons = (!user || isLoading) && events.length === 0;
-
-  const now = useEventClock();
-  const currentEvents = useMemo(() => events.filter(event => getEventTiming(event, now).kind !== "ended"), [events, now]);
+  // A fixed, far-past date rather than "now": the landing page shows every
+  // published event (upcoming, ongoing and past), never hiding one because its
+  // date has passed. Kept truthy so the API still applies excludeCategories
+  // and includes like/comment counts, which only run when activeSince is set.
+  const since = ALL_EVENTS_SINCE;
+  const queryKey = useMemo(() => ["home-events", user?.id, selectedCategory, since], [user?.id, selectedCategory, since]);
+  const queryClient = useQueryClient();
+  const { data, isPending, error: pageError, isFetching, hasNextPage, fetchNextPage, refetch } = useInfiniteQuery({
+    queryKey,
+    enabled: USE_EVENTS_API && !!user,
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => fetchHomeEventPage(pageParam, selectedCategory, since),
+    getNextPageParam: last => last.nextPage,
+    staleTime: 30_000,
+    retry: 1,
+  });
+  const pageEvents = useMemo(() => {
+    const byId = new Map(data?.pages.flatMap(page => page.items.map(item => [item.id, item] as const)));
+    return Array.from(byId.values());
+  }, [data]);
+  const events = USE_EVENTS_API ? pageEvents : catalogue.events;
+  const isLoading = USE_EVENTS_API ? isPending : catalogue.isLoading;
+  const error = USE_EVENTS_API ? pageError : catalogue.error;
+  const refreshCatalogue = catalogue.refreshEvents;
+  const refreshEvents = useCallback(async () => {
+    if (!USE_EVENTS_API) return refreshCatalogue();
+    if (!user?.id) return;
+    queryClient.setQueryData<InfiniteData<Awaited<ReturnType<typeof fetchHomeEventPage>>>>(queryKey, old =>
+      old && old.pages.length > 1 ? { pages: old.pages.slice(0, 1), pageParams: old.pageParams.slice(0, 1) } : old);
+    await refetch();
+  }, [user?.id, queryKey, queryClient, refetch, refreshCatalogue]);
+  // No timing-based filtering here: every published event (upcoming, ongoing
+  // or past) stays on the landing page. An event only disappears when it's
+  // unpublished or deleted, which the API's published-only query already enforces.
+  const currentEvents = events;
 
   const filtered = useMemo(() => {
     const list =
       selectedCategory === "All"
         ? currentEvents
         : currentEvents.filter((e) => e.category === selectedCategory);
-    // Demo/featured posts are pinned first; everything else keeps the API's
-    // order (most recently posted first) — Array.sort is stable, so returning
-    // 0 here preserves that order instead of re-ranking by distance.
+    // Demo/featured posts are pinned first; everything else is ordered by
+    // start date/time, latest first, so a newly published event slots into
+    // its correct chronological position automatically.
     return [...list].sort((a, b) => {
       const first = DEMO_POST_ORDER.indexOf(a.id);
       const second = DEMO_POST_ORDER.indexOf(b.id);
       if (first >= 0 || second >= 0) {
         return (first < 0 ? Infinity : first) - (second < 0 ? Infinity : second);
       }
-      return 0;
+      const aStart = getEventStart(a)?.getTime() ?? 0;
+      const bStart = getEventStart(b)?.getTime() ?? 0;
+      return bStart - aStart;
     });
   }, [currentEvents, selectedCategory]);
+  const needsMore = USE_EVENTS_API && !!hasNextPage && filtered.length < visibleCount;
+  React.useEffect(() => {
+    if (needsMore && !isFetching && !pageError) void fetchNextPage();
+  }, [needsMore, isFetching, pageError, fetchNextPage]);
+  const showSkeletons = filtered.length === 0 && (!user || isLoading || (needsMore && !pageError));
+  const recheck = useCallback(() => {
+    if (!USE_EVENTS_API) { void refreshCatalogue(); return; }
+    // Scrolling through previous pages must not cause those pages to download on every poll.
+    if (user?.id && (data?.pages.length ?? 0) <= 1) void refetch({ cancelRefetch: false });
+  }, [user?.id, data?.pages.length, refetch, refreshCatalogue]);
+
   const onRefresh = useCallback(async () => {
     setVisibleCount(FEED_PAGE_SIZE);
     setRefreshing(true);
     try {
-      await refreshEvents();
+      await Promise.all([refreshEvents(), refreshStories()]);
     } finally {
       setRefreshing(false);
     }
-  }, [refreshEvents]);
+  }, [refreshEvents, refreshStories]);
 
   useFocusEffect(
     useCallback(() => {
+      if (USE_EVENTS_API && queryClient.getQueryState(queryKey)?.isInvalidated) void refreshEvents();
       // Recheck the feed while the landing page is open, so a dropped
       // connection recovers on its own when the API becomes reachable again.
       const interval = setInterval(() => {
-        if (AppState.currentState === "active") void refreshEvents();
+        if (AppState.currentState === "active") {
+          recheck();
+          void refreshStories();
+        }
       }, 30_000);
       const appState = AppState.addEventListener("change", (state) => {
-        if (state === "active") void refreshEvents();
+        if (state === "active") recheck();
       });
-      const onOnline = () => void refreshEvents();
+      const onOnline = recheck;
       if (Platform.OS === "web") window.addEventListener("online", onOnline);
 
       return () => {
@@ -115,7 +221,7 @@ export default function HomeScreen() {
         appState.remove();
         if (Platform.OS === "web") window.removeEventListener("online", onOnline);
       };
-    }, [refreshEvents]),
+    }, [recheck, queryClient, queryKey, refreshEvents, refreshStories]),
   );
 
   const categoryScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -139,8 +245,9 @@ export default function HomeScreen() {
   );
   const loadMore = useCallback(() => {
     if (isLoading || refreshing) return;
-    setVisibleCount((count) => Math.min(count + FEED_PAGE_SIZE, filtered.length));
-  }, [isLoading, refreshing, filtered.length]);
+    if (visibleCount < filtered.length) setVisibleCount(count => count + FEED_PAGE_SIZE);
+    else if (hasNextPage && !isFetching && !pageError) setVisibleCount(count => count + FEED_PAGE_SIZE);
+  }, [isLoading, refreshing, filtered.length, visibleCount, hasNextPage, isFetching, pageError]);
 
   const openSearch = useCallback(() => {
     router.push("/search");
@@ -159,11 +266,11 @@ export default function HomeScreen() {
       );
     }
 
-    if (!showSkeletons && !currentEvents.length) {
+    if (!showSkeletons && !currentEvents.length && selectedCategory === "All") {
       return (
         <StateMessage
           icon="calendar-clear-outline"
-          title="No upcoming events"
+          title="No events yet"
           text="New events will show up here as soon as they're published."
           actionLabel="Refresh"
           onAction={refreshEvents}
@@ -173,12 +280,6 @@ export default function HomeScreen() {
 
     return (
       <>
-        {/* Instagram-style Stories Bar */}
-        <StoriesBar
-          user={user}
-          onOpenBecomeOrganizer={() => setShowOrganizerModal(true)}
-        />
-
         {location.status === "undetermined" && (
           <LocationPrompt onAllow={location.request} onDismiss={location.decline} />
         )}
@@ -232,92 +333,8 @@ export default function HomeScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <GlassSurface
-        onLayout={(event: LayoutChangeEvent) => {
-          const height = event.nativeEvent.layout.height;
-          if (height > 0 && Math.abs(height - headerHeight) > 1) {
-            setHeaderHeight(height);
-          }
-        }}
-        style={[
-          styles.header,
-          {
-            paddingTop: insets.top + 8,
-            borderWidth: 0,
-            borderBottomWidth: StyleSheet.hairlineWidth,
-            borderBottomColor: colors.border,
-            borderRadius: 0,
-          },
-        ]}
-      >
-        <View style={styles.headerRow}>
-          <View style={styles.brandRow}>
-            <Pressable
-              onPress={() => router.push("/(tabs)/profile" as any)}
-              style={[
-                styles.avatarBtn,
-                {
-                  backgroundColor: user?.avatarUrl ? colors.card : colors.primary,
-                  borderColor: colors.border,
-                },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Open profile"
-            >
-              {user?.avatarUrl ? (
-                <Image source={{ uri: user.avatarUrl }} style={styles.avatarImg} />
-              ) : user?.username ? (
-                <Text style={styles.avatarText}>
-                  {user.username.charAt(0).toUpperCase()}
-                </Text>
-              ) : (
-                <Ionicons name="person" size={20} color="#FFFFFF" />
-              )}
-            </Pressable>
-            <Pressable
-              onPress={() =>
-                organiserStep === "intro" && !application ? setShowOrganizerModal(true) : openOrganiserFlow()
-              }
-              style={[
-                styles.becomeOrganizerHeaderBtn,
-                { backgroundColor: colors.primary, borderRadius: 999 },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={organiserLabel}
-            >
-              <Ionicons name="briefcase-outline" size={13} color="#FFFFFF" />
-              <Text style={styles.becomeOrganizerHeaderBtnText}>
-                {organiserLabel}
-              </Text>
-            </Pressable>
-          </View>
-          <View style={styles.headerActions}>
-            <Pressable
-              onPress={openSearch}
-              style={[styles.iconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-              accessibilityRole="button"
-              accessibilityLabel="Search events"
-            >
-              <Ionicons name="search-outline" size={20} color={colors.foreground} />
-            </Pressable>
-            <Pressable
-              onPress={() => router.push("/notifications" as any)}
-              style={[styles.iconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-              accessibilityRole="button"
-              accessibilityLabel="Notifications"
-            >
-              <Ionicons name="notifications-outline" size={20} color={colors.foreground} />
-              {unreadNotifications > 0 ? (
-                <View style={[styles.notifBadge, { backgroundColor: colors.primary, borderColor: colors.card }]}>
-                  <Text style={styles.notifBadgeText}>{unreadNotifications > 9 ? "9+" : unreadNotifications}</Text>
-                </View>
-              ) : null}
-            </Pressable>
-          </View>
-        </View>
-      </GlassSurface>
-
       <FlatList
+        ref={flatListRef}
         key={selectedCategory}
         data={visibleEvents}
         keyExtractor={(event) => event.id}
@@ -326,28 +343,114 @@ export default function HomeScreen() {
         )}
         ListHeaderComponent={
           <>
-            {application && application.status !== "PENDING_PAYMENT" && application.status !== "APPROVED" ? (
+            <View
+              style={[
+                styles.topHeader,
+                {
+                  paddingTop: insets.top + 8,
+                },
+              ]}
+            >
+              <View style={styles.headerRow}>
+                <View style={styles.leftActions}>
+                  {/* Dedicated Profile Avatar Button -> goes to Profile & Settings */}
+                  <Pressable
+                    onPress={() => router.push("/(tabs)/profile" as any)}
+                    style={[styles.profileAvatarBtn, { borderColor: colors.border }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open profile and settings"
+                  >
+                    {user?.avatarUrl ? (
+                      <Image source={{ uri: user.avatarUrl }} style={styles.avatarImg} />
+                    ) : user?.username ? (
+                      <View style={[styles.avatarLetterWrap, { backgroundColor: colors.primary }]}>
+                        <Text style={styles.avatarLetterText}>
+                          {user.username.charAt(0).toUpperCase()}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={[styles.avatarLetterWrap, { backgroundColor: colors.secondary }]}>
+                        <Ionicons name="person" size={17} color={colors.foreground} />
+                      </View>
+                    )}
+                  </Pressable>
+
+                  <Pressable
+                    onPress={handleOrganizerPress}
+                    style={[
+                      styles.organizerPill,
+                      {
+                        backgroundColor: organizerConfig.bg,
+                        borderColor: organizerConfig.border,
+                      },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={organizerConfig.label}
+                  >
+                    <Ionicons name={organizerConfig.icon} size={14} color={organizerConfig.color} />
+                    <Text style={[styles.organizerPillText, { color: organizerConfig.color }]}>
+                      {organizerConfig.label}
+                    </Text>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={11}
+                      color={organizerConfig.color}
+                      style={{ opacity: 0.6 }}
+                    />
+                  </Pressable>
+                </View>
+
+                <View style={styles.headerActions}>
+                  <Pressable
+                    onPress={openSearch}
+                    style={[styles.iconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Search events"
+                  >
+                    <Ionicons name="search-outline" size={19} color={colors.foreground} />
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => router.push("/notifications" as any)}
+                    style={[styles.iconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Notifications"
+                  >
+                    <Ionicons name="notifications-outline" size={19} color={colors.foreground} />
+                    {unreadNotifications > 0 ? (
+                      <View style={[styles.notifBadge, { backgroundColor: colors.primary, borderColor: colors.background }]}>
+                        <Text style={styles.notifBadgeText}>{unreadNotifications > 9 ? "9+" : unreadNotifications}</Text>
+                      </View>
+                    ) : null}
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+
+            {application && application.status === "REJECTED" ? (
               <View style={{ margin: 20, padding: 16, borderRadius: 12, backgroundColor: colors.card, gap: 8 }}>
                 <Text style={{ color: colors.foreground, fontWeight: "700" }}>
                   {`Organizer Application Status: ${application.status.replace("_", " ")}`}
                 </Text>
                 <Text style={{ color: colors.foreground }}>
-                  {application.status === "IN_REVIEW" ? "Your payment was successful, and your organizer application has been submitted successfully. Our administration team is currently reviewing your application. You will receive a notification once a decision has been made."
-                    : `Reason: ${application.rejectionReason}. You can reapply with a new verified payment.`}
+                  {`Reason: ${application.rejectionReason}. You can reapply with a new verified payment.`}
                 </Text>
-                {application.status !== "IN_REVIEW" ? (
-                  <Pressable onPress={() => openOrganiserFlow()} accessibilityRole="button">
-                    <Text style={{ color: colors.primary, fontWeight: "700" }}>Apply again</Text>
-                  </Pressable>
-                ) : null}
+                <Pressable onPress={() => openOrganiserFlow()} accessibilityRole="button">
+                  <Text style={{ color: colors.primary, fontWeight: "700" }}>Apply again</Text>
+                </Pressable>
               </View>
             ) : null}
+            <StoriesBar user={user} onOpenBecomeOrganizer={openOrganiserFlow} />
             {renderBody()}
           </>
         }
-        ListFooterComponent={visibleEvents.length ? (
+        ListFooterComponent={pageError && visibleEvents.length > 0 && hasNextPage ? (
+          <Pressable onPress={() => void fetchNextPage()} accessibilityRole="button">
+            <Text style={{ color: colors.primary, textAlign: "center", paddingVertical: 20 }}>Retry loading more events</Text>
+          </Pressable>
+        ) : visibleEvents.length ? (
           <Text style={{ color: colors.mutedForeground, textAlign: "center", paddingVertical: 20 }}>
-            {visibleCount < filtered.length ? "Scroll for more events" : "You're all caught up"}
+            {visibleCount < filtered.length || hasNextPage ? "Scroll for more events" : "You're all caught up"}
           </Text>
         ) : undefined}
         onEndReached={loadMore}
@@ -362,7 +465,6 @@ export default function HomeScreen() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingTop: headerHeight || insets.top + 64,
             paddingBottom: Platform.OS === "web" ? 84 + 20 : 100,
           },
         ]}
@@ -375,94 +477,6 @@ export default function HomeScreen() {
           />
         }
       />
-
-      {/* Organiser Modal */}
-      <Modal
-        visible={showOrganizerModal}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setShowOrganizerModal(false)}
-      >
-        <Pressable
-          style={styles.modalOverlay}
-          onPress={() => setShowOrganizerModal(false)}
-        >
-          <Pressable
-            style={[
-              styles.modalSheet,
-              {
-                backgroundColor: colors.background,
-                borderColor: colors.primary + "55",
-                paddingBottom: Math.max(insets.bottom, 16) + 16,
-              },
-            ]}
-            onPress={(e) => e.stopPropagation()}
-          >
-            <View style={[styles.modalHandle, { backgroundColor: colors.primary + "80" }]} />
-            <View
-              style={[
-                styles.modalIconWrap,
-                { backgroundColor: colors.primary, borderColor: colors.primary + "66" },
-              ]}
-            >
-              <Ionicons name="briefcase-outline" size={30} color="#fff" />
-            </View>
-            <Text style={[styles.modalEyebrow, { color: colors.primary }]}>CREATE ON EVENTIS</Text>
-            <Text style={[styles.modalTitle, { color: colors.foreground }]}>Become an organizer</Text>
-            <Text
-              style={[styles.modalBody, { color: colors.mutedForeground }]}
-            >
-              Publish events, share live moments, and manage bookings from one focused workspace.
-            </Text>
-            <View style={styles.modalFeatures}>
-              {["Publish and manage events", "Share live event stories", "Track reach and bookings"].map((f) => (
-                <View
-                  key={f}
-                  style={[
-                    styles.modalFeatureRow,
-                    { backgroundColor: colors.secondary, borderColor: colors.border },
-                  ]}
-                >
-                  <View
-                    style={[styles.modalCheck, { backgroundColor: colors.primary + "24" }]}
-                  >
-                    <Ionicons name="checkmark" size={15} color={colors.primary} />
-                  </View>
-                  <Text style={[styles.modalFeatureText, { color: colors.foreground }]}>{f}</Text>
-                </View>
-              ))}
-            </View>
-            <Pressable
-              style={[styles.modalCta, { backgroundColor: colors.primary }]}
-              onPress={() => {
-                setShowOrganizerModal(false);
-                router.push("/organiser" as any);
-              }}
-              accessibilityRole="button"
-            >
-              <Text style={styles.modalCtaText}>Get Started as Organizer</Text>
-              <Ionicons name="arrow-forward" size={19} color="#fff" />
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setShowOrganizerModal(false);
-                router.push("/organiser" as any);
-              }}
-              accessibilityRole="button"
-              style={styles.modalDismissButton}
-            >
-              <Text style={[styles.modalDismiss, { color: colors.primary }]}>Just post an event (from RWF 2,180)</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setShowOrganizerModal(false)}
-              accessibilityRole="button"
-              style={styles.modalDismissButton}
-            >
-              <Text style={[styles.modalDismiss, { color: colors.foreground }]}>Maybe later</Text>
-            </Pressable>
-          </Pressable>
-        </Pressable>
-      </Modal>
     </View>
   );
 }
@@ -619,60 +633,58 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
-  header: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 20,
-    elevation: 8,
-    paddingHorizontal: PAGE_PADDING,
-    paddingBottom: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
+  topHeader: {
+    paddingHorizontal: 16,
+    paddingBottom: 8,
   },
   headerRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    gap: 12,
   },
-  brandRow: {
-    flex: 1,
+  leftActions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 9,
   },
-  becomeOrganizerHeaderBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 999,
-  },
-  becomeOrganizerHeaderBtnText: {
-    fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
-    color: "#FFFFFF",
-  },
-  avatarBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+  profileAvatarBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1.5,
+    overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
-    overflow: "hidden",
-    borderWidth: 1.5,
   },
   avatarImg: {
     width: "100%",
     height: "100%",
+    borderRadius: 19,
   },
-  avatarText: {
-    fontSize: 18,
+  avatarLetterWrap: {
+    width: "100%",
+    height: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarLetterText: {
+    fontSize: 14.5,
     fontFamily: "Inter_700Bold",
     color: "#FFFFFF",
+  },
+  organizerPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 11,
+    borderRadius: 18,
+    borderWidth: 1,
+  },
+  organizerPillText: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    letterSpacing: -0.1,
   },
   headerActions: {
     flexDirection: "row",
@@ -680,30 +692,30 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
   },
   notifBadge: {
     position: "absolute",
-    top: 2,
-    right: 2,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
+    top: -1,
+    right: -1,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 8.5,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 4,
+    paddingHorizontal: 3,
     borderWidth: 1.5,
   },
   notifBadgeText: {
     color: "#FFFFFF",
-    fontSize: 10,
+    fontSize: 9,
     fontFamily: "Inter_700Bold",
-    lineHeight: 12,
+    lineHeight: 11,
   },
   scroll: {
     flex: 1,
@@ -837,110 +849,5 @@ const styles = StyleSheet.create({
   },
   feedContainer: {
     marginTop: 0,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.78)",
-    justifyContent: "flex-end",
-  },
-  modalSheet: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    paddingHorizontal: 22,
-    paddingTop: 12,
-    alignItems: "center",
-    gap: 10,
-    elevation: 24,
-    shadowColor: "#000000",
-    shadowOpacity: 0.35,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: -8 },
-  },
-  modalHandle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    marginBottom: 10,
-  },
-  modalIconWrap: {
-    width: 60,
-    height: 60,
-    borderRadius: 20,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  modalEyebrow: {
-    marginTop: 2,
-    fontSize: 10,
-    letterSpacing: 1.4,
-    fontFamily: "Inter_700Bold",
-  },
-  modalTitle: {
-    fontSize: 25,
-    lineHeight: 31,
-    letterSpacing: -0.6,
-    fontFamily: "Inter_800ExtraBold",
-    textAlign: "center",
-  },
-  modalBody: {
-    maxWidth: 430,
-    fontSize: 14,
-    fontFamily: "Inter_400Regular",
-    textAlign: "center",
-    lineHeight: 21,
-  },
-  modalFeatures: {
-    alignSelf: "stretch",
-    gap: 8,
-    marginVertical: 6,
-  },
-  modalFeatureRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 11,
-    minHeight: 48,
-    borderRadius: 14,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-  },
-  modalCheck: {
-    width: 28,
-    height: 28,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  modalFeatureText: {
-    flex: 1,
-    fontSize: 14,
-    fontFamily: "Inter_600SemiBold",
-  },
-  modalCta: {
-    alignSelf: "stretch",
-    minHeight: 54,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingHorizontal: 18,
-    borderRadius: 999,
-  },
-  modalCtaText: {
-    color: "#FFFFFF",
-    fontSize: 15,
-    fontFamily: "Inter_700Bold",
-  },
-  modalDismissButton: {
-    minHeight: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 18,
-  },
-  modalDismiss: {
-    fontSize: 14,
-    fontFamily: "Inter_600SemiBold",
   },
 });

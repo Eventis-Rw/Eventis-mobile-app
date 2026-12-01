@@ -1,6 +1,10 @@
+import { api } from "@/utils/apiClient";
+import { replaceReaction, subscribeMessageReactions, type MessageReaction } from "@/utils/messageReactions";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 
+import { useMyLoveProfileState } from "@/context/MyLoveProfileContext";
+import { isAgeVerified } from "@/utils/findLoveAgeVerification";
 import { useAuth } from "@/context/AuthContext";
 import {
   apiChatMessages,
@@ -23,6 +27,7 @@ interface FindLoveChatContextValue {
   /** Unread messages across every FindLove chat, for the Inbox badge. */
   totalUnread: number;
   /** Sends a message. Rejects with a readable error when it could not be sent. */
+  reactToMessage: (profileId: string, messageId: string, emoji: string | null) => Promise<void>;
   sendMessage: (profileId: string, content: LoveChatContent) => Promise<void>;
   /**
    * Keeps the message another member sent with their request in the chat, at
@@ -44,7 +49,10 @@ const FindLoveChatContext = createContext<FindLoveChatContextValue | null>(null)
 
 export function FindLoveChatProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
-  const userId = user?.id;
+  const { myProfile, canInteract, verification } = useMyLoveProfileState();
+  const userId = myProfile && canInteract && isAgeVerified(verification) ? user?.id : undefined;
+  const activeUserId = useRef(userId);
+  activeUserId.current = userId;
   const [threads, setThreads] = useState<LoveChatThreads>({});
   const [isLoading, setIsLoading] = useState(true);
   /** The chat the member has open; the Inbox poll leaves its full history alone. */
@@ -56,18 +64,21 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
 
   // ---- Loading ------------------------------------------------------------------
 
+  const listRevision = useRef(0);
   const refreshChats = useCallback(async () => {
+    const revision = ++listRevision.current;
     if (!USE_FINDLOVE_API || !userId) return;
     const summaries = await apiListChats();
     // A waiting request holds at most one message from each side, so load those
     // in full: the Received/Sent cards show both the note and the reply.
-    const pendingIds = summaries.filter((summary) => summary.connectionStatus !== "ACCEPTED").map((summary) => summary.profileId);
+    const pending = summaries.filter(summary => summary.connectionStatus !== "ACCEPTED");
     const pendingMessages = new Map(
       await Promise.all(
-        pendingIds.map(async (profileId) => [profileId, (await apiChatMessages(profileId, { limit: 10 })).items] as const),
+        pending.map(async ({ profileId, pendingMessages }) => [profileId, pendingMessages ?? (await apiChatMessages(profileId, { limit: 10 })).items] as const),
       ),
     );
-    setPendingChatIds(new Set(pendingIds));
+    if (revision !== listRevision.current) return;
+    setPendingChatIds(new Set(pendingMessages.keys()));
     setThreads((current) => {
       const next: LoveChatThreads = {};
       for (const summary of summaries) {
@@ -93,6 +104,7 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
   }, [userId]);
 
   useEffect(() => {
+    listRevision.current++;
     setThreads({});
     setPendingChatIds(new Set());
     openChatId.current = null;
@@ -179,8 +191,41 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
     [userId],
   );
 
+  const reactToMessage = useCallback(async (profileId: string, messageId: string, emoji: string | null) => {
+    if (!userId) throw new Error("Complete age verification and any required payment first.");
+    const existing = threadsRef.current[profileId]?.messages.find(message => message.id === messageId);
+    if (!existing) throw new Error("Message unavailable.");
+    const reactions = USE_FINDLOVE_API
+      ? (await api.put<{ reactions: MessageReaction[] }>(`/api/v1/chat/messages/${encodeURIComponent(messageId)}/reaction`, { emoji }).catch(cause => {
+          if (cause instanceof Error && cause.message.startsWith("Cannot PUT /api/v1/chat/messages/")) {
+            throw new Error("Message reactions are temporarily unavailable. Please try again later.");
+          }
+          throw cause;
+        })).reactions
+      : replaceReaction(existing.reactions, userId, emoji);
+    if (activeUserId.current !== userId) return;
+    update(current => {
+      const thread = current[profileId];
+      if (!thread) return current;
+      return { ...current, [profileId]: { ...thread, messages: thread.messages.map(message => message.id === messageId ? { ...message, reactions } : message) } };
+    });
+  }, [userId, update]);
+
+  useEffect(() => {
+    if (!userId) return;
+    return subscribeMessageReactions(({ messageId, reactions }) => {
+      setThreads(current => {
+        const entry = Object.entries(current).find(([, thread]) => thread.messages.some(message => message.id === messageId));
+        if (!entry) return current;
+        const [profileId, thread] = entry;
+        return { ...current, [profileId]: { ...thread, messages: thread.messages.map(message => message.id === messageId ? { ...message, reactions } : message) } };
+      });
+    });
+  }, [userId]);
+
   const sendMessage = useCallback(
     async (profileId: string, content: LoveChatContent) => {
+      if (!userId) throw new Error("Complete age verification and any required payment to chat.");
       const sentAt = new Date().toISOString();
       if (!USE_FINDLOVE_API) {
         const message = { ...content, id: `love-message-${Date.now()}`, sentAt, own: true } as LoveChatMessage;
@@ -223,7 +268,7 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
         throw error instanceof Error ? error : new Error("Your message wasn't sent. Please try again.");
       }
     },
-    [update],
+    [update, userId],
   );
 
   const keepRequestMessage = useCallback(
@@ -272,15 +317,15 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
   );
 
   const value = useMemo(
-    () => ({ threads, isLoading, totalUnread, sendMessage, keepRequestMessage, markRead, watchChat, refreshChats }),
-    [threads, isLoading, totalUnread, sendMessage, keepRequestMessage, markRead, watchChat, refreshChats],
+    () => ({ threads, isLoading, totalUnread, reactToMessage, sendMessage, keepRequestMessage, markRead, watchChat, refreshChats }),
+    [threads, isLoading, totalUnread, reactToMessage, sendMessage, keepRequestMessage, markRead, watchChat, refreshChats],
   );
 
   return <FindLoveChatContext.Provider value={value}>{children}</FindLoveChatContext.Provider>;
 }
 
 function toChatMessage(message: ApiLoveChatMessage): LoveChatMessage {
-  return { id: message.id, kind: "text", text: message.text, own: message.own, sentAt: message.sentAt };
+  return { reactions: message.reactions, id: message.id, kind: "text", text: message.text, own: message.own, sentAt: message.sentAt };
 }
 
 export function useFindLoveChat() {

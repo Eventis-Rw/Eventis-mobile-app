@@ -113,3 +113,70 @@ test("a direct chat follows replacement and removal of the peer's avatar across 
   avatarUrl = null;
   assert.equal(await readPhoto(), "");
 });
+
+test("opening history leaves media on the server until a bubble requests it", async () => {
+  const { service, calls } = setup();
+  const [preview] = await service.getMessages("c1", true);
+  assert.equal(preview.attachmentDeferred, true);
+  assert.equal(preview.attachmentMimeType, "audio/mp4");
+  assert.equal(calls.length, 0);
+  const attachment = await service.loadAttachment(preview.id);
+  assert.equal(attachment.audioUri, "cache/chat-v2-self-a1.m4a");
+  assert.equal(calls.length, 1);
+});
+
+test("inbox receipts follow the last outgoing message, including group delivery", async () => {
+  const { api, service } = setup();
+  let senderId = "self";
+  let statuses = [];
+  let directoryCalls = 0;
+  api.get = async url => {
+    if (!url.includes("/conversations?")) {
+      directoryCalls++;
+      return url.endsWith("/blocks") ? { userIds: [] } : url.endsWith("/aliases") ? { items: [] } : [];
+    }
+    return { total: 1, items: [{ id: "c1", type: "GROUP", participants: [], lastMessage: {
+      senderId, content: "hello", receipts: statuses.map(status => ({ status }))
+    } }] };
+  };
+  const receipt = async () => (await service.load(true)).conversations[0].lastMessageStatus;
+  assert.equal(await receipt(), "sent");
+  statuses = ["READ", "SENT"];
+  assert.equal(await receipt(), "sent");
+  statuses = ["READ", "DELIVERED"];
+  assert.equal(await receipt(), "delivered");
+  statuses = ["READ", "READ"];
+  assert.equal(await receipt(), "read");
+  senderId = "peer";
+  assert.equal(await receipt(), undefined);
+  assert.equal(directoryCalls, 3);
+});
+
+
+test("reaction mutations use the message endpoint and history maps stored reactions", async () => {
+  const { service, api } = setup();
+  const mutations = [];
+  api.put = async (url, body) => {
+    mutations.push([url, body]);
+    return { reactions: body.emoji ? [{ userId: "self", emoji: body.emoji }] : [] };
+  };
+  assert.deepEqual(await service.reactToMessage("c1", "m/1", "👍"), [{ userId: "self", emoji: "👍" }]);
+  assert.deepEqual(await service.reactToMessage("c1", "m/1", null), []);
+  assert.deepEqual(mutations, [
+    ["/api/v1/chat/messages/m%2F1/reaction", { emoji: "👍" }],
+    ["/api/v1/chat/messages/m%2F1/reaction", { emoji: null }],
+  ]);
+  api.get = async () => ({ items: [{
+    id: "text", conversationId: "c1", senderId: "other", type: "TEXT", content: "Hello",
+    createdAt: "2026-01-01T00:00:00Z", attachments: [], receipts: [], reactions: [{ userId: "other", emoji: "❤️" }],
+  }] });
+  assert.deepEqual((await service.getMessages("c1"))[0].reactions, [{ userId: "other", emoji: "❤️" }]);
+});
+
+test("a server without reactions gives a clear availability message", async () => {
+  const { service, api } = setup();
+  api.put = async () => { throw new Error("Cannot PUT /api/v1/chat/messages/message-id/reaction"); };
+  await assert.rejects(service.reactToMessage("conversation", "message-id", "👍"), /temporarily unavailable/);
+  api.put = async () => { throw new Error("Message not found"); };
+  await assert.rejects(service.reactToMessage("conversation", "message-id", "👍"), /Message not found/);
+});

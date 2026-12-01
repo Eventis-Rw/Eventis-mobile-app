@@ -46,6 +46,14 @@ export function OTPInput({ length = OTP_LENGTH, onComplete, error }: OTPInputPro
     if (error) shake();
   }, [error, shake]);
 
+  // Delayed so it fires after the screen's own enter transition/animation,
+  // same convention as app/chat/[id].tsx's input focus calls — an immediate
+  // .focus() on mount is unreliable mid-navigation-transition on iOS.
+  React.useEffect(() => {
+    const id = setTimeout(() => inputs.current[0]?.focus(), 50);
+    return () => clearTimeout(id);
+  }, []);
+
   const handleChange = useCallback(
     (text: string, index: number) => {
       const digits = text.replace(/[^0-9]/g, "").slice(0, length);
