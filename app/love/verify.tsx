@@ -36,6 +36,8 @@ import {
   isAgeVerified,
 } from "@/utils/findLoveAgeVerification";
 
+import { loveOnboardingRoute, hasSubmittedAgeVerification } from "@/utils/findLoveOnboarding";
+
 const SHOW_DEMO_CONTROLS = __DEV__ && !USE_FINDLOVE_API;
 /** The backend can't read IDs yet, so with the real API the member types the date of birth from their ID. */
 const ASK_DATE_OF_BIRTH = USE_FINDLOVE_API;
@@ -61,6 +63,7 @@ export default function VerifyAgeScreen() {
   const { user } = useAuth();
   const {
     myProfile,
+    onboardingStep,
     status,
     error: loadError,
     reload,
@@ -88,9 +91,9 @@ export default function VerifyAgeScreen() {
 
   useEffect(() => {
     if (status === "ready" && isAgeVerified(verification)) {
-      router.replace((myProfile ? "/love/(tabs)" : "/love/create") as any);
+      router.replace(loveOnboardingRoute(onboardingStep) as any);
     }
-  }, [status, verification, myProfile, router]);
+  }, [status, verification, onboardingStep, router]);
 
   const leave = () => {
     if (from === "create" || !router.canGoBack()) router.replace("/love" as any);
@@ -99,8 +102,7 @@ export default function VerifyAgeScreen() {
 
   // Verified: on to the profile, unless the member already has one.
   const continueAfterVerified = () => {
-    if (!myProfile) router.replace("/love/create" as any);
-    else router.replace("/love/(tabs)" as any);
+    router.replace(loveOnboardingRoute(onboardingStep) as any);
   };
 
   const stepLabel = from === "create" ? "Step 1 of 2" : undefined;
@@ -175,7 +177,7 @@ export default function VerifyAgeScreen() {
       }
       setPhotos({});
       setCapturing(false);
-      if (result.status === "processing" || result.status === "manual_review") router.replace("/love/(tabs)" as any);
+      if (hasSubmittedAgeVerification(result)) router.replace((myProfile ? "/love" : "/love/create") as any);
     } catch (err) {
       setError(describeError(err, "We couldn't send your ID. Check your connection and try again."));
     } finally {
@@ -247,7 +249,7 @@ export default function VerifyAgeScreen() {
                 onPress={() => void checkAgain()}
                 busy={checking}
               />
-              <TextButton label="Explore people while you wait" onPress={() => router.replace("/love/(tabs)" as any)} />
+              <TextButton label={onboardingStep === "complete" ? "Explore people while you wait" : "Continue onboarding"} onPress={continueAfterVerified} />
             </>
           ) : (
             <PrimaryButton label="Back to events" onPress={() => router.replace("/(tabs)" as any)} />

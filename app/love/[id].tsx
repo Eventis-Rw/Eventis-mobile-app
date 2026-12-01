@@ -56,7 +56,8 @@ export default function LoveProfileDetailScreen() {
   const pending = connectionStatus === "pending";
   const received = connectionStatus === "received";
   const connected = connectionStatus === "connected";
-  const posts = profile.postImageUrls.slice(0, 3);
+  const posts = profile.postImageUrls.slice(0, 2);
+  const background = profile.backgroundImageUrl || profile.imageUrl;
 
   // Connect follows the request: Connect → Pending, or Accept when they asked first.
   async function connectAction() {
@@ -88,8 +89,8 @@ export default function LoveProfileDetailScreen() {
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 118 + insets.bottom }}>
         <View style={styles.hero}>
-          {profile.imageUrl && !imageFailed ? (
-            <Image source={{ uri: profile.imageUrl }} style={styles.heroImage} resizeMode="cover" onError={() => setImageFailed(true)} accessibilityLabel={`Profile photo of ${profile.username}`} />
+          {background && !imageFailed ? (
+            <Image source={{ uri: background }} style={styles.heroImage} resizeMode="cover" onError={() => setImageFailed(true)} accessibilityLabel={`Background picture of ${profile.username}`} />
           ) : (
             <View style={[styles.heroImage, styles.fallback, { backgroundColor: colors.secondary }]}>
               <Text style={[styles.initials, { color: colors.primary }]}>{profile.username.slice(0, 2).toUpperCase()}</Text>
@@ -105,6 +106,7 @@ export default function LoveProfileDetailScreen() {
             <Ionicons name="chevron-back" size={24} color={colors.foreground} />
           </Pressable>
           <View style={styles.heroCopy}>
+            {profile.imageUrl ? <Image source={{ uri: profile.imageUrl }} style={styles.profileAvatar} accessibilityLabel={`Profile picture of ${profile.username}`} /> : null}
             <View style={styles.heroNameRow}>
               <Text style={styles.heroName} numberOfLines={1}>{profile.username}</Text>
               {profile.verified ? <Ionicons name="checkmark-circle" size={21} color="#8AB4FF" /> : null}
@@ -169,14 +171,14 @@ export default function LoveProfileDetailScreen() {
 
           {posts.length ? (
             <>
-              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Posts</Text>
+              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Extra pictures</Text>
               <View style={styles.posts}>
                 {posts.map((url, index) => (
                   <Pressable
                     key={url}
                     onPress={() => setOpenPost(url)}
                     accessibilityRole="imagebutton"
-                    accessibilityLabel={`Open ${profile.username}'s post ${index + 1}`}
+                    accessibilityLabel={`Open ${profile.username}'s extra picture ${index + 1}`}
                     style={[styles.post, { backgroundColor: colors.secondary }]}
                   >
                     <Image source={{ uri: url }} style={styles.postImage} resizeMode="cover" />
@@ -239,6 +241,7 @@ const styles = StyleSheet.create({
   initials: { fontSize: 56, fontFamily: "Inter_700Bold" },
   heroShade: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(6,8,22,0.22)" },
   backButton: { position: "absolute", left: 18, width: 44, height: 44, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  profileAvatar: { width: 88, height: 88, borderRadius: 44, borderWidth: 3, borderColor: "#FFFFFF", marginBottom: 12 },
   heroCopy: { position: "absolute", left: 22, right: 22, bottom: 22 },
   heroNameRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   heroName: { color: "#FFFFFF", fontSize: 31, letterSpacing: -0.8, fontFamily: "Inter_700Bold" },

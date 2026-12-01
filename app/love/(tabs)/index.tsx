@@ -13,6 +13,7 @@ import {
   View,
 } from "react-native";
 
+import { ReviewBanner } from "@/components/love/ReviewBanner";
 import { LoveProfileCard } from "@/components/LoveProfileCard";
 import { Skeleton } from "@/components/SkeletonLoader";
 import { AgeRangeSheet } from "@/components/love/AgeRangePicker";
@@ -116,13 +117,16 @@ export default function HomeScreen() {
   ), [accept, cellWidth, connectWithNote, getConnectionStatus, openChat, openProfile]);
 
   const topBar = (
-    <HomeTopBar
-      searchOpen={searchOpen}
-      onSearch={toggleSearch}
-      onNotifications={openNotifications}
-      // Private members already have everything; only Public members see the upgrade.
-      onUpgrade={accountType === "private" ? undefined : openUpgrade}
-    />
+    <>
+      <HomeTopBar
+        searchOpen={searchOpen}
+        onSearch={toggleSearch}
+        onNotifications={openNotifications}
+        // Private members already have everything; only Public members see the upgrade.
+        onUpgrade={accountType === "private" ? undefined : openUpgrade}
+      />
+      <ReviewBanner />
+    </>
   );
 
   if (isLoading && profiles.length === 0) {

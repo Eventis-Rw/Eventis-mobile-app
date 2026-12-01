@@ -236,9 +236,9 @@ function ManualMembershipCheckout() {
         paymentMethodId: selectedMethodId,
         receiptUploadId,
       });
+      await reload();
       setSubmission(created);
       setStep("result");
-      void reload();
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err) {
       setSubmitError(describeError(err, "We couldn't submit your payment. Please try again."));
@@ -264,7 +264,7 @@ function ManualMembershipCheckout() {
             need anything else.
           </Text>
           <PrimaryButton label="Track this payment" onPress={() => router.push("/love/payments" as any)} />
-          <TextButton label="Explore profiles while you wait" onPress={() => router.replace("/love/(tabs)" as any)} />
+          <TextButton label="Explore profiles while you wait" onPress={() => router.replace("/love" as any)} />
         </View>
       </LoveScreenShell>
     );

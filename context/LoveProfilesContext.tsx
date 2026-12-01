@@ -36,19 +36,28 @@ const LoveProfilesContext = createContext<LoveProfilesContextValue | null>(null)
 
 export function LoveProfilesProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
-  // Everyone may explore, while connections load only after interaction access is granted.
-  const { canInteract } = useMyLoveProfileState();
+  // Discovery starts after onboarding submissions; interactions need approval.
+  const { canInteract, onboardingStep, status } = useMyLoveProfileState();
+  const readyToBrowse = !!user && status === "ready" && onboardingStep === "complete";
   const [profiles, setProfiles] = useState<LoveProfile[]>([]);
   // True until the first load finishes, so screens show loading, not "unavailable".
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const scope = `${user?.id ?? ""}:${canInteract}`;
+  const scope = `${user?.id ?? ""}:${onboardingStep}:${canInteract}`;
   const loadedScope = useRef<string | null>(null);
   const loadStarted = useRef(false);
   const loadRevision = useRef(0);
 
   const refreshProfiles = useCallback(async () => {
     const revision = ++loadRevision.current;
+    if (!readyToBrowse) {
+      loadStarted.current = false;
+      loadedScope.current = null;
+      setProfiles([]);
+      setError(null);
+      setIsLoading(true);
+      return;
+    }
     loadStarted.current = true;
     setIsLoading(true);
     setError(null);
@@ -60,7 +69,7 @@ export function LoveProfilesProvider({ children }: { children: React.ReactNode }
     } finally {
       if (revision === loadRevision.current) setIsLoading(false);
     }
-  }, [canInteract, scope]);
+  }, [canInteract, scope, readyToBrowse]);
 
   // Reload when the account or its interaction access changes.
   useEffect(() => {
@@ -69,8 +78,8 @@ export function LoveProfilesProvider({ children }: { children: React.ReactNode }
 
   // Nothing loads at app start; the first FindLove screen to open triggers it.
   const ensureLoaded = useCallback(() => {
-    if (!loadStarted.current) void refreshProfiles();
-  }, [refreshProfiles]);
+    if (readyToBrowse && !loadStarted.current) void refreshProfiles();
+  }, [refreshProfiles, readyToBrowse]);
 
   const visibleProfiles = useMemo(
     () =>

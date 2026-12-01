@@ -65,6 +65,7 @@ function load(relPath, env, resolve) {
   return exportsObject;
 }
 
+const pictureRules = load("utils/findLovePhotos.ts", {}, () => undefined);
 const rules = load("utils/findLoveProfile.ts", {}, () => undefined);
 const profiles = load("constants/loveProfiles.ts", {}, () => undefined);
 const membership = load("utils/findLoveMembership.ts", {}, () => undefined);
@@ -88,6 +89,7 @@ function loadService(env) {
   const findLoveApi = loadApi(env);
   return load("services/findLoveService.ts", env, (name) => {
     if (name === "@/services/findLoveApi") return findLoveApi;
+    if (name === "@/utils/findLovePhotos") return pictureRules;
     if (name === "@react-native-async-storage/async-storage") return { __esModule: true, default: storage };
     if (name === "@/utils/findLoveAgeRange") return ageRange;
     if (name === "@/constants/loveProfiles") return profiles;
@@ -368,7 +370,7 @@ const validInput = {
   interestedIn: "Man",
   dateOfBirth: "1998-03-05",
   accountType: "public",
-  photoUrls: ["file:///a.jpg"],
+  photoUrls: ["file:///a.jpg", "file:///background.jpg"],
   country: "RW",
   confirmedAdult: true,
 };
@@ -393,7 +395,10 @@ const apiProfileRow = (over = {}) => ({
   interests: [],
   relationshipGoal: null,
   lookingFor: null,
-  photos: [{ key: "love/a.jpg", url: "https://cdn.example/love/a.jpg", position: 0, isPrimary: true }],
+  photos: [
+    { key: "love/a.jpg", url: "https://cdn.example/love/a.jpg", position: 0, isPrimary: true },
+    { key: "love/background.jpg", url: "https://cdn.example/love/background.jpg", position: 1, isPrimary: false },
+  ],
   createdAt: "2026-11-01T10:00:00.000Z",
   ...over,
 });
@@ -419,8 +424,9 @@ test("own-profile input breaking a rule is rejected with the field name", () => 
   assert.equal(field({ ...validInput, confirmedAdult: false }, false), null, "edits don't re-ask");
   assert.equal(field({ ...validInput, gender: "They" }), "gender");
   assert.equal(field({ ...validInput, interestedIn: undefined }), "interestedIn");
-  assert.equal(field({ ...validInput, photoUrls: [] }), null, "photos are optional");
-  assert.equal(field({ ...validInput, photoUrls: ["1", "2", "3"] }), "photoUrls");
+  assert.equal(field({ ...validInput, photoUrls: [] }), "photoUrls", "profile and background pictures are required");
+  assert.equal(field({ ...validInput, photoUrls: ["1", "2", "3", "4"] }), null);
+  assert.equal(field({ ...validInput, photoUrls: ["1", "2", "3", "4", "5"] }), "photoUrls");
   assert.equal(field({ ...validInput, username: "x" }), "username");
   assert.equal(field({ ...validInput, country: undefined }), "country");
   assert.equal(field({ ...validInput, country: "XX" }), "country", "only listed countries");
@@ -464,7 +470,8 @@ test("real mode: null means no profile, 409 means username taken, other errors s
 test("real mode creates with POST, updates with PATCH + PUT photos and reads the reply", async () => {
   apiHandler = withUploads(() => apiProfileRow());
   const created = await real.saveMyLoveProfile("u1", validInput, true);
-  const [upload, create] = apiCalls;
+  const [upload] = apiCalls;
+  const create = apiCalls.find(([method, endpoint]) => method === "POST" && endpoint.endsWith("/profile"));
   assert.equal(upload[0], "POST_FORM", "a local photo is uploaded first");
   assert.equal(upload[2].get("purpose"), "LOVE_PHOTO");
   assert.equal(create[0], "POST");
@@ -472,10 +479,10 @@ test("real mode creates with POST, updates with PATCH + PUT photos and reads the
   assert.equal(create[2].username, "new.member");
   assert.equal(create[2].gender, "WOMAN");
   assert.equal(create[2].interestedIn, "MEN");
-  assert.deepEqual(create[2].photoKeys, ["uploads/1"]);
+  assert.deepEqual(create[2].photoKeys, ["uploads/1", "uploads/2"]);
   assert.equal(created.gender, "Woman");
   assert.equal(created.interestedIn, "Man");
-  assert.deepEqual(created.photoUrls, ["https://cdn.example/love/a.jpg"]);
+  assert.deepEqual(created.photoUrls, ["https://cdn.example/love/a.jpg", "https://cdn.example/love/background.jpg"]);
 
   // An unchanged photo goes back as its key, not a new upload.
   apiCalls = [];
@@ -486,7 +493,7 @@ test("real mode creates with POST, updates with PATCH + PUT photos and reads the
     ["GET", "/api/v1/findlove/subscription"],
   ]);
   assert.equal(apiCalls[0][2].username, undefined, "the username can't change");
-  assert.deepEqual(apiCalls[1][2], { photoKeys: ["love/a.jpg"] });
+  assert.deepEqual(apiCalls[1][2], { photoKeys: ["love/a.jpg", "love/background.jpg"] });
 
   apiHandler = withUploads(() => ({ unexpected: true }));
   await assert.rejects(real.saveMyLoveProfile("u1", validInput, false), /unexpected reply/);
@@ -1087,4 +1094,87 @@ test("verified free browsing skips subscription-protected connections and follow
   assert.equal(result.length, 2);
   assert.equal(apiCalls.length, 2);
   assert.ok(apiCalls.every(([, url]) => url.includes("/discover?") && url.includes("country=RW")));
+});
+
+
+const onboarding = load("utils/findLoveOnboarding.ts", {}, (name) => name === "@/utils/findLoveMembership" ? membership : undefined);
+
+test("onboarding requires ID submission, a profile, and Private payment submission in order", () => {
+  const pending = { status: "manual_review", attemptsLeft: 3 };
+  const publicProfile = { membership: { type: "public", status: "inactive" } };
+  const privateProfile = { membership: { type: "private", status: "inactive" } };
+  assert.equal(onboarding.loveOnboardingStep(null, ageCheck.AGE_VERIFICATION_NOT_STARTED), "verification");
+  assert.equal(onboarding.loveOnboardingStep(null, pending), "profile");
+  assert.equal(onboarding.loveOnboardingStep(publicProfile, pending), "complete", "Public skips payment");
+  assert.equal(onboarding.loveOnboardingStep(privateProfile, pending), "payment");
+  assert.equal(onboarding.loveOnboardingStep(privateProfile, pending, true), "complete", "pending receipt suffices for browsing");
+  for (const status of ["failed", "rejected", "not_started"]) {
+    assert.equal(onboarding.loveOnboardingStep(publicProfile, { ...pending, status }), "verification");
+  }
+  assert.equal(onboarding.loveOnboardingRoute("verification"), "/love/verify");
+  assert.equal(onboarding.loveOnboardingRoute("profile"), "/love/create");
+  assert.equal(onboarding.loveOnboardingRoute("payment"), "/love/membership");
+  assert.equal(onboarding.loveOnboardingRoute("complete"), "/love/(tabs)");
+});
+
+test("real onboarding API trusts only known steps and propagates server failures", async () => {
+  const client = loadApi({});
+  for (const step of ["verification", "profile", "payment", "complete"]) {
+    apiHandler = async () => ({ step });
+    assert.equal(await client.apiFetchLoveOnboarding(), step);
+    assert.deepEqual(apiCalls.at(-1), ["GET", "/api/v1/findlove/onboarding"]);
+  }
+  apiHandler = async () => ({ step: "unknown" });
+  await assert.rejects(client.apiFetchLoveOnboarding(), /check your FindLove onboarding/);
+  apiHandler = async () => { throw new ApiError(503, "unavailable"); };
+  await assert.rejects(client.apiFetchLoveOnboarding(), /unavailable/);
+});
+
+
+test("review banner shows only the approvals still needed", () => {
+  const pending = { status: "manual_review", attemptsLeft: 3 };
+  const approved = { ...pending, status: "verified" };
+  assert.equal(onboarding.loveReviewNotice(pending, false), "Waiting for age verification");
+  assert.equal(onboarding.loveReviewNotice(pending, true), "Waiting for age and payment verification");
+  assert.equal(onboarding.loveReviewNotice(approved, true), "Waiting for payment verification");
+  assert.equal(onboarding.loveReviewNotice(approved, false), null);
+});
+
+
+test("profile creation sends the chosen Public or Private account type to the server", async () => {
+  const client = loadApi({});
+  apiHandler = async (method, endpoint) => endpoint.endsWith("/subscription") ? { account_type: "public", has_active_subscription: false, subscription: null } : { id: "profile", username: "member", photos: [] };
+  for (const type of ["public", "private"]) {
+    await client.apiSaveMyProfile("member", { ...validInput, accountType: type, photoUrls: [] }, true);
+    assert.equal(apiCalls.findLast(([method, endpoint]) => method === "POST" && endpoint.endsWith("/profile"))[2].accountType, type.toUpperCase());
+  }
+});
+
+
+test("picture slots keep required roles when removing or independently selecting pictures", () => {
+  assert.equal(pictureRules.validateLovePhotos([]), "Add a profile picture.");
+  assert.equal(pictureRules.validateLovePhotos(["profile"]), "Add a background picture.");
+  assert.equal(pictureRules.validateLovePhotos(["", "background"]), "Add a profile picture.");
+  assert.equal(pictureRules.validateLovePhotos(["profile", "background"]), undefined);
+  assert.equal(pictureRules.validateLovePhotos(["profile", "background", "extra1", "extra2"]), undefined);
+  assert.ok(pictureRules.validateLovePhotos(["profile", "background", "extra1", "extra2", "extra3"]));
+  const photos = ["profile", "background", "extra1", "extra2"];
+  assert.deepEqual(pictureRules.removeLovePhoto(photos, 0), ["", "background", "extra1", "extra2"]);
+  assert.deepEqual(pictureRules.removeLovePhoto(photos, 1), ["profile", "", "extra1", "extra2"]);
+  assert.deepEqual(pictureRules.removeLovePhoto(photos, 2), ["profile", "background", "extra2"]);
+  assert.deepEqual(pictureRules.setLovePhoto([], 1, "background"), ["", "background"]);
+  assert.deepEqual(pictureRules.setLovePhoto(["profile", "background"], 3, "extra"), ["profile", "background", "extra"]);
+  assert.deepEqual(pictureRules.setLovePhoto(photos, 0, "new-profile"), ["new-profile", "background", "extra1", "extra2"]);
+});
+
+test("discovery maps the background and extras separately without promoting moderated pictures", async () => {
+  const client = loadApi({});
+  apiHandler = async () => ({ items: [apiProfileRow({ photos: [
+    { key: "extra", url: "https://cdn.example/extra", position: 2, isPrimary: false },
+    { key: "background", url: "https://cdn.example/background", position: 1, isPrimary: false },
+  ] })], total: 1 });
+  const [profile] = await client.apiDiscover();
+  assert.equal(profile.imageUrl, "", "a missing primary image must not become the background");
+  assert.equal(profile.backgroundImageUrl, "https://cdn.example/background");
+  assert.deepEqual(profile.postImageUrls, ["https://cdn.example/extra"]);
 });

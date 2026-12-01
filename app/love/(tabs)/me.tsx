@@ -20,7 +20,7 @@ export default function LoveMeScreen() {
   const router = useRouter();
   const { myProfile, accountType, verification, requiresPayment } = useMyLoveProfile();
   const { logout } = useAuth();
-  const [photoFailed, setPhotoFailed] = useState(false);
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
   const [confirmingLogout, setConfirmingLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
@@ -62,22 +62,25 @@ export default function LoveMeScreen() {
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <LoveHeader title="Me" showExit={false} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={[styles.profileCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          {photo && !photoFailed ? (
-            <Image source={{ uri: photo }} style={styles.avatar} onError={() => setPhotoFailed(true)} accessibilityLabel="Your profile photo" />
-          ) : (
-            <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: colors.secondary }]}>
-              <Text style={[styles.initials, { color: colors.primary }]}>{(myProfile?.username ?? "?").slice(0, 2).toUpperCase()}</Text>
-            </View>
-          )}
-          <View style={styles.profileCopy}>
-            <Text style={[styles.username, { color: colors.foreground }]} numberOfLines={1}>{myProfile?.username}</Text>
-            <Text style={[styles.meta, { color: colors.mutedForeground }]} numberOfLines={1}>
-              {[myProfile?.gender, myProfile?.neighborhood, countryName(myProfile?.country)].filter(Boolean).join(" · ") ||
-                "Add your country"}
-            </Text>
-            <View style={styles.badgeRow}>
-              <MembershipBadge type={accountType} size="sm" />
+        <View style={[styles.profilePanel, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          {myProfile?.photoUrls[1] ? <Image source={{ uri: myProfile.photoUrls[1] }} style={styles.backgroundPicture} resizeMode="cover" accessibilityLabel="Your background picture" /> : null}
+          <View style={styles.profileCard}>
+            {photo && failedPhoto !== photo ? (
+              <Image source={{ uri: photo }} style={styles.avatar} onError={() => setFailedPhoto(photo)} accessibilityLabel="Your profile photo" />
+            ) : (
+              <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: colors.secondary }]}>
+                <Text style={[styles.initials, { color: colors.primary }]}>{(myProfile?.username ?? "?").slice(0, 2).toUpperCase()}</Text>
+              </View>
+            )}
+            <View style={styles.profileCopy}>
+              <Text style={[styles.username, { color: colors.foreground }]} numberOfLines={1}>{myProfile?.username}</Text>
+              <Text style={[styles.meta, { color: colors.mutedForeground }]} numberOfLines={1}>
+                {[myProfile?.gender, myProfile?.neighborhood, countryName(myProfile?.country)].filter(Boolean).join(" · ") ||
+                  "Add your country"}
+              </Text>
+              <View style={styles.badgeRow}>
+                <MembershipBadge type={accountType} size="sm" />
+              </View>
             </View>
           </View>
         </View>
@@ -165,7 +168,9 @@ export default function LoveMeScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   content: { width: "100%", maxWidth: 720, alignSelf: "center", paddingHorizontal: 16, paddingTop: 4, paddingBottom: 30, gap: 14 },
-  profileCard: { flexDirection: "row", alignItems: "center", gap: 14, borderWidth: 1, borderRadius: 22, padding: 14 },
+  profilePanel: { borderWidth: 1, borderRadius: 22, overflow: "hidden" },
+  backgroundPicture: { width: "100%", aspectRatio: 16 / 9 },
+  profileCard: { flexDirection: "row", alignItems: "center", gap: 14, padding: 14 },
   avatar: { width: 76, height: 76, borderRadius: 38 },
   avatarFallback: { alignItems: "center", justifyContent: "center" },
   initials: { fontSize: 24, fontFamily: "Inter_700Bold" },

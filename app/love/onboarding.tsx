@@ -13,7 +13,9 @@ import {
 } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 
+import { useAuth } from "@/context/AuthContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
+import { loveOnboardingRoute } from "@/utils/findLoveOnboarding";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 
 export const FINDLOVE_ONBOARDING_KEY = "@findlove_onboarding_seen_v1";
@@ -24,9 +26,12 @@ const heroArt = require("@/assets/images/findlove-onboarding-dark.png");
 export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => void } = {}) {
   const router = useRouter();
   const insets = useAppSafeAreaInsets();
-  const { myProfile } = useMyLoveProfile();
+  const { onboardingStep, status } = useMyLoveProfile();
 
-  const handleFinish = async (target: "create" | "browse") => {
+  const { user } = useAuth();
+  const handleFinish = async () => {
+    if (!user) { router.push("/auth/login" as any); return; }
+    if (status !== "ready") return;
     try {
       await AsyncStorage.setItem(FINDLOVE_ONBOARDING_KEY, "true");
     } catch {
@@ -37,11 +42,7 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
       onDone();
     }
 
-    if (target === "create" && !myProfile) {
-      router.push("/love/create" as any);
-    } else if (!onDone) {
-      router.replace("/love/(tabs)" as any);
-    }
+    if (!onDone) router.replace(loveOnboardingRoute(onboardingStep) as any);
   };
 
   const handleExitToEventis = () => {
@@ -118,7 +119,8 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
         >
           {/* Primary CTA Button (Solid Brand Pink, No Gradient, No Arrow) */}
           <Pressable
-            onPress={() => void handleFinish("create")}
+            onPress={() => void handleFinish()}
+            disabled={!!user && status !== "ready"}
             style={({ pressed }) => [
               styles.primaryBtn,
               { opacity: pressed ? 0.88 : 1 },
@@ -129,16 +131,6 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
             <Text style={styles.primaryBtnText}>Get started</Text>
           </Pressable>
 
-          {/* Secondary Action */}
-          <Pressable
-            onPress={() => void handleFinish("browse")}
-            hitSlop={8}
-            style={styles.secondaryBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Browse profiles first"
-          >
-            <Text style={styles.secondaryBtnText}>Browse people first</Text>
-          </Pressable>
         </Animated.View>
       </View>
     </View>

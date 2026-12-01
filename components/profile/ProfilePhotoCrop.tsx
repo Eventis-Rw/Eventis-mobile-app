@@ -12,7 +12,7 @@ import {
   Text,
   View,
 } from "react-native";
-import Svg, { Circle, Path } from "react-native-svg";
+import Svg, { Circle, Path, Rect } from "react-native-svg";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
 type Photo = Pick<ImagePicker.ImagePickerAsset, "uri" | "height" | "width">;
@@ -37,8 +37,13 @@ export function ProfilePhotoCrop({
   photo,
   onSave,
   onCancel,
+  aspectRatio = 1,
+  circular = true,
 }: {
   photo: Photo;
+  /** Width / height of the saved image. Existing avatar callers remain square. */
+  aspectRatio?: number;
+  circular?: boolean;
   onSave: (uri: string) => void;
   onCancel: () => void;
 }) {
@@ -55,9 +60,11 @@ export function ProfilePhotoCrop({
   );
   const w = photo.width * scale,
     h = photo.height * scale;
-  const side = Math.min(w, h) * size;
-  const left = (w - side) * position.x,
-    top = (h - side) * position.y;
+  const ratio = circular ? 1 : Math.max(0.1, aspectRatio);
+  const cropWidth = Math.min(w, h * ratio) * size;
+  const cropHeight = cropWidth / ratio;
+  const left = (w - cropWidth) * position.x,
+    top = (h - cropHeight) * position.y;
   const current = useRef({ left, top });
   current.current = { left, top };
   const drag = useMemo(
@@ -69,11 +76,11 @@ export function ProfilePhotoCrop({
         },
         onPanResponderMove: (_, g) =>
           setPosition({
-            x: clamp((origin.current.x + g.dx) / Math.max(w - side, 1), 0, 1),
-            y: clamp((origin.current.y + g.dy) / Math.max(h - side, 1), 0, 1),
+            x: clamp((origin.current.x + g.dx) / Math.max(w - cropWidth, 1), 0, 1),
+            y: clamp((origin.current.y + g.dy) / Math.max(h - cropHeight, 1), 0, 1),
           }),
       }),
-    [w, h, side],
+    [w, h, cropWidth, cropHeight],
   );
 
   const save = async () => {
@@ -83,12 +90,13 @@ export function ProfilePhotoCrop({
     let context: ReturnType<typeof ImageManipulator.manipulate> | undefined;
     try {
       context = ImageManipulator.manipulate(photo.uri);
-      const pixels = Math.max(1, Math.round(side / scale));
+      const pixels = Math.max(1, Math.round(cropWidth / scale));
+      const pixelHeight = Math.max(1, Math.round(cropHeight / scale));
       context.crop({
         originX: clamp(Math.round(left / scale), 0, photo.width - pixels),
-        originY: clamp(Math.round(top / scale), 0, photo.height - pixels),
+        originY: clamp(Math.round(top / scale), 0, photo.height - pixelHeight),
         width: pixels,
-        height: pixels,
+        height: pixelHeight,
       });
       if (pixels > 768) context.resize({ width: 768 });
       const cropped = await context.renderAsync();
@@ -137,7 +145,7 @@ export function ProfilePhotoCrop({
           <Pressable
             accessibilityRole="button"
             onPress={() => void save()}
-            disabled={busy || !side}
+            disabled={busy || !cropWidth}
             style={styles.save}
           >
             {busy ? (
@@ -165,22 +173,24 @@ export function ProfilePhotoCrop({
                 <Path
                   fill="rgba(0,0,0,0.62)"
                   fillRule="evenodd"
-                  d={`M0 0H${w}V${h}H0Z M${left} ${top + side / 2}a${side / 2} ${side / 2} 0 1 0 ${side} 0a${side / 2} ${side / 2} 0 1 0 ${-side} 0Z`}
+                  d={circular
+                    ? `M0 0H${w}V${h}H0Z M${left} ${top + cropWidth / 2}a${cropWidth / 2} ${cropWidth / 2} 0 1 0 ${cropWidth} 0a${cropWidth / 2} ${cropWidth / 2} 0 1 0 ${-cropWidth} 0Z`
+                    : `M0 0H${w}V${h}H0Z M${left} ${top}h${cropWidth}v${cropHeight}h${-cropWidth}Z`}
                 />
-                <Circle
-                  cx={left + side / 2}
-                  cy={top + side / 2}
-                  r={side / 2}
+                {circular ? <Circle
+                  cx={left + cropWidth / 2}
+                  cy={top + cropHeight / 2}
+                  r={cropWidth / 2}
                   fill="none"
                   stroke="white"
                   strokeWidth={2}
-                />
+                /> : <Rect x={left} y={top} width={cropWidth} height={cropHeight} fill="none" stroke="white" strokeWidth={2} />}
               </Svg>
             </View>
           )}
         </View>
         <Text style={styles.hint}>
-          {error || "Drag the circle to frame your photo"}
+          {error || (circular ? "Drag the circle to frame your photo" : "Drag the frame to crop your picture")}
         </Text>
         <View style={styles.adjust}>
           {([-1, 1] as const).map((direction) => (

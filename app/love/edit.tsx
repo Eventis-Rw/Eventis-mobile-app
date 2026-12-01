@@ -5,6 +5,7 @@ import { useNavigation, useRouter } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
+import { validateLovePhotos } from "@/utils/findLovePhotos";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { AgeRangePicker } from "@/components/love/AgeRangePicker";
 import { LoveProfileForm, Section, type LoveProfileFormErrors, type LoveProfileFormValues } from "@/components/love/LoveProfileForm";
@@ -95,7 +96,7 @@ export default function EditLoveProfileScreen() {
       interestedIn: shown("interestedIn") ? validateLoveInterestedIn(values.interestedIn) : undefined,
       // Profiles made before country was asked show this straight away.
       country: serverErrors.country ?? validateLoveCountry(values.country),
-      photoUrls: serverErrors.photoUrls,
+      photoUrls: serverErrors.photoUrls ?? (shown("photoUrls") ? validateLovePhotos(values.photoUrls) : undefined),
     };
   }, [values, touched, submitAttempted, serverErrors]);
 
@@ -135,6 +136,7 @@ export default function EditLoveProfileScreen() {
     setSubmitAttempted(true);
     setSaveError(null);
     if (
+      validateLovePhotos(values.photoUrls) ||
       validateLoveUsername(values.username) ||
       validateLoveGender(values.gender) ||
       validateLoveInterestedIn(values.interestedIn) ||

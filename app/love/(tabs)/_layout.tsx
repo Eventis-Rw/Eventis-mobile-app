@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Tabs } from "expo-router";
+import { Redirect, Tabs } from "expo-router";
 import React from "react";
 import { Platform, StyleSheet, View } from "react-native";
 
@@ -13,14 +13,19 @@ import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 
+import { loveOnboardingRoute } from "@/utils/findLoveOnboarding";
+
 type IconName = keyof typeof Ionicons.glyphMap;
 
 // Verified members can browse. Interaction routes check membership separately.
 export default function FindLoveTabsLayout() {
   const colors = useColors();
   const { user } = useAuth();
-  const { status, error, reload } = useMyLoveProfile();
-  if (user && status === "ready") return <LoveTabs />;
+  const { status, error, reload, onboardingStep } = useMyLoveProfile();
+  if (user && status === "ready") {
+    if (onboardingStep !== "complete") return <Redirect href={loveOnboardingRoute(onboardingStep) as any} />;
+    return <LoveTabs />;
+  }
   // Signed-out visitors also get the intro; "Get started" asks them to sign in.
   if (status === "ready" || !user) {
     return (

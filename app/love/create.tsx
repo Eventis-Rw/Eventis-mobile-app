@@ -4,6 +4,7 @@ import { Redirect, useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
+import { validateLovePhotos } from "@/utils/findLovePhotos";
 import { LoveScreenShell } from "@/components/love/LoveScreenShell";
 import { LoveProfileForm, type LoveProfileFormErrors, type LoveProfileFormValues } from "@/components/love/LoveProfileForm";
 import { InlineError, SectionState } from "@/components/profile/ProfileSection";
@@ -13,7 +14,7 @@ import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import { describeError } from "@/services/organiserService";
 import { LoveProfileInputError } from "@/services/findLoveService";
-import { isAgeVerified } from "@/utils/findLoveAgeVerification";
+import { hasSubmittedAgeVerification, loveOnboardingRoute } from "@/utils/findLoveOnboarding";
 import { isAdult, MIN_LOVE_AGE, validateLoveCountry, validateLoveGender, validateLoveInterestedIn, validateLoveUsername } from "@/utils/findLoveProfile";
 
 /**
@@ -25,7 +26,7 @@ export default function CreateLoveProfileScreen() {
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const { user } = useAuth();
-  const { myProfile, status, save, verification } = useMyLoveProfile();
+  const { myProfile, status, save, verification, onboardingStep, error, reload } = useMyLoveProfile();
 
   const [values, setValues] = useState<LoveProfileFormValues>({ username: "", photoUrls: [], accountType: "public" });
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -42,7 +43,7 @@ export default function CreateLoveProfileScreen() {
       interestedIn: shown("interestedIn") ? validateLoveInterestedIn(values.interestedIn) : undefined,
       country: serverErrors.country ?? (shown("country") ? validateLoveCountry(values.country) : undefined),
       accountType: shown("accountType") && !values.accountType ? "Choose Public or Private." : undefined,
-      photoUrls: serverErrors.photoUrls,
+      photoUrls: serverErrors.photoUrls ?? (shown("photoUrls") ? validateLovePhotos(values.photoUrls) : undefined),
     };
   }, [values, touched, submitAttempted, serverErrors]);
 
@@ -71,6 +72,8 @@ export default function CreateLoveProfileScreen() {
     );
   }
 
+  if (status === "error") return <LoveScreenShell title="Create profile" onBack={back}><SectionState kind="error" message={error ?? "We couldn't load your profile."} onRetry={() => void reload()} /></LoveScreenShell>;
+  if (myProfile && onboardingStep !== "complete" && onboardingStep !== "profile") return <Redirect href={loveOnboardingRoute(onboardingStep) as any} />;
   // Someone who already has a profile edits it instead of making a second one.
   if (myProfile) {
     return (
@@ -87,8 +90,8 @@ export default function CreateLoveProfileScreen() {
     );
   }
 
-  // Step 1 is the ID check; this screen opens again once it's verified.
-  if (!isAgeVerified(verification)) {
+  // ID submission is required first; approval can remain pending.
+  if (!hasSubmittedAgeVerification(verification)) {
     return <Redirect href={{ pathname: "/love/verify", params: { from: "create" } } as any} />;
   }
 
@@ -98,6 +101,7 @@ export default function CreateLoveProfileScreen() {
     setSubmitAttempted(true);
     setSaveError(null);
     const hasErrors =
+      !!validateLovePhotos(values.photoUrls) ||
       !!validateLoveUsername(values.username) ||
       !!validateLoveGender(values.gender) ||
       !!validateLoveInterestedIn(values.interestedIn) ||
@@ -120,7 +124,9 @@ export default function CreateLoveProfileScreen() {
         confirmedAdult: true,
       });
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.replace("/love/(tabs)" as any);
+      router.replace(values.accountType === "private"
+        ? { pathname: "/love/membership", params: { from: "create", interval: values.membershipInterval ?? "month", accountType: "private" } } as any
+        : "/love/(tabs)");
     } catch (err) {
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       if (err instanceof LoveProfileInputError) {
@@ -164,9 +170,10 @@ export default function CreateLoveProfileScreen() {
 
   return (
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <LoveScreenShell title="Create profile" onBack={back} stepLabel="Step 2 of 2">
+      <LoveScreenShell title="Create profile" onBack={back} stepLabel={values.accountType === "private" ? "Step 2 of 3" : "Step 2 of 2"}>
         {saveError ? <InlineError message={saveError} /> : null}
         <LoveProfileForm
+          showAccountType
           values={values}
           errors={errors}
           onChange={(next) => {
@@ -191,7 +198,7 @@ export default function CreateLoveProfileScreen() {
           {saving ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={styles.primaryText}>Create profile and browse</Text>
+            <Text style={styles.primaryText}>{values.accountType === "private" ? "Continue to payment" : "Create profile and explore"}</Text>
           )}
         </Pressable>
       </LoveScreenShell>

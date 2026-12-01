@@ -1,4 +1,5 @@
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
+import { loveOnboardingRoute } from "@/utils/findLoveOnboarding";
 import { isAgeVerified } from "@/utils/findLoveAgeVerification";
 import { Redirect, Stack, useSegments } from "expo-router";
 import React from "react";
@@ -28,10 +29,12 @@ export default function LoveLayout() {
 function LoveStack() {
   const colors = useColors();
   const segments = useSegments() as string[];
-  const { myProfile, verification, requiresPayment, status } = useMyLoveProfile();
+  const { myProfile, verification, requiresPayment, status, onboardingStep } = useMyLoveProfile();
   const interactive = segments.includes("chat") || segments.includes("messages");
-  if (interactive && status === "error") return <Redirect href="/love" />;
-  if (interactive && status !== "ready") return <View style={{ flex: 1, backgroundColor: colors.background }} />;
+  const browsing = segments.includes("[id]") || segments.includes("(tabs)");
+  if ((interactive || browsing) && status === "ready" && onboardingStep !== "complete") return <Redirect href={loveOnboardingRoute(onboardingStep) as any} />;
+  if ((interactive || browsing) && status === "error") return <Redirect href="/love" />;
+  if ((interactive || browsing) && status !== "ready") return <View style={{ flex: 1, backgroundColor: colors.background }} />;
   if (interactive && !isAgeVerified(verification)) return <Redirect href="/love/verify" />;
   if (interactive && !myProfile) return <Redirect href="/love/create" />;
   if (interactive && requiresPayment) return <Redirect href="/love/membership" />;

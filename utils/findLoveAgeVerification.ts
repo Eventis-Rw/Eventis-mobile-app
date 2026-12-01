@@ -4,8 +4,8 @@
  * definition.
  *
  * It is the FIRST step of FindLove and belongs to the Eventis account, not the
- * FindLove profile: no profile can be created until the ID is verified, and the
- * date of birth is read from the ID, never typed by the member.
+ * FindLove profile: ID submission comes before profile creation. Members can
+ * finish onboarding while review is pending; interactions require approval.
  *
  * The SERVER decides the status: it stores the ID photos, reads them (OCR),
  * counts failed reads and sends a case to manual review after the last
@@ -31,7 +31,7 @@ export interface AgeVerification {
   attemptsLeft: number;
   /** Why the last attempt failed or was rejected, in words for the member. */
   reason?: string;
-  /** Read from the ID (YYYY-MM-DD); present once verified. Used for the profile. */
+  /** Date on the submitted ID (YYYY-MM-DD); confirmed during review. Used for the profile. */
   dateOfBirth?: string;
   updatedAt?: string;
 }
@@ -138,7 +138,7 @@ export function describeAgeVerification(verification: AgeVerification): {
     case "manual_review":
       return {
         title: "Your ID is being reviewed",
-        message: "A member of our team will check your ID. You can continue as soon as it's approved.",
+        message: "A member of our team will check your ID. Finish onboarding to explore while you wait. Connecting and messaging unlock after approval.",
         action: "Check again",
       };
     case "rejected":

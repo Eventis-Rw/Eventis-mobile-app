@@ -3,6 +3,7 @@ import { chooseProfilePhoto, ProfilePhotoCrop } from "@/components/profile/Profi
 import React, { useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 
+import { LOVE_PHOTO_SLOTS, removeLovePhoto, setLovePhoto } from "@/utils/findLovePhotos";
 import { FormField } from "@/components/OrganisationForm";
 import { CountryPicker } from "@/components/love/CountryPicker";
 import { InlineError } from "@/components/profile/ProfileSection";
@@ -14,7 +15,6 @@ import { formatMinorAmount } from "@/services/manualPaymentsService";
 import { useColors } from "@/hooks/useColors";
 import { formatMembershipPrice, MEMBERSHIP_INTERVALS, membershipPlan, type MembershipInterval } from "@/utils/findLoveMembership";
 import {
-  FREE_LOVE_PHOTO_LIMIT,
   LOVE_GENDERS,
   LOVE_INTERESTED_IN,
   LOVE_USERNAME_MAX,
@@ -59,7 +59,9 @@ export function LoveProfileForm({ values, errors, onChange, onBlur, phone, showA
   const colors = useColors();
   const selectedInterval = values.membershipInterval ?? "month";
   const priceLabel = (type: LoveAccountType) => {
+    if (type === "public") return "Free";
     if (!USE_FINDLOVE_API) return periodPrice(type, selectedInterval);
+    if (!membershipPlans && !membershipPlansLoading && !membershipPlansError) return "Paid membership";
     const plan = membershipPlans?.find((row) => row.accountType === type && row.interval === selectedInterval);
     return plan ? `${formatMinorAmount(plan.priceMinor, plan.currency)} / ${MEMBERSHIP_INTERVALS.find((row) => row.id === selectedInterval)?.periodLabel}`
       : membershipPlansLoading ? "Loading prices…" : "Not available";
@@ -70,8 +72,8 @@ export function LoveProfileForm({ values, errors, onChange, onBlur, phone, showA
   return (
     <View style={styles.root}>
       <Section
-        title="Photos (optional)"
-        hint={`A main photo plus ${FREE_LOVE_PHOTO_LIMIT - 1} extra. You can add or change them any time in your profile.`}
+        title="Pictures"
+        hint="Add a profile picture and a background picture. You can also add two optional extra pictures."
       >
         <PhotoSlots
           photoUrls={values.photoUrls}
@@ -169,7 +171,7 @@ export function LoveProfileForm({ values, errors, onChange, onBlur, phone, showA
             </View>
             {errors.interestedIn ? <InlineError message={errors.interestedIn} /> : null}
             <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-              We'll show you these people first. You can still change the filter on Home.
+              Let people know who you would like to meet.
             </Text>
           </View>
 
@@ -183,7 +185,7 @@ export function LoveProfileForm({ values, errors, onChange, onBlur, phone, showA
             disabled={disabled}
           />
           <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-            You'll see people from this country only.
+            Your location appears on your profile.
           </Text>
 
           <View style={styles.group}>
@@ -223,7 +225,7 @@ export function LoveProfileForm({ values, errors, onChange, onBlur, phone, showA
           />
           {errors.accountType ? <InlineError message={errors.accountType} /> : null}
 
-          {values.accountType ? (
+          {values.accountType === "private" ? (
             <>
               <Text style={[styles.periodHeading, { color: colors.foreground }]}>Choose a billing period</Text>
               <View style={styles.periods} accessibilityRole="radiogroup">
@@ -288,33 +290,29 @@ function PhotoSlots({
     }
   };
 
-  const remove = (index: number) => onChange(photoUrls.filter((_, i) => i !== index));
+  const remove = (index: number) => onChange(removeLovePhoto(photoUrls, index));
 
   return (
     <View style={styles.photoBlock}>
-      {crop && <ProfilePhotoCrop photo={crop.photo} onCancel={() => setCrop(undefined)} onSave={uri => {
-        const next = [...photoUrls];
-        next[Math.min(crop.index, next.length)] = uri;
-        onChange(next.slice(0, FREE_LOVE_PHOTO_LIMIT));
+      {crop && <ProfilePhotoCrop photo={crop.photo} aspectRatio={LOVE_PHOTO_SLOTS[crop.index].aspectRatio} circular={LOVE_PHOTO_SLOTS[crop.index].circular} onCancel={() => setCrop(undefined)} onSave={uri => {
+        onChange(setLovePhoto(photoUrls, crop.index, uri));
         setCrop(undefined);
       }} />}
       <View style={styles.photoRow}>
-        {Array.from({ length: FREE_LOVE_PHOTO_LIMIT }, (_, index) => {
+        {LOVE_PHOTO_SLOTS.map((slot, index) => {
           const uri = photoUrls[index];
-          // The extra slot opens only after the main photo is set.
-          const locked = index > photoUrls.length;
-          const label = index === 0 ? "Main photo" : "Extra photo";
+          const label = slot.label;
           return (
             <View key={index} style={styles.photoCell}>
               <Pressable
                 onPress={() => void pick(index)}
-                disabled={disabled || locked}
+                disabled={disabled}
                 style={[
                   styles.photoSlot,
                   {
                     backgroundColor: colors.secondary,
                     borderColor: uri ? colors.border : colors.primary,
-                    opacity: locked ? 0.5 : 1,
+                    borderRadius: slot.circular ? 999 : 18,
                   },
                 ]}
                 accessibilityRole="button"
@@ -329,6 +327,7 @@ function PhotoSlots({
                   </View>
                 )}
               </Pressable>
+              <Text style={[styles.photoLabel, { color: colors.foreground }]}>{label} · {slot.required ? "Required" : "Optional"}</Text>
               {uri ? (
                 <Pressable
                   onPress={() => remove(index)}
@@ -426,9 +425,10 @@ const styles = StyleSheet.create({
   readOnly: { flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, minHeight: 46 },
   readOnlyText: { flex: 1, fontSize: 15, fontFamily: "Inter_400Regular" },
   photoBlock: { gap: 8 },
-  photoRow: { flexDirection: "row", gap: 12 },
-  photoCell: { flex: 1, maxWidth: 220 },
-  photoSlot: { aspectRatio: 4 / 5, borderRadius: 18, borderWidth: 1.5, borderStyle: "dashed", overflow: "hidden" },
+  photoRow: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
+  photoCell: { flexBasis: "45%", flexGrow: 1, maxWidth: 220 },
+  photoLabel: { fontSize: 12, fontFamily: "Inter_500Medium", marginTop: 6, marginBottom: 8 },
+  photoSlot: { aspectRatio: 1, borderRadius: 18, borderWidth: 1.5, borderStyle: "dashed", overflow: "hidden" },
   photoImg: { width: "100%", height: "100%" },
   photoEmpty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 6 },
   photoEmptyText: { fontSize: 12, fontFamily: "Inter_500Medium" },

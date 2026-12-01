@@ -24,7 +24,7 @@ export interface MyLoveProfile {
   dateOfBirth: string;
   /** Set by the server. Private only after confirmed payment; see utils/findLoveMembership.ts. */
   membership: LoveMembership;
-  /** Main photo first; may be empty. Free members can have up to FREE_LOVE_PHOTO_LIMIT. */
+  /** Profile picture, background picture, then up to two optional extras. */
   photoUrls: string[];
   /** ISO country code from LOVE_COUNTRIES. Discovery shows members from this country only. Missing on profiles made before it was asked. */
   country?: string;
@@ -91,7 +91,9 @@ export interface LoveProfile {
   /** The kind of person they hope to meet, in their words. */
   lookingFor?: string;
   imageUrl: string;
-  /** Photos the member has posted, newest first. The profile page shows up to three. */
+  /** Required on new profiles; older profiles may not have a background yet. */
+  backgroundImageUrl?: string;
+  /** Up to two optional extra pictures. */
   postImageUrls: string[];
   /** The member's actual account type (active membership), as the server reports it. */
   accountType: LoveAccountType;
