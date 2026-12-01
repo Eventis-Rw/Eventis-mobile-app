@@ -6,8 +6,16 @@ import type { MessageReaction } from "@/utils/messageReactions";
 
 export type LoveChatContent =
   | { kind: "text"; text: string }
+  | { kind: "image"; uri: string; caption?: string; width?: number; height?: number }
+  | { kind: "video"; uri: string; caption?: string; durationMs?: number }
   | { kind: "voice"; uri: string; durationMs: number }
-  | { kind: "document"; name: string; size?: number };
+  | { kind: "document"; name: string; uri?: string; mimeType?: string; size?: number };
+
+export type LoveChatReplyRef = {
+  id: string;
+  text: string;
+  own: boolean;
+};
 
 export type LoveChatMessage = {
   reactions?: MessageReaction[];
@@ -16,12 +24,17 @@ export type LoveChatMessage = {
   sentAt: string;
   /** Sent by the signed-in member. */
   own: boolean;
+  replyTo?: LoveChatReplyRef;
+  editedAt?: string;
+  status?: "pending" | "sent" | "read";
 } & LoveChatContent;
 
 /** One conversation: its messages (oldest first) and when the member last read it. */
 export interface LoveChatThread {
   messages: LoveChatMessage[];
   readAt?: string;
+  /** ISO timestamp of when the other person last read this chat (drives double-tick read status). */
+  otherReadAt?: string;
   /**
    * Unread count from the server, used while only the last message is loaded
    * (the Inbox). Absent once the full chat is loaded or in the local demo.
@@ -42,7 +55,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** One line for the Inbox row. */
 export function loveMessagePreview(message: LoveChatMessage): string {
   const body =
-    message.kind === "text" ? message.text : message.kind === "voice" ? "Voice message" : `Document: ${message.name}`;
+    message.kind === "text"
+      ? message.text
+      : message.kind === "image"
+        ? message.caption?.trim() || "Photo"
+        : message.kind === "video"
+          ? message.caption?.trim() || "Video"
+          : message.kind === "voice"
+            ? "Voice message"
+            : `Document: ${message.name}`;
   return message.own ? `You: ${body}` : body;
 }
 

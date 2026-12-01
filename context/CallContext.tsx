@@ -34,6 +34,7 @@ export type CallContextValue = {
 
 const CallContext = createContext<CallContextValue | null>(null);
 const DEFAULT_ICE = [{ urls: "stun:stun.l.google.com:19302" }];
+const isSupportedCallService = (service?: string) => !service || service === "EVENTIS" || service === "FINDLOVE";
 
 export function CallProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
@@ -247,22 +248,25 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       const socket = io(API_BASE, { path: "/socket.io", transports: ["websocket"], auth: { token } });
       socketRef.current = socket;
       socket.on("chat:call:incoming", (incoming: ChatCall & { service?: string }) => {
-        if (incoming.service && incoming.service !== "EVENTIS") return;
+        if (!isSupportedCallService(incoming.service)) return;
         const conversation = chat.getConversation(incoming.conversationId);
-        const contact = conversation ? chat.getContact(conversation.contactId) : undefined;
+        const contact =
+          (conversation ? chat.getContact(conversation.contactId) : undefined) ??
+          chat.getContact(incoming.callerId);
         if (callRef.current) {
           void transition(incoming.id, "REJECTED").catch(() => {});
           return;
         }
-        updateCall({ ...incoming, direction: "incoming", peerName: contact?.name || "Eventis contact" });
+        const fallbackName = incoming.service === "FINDLOVE" ? "FindLove match" : "Eventis contact";
+        updateCall({ ...incoming, direction: "incoming", peerName: contact?.name || fallbackName });
       });
       socket.on("chat:call:signal", (payload: { callId: string; service?: string; signal: Record<string, any> }) => {
-        if (payload.service && payload.service !== "EVENTIS") return;
+        if (!isSupportedCallService(payload.service)) return;
         if (callRef.current?.id !== payload.callId) return;
         void handleSignal(payload.signal).catch(() => updateCall(callRef.current ? { ...callRef.current, error: "Couldn’t connect the call. Please try again." } : null));
       });
       socket.on("chat:call:updated", (updated: ChatCall & { service?: string }) => {
-        if (updated.service && updated.service !== "EVENTIS") return;
+        if (!isSupportedCallService(updated.service)) return;
         const current = callRef.current;
         if (!current || current.id !== updated.id) return;
         updateCall({ ...current, status: updated.status });
@@ -285,11 +289,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     if (!user || user.isDemo || callRef.current) return;
     try {
       const latest = await api.get<ChatCall & { service?: string }>(`/api/v1/chat/calls/${callId}`);
-      if (latest.service && latest.service !== "EVENTIS") return;
+      if (!isSupportedCallService(latest.service)) return;
       if (latest.status !== "RINGING") return;
       const conversation = chat.getConversation(latest.conversationId);
-      const contact = conversation ? chat.getContact(conversation.contactId) : undefined;
-      updateCall({ ...latest, direction: "incoming", peerName: contact?.name || "Eventis contact" });
+      const contact =
+        (conversation ? chat.getContact(conversation.contactId) : undefined) ??
+        chat.getContact(latest.callerId);
+      const fallbackName = latest.service === "FINDLOVE" ? "FindLove match" : "Eventis contact";
+      updateCall({ ...latest, direction: "incoming", peerName: contact?.name || fallbackName });
     } catch {
       // The call may already have ended by the time the notification was tapped.
     }
