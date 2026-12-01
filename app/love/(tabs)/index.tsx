@@ -17,7 +17,7 @@ import { ReviewBanner } from "@/components/love/ReviewBanner";
 import { LoveProfileCard } from "@/components/LoveProfileCard";
 import { Skeleton } from "@/components/SkeletonLoader";
 import { AgeRangeSheet } from "@/components/love/AgeRangePicker";
-import { DiscoveryFilters } from "@/components/love/DiscoveryFilters";
+import { DiscoveryFilters, FilterChoiceSheet, type FilterOption } from "@/components/love/DiscoveryFilters";
 import { useConnectionActions } from "@/components/love/ConnectionRequests";
 import { useLoveConnect } from "@/components/love/UpgradePrompt";
 import { useFindLoveNotifications } from "@/context/FindLoveNotificationsContext";
@@ -35,6 +35,7 @@ import {
   filterProfiles,
   type DiscoveryFilters as Filters,
 } from "@/utils/findLoveDiscovery";
+import { countryFlag, countryName, LOVE_COUNTRIES, LOVE_NEIGHBORHOODS } from "@/utils/findLoveProfile";
 
 /** FindLove's Home tab: the people grid with like, filters and search. */
 export default function HomeScreen() {
@@ -46,16 +47,47 @@ export default function HomeScreen() {
   const { connectWithNote, upgradePrompt } = useLoveConnect();
   const { accept } = useConnectionActions();
   const openMessage = useLoveMessageNavigation();
-  const { accountType } = useMyLoveProfile();
-  const country = undefined;
+  const { accountType, myProfile } = useMyLoveProfile();
   const defaultFilters = useMemo(() => defaultFiltersFor(undefined), []);
-  const place = "around the world";
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [ageSheetOpen, setAgeSheetOpen] = useState(false);
+  const [areaSheetOpen, setAreaSheetOpen] = useState(false);
+  const [countrySheetOpen, setCountrySheetOpen] = useState(false);
   const [filters, setFilters] = useState<Filters>(defaultFilters);
   const [slideshowTick, setSlideshowTick] = useState(0);
   const deferredQuery = useDeferredValue(query);
+
+  const areaOptions = useMemo<FilterOption[]>(() => {
+    const seen = new Map<string, FilterOption>();
+    for (const n of LOVE_NEIGHBORHOODS) {
+      seen.set(n.name, { value: n.name, label: n.name, subtitle: n.city });
+    }
+    for (const p of profiles) {
+      if (filters.country && p.country && p.country !== filters.country) continue;
+      if (p.neighborhood && !seen.has(p.neighborhood)) {
+        seen.set(p.neighborhood, { value: p.neighborhood, label: p.neighborhood, subtitle: p.city || undefined });
+      } else if (!p.neighborhood && p.city && !seen.has(p.city)) {
+        seen.set(p.city, { value: p.city, label: p.city });
+      }
+    }
+    return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));
+  }, [profiles, filters.country]);
+
+  const countryOptions = useMemo<FilterOption[]>(() => {
+    const present = new Set<string>();
+    for (const p of profiles) {
+      if (p.country) present.add(p.country);
+    }
+    return LOVE_COUNTRIES.map((c) => ({
+      value: c.code,
+      label: `${countryFlag(c.code)} ${c.name}`.trim(),
+      subtitle: present.has(c.code) ? "Members available" : undefined,
+    })).sort((a, b) => Number(Boolean(b.subtitle)) - Number(Boolean(a.subtitle)) || a.label.localeCompare(b.label));
+  }, [profiles]);
+
+  const selectedCountryName = filters.country ? countryName(filters.country) : undefined;
+  const place = selectedCountryName ? `in ${selectedCountryName}` : "around the world";
 
   // Single shared slideshow clock so every visible card switches its background photo at the exact same time,
   // with a randomized interval so the moment of switching stays fresh and unpredictable.
@@ -79,7 +111,7 @@ export default function HomeScreen() {
       if (timer) clearTimeout(timer);
     };
   }, []);
-  const ageSearch = useLoveAgeRangeMatches(country, filters.ageRange);
+  const ageSearch = useLoveAgeRangeMatches(filters.country, filters.ageRange);
   // 2 cards per row on phones, sized dynamically so 4 complete cards (2x2) are visible at once.
   const columns = width >= 960 ? 4 : width >= 600 ? 3 : 2;
   const horizontalPadding = width < 360 ? 10 : 14;
@@ -223,7 +255,15 @@ export default function HomeScreen() {
               </View>
             ) : null}
 
-            <DiscoveryFilters filters={filters} onChange={setFilters} onOpenAgeRange={() => setAgeSheetOpen(true)} />
+            <DiscoveryFilters
+              filters={filters}
+              onChange={setFilters}
+              onOpenAgeRange={() => setAgeSheetOpen(true)}
+              onOpenArea={() => setAreaSheetOpen(true)}
+              onOpenCountry={() => setCountrySheetOpen(true)}
+              hasActiveFilters={filtering}
+              onClear={clearFilters}
+            />
 
             {filters.ageRange && ageSearch.error ? (
               <View style={[styles.errorBanner, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
@@ -246,7 +286,11 @@ export default function HomeScreen() {
             ) : null}
 
             <View style={styles.resultsRow}>
-              <Text style={[styles.resultsTitle, { color: colors.foreground }]}>{filtering ? "Results" : place ? "People around the world" : "People to discover"}</Text>
+              <Text style={[styles.resultsTitle, { color: colors.foreground }]}>
+                {filtering
+                  ? `Results (${filteredProfiles.length})`
+                  : `People ${place}`}
+              </Text>
               {ageSearching ? <ActivityIndicator size="small" color={colors.primary} /> : null}
             </View>
           </View>
@@ -286,12 +330,39 @@ export default function HomeScreen() {
       <AgeRangeSheet
         visible={ageSheetOpen}
         value={filters.ageRange}
-        saved={defaultFilters.ageRange}
+        saved={myProfile?.ageRange ?? defaultFilters.ageRange}
         onApply={(ageRange) => {
           setAgeSheetOpen(false);
           setFilters((current) => ({ ...current, ageRange }));
         }}
         onClose={() => setAgeSheetOpen(false)}
+      />
+      <FilterChoiceSheet
+        visible={areaSheetOpen}
+        title="Filter by area"
+        anyLabel="Any area"
+        placeholder="Search neighbourhood or city..."
+        options={areaOptions}
+        selected={filters.neighborhood}
+        onSelect={(neighborhood) => setFilters((current) => ({ ...current, neighborhood }))}
+        onClose={() => setAreaSheetOpen(false)}
+      />
+      <FilterChoiceSheet
+        visible={countrySheetOpen}
+        title="Filter by country"
+        anyLabel="All countries"
+        placeholder="Search country..."
+        options={countryOptions}
+        selected={filters.country}
+        onSelect={(country) =>
+          setFilters((current) => ({
+            ...current,
+            country,
+            // Clear neighborhood when switching to another country so filters don't conflict.
+            neighborhood: country !== current.country ? undefined : current.neighborhood,
+          }))
+        }
+        onClose={() => setCountrySheetOpen(false)}
       />
       {upgradePrompt}
     </View>

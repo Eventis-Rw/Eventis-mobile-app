@@ -20,6 +20,8 @@ export interface DiscoverableProfile {
   gender: string;
   lastActiveAt?: string;
   isOnline: boolean;
+  country?: string;
+  city?: string;
   neighborhood?: string;
   username: string;
   bio: string;
@@ -62,7 +64,9 @@ export type PresenceFilter = "any" | "online" | "recent";
 export interface DiscoveryFilters {
   gender: GenderFilter;
   presence: PresenceFilter;
-  /** One of LOVE_NEIGHBORHOODS, or undefined for anywhere. */
+  /** ISO country code (e.g. "RW"), or undefined for anywhere. */
+  country?: string;
+  /** One of LOVE_NEIGHBORHOODS (or a member's city/area), or undefined for anywhere. */
   neighborhood?: string;
   /**
    * Undefined for any age. Profiles carry no ages, so filterProfiles ignores
@@ -84,6 +88,7 @@ export function activeFilterCount(filters: DiscoveryFilters, defaults: Discovery
   return (
     (filters.gender !== defaults.gender ? 1 : 0) +
     (filters.presence !== "any" ? 1 : 0) +
+    (filters.country ? 1 : 0) +
     (filters.neighborhood ? 1 : 0) +
     (sameAgeRange(filters.ageRange, defaults.ageRange) ? 0 : 1)
   );
@@ -102,11 +107,14 @@ export function filterProfiles<T extends DiscoverableProfile>(profiles: T[], fil
       const presence = presenceOf(profile, now);
       if (filters.presence === "online" && presence !== "online") return false;
       if (filters.presence === "recent" && presence === "away") return false;
-      if (filters.neighborhood && profile.neighborhood !== filters.neighborhood) return false;
+      if (filters.country && profile.country !== filters.country) return false;
+      if (filters.neighborhood && profile.neighborhood !== filters.neighborhood && profile.city !== filters.neighborhood) {
+        return false;
+      }
       if (!query) return true;
       // Gender is left out on purpose: the Women/Men filter handles it, and
       // text matching would let "man" match "Woman".
-      return [profile.username, profile.neighborhood ?? "", profile.bio, ...profile.interests]
+      return [profile.username, profile.neighborhood ?? "", profile.city ?? "", profile.bio, ...profile.interests]
         .join(" ")
         .toLowerCase()
         .includes(query);
