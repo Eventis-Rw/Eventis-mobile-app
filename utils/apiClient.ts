@@ -148,19 +148,97 @@ function isAuthEndpoint(path: string): boolean {
   ].some((endpoint) => path === endpoint);
 }
 
+function humanizeValidationText(raw: string, fieldHint?: string): string {
+  const text = String(raw || "").trim();
+  const lower = text.toLowerCase();
+  const field = (fieldHint || "").toLowerCase();
+
+  if (lower.includes("too_small") || lower.includes("too small") || lower.includes("must contain at least") || lower.includes("is too short")) {
+    if (field.includes("title") || field.includes("name") || lower.includes("character") || lower.includes("string")) {
+      return "Group name must be at least 3 characters.";
+    }
+    if (field.includes("user") || field.includes("participant") || field.includes("member") || lower.includes("element") || lower.includes("array")) {
+      return "Please select at least 1 member to create the group.";
+    }
+    if (field.includes("desc")) {
+      return "Description is too short.";
+    }
+    return "Input is too short. Please provide at least 3 characters or select members.";
+  }
+  return text;
+}
+
 async function toApiError(response: Response): Promise<ApiError> {
   let message = response.statusText || "Request failed";
   try {
-    const body = (await response.json()) as { message?: unknown; fields?: Record<string, unknown> };
-    const fieldMessages = Object.values(body.fields ?? {})
-      .flat()
-      .filter((item): item is string => typeof item === "string");
-    if (fieldMessages.length > 0) {
-      message = fieldMessages.join(". ");
-    } else if (typeof body.message === "string") {
-      message = body.message;
-    } else if (Array.isArray(body.message)) {
-      message = body.message.filter((item): item is string => typeof item === "string").join(", ") || message;
+    const body = (await response.json()) as any;
+    if (body) {
+      // 1. Check body.fields (e.g. { title: ["too_small"], userIds: [...] })
+      if (body.fields && typeof body.fields === "object") {
+        const fieldMsgs: string[] = [];
+        for (const [key, val] of Object.entries(body.fields)) {
+          if (Array.isArray(val)) {
+            for (const item of val) {
+              if (typeof item === "string") {
+                fieldMsgs.push(humanizeValidationText(item, key));
+              } else if (item && typeof item === "object") {
+                const itemMsg = (item as any).message || (item as any).code || JSON.stringify(item);
+                fieldMsgs.push(humanizeValidationText(String(itemMsg), key));
+              }
+            }
+          } else if (typeof val === "string") {
+            fieldMsgs.push(humanizeValidationText(val, key));
+          }
+        }
+        if (fieldMsgs.length > 0) {
+          return new ApiError(response.status, fieldMsgs.join(". "));
+        }
+      }
+
+      // 2. Check body.issues or body.errors (Zod / validation issues array)
+      const issues = Array.isArray(body.issues) ? body.issues : Array.isArray(body.errors) ? body.errors : null;
+      if (issues && issues.length > 0) {
+        const issueMsgs: string[] = [];
+        for (const issue of issues) {
+          if (typeof issue === "string") {
+            issueMsgs.push(humanizeValidationText(issue));
+          } else if (issue && typeof issue === "object") {
+            const path = Array.isArray(issue.path) ? issue.path.join(".") : "";
+            const msg = issue.message || issue.code || "Validation error";
+            issueMsgs.push(humanizeValidationText(String(msg), path));
+          }
+        }
+        if (issueMsgs.length > 0) {
+          return new ApiError(response.status, issueMsgs.join(". "));
+        }
+      }
+
+      // 3. Check body.message
+      if (typeof body.message === "string") {
+        return new ApiError(response.status, humanizeValidationText(body.message));
+      } else if (Array.isArray(body.message)) {
+        const msgs = body.message
+          .map((m: any) => {
+            if (typeof m === "string") return humanizeValidationText(m);
+            if (m && typeof m === "object") {
+              const path = Array.isArray(m.path) ? m.path.join(".") : "";
+              return humanizeValidationText(String(m.message || m.code || ""), path);
+            }
+            return String(m);
+          })
+          .filter(Boolean);
+        if (msgs.length > 0) {
+          return new ApiError(response.status, msgs.join(". "));
+        }
+      }
+
+      // 4. Check body.error or body.code
+      if (typeof body.error === "string") {
+        return new ApiError(response.status, humanizeValidationText(body.error));
+      }
+      if (typeof body.code === "string" && body.code.includes("too_small")) {
+        return new ApiError(response.status, humanizeValidationText(body.code));
+      }
     }
   } catch {
     // Error responses are not guaranteed to contain JSON.

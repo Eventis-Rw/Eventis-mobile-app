@@ -1,4 +1,5 @@
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { useChatColors } from "@/hooks/useChatColors";
 import type { ChatContact, ChatMessage } from "@/services/chatService";
@@ -39,6 +40,7 @@ export function ChatListRow({
       ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
       : date?.toLocaleDateString([], { month: "short", day: "numeric" });
   const isUnread = unreadCount > 0;
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const isMissedCall = !contact.blocked && subtitle.toLowerCase().includes("missed");
   const isVideoMissed = isMissedCall && subtitle.toLowerCase().includes("video");
 
@@ -59,10 +61,11 @@ export function ChatListRow({
         ]}
       >
         <View style={styles.avatarWrap}>
-          {contact.avatarUrl ? (
+          {contact.avatarUrl && !avatarFailed ? (
             <Image
               source={{ uri: contact.avatarUrl }}
               style={[styles.avatar, { backgroundColor: colors.secondary }]}
+              onError={() => setAvatarFailed(true)}
             />
           ) : (
             <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: colors.secondary }]}>

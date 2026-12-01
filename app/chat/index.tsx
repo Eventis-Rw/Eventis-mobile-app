@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
-import { type ComponentRef, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -26,6 +27,17 @@ import { useChat } from "@/context/ChatContext";
 import { useChatColors } from "@/hooks/useChatColors";
 import type { ChatContact, ChatConversation, ChatGroupSummary } from "@/services/chatService";
 
+const QUICK_CATEGORIES = [
+  { label: "Nightlife", emoji: "🌙" },
+  { label: "Music & Festivals", emoji: "🎵" },
+  { label: "Tech & AI", emoji: "💻" },
+  { label: "Sports & Fitness", emoji: "⚽" },
+  { label: "Social & Hangouts", emoji: "🥂" },
+  { label: "Business & Career", emoji: "💼" },
+  { label: "Arts & Culture", emoji: "🎨" },
+  { label: "Community", emoji: "🤝" },
+];
+
 export default function ChatScreen() {
   const colors = useChatColors();
   const insets = useAppSafeAreaInsets();
@@ -48,7 +60,13 @@ export default function ChatScreen() {
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [joinGroupOpen, setJoinGroupOpen] = useState(false);
   const [groupTitle, setGroupTitle] = useState("");
+  const [groupDescription, setGroupDescription] = useState("");
+  const [groupCategory, setGroupCategory] = useState("");
   const [groupIsPublic, setGroupIsPublic] = useState(true);
+  const [groupRequiresApproval, setGroupRequiresApproval] = useState(false);
+  const [groupAvatarUri, setGroupAvatarUri] = useState<string | null>(null);
+  const [groupSheetTab, setGroupSheetTab] = useState<"details" | "members">("details");
+  const [titleFocused, setTitleFocused] = useState(false);
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
   const [searchGroupQuery, setSearchGroupQuery] = useState("");
   const [groupBusy, setGroupBusy] = useState(false);
@@ -92,6 +110,7 @@ export default function ChatScreen() {
   const [memberSearchResults, setMemberSearchResults] = useState<ChatContact[]>([]);
   const [memberSearchLoading, setMemberSearchLoading] = useState(false);
   const [memberSearchError, setMemberSearchError] = useState<string | null>(null);
+  const [selectedMemberProfiles, setSelectedMemberProfiles] = useState<Map<string, ChatContact>>(new Map());
 
   useEffect(() => {
     if (!createGroupOpen) return;
@@ -134,50 +153,98 @@ export default function ChatScreen() {
 
   // Known contacts by default; once the admin searches, show every matching Eventis account.
   const memberPickerContacts = useMemo(() => {
-    if (!memberSearchQuery.trim()) return availableContacts;
+    const needle = memberSearchQuery.trim().toLowerCase();
+    if (!needle) return availableContacts;
     const known = new Set(availableContacts.map((c) => c.id));
     return [
       ...availableContacts.filter((c) =>
-        c.name.toLowerCase().includes(memberSearchQuery.trim().toLowerCase()),
+        c.name.toLowerCase().includes(needle) ||
+        (c.username && c.username.toLowerCase().includes(needle)) ||
+        (c.phone && c.phone.includes(needle)),
       ),
       ...memberSearchResults.filter((c) => !c.blocked && !known.has(c.id)),
     ];
   }, [availableContacts, memberSearchQuery, memberSearchResults]);
 
-  const resetCreateGroupForm = () => {
+  const pickGroupAvatar = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+      if (!result.canceled && result.assets[0]?.uri) {
+        setGroupAvatarUri(result.assets[0].uri);
+      }
+    } catch (e) {
+      console.warn("Avatar picker cancelled or error:", e);
+    }
+  };
+
+  const resetCreateGroupForm = useCallback(() => {
     setCreateGroupOpen(false);
     setMemberSearchQuery("");
     setMemberSearchResults([]);
     setMemberSearchError(null);
     setGroupTitle("");
+    setGroupDescription("");
+    setGroupCategory("");
     setGroupIsPublic(true);
+    setGroupRequiresApproval(false);
+    setGroupAvatarUri(null);
+    setGroupSheetTab("details");
+    setTitleFocused(false);
     setSelectedMembers([]);
-  };
+    setSelectedMemberProfiles(new Map());
+    setGroupModalError(null);
+  }, []);
 
   const handleCreateGroup = async () => {
-    if (!groupTitle.trim()) {
+    const trimmedTitle = groupTitle.trim();
+    if (!trimmedTitle) {
       setGroupModalError("Please enter a group name.");
+      setGroupSheetTab("details");
+      return;
+    }
+    if (trimmedTitle.length < 3) {
+      setGroupModalError("Group name must be at least 3 characters.");
+      setGroupSheetTab("details");
+      return;
+    }
+    if (trimmedTitle.length > 50) {
+      setGroupModalError("Group name cannot exceed 50 characters.");
+      setGroupSheetTab("details");
       return;
     }
     if (selectedMembers.length === 0) {
-      setGroupModalError("Add at least one member.");
+      setGroupModalError("Please select at least 1 member to add to the group.");
+      setGroupSheetTab("members");
       return;
     }
     setGroupBusy(true);
     setGroupModalError(null);
     try {
-      const convo = await chat.createGroup(groupTitle.trim(), selectedMembers, {
+      const convo = await chat.createGroup(trimmedTitle, selectedMembers, {
+        description: groupDescription.trim() || undefined,
+        category: groupCategory.trim() || undefined,
         isPublic: groupIsPublic,
-        // Private groups are invite/admin-add only (see joinGroup's isPublic
-        // check); "requires approval" only has meaning for public groups, and
-        // the UI no longer exposes that as a separate choice.
-        requiresApproval: false,
+        requiresApproval: groupIsPublic ? groupRequiresApproval : false,
       });
+      if (groupAvatarUri) {
+        try {
+          await chat.updateGroupAvatar(convo.id, groupAvatarUri);
+        } catch (avatarErr) {
+          console.warn("Could not set group avatar:", avatarErr);
+        }
+      }
       resetCreateGroupForm();
-      router.navigate({
-        pathname: "/chat/[id]",
-        params: { id: convo.id },
-      });
+      setTimeout(() => {
+        router.push({
+          pathname: "/chat/[id]",
+          params: { id: convo.id },
+        });
+      }, 100);
     } catch (err) {
       setGroupModalError(err instanceof Error ? err.message : "Could not create group.");
     } finally {
@@ -187,6 +254,7 @@ export default function ChatScreen() {
 
   const openCreateGroupWithName = (name: string) => {
     setJoinGroupOpen(false);
+    resetCreateGroupForm();
     setGroupTitle(name);
     setCreateGroupOpen(true);
   };
@@ -203,10 +271,12 @@ export default function ChatScreen() {
       setJoinGroupOpen(false);
       setSearchGroupQuery("");
       setJoinSuccessNotice(null);
-      router.navigate({
-        pathname: "/chat/[id]",
-        params: { id: convo.id },
-      });
+      setTimeout(() => {
+        router.push({
+          pathname: "/chat/[id]",
+          params: { id: convo.id },
+        });
+      }, 100);
     } catch (err) {
       setGroupModalError(err instanceof Error ? err.message : "Could not join group.");
     } finally {
@@ -214,10 +284,34 @@ export default function ChatScreen() {
     }
   };
 
-  const toggleMemberSelection = (contactId: string) => {
-    setSelectedMembers((prev) =>
-      prev.includes(contactId) ? prev.filter((id) => id !== contactId) : [...prev, contactId],
-    );
+  const toggleMemberSelection = (contact: ChatContact) => {
+    setSelectedMembers((prev) => {
+      const isSelected = prev.includes(contact.id);
+      if (isSelected) {
+        setSelectedMemberProfiles((map) => {
+          const next = new Map(map);
+          next.delete(contact.id);
+          return next;
+        });
+        return prev.filter((id) => id !== contact.id);
+      } else {
+        setSelectedMemberProfiles((map) => {
+          const next = new Map(map);
+          next.set(contact.id, contact);
+          return next;
+        });
+        return [...prev, contact.id];
+      }
+    });
+  };
+
+  const removeSelectedMember = (contactId: string) => {
+    setSelectedMembers((prev) => prev.filter((id) => id !== contactId));
+    setSelectedMemberProfiles((map) => {
+      const next = new Map(map);
+      next.delete(contactId);
+      return next;
+    });
   };
 
   const totalUnread = useMemo(
@@ -484,9 +578,10 @@ export default function ChatScreen() {
             renderItem={({ item }) => {
               const contact = chat.getContact(item.contactId);
               if (!contact) return null;
+              const rowContact = item.avatarUrl && !contact.avatarUrl ? { ...contact, avatarUrl: item.avatarUrl } : contact;
               return (
                 <ChatListRow
-                  contact={contact}
+                  contact={rowContact}
                   subtitle={item.lastMessage || "Start a conversation"}
                   lastMessageStatus={item.lastMessageStatus}
                   time={item.lastMessageAt}
@@ -749,9 +844,7 @@ export default function ChatScreen() {
               accessibilityLabel="Create a new group"
               onPress={() => {
                 setActionSheetOpen(false);
-                setGroupTitle("");
-                setSelectedMembers([]);
-                setGroupModalError(null);
+                resetCreateGroupForm();
                 setCreateGroupOpen(true);
               }}
               style={[styles.actionOption, { borderBottomColor: colors.border }]}
@@ -844,200 +937,692 @@ export default function ChatScreen() {
           behavior={Platform.OS === "ios" ? "padding" : undefined}
           style={styles.modalOverlay}
         >
-          <View style={[styles.modalSheet, styles.createGroupSheet, { backgroundColor: colors.card }]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={resetCreateGroupForm}
+            accessibilityLabel="Close modal"
+          />
+
+          <View
+            style={[
+              styles.customGroupSheet,
+              { backgroundColor: colors.isDark ? "#121318" : "#FFFFFF" },
+            ]}
+          >
+            {/* Sheet Handle */}
             <View style={styles.sheetHandle} />
-            <Text style={[styles.sheetTitle, { color: colors.foreground }]}>
-              Create Group
-            </Text>
 
-            <ScrollView
-              style={styles.createGroupScroll}
-              contentContainerStyle={{ paddingBottom: 4 }}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
-              <TextInput
-                value={groupTitle}
-                onChangeText={setGroupTitle}
-                placeholder="Group name (e.g. Kigali Nightlife, Tech Fest)"
-                placeholderTextColor={colors.mutedForeground}
-                style={[
-                  styles.modalInput,
-                  {
-                    backgroundColor: colors.input,
-                    borderColor: colors.border,
-                    color: colors.foreground,
-                  },
-                ]}
-                autoFocus
-              />
-
-              <View style={styles.privacySegmentRow}>
-                <Pressable
-                  onPress={() => setGroupIsPublic(true)}
-                  style={[
-                    styles.privacySegmentBtn,
-                    {
-                      backgroundColor: groupIsPublic ? colors.primary : colors.input,
-                      borderColor: groupIsPublic ? colors.primary : colors.border,
-                    },
-                  ]}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: groupIsPublic }}
-                >
-                  <Ionicons name="globe-outline" size={16} color={groupIsPublic ? "#FFFFFF" : colors.mutedForeground} />
-                  <Text style={{ color: groupIsPublic ? "#FFFFFF" : colors.foreground, fontFamily: "Inter_600SemiBold", fontSize: 14 }}>
-                    Public
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setGroupIsPublic(false)}
-                  style={[
-                    styles.privacySegmentBtn,
-                    {
-                      backgroundColor: !groupIsPublic ? colors.primary : colors.input,
-                      borderColor: !groupIsPublic ? colors.primary : colors.border,
-                    },
-                  ]}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: !groupIsPublic }}
-                >
-                  <Ionicons name="lock-closed-outline" size={16} color={!groupIsPublic ? "#FFFFFF" : colors.mutedForeground} />
-                  <Text style={{ color: !groupIsPublic ? "#FFFFFF" : colors.foreground, fontFamily: "Inter_600SemiBold", fontSize: 14 }}>
-                    Private
-                  </Text>
-                </Pressable>
-              </View>
-              <Text style={[styles.privacyHint, { color: colors.mutedForeground }]}>
-                {groupIsPublic
-                  ? "Anyone on Eventis can find this group and join directly."
-                  : "Only invited members can join. Not discoverable by search."}
-              </Text>
-
-              <View style={styles.sectionHeaderRow}>
-                <Text style={[styles.sectionHeading, { color: colors.mutedForeground }]}>
-                  Add Members ({selectedMembers.length} selected)
+            {/* Top Bar with Title & Close */}
+            <View style={styles.sheetTopBar}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.customSheetTitle, { color: colors.foreground }]}>
+                  New Group
+                </Text>
+                <Text style={{ color: colors.mutedForeground, fontSize: 12, fontFamily: "Inter_400Regular" }}>
+                  Create a community or event chat
                 </Text>
               </View>
+              <Pressable
+                onPress={resetCreateGroupForm}
+                style={[styles.customCloseBtn, { backgroundColor: colors.isDark ? "#22232A" : "#F1F5F9" }]}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+              >
+                <Ionicons name="close" size={18} color={colors.foreground} />
+              </Pressable>
+            </View>
 
-              <View
+            {/* Group Identity Hero Card - ALWAYS VISIBLE */}
+            <View
+              style={[
+                styles.groupHeroCard,
+                {
+                  backgroundColor: colors.isDark ? "#181920" : "#F8FAFC",
+                  borderColor: titleFocused
+                    ? colors.primary
+                    : groupModalError && !groupTitle.trim()
+                      ? colors.destructive
+                      : colors.isDark
+                        ? "#272832"
+                        : "#E2E8F0",
+                },
+              ]}
+            >
+              <Pressable
+                onPress={() => void pickGroupAvatar()}
+                accessibilityRole="button"
+                accessibilityLabel="Choose group photo"
+                style={styles.avatarPickerWrap}
+              >
+                {groupAvatarUri ? (
+                  <View style={styles.avatarPickerCircle}>
+                    <Image source={{ uri: groupAvatarUri }} style={styles.avatarPickerImg} />
+                    <View style={[styles.avatarEditBadge, { backgroundColor: colors.primary }]}>
+                      <Ionicons name="pencil" size={10} color="#FFFFFF" />
+                    </View>
+                  </View>
+                ) : (
+                  <View
+                    style={[
+                      styles.avatarPickerCircle,
+                      {
+                        backgroundColor: colors.isDark ? "#242530" : "#EEF2F6",
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <Ionicons name="camera" size={22} color={colors.primary} />
+                    <View style={[styles.avatarEditBadge, { backgroundColor: colors.primary }]}>
+                      <Ionicons name="add" size={11} color="#FFFFFF" />
+                    </View>
+                  </View>
+                )}
+                <Text style={[styles.avatarPickerLabel, { color: colors.mutedForeground }]}>
+                  {groupAvatarUri ? "Change photo" : "Group photo"}
+                </Text>
+              </Pressable>
+
+              <View style={styles.groupHeroInputCol}>
+                <View style={styles.groupNameHeaderRow}>
+                  <Text style={[styles.heroInputLabel, { color: colors.primary }]}>
+                    GROUP NAME <Text style={{ color: colors.destructive }}>*</Text>
+                  </Text>
+                  <Text style={[styles.charCountText, { color: colors.mutedForeground }]}>
+                    {groupTitle.length}/50
+                  </Text>
+                </View>
+
+                <TextInput
+                  value={groupTitle}
+                  onChangeText={(text) => {
+                    setGroupTitle(text);
+                    if (groupModalError) setGroupModalError(null);
+                  }}
+                  onFocus={() => setTitleFocused(true)}
+                  onBlur={() => setTitleFocused(false)}
+                  placeholder="e.g. Kigali Nightlife, Tech Kigali"
+                  placeholderTextColor={colors.isDark ? "#71717A" : "#94A3B8"}
+                  maxLength={50}
+                  style={[
+                    styles.heroTitleInput,
+                    {
+                      color: colors.foreground,
+                      backgroundColor: colors.isDark ? "#121318" : "#FFFFFF",
+                      borderColor: titleFocused
+                        ? colors.primary
+                        : colors.isDark
+                          ? "#2E303D"
+                          : "#CBD5E1",
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+
+            {/* Segmented Switcher */}
+            <View
+              style={[
+                styles.tabSwitcher,
+                { backgroundColor: colors.isDark ? "#181920" : "#F1F5F9" },
+              ]}
+            >
+              <Pressable
+                onPress={() => setGroupSheetTab("details")}
                 style={[
-                  styles.modalSearchBox,
-                  { backgroundColor: colors.input, borderColor: colors.border, marginBottom: 8 },
+                  styles.tabSwitchBtn,
+                  groupSheetTab === "details" && [
+                    styles.tabSwitchBtnActive,
+                    { backgroundColor: colors.isDark ? "#262732" : "#FFFFFF" },
+                  ],
                 ]}
               >
-                <Ionicons name="search" size={16} color={colors.mutedForeground} />
-                <TextInput
-                  value={memberSearchQuery}
-                  onChangeText={setMemberSearchQuery}
-                  placeholder="Search all Eventis users by name or username"
-                  placeholderTextColor={colors.mutedForeground}
-                  style={[styles.modalSearchInput, { color: colors.foreground }]}
+                <Ionicons
+                  name="options-outline"
+                  size={15}
+                  color={groupSheetTab === "details" ? colors.primary : colors.mutedForeground}
                 />
-                {memberSearchLoading ? <ActivityIndicator size="small" color={colors.primary} /> : null}
-              </View>
-
-              {memberSearchError ? (
-                <Text style={[styles.modalErrorText, { color: colors.destructive }]}>
-                  {memberSearchError}
+                <Text
+                  style={[
+                    styles.tabSwitchText,
+                    {
+                      color: groupSheetTab === "details" ? colors.foreground : colors.mutedForeground,
+                      fontFamily: groupSheetTab === "details" ? "Inter_700Bold" : "Inter_500Medium",
+                    },
+                  ]}
+                >
+                  Settings & Details
                 </Text>
-              ) : null}
+              </Pressable>
 
-              {memberPickerContacts.length === 0 ? (
-                <Text style={[styles.emptyPrompt, { color: colors.mutedForeground }]}>
-                  {memberSearchQuery.trim()
-                    ? `No Eventis users matching "${memberSearchQuery.trim()}"`
-                    : "No contacts yet — search above to find any Eventis user."}
+              <Pressable
+                onPress={() => setGroupSheetTab("members")}
+                style={[
+                  styles.tabSwitchBtn,
+                  groupSheetTab === "members" && [
+                    styles.tabSwitchBtnActive,
+                    { backgroundColor: colors.isDark ? "#262732" : "#FFFFFF" },
+                  ],
+                ]}
+              >
+                <Ionicons
+                  name="people-outline"
+                  size={15}
+                  color={groupSheetTab === "members" ? colors.primary : colors.mutedForeground}
+                />
+                <Text
+                  style={[
+                    styles.tabSwitchText,
+                    {
+                      color: groupSheetTab === "members" ? colors.foreground : colors.mutedForeground,
+                      fontFamily: groupSheetTab === "members" ? "Inter_700Bold" : "Inter_500Medium",
+                    },
+                  ]}
+                >
+                  Members {selectedMembers.length > 0 ? `(${selectedMembers.length})` : "(Min 1)"}
                 </Text>
-              ) : (
-                memberPickerContacts.map((contact) => {
-                  const isSelected = selectedMembers.includes(contact.id);
-                  return (
-                    <Pressable
-                      key={contact.id}
-                      onPress={() => toggleMemberSelection(contact.id)}
-                      style={[
-                        styles.contactRowSelect,
-                        { borderBottomColor: colors.border },
-                      ]}
-                    >
-                      <View style={styles.contactSelectAvatarBox}>
-                        {contact.avatarUrl ? (
-                          <Image
-                            source={{ uri: contact.avatarUrl }}
-                            style={styles.contactSelectAvatar}
-                          />
-                        ) : (
-                          <View
-                            style={[
-                              styles.contactSelectAvatar,
-                              { backgroundColor: colors.secondary, alignItems: "center", justifyContent: "center" },
-                            ]}
-                          >
-                            <Ionicons name="person" size={16} color={colors.mutedForeground} />
-                          </View>
-                        )}
-                      </View>
-                      <Text
+              </Pressable>
+            </View>
+
+            {/* Tab 1: Details & Settings */}
+            {groupSheetTab === "details" ? (
+              <ScrollView
+                style={styles.createGroupScroll}
+                contentContainerStyle={{ paddingBottom: 16 }}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                showsVerticalScrollIndicator={false}
+              >
+                {/* Description */}
+                <Text style={[styles.customSectionLabel, { color: colors.foreground }]}>
+                  Description <Text style={{ color: colors.mutedForeground, fontSize: 11, fontFamily: "Inter_400Regular" }}>(optional)</Text>
+                </Text>
+                <TextInput
+                  value={groupDescription}
+                  onChangeText={setGroupDescription}
+                  placeholder="What is this group about? (rules, vibes, topics)"
+                  placeholderTextColor={colors.isDark ? "#71717A" : "#94A3B8"}
+                  multiline
+                  maxLength={240}
+                  style={[
+                    styles.customTextarea,
+                    {
+                      backgroundColor: colors.isDark ? "#181920" : "#F8FAFC",
+                      borderColor: colors.isDark ? "#282935" : "#E2E8F0",
+                      color: colors.foreground,
+                    },
+                  ]}
+                />
+
+                {/* Category suggestions */}
+                <Text style={[styles.customSectionLabel, { color: colors.foreground, marginTop: 14 }]}>
+                  Category
+                </Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.categoryPillsScroll}
+                >
+                  {QUICK_CATEGORIES.map((cat) => {
+                    const isSelected = groupCategory.toLowerCase() === cat.label.toLowerCase();
+                    return (
+                      <Pressable
+                        key={cat.label}
+                        onPress={() => setGroupCategory(isSelected ? "" : cat.label)}
                         style={[
-                          styles.contactSelectName,
-                          { color: colors.foreground, flex: 1 },
+                          styles.categoryPill,
+                          {
+                            backgroundColor: isSelected
+                              ? colors.primary
+                              : colors.isDark
+                                ? "#181920"
+                                : "#F8FAFC",
+                            borderColor: isSelected
+                              ? colors.primary
+                              : colors.isDark
+                                ? "#282935"
+                                : "#E2E8F0",
+                          },
                         ]}
                       >
-                        {contact.name}
+                        <Text style={{ fontSize: 13, marginRight: 4 }}>{cat.emoji}</Text>
+                        <Text
+                          style={[
+                            styles.categoryPillText,
+                            {
+                              color: isSelected ? "#FFFFFF" : colors.foreground,
+                              fontFamily: isSelected ? "Inter_700Bold" : "Inter_500Medium",
+                            },
+                          ]}
+                        >
+                          {cat.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                {/* Privacy Card */}
+                <Text style={[styles.customSectionLabel, { color: colors.foreground, marginTop: 14 }]}>
+                  Privacy & Access
+                </Text>
+                <View
+                  style={[
+                    styles.privacyCard,
+                    {
+                      backgroundColor: colors.isDark ? "#181920" : "#F8FAFC",
+                      borderColor: colors.isDark ? "#282935" : "#E2E8F0",
+                    },
+                  ]}
+                >
+                  <Pressable
+                    onPress={() => setGroupIsPublic((v) => !v)}
+                    style={styles.privacyRow}
+                  >
+                    <View
+                      style={[
+                        styles.privacyIconWrap,
+                        {
+                          backgroundColor: groupIsPublic
+                            ? "rgba(2,132,199,0.12)"
+                            : colors.isDark
+                              ? "#262732"
+                              : "#E2E8F0",
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name={groupIsPublic ? "globe" : "lock-closed"}
+                        size={18}
+                        color={groupIsPublic ? colors.primary : colors.mutedForeground}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.privacyTitle, { color: colors.foreground }]}>
+                        {groupIsPublic ? "Public Group" : "Private Group"}
                       </Text>
+                      <Text style={[styles.privacySubtitle, { color: colors.mutedForeground }]}>
+                        {groupIsPublic
+                          ? "Anyone can discover & join via search"
+                          : "Invite-only, hidden from search results"}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.checkbox,
+                        {
+                          borderColor: groupIsPublic ? colors.primary : colors.mutedForeground,
+                          backgroundColor: groupIsPublic ? colors.primary : "transparent",
+                        },
+                      ]}
+                    >
+                      {groupIsPublic ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
+                    </View>
+                  </Pressable>
+
+                  {groupIsPublic ? (
+                    <Pressable
+                      onPress={() => setGroupRequiresApproval((v) => !v)}
+                      style={[
+                        styles.privacyRow,
+                        {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: colors.isDark ? "#282935" : "#E2E8F0",
+                          marginTop: 8,
+                          paddingTop: 12,
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.privacyIconWrap,
+                          {
+                            backgroundColor: groupRequiresApproval
+                              ? "rgba(245,158,11,0.15)"
+                              : colors.isDark
+                                ? "#262732"
+                                : "#E2E8F0",
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name="shield-checkmark"
+                          size={18}
+                          color={groupRequiresApproval ? "#F59E0B" : colors.mutedForeground}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.privacyTitle, { color: colors.foreground }]}>
+                          Require Admin Approval
+                        </Text>
+                        <Text style={[styles.privacySubtitle, { color: colors.mutedForeground }]}>
+                          Admins review requests before new members can enter
+                        </Text>
+                      </View>
                       <View
                         style={[
                           styles.checkbox,
                           {
-                            borderColor: isSelected ? colors.primary : colors.mutedForeground,
-                            backgroundColor: isSelected ? colors.primary : "transparent",
+                            borderColor: groupRequiresApproval ? "#F59E0B" : colors.mutedForeground,
+                            backgroundColor: groupRequiresApproval ? "#F59E0B" : "transparent",
                           },
                         ]}
                       >
-                        {isSelected ? (
-                          <Ionicons name="checkmark" size={14} color="#FFFFFF" />
-                        ) : null}
+                        {groupRequiresApproval ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
                       </View>
                     </Pressable>
-                  );
-                })
-              )}
-            </ScrollView>
+                  ) : null}
+                </View>
+              </ScrollView>
+            ) : (
+              /* Tab 2: Members Selection */
+              <View style={{ flex: 1 }}>
+                {/* Notice when no members are selected yet */}
+                {selectedMembers.length === 0 ? (
+                  <View
+                    style={[
+                      styles.memberRequirementCard,
+                      {
+                        backgroundColor: colors.isDark ? "#181920" : "#F8FAFC",
+                        borderColor: colors.isDark ? "#282935" : "#E2E8F0",
+                      },
+                    ]}
+                  >
+                    <Ionicons name="people-outline" size={18} color={colors.primary} />
+                    <Text
+                      style={[
+                        styles.memberRequirementText,
+                        { color: colors.isDark ? "#CBD5E1" : "#475569" },
+                      ]}
+                    >
+                      Select at least 1 contact below to add to your group.
+                    </Text>
+                  </View>
+                ) : null}
 
+                {/* Selected members chips */}
+                {selectedMembers.length > 0 ? (
+                  <View style={styles.selectedMembersContainer}>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.selectedMembersScroll}
+                      keyboardShouldPersistTaps="handled"
+                    >
+                      {selectedMembers.map((memberId) => {
+                        const profile =
+                          selectedMemberProfiles.get(memberId) || chat.getContact(memberId);
+                        const name = profile?.name || "Member";
+                        return (
+                          <View
+                            key={memberId}
+                            style={[
+                              styles.selectedMemberChip,
+                              {
+                                backgroundColor: colors.isDark ? "#181920" : "#F1F5F9",
+                                borderColor: colors.isDark ? "#282935" : "#CBD5E1",
+                              },
+                            ]}
+                          >
+                            {profile?.avatarUrl ? (
+                              <Image source={{ uri: profile.avatarUrl }} style={styles.selectedMemberAvatar} />
+                            ) : (
+                              <View
+                                style={[
+                                  styles.selectedMemberAvatar,
+                                  {
+                                    backgroundColor: colors.primary,
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                  },
+                                ]}
+                              >
+                                <Ionicons name="person" size={12} color="#FFFFFF" />
+                              </View>
+                            )}
+                            <Text numberOfLines={1} style={[styles.selectedMemberName, { color: colors.foreground }]}>
+                              {name}
+                            </Text>
+                            <Pressable
+                              onPress={() => removeSelectedMember(memberId)}
+                              hitSlop={6}
+                              style={[
+                                styles.removeMemberBtn,
+                                { backgroundColor: colors.isDark ? "#3F3F46" : "#CBD5E1" },
+                              ]}
+                              accessibilityLabel={`Remove ${name}`}
+                            >
+                              <Ionicons name="close" size={10} color={colors.isDark ? "#FFFFFF" : "#334155"} />
+                            </Pressable>
+                          </View>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                ) : null}
+
+                {/* Member Search input */}
+                <View
+                  style={[
+                    styles.customSearchBox,
+                    {
+                      backgroundColor: colors.isDark ? "#181920" : "#F8FAFC",
+                      borderColor: colors.isDark ? "#282935" : "#E2E8F0",
+                    },
+                  ]}
+                >
+                  <Ionicons name="search" size={18} color={colors.mutedForeground} />
+                  <TextInput
+                    value={memberSearchQuery}
+                    onChangeText={setMemberSearchQuery}
+                    placeholder="Search Eventis users by name or @username..."
+                    placeholderTextColor={colors.isDark ? "#71717A" : "#94A3B8"}
+                    style={[styles.customSearchInput, { color: colors.foreground }]}
+                  />
+                  {memberSearchLoading ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : memberSearchQuery ? (
+                    <Pressable onPress={() => setMemberSearchQuery("")} hitSlop={8}>
+                      <Ionicons name="close-circle" size={18} color={colors.mutedForeground} />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {memberSearchError ? (
+                  <Text style={[styles.modalErrorText, { color: colors.destructive }]}>
+                    {memberSearchError}
+                  </Text>
+                ) : null}
+
+                <FlatList
+                  data={memberPickerContacts}
+                  keyExtractor={(contact) => contact.id}
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ paddingBottom: 16 }}
+                  keyboardShouldPersistTaps="handled"
+                  ListEmptyComponent={
+                    <View style={{ paddingVertical: 24, alignItems: "center" }}>
+                      <Ionicons
+                        name="people-outline"
+                        size={32}
+                        color={colors.mutedForeground}
+                        style={{ marginBottom: 8 }}
+                      />
+                      <Text style={[styles.emptyPrompt, { color: colors.mutedForeground }]}>
+                        {memberSearchQuery.trim()
+                          ? `No Eventis users matching "${memberSearchQuery.trim()}"`
+                          : "Type in the search box to find and invite Eventis users."}
+                      </Text>
+                    </View>
+                  }
+                  renderItem={({ item: contact }) => {
+                    const isSelected = selectedMembers.includes(contact.id);
+                    return (
+                      <Pressable
+                        key={contact.id}
+                        onPress={() => toggleMemberSelection(contact)}
+                        style={[
+                          styles.contactRowSelect,
+                          { borderBottomColor: colors.isDark ? "#1F2028" : "#F1F5F9" },
+                        ]}
+                      >
+                        <View style={styles.contactSelectAvatarBox}>
+                          {contact.avatarUrl ? (
+                            <Image
+                              source={{ uri: contact.avatarUrl }}
+                              style={styles.contactSelectAvatar}
+                            />
+                          ) : (
+                            <View
+                              style={[
+                                styles.contactSelectAvatar,
+                                {
+                                  backgroundColor: colors.isDark ? "#27272A" : "#EEF2F6",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                },
+                              ]}
+                            >
+                              <Ionicons name="person" size={16} color={colors.mutedForeground} />
+                            </View>
+                          )}
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.contactSelectName,
+                              { color: colors.foreground },
+                            ]}
+                          >
+                            {contact.name}
+                          </Text>
+                          {contact.headline ? (
+                            <Text
+                              numberOfLines={1}
+                              style={{ color: colors.mutedForeground, fontSize: 12 }}
+                            >
+                              {contact.headline}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <View
+                          style={[
+                            styles.checkbox,
+                            {
+                              borderColor: isSelected ? colors.primary : colors.mutedForeground,
+                              backgroundColor: isSelected ? colors.primary : "transparent",
+                            },
+                          ]}
+                        >
+                          {isSelected ? (
+                            <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                          ) : null}
+                        </View>
+                      </Pressable>
+                    );
+                  }}
+                />
+              </View>
+            )}
+
+            {/* Error Banner */}
             {groupModalError ? (
-              <Text style={[styles.modalErrorText, { color: colors.destructive }]}>
-                {groupModalError}
-              </Text>
+              <View style={[styles.errorBanner, { backgroundColor: "rgba(239, 68, 68, 0.12)" }]}>
+                <Ionicons name="alert-circle" size={16} color={colors.destructive} />
+                <Text style={[styles.modalErrorText, { color: colors.destructive, flex: 1, marginTop: 0 }]}>
+                  {groupModalError}
+                </Text>
+              </View>
             ) : null}
 
-            <View style={styles.modalBtnRow}>
+            {/* Sticky Action Footer */}
+            <View style={styles.sheetFooterWrap}>
               <Pressable
-                onPress={resetCreateGroupForm}
+                onPress={() => {
+                  const trimmed = groupTitle.trim();
+                  if (!trimmed) {
+                    setGroupModalError("Please enter a group name.");
+                    setGroupSheetTab("details");
+                    return;
+                  }
+                  if (trimmed.length < 3) {
+                    setGroupModalError("Group name must be at least 3 characters.");
+                    setGroupSheetTab("details");
+                    return;
+                  }
+                  if (selectedMembers.length === 0) {
+                    setGroupModalError("Please select at least 1 member to add to the group.");
+                    setGroupSheetTab("members");
+                    return;
+                  }
+                  void handleCreateGroup();
+                }}
                 disabled={groupBusy}
-                style={[styles.modalActionBtn, { backgroundColor: colors.secondary }]}
-              >
-                <Text style={{ color: colors.foreground, fontFamily: "Inter_600SemiBold" }}>
-                  Cancel
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={handleCreateGroup}
-                disabled={groupBusy || !groupTitle.trim() || selectedMembers.length === 0}
                 style={[
-                  styles.modalActionBtn,
+                  styles.createGroupSubmitBtn,
                   {
-                    backgroundColor: colors.primary,
-                    opacity: !groupBusy && (!groupTitle.trim() || selectedMembers.length === 0) ? 0.6 : 1,
+                    backgroundColor:
+                      !groupTitle.trim() || groupTitle.trim().length < 3
+                        ? colors.isDark
+                          ? "#27272A"
+                          : "#CBD5E1"
+                        : selectedMembers.length === 0
+                          ? colors.isDark
+                            ? "#1E293B"
+                            : "#E2E8F0"
+                          : colors.primary,
+                    opacity: groupBusy ? 0.7 : 1,
                   },
                 ]}
               >
                 {groupBusy ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Text style={{ color: "#FFFFFF", fontFamily: "Inter_600SemiBold" }}>
-                    Create Group
-                  </Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Ionicons
+                      name={
+                        !groupTitle.trim() || groupTitle.trim().length < 3
+                          ? "alert-circle-outline"
+                          : selectedMembers.length === 0
+                            ? "people"
+                            : "sparkles"
+                      }
+                      size={18}
+                      color={
+                        !groupTitle.trim() || groupTitle.trim().length < 3
+                          ? colors.isDark
+                            ? "#71717A"
+                            : "#94A3B8"
+                          : selectedMembers.length === 0
+                            ? colors.primary
+                            : "#FFFFFF"
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.createGroupSubmitText,
+                        {
+                          color:
+                            !groupTitle.trim() || groupTitle.trim().length < 3
+                              ? colors.isDark
+                                ? "#71717A"
+                                : "#94A3B8"
+                              : selectedMembers.length === 0
+                                ? colors.primary
+                                : "#FFFFFF",
+                        },
+                      ]}
+                    >
+                      {!groupTitle.trim()
+                        ? "Enter Group Name"
+                        : groupTitle.trim().length < 3
+                          ? "Name Too Short (Min 3 Chars)"
+                          : selectedMembers.length === 0
+                            ? "Next: Select Members (1+ Required)"
+                            : `Create Group with ${selectedMembers.length} Member${selectedMembers.length === 1 ? "" : "s"}`}
+                    </Text>
+                  </View>
                 )}
               </Pressable>
             </View>
@@ -1436,43 +2021,6 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
     textAlign: "center",
   },
-  newlyJoinedSection: {
-    paddingTop: 10,
-    paddingBottom: 14,
-    paddingHorizontal: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  newlyJoinedHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginBottom: 10,
-  },
-  newlyJoinedTitle: {
-    fontSize: 11,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: 0.5,
-    textTransform: "uppercase",
-  },
-  newlyJoinedScroll: {
-    gap: 12,
-  },
-  newlyJoinedItem: {
-    alignItems: "center",
-    width: 58,
-    gap: 4,
-  },
-  newlyJoinedBadge: {
-    position: "absolute",
-    bottom: 0,
-    right: 0,
-    width: 15,
-    height: 15,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 2,
-  },
   empty: {
     flex: 1,
     alignItems: "center",
@@ -1511,12 +2059,314 @@ const styles = StyleSheet.create({
     padding: 20,
     paddingBottom: Platform.OS === "ios" ? 36 : 24,
   },
-  createGroupSheet: {
-    maxHeight: "90%",
+  customGroupSheet: {
+    height: "90%",
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: Platform.OS === "ios" ? 34 : 20,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: -6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 16,
+    elevation: 20,
+  },
+  customSheetTitle: {
+    fontSize: 20,
+    fontFamily: "Inter_700Bold",
+  },
+  customCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  groupHeroCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 14,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    gap: 14,
+    marginTop: 10,
+    marginBottom: 12,
+  },
+  avatarPickerWrap: {
+    alignItems: "center",
+    gap: 4,
+  },
+  avatarPickerCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+    borderWidth: 1,
+  },
+  avatarPickerImg: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+  },
+  avatarEditBadge: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 2,
+    borderColor: "#FFFFFF",
+  },
+  avatarPickerLabel: {
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+  },
+  groupHeroInputCol: {
+    flex: 1,
+    gap: 6,
+  },
+  groupNameHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  heroInputLabel: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.6,
+  },
+  charCountText: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+  },
+  heroTitleInput: {
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    paddingHorizontal: 12,
+    fontSize: 15,
+    fontFamily: "Inter_600SemiBold",
+  },
+  tabSwitcher: {
+    flexDirection: "row",
+    borderRadius: 12,
+    padding: 3,
+    marginBottom: 12,
+  },
+  tabSwitchBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  tabSwitchBtnActive: {
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.12,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  tabSwitchText: {
+    fontSize: 13,
+  },
+  customSectionLabel: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+    marginBottom: 6,
+  },
+  customTextarea: {
+    minHeight: 64,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 10,
+    fontSize: 14,
+    fontFamily: "Inter_400Regular",
+    textAlignVertical: "top",
+  },
+  privacyCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+  },
+  privacyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  privacyIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  privacyTitle: {
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+  },
+  privacySubtitle: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    marginTop: 1,
+  },
+  customSearchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    height: 44,
+    gap: 8,
+    marginBottom: 10,
+  },
+  customSearchInput: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: "Inter_500Medium",
+  },
+  sheetFooterWrap: {
+    paddingTop: 12,
+  },
+  createGroupSubmitBtn: {
+    height: 50,
+    borderRadius: 25,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#00A3FF",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  createGroupSubmitText: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+  },
+  sheetTopBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 6,
+  },
+  sheetCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  createGroupTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 10,
+  },
+  createGroupAvatarBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  inputLabel: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+    marginBottom: 6,
+    marginTop: 4,
+  },
+  modalTextarea: {
+    height: 64,
+    paddingTop: 10,
+    textAlignVertical: "top",
+  },
+  categoryPillsScroll: {
+    gap: 8,
+    paddingBottom: 10,
+  },
+  categoryPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  categoryPillText: {
+    fontSize: 12,
+  },
+  selectedMembersContainer: {
+    marginBottom: 10,
+  },
+  selectedMembersScroll: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  selectedMemberChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingLeft: 4,
+    paddingRight: 8,
+    paddingVertical: 4,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 6,
+  },
+  selectedMemberAvatar: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+  },
+  selectedMemberName: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    maxWidth: 80,
+  },
+  removeMemberBtn: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    padding: 10,
+    borderRadius: 10,
+    marginTop: 6,
+    marginBottom: 2,
   },
   createGroupScroll: {
     flex: 1,
     marginVertical: 6,
+  },
+  memberRequirementCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginHorizontal: 18,
+    marginTop: 8,
+    marginBottom: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  memberRequirementText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 13,
+    lineHeight: 18,
+    flex: 1,
   },
   sheetHandle: {
     width: 38,
@@ -1564,6 +2414,43 @@ const styles = StyleSheet.create({
     alignItems: "center",
     width: 58,
     gap: 4,
+  },
+  newlyJoinedSection: {
+    paddingTop: 10,
+    paddingBottom: 14,
+    paddingHorizontal: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  newlyJoinedHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 10,
+  },
+  newlyJoinedTitle: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.5,
+    textTransform: "uppercase",
+  },
+  newlyJoinedScroll: {
+    gap: 12,
+  },
+  newlyJoinedItem: {
+    alignItems: "center",
+    width: 58,
+    gap: 4,
+  },
+  newlyJoinedBadge: {
+    position: "absolute",
+    bottom: 0,
+    right: 0,
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 2,
   },
   modalSubDesc: {
     fontSize: 13,
@@ -1660,25 +2547,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  privacySegmentRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginTop: 10,
-  },
-  privacySegmentBtn: {
-    flex: 1,
+  groupToggleRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    height: 44,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  privacyHint: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-    marginTop: 6,
+    gap: 12,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    marginTop: 4,
   },
   modalErrorText: {
     fontSize: 12,

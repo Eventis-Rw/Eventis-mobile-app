@@ -39,7 +39,8 @@ import {
 export default function HomeScreen() {
   const colors = useColors();
   const router = useRouter();
-  const { width } = useWindowDimensions();
+  const insets = useAppSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
   const { profiles, isLoading, error, refreshProfiles, getConnectionStatus } = useLoveProfiles();
   const { connectWithNote, upgradePrompt } = useLoveConnect();
   const { accept } = useConnectionActions();
@@ -51,13 +52,46 @@ export default function HomeScreen() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [ageSheetOpen, setAgeSheetOpen] = useState(false);
   const [filters, setFilters] = useState<Filters>(defaultFilters);
+  const [slideshowTick, setSlideshowTick] = useState(0);
   const deferredQuery = useDeferredValue(query);
+
+  // Single shared slideshow clock so every visible card switches its background photo at the exact same time,
+  // with a randomized interval so the moment of switching stays fresh and unpredictable.
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const delay = Math.floor(2800 + Math.random() * 2600);
+      timer = setTimeout(() => {
+        if (cancelled) return;
+        setSlideshowTick((tick) => tick + 1);
+        scheduleNext();
+      }, delay);
+    };
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
   const ageSearch = useLoveAgeRangeMatches(country, filters.ageRange);
-  // Compact cards: two per row on phones, more as the screen widens.
+  // 2 cards per row on phones, sized dynamically so 4 complete cards (2x2) are visible at once.
   const columns = width >= 960 ? 4 : width >= 600 ? 3 : 2;
-  const horizontalPadding = width < 360 ? 12 : 16;
+  const horizontalPadding = width < 360 ? 10 : 14;
   const gridWidth = Math.min(width - horizontalPadding * 2, MAX_GRID_WIDTH);
   const cellWidth = (gridWidth - GRID_GAP * (columns - 1)) / columns;
+  const coverHeight = useMemo(() => {
+    const topBarHeight = insets.top + 52;
+    const tabBarHeight = 58 + insets.bottom;
+    const headerHeight = 84;
+    const availableGridHeight = height - topBarHeight - tabBarHeight - headerHeight;
+    const targetRowHeight = Math.floor((availableGridHeight - GRID_GAP * 2) / 2);
+    // Card body below cover is ~108px; clamp coverHeight so it always looks balanced and fits 2x2.
+    return Math.max(88, Math.min(134, targetRowHeight - 108));
+  }, [height, insets.top, insets.bottom]);
 
   const filteredProfiles = useMemo(() => {
     const shown = filterProfiles(profiles, { ...filters, query: deferredQuery });
@@ -109,12 +143,14 @@ export default function HomeScreen() {
       <LoveProfileCard
         profile={item}
         connectionStatus={getConnectionStatus(item.id)}
+        coverHeight={coverHeight}
+        slideshowTick={slideshowTick}
         onOpen={() => openProfile(item)}
         onConnect={() => void (getConnectionStatus(item.id) === "received" ? accept(item) : connectWithNote(item))}
         onMessage={() => openChat(item)}
       />
     </View>
-  ), [accept, cellWidth, connectWithNote, getConnectionStatus, openChat, openProfile]);
+  ), [accept, cellWidth, connectWithNote, coverHeight, getConnectionStatus, openChat, openProfile, slideshowTick]);
 
   const topBar = (
     <>
@@ -134,11 +170,11 @@ export default function HomeScreen() {
       <View style={[styles.root, { backgroundColor: colors.background }]}>
         {topBar}
         <View style={[styles.loadingContent, { paddingHorizontal: horizontalPadding }]}>
-          <Skeleton height={38} borderRadius={19} />
+          <Skeleton height={34} borderRadius={17} />
           {[0, 1].map((row) => (
             <View key={row} style={[styles.columnRow, styles.loadingGap]}>
-              <Skeleton width={cellWidth} height={cellWidth + 110} borderRadius={16} />
-              <Skeleton width={cellWidth} height={cellWidth + 110} borderRadius={16} />
+              <Skeleton width={cellWidth} height={coverHeight + 108} borderRadius={16} />
+              <Skeleton width={cellWidth} height={coverHeight + 108} borderRadius={16} />
             </View>
           ))}
         </View>
@@ -152,6 +188,7 @@ export default function HomeScreen() {
       <FlatList
         key={`love-grid-${columns}`}
         data={filteredProfiles}
+        extraData={slideshowTick}
         numColumns={columns}
         keyExtractor={(item) => item.id}
         renderItem={renderProfile}
@@ -322,12 +359,12 @@ function HomeTopBar({
   );
 }
 
-const GRID_GAP = 12;
+const GRID_GAP = 10;
 const MAX_GRID_WIDTH = 1080;
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  topBar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingBottom: 6 },
+  topBar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 4 },
   bellBadge: {
     position: "absolute",
     top: -4,
@@ -342,21 +379,21 @@ const styles = StyleSheet.create({
   },
   bellBadgeText: { color: "#FFFFFF", fontSize: 9, fontFamily: "Inter_700Bold" },
   brand: { flex: 1, flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 7 },
-  upgrade: { flexDirection: "row", alignItems: "center", gap: 5, height: 40, paddingHorizontal: 12, borderRadius: 20, backgroundColor: "#D4A017" },
+  upgrade: { flexDirection: "row", alignItems: "center", gap: 5, height: 38, paddingHorizontal: 12, borderRadius: 19, backgroundColor: "#D4A017" },
   upgradeText: { fontSize: 12, color: "#1A1300", fontFamily: "Inter_700Bold" },
-  brandText: { fontSize: 22, letterSpacing: -0.6, fontFamily: "Inter_700Bold" },
-  topIcon: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  listContent: { flexGrow: 1, paddingTop: 4, paddingBottom: 24 },
+  brandText: { fontSize: 21, letterSpacing: -0.6, fontFamily: "Inter_700Bold" },
+  topIcon: { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  listContent: { flexGrow: 1, paddingTop: 2, paddingBottom: 20 },
   loadingContent: { width: "100%", maxWidth: MAX_GRID_WIDTH, alignSelf: "center", paddingTop: 4 },
-  loadingGap: { marginTop: 18 },
-  header: { width: "100%", maxWidth: 1080, alignSelf: "center", paddingBottom: 10 },
-  searchBox: { minHeight: 52, marginTop: 6, borderWidth: 1, borderRadius: 17, flexDirection: "row", alignItems: "center", paddingHorizontal: 15 },
-  searchInput: { flex: 1, fontSize: 15, fontFamily: "Inter_400Regular", paddingHorizontal: 10, paddingVertical: 12 },
-  errorBanner: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderRadius: 15, paddingHorizontal: 13, paddingVertical: 11, marginBottom: 14 },
+  loadingGap: { marginTop: 10 },
+  header: { width: "100%", maxWidth: 1080, alignSelf: "center", paddingBottom: 4 },
+  searchBox: { minHeight: 48, marginTop: 4, borderWidth: 1, borderRadius: 16, flexDirection: "row", alignItems: "center", paddingHorizontal: 14 },
+  searchInput: { flex: 1, fontSize: 15, fontFamily: "Inter_400Regular", paddingHorizontal: 10, paddingVertical: 10 },
+  errorBanner: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderRadius: 15, paddingHorizontal: 13, paddingVertical: 11, marginBottom: 10 },
   errorText: { flex: 1, fontSize: 12, lineHeight: 17, fontFamily: "Inter_400Regular" },
   retryText: { fontSize: 12, fontFamily: "Inter_700Bold" },
-  resultsRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", marginTop: 4, marginBottom: 13 },
-  resultsTitle: { fontSize: 18, fontFamily: "Inter_700Bold" },
+  resultsRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", marginTop: 0, marginBottom: 8 },
+  resultsTitle: { fontSize: 16, fontFamily: "Inter_700Bold" },
   columnRow: { flexDirection: "row", gap: GRID_GAP, maxWidth: MAX_GRID_WIDTH, width: "100%", alignSelf: "center" },
   cardCell: { alignSelf: "stretch" },
   emptyState: { alignItems: "center", justifyContent: "center", paddingVertical: 70, paddingHorizontal: 24 },

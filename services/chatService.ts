@@ -122,6 +122,9 @@ export interface ChatMessage {
   sentAt: string;
   direction: "incoming" | "outgoing";
   status: "pending" | "sent" | "delivered" | "read";
+  senderId?: string;
+  senderName?: string;
+  senderAvatarUrl?: string;
   replyTo?: { id: string; text: string; direction: "incoming" | "outgoing" };
   editedAt?: string;
   forwarded?: boolean;

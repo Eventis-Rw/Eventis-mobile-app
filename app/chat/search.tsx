@@ -66,7 +66,7 @@ export default function ChatSearchScreen() {
     }
   };
   useEffect(() => {
-    if (callMode || chat.isDemoMode || (normalized.replace(/^@+/, "").length === 1)) {
+    if (callMode || chat.isDemoMode || !normalized) {
       directoryRequest.current += 1;
       setDirectoryUsers([]);
       setDirectoryError(null);
@@ -142,8 +142,8 @@ export default function ChatSearchScreen() {
       )
       .sort((a, b) => a.name.localeCompare(b.name));
     for (const groupInfo of [
-      { id: "phone-members", title: "Phone contacts on Eventis", contacts: contacts.filter((contact) => contact.isEventisUser) },
-      { id: "directory", title: "Eventis users", contacts: serverOnly },
+      { id: "phone-members", title: "Saved Contacts & Chats", contacts: contacts.filter((contact) => contact.isEventisUser) },
+      { id: "directory", title: "Eventis Directory (All Users)", contacts: serverOnly },
       { id: "invites", title: "Invite to Eventis", contacts: contacts.filter((contact) => !contact.isEventisUser) },
     ]) {
       const group = groupInfo.contacts;

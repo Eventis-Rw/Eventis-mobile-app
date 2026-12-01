@@ -8,6 +8,7 @@ export function useChatColors() {
   const isDark = scheme === "dark";
   return {
     ...base,
+    isDark,
     wallpaper: base.background,
     outgoing: isDark ? "rgba(255, 255, 255, 0.12)" : base.glass,
     incoming: isDark ? "#18181B" : base.card,
