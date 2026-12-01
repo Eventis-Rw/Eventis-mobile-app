@@ -73,7 +73,7 @@ export const LEGAL_CONTENT: Record<LegalContentKey, LegalDocument> = {
           },
           {
             "type": "p",
-            "text": "You must be at least 18 years old to create an Eventis account or use Eventis. FindLove is strictly for adults."
+            "text": "FindLove, the dating feature in Eventis, is strictly for adults. You must be at least 18 years old to use FindLove, and we check your age before your FindLove profile goes live."
           }
         ]
       },
@@ -473,7 +473,7 @@ export const LEGAL_CONTENT: Record<LegalContentKey, LegalDocument> = {
         "blocks": [
           {
             "type": "p",
-            "text": "Information you post publicly may be viewed, copied, indexed or shared by others. Information sent directly to another user is not the same as a public post, but recipients may copy or disclose it. Messages and call information are processed on our systems to deliver the service and may be reviewed where needed to investigate reports, protect users or comply with law. Use blocking and reporting tools and avoid sending financial credentials or identity documents through chat."
+            "text": "Information you post publicly may be viewed, copied, indexed or shared by others. Information sent directly to another user is not the same as a public post, but recipients may copy or disclose it. Messages and call information are stored and processed on Eventis systems to deliver the service. They are not end-to-end encrypted. Authorised Eventis staff may review them where needed to investigate reports, protect users or comply with law. Use blocking and reporting tools and avoid sending financial credentials or identity documents through chat."
           }
         ]
       },
@@ -535,7 +535,7 @@ export const LEGAL_CONTENT: Record<LegalContentKey, LegalDocument> = {
         "blocks": [
           {
             "type": "p",
-            "text": "Eventis accounts are for people aged 18 or older. FindLove and dating features are only for adults aged 18 or older. We do not knowingly allow children to use Eventis. If you believe a child has provided personal information contrary to our age rules, contact us so we can investigate and take appropriate action."
+            "text": "FindLove and dating features are only for adults aged 18 or older. Before a FindLove profile goes live, we check the member's date of birth and an ID photo. We do not knowingly allow anyone under 18 to use FindLove. If you believe someone under 18 is using FindLove, or that a child has provided personal information contrary to our age rules, contact us so we can investigate and take appropriate action."
           }
         ]
       },
@@ -595,7 +595,7 @@ export const LEGAL_CONTENT: Record<LegalContentKey, LegalDocument> = {
           },
           {
             "type": "p",
-            "text": "**What we use today.** Eventis currently uses only strictly necessary and preference technologies (for example, keeping you signed in and remembering your settings). We do not currently use third-party analytics or advertising cookies. If that changes, we will update this policy and, where required, ask for your consent first."
+            "text": "**What we use today.** Eventis does not use third-party analytics or advertising cookies or tools. The Eventis website stores your preferences (for example, your theme and saved events) in your browser's local storage. The Eventis app records first-party usage events, such as event and story views, saves, shares and link clicks, so we can show organisers how their events and stories perform; we do not share this with analytics or advertising companies. If that changes, we will update this policy and, where required, ask for your consent first."
           }
         ]
       },
@@ -659,7 +659,7 @@ export const LEGAL_CONTENT: Record<LegalContentKey, LegalDocument> = {
         "blocks": [
           {
             "type": "p",
-            "text": "Where required, non-essential cookies and tracking technologies stay off until you make an affirmative choice. You will be able to accept all, reject non-essential technologies, or customise your preferences with comparable ease, and to change your choice later through [to be confirmed]. Browser settings can also block or delete cookies, although essential features may stop working."
+            "text": "Where required, non-essential cookies and tracking technologies stay off until you make an affirmative choice. Eventis does not use non-essential cookies today. If we add them, we will first add a cookie settings control that lets you accept all, reject non-essential technologies, or customise your preferences with comparable ease, and change your choice later. Browser settings can also block or delete cookies, although essential features may stop working."
           },
           {
             "type": "p",
