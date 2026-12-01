@@ -8,7 +8,6 @@ import {
   AppState,
   BackHandler,
   Keyboard,
-  KeyboardAvoidingView,
   Modal,
   PanResponder,
   Platform,
@@ -22,6 +21,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useListedEvent } from "@/context/EventsContext";
 import { useChatOptional } from "@/context/ChatContext";
 import { StoryCanvas } from "@/components/StoryCanvas";
@@ -637,7 +637,8 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
               {isReplying ? (
                 /* Reply Mode with Keyboard & Emoji Quick Bar */
                 <KeyboardAvoidingView
-                  behavior={Platform.OS === "ios" ? "padding" : undefined}
+                  behavior="padding"
+                  automaticOffset={Platform.OS !== "web"}
                   keyboardVerticalOffset={Platform.OS === "ios" ? insets.bottom + 8 : 0}
                   style={styles.replyComposer}
                 >

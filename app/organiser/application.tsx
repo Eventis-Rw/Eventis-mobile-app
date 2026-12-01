@@ -6,7 +6,6 @@ import { Redirect, useRouter } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -15,6 +14,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import * as Haptics from "expo-haptics";
 
 import {
@@ -381,7 +381,8 @@ export default function OrganiserApplicationScreen() {
 
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior="padding"
+        automaticOffset={Platform.OS !== "web"}
       >
         <ScrollView
           contentContainerStyle={[

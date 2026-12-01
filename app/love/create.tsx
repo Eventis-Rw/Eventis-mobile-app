@@ -2,7 +2,8 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { Redirect, useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
 import { validateLovePhotos } from "@/utils/findLovePhotos";
 import { LovePhoneVerification } from "@/components/love/LovePhoneVerification";
@@ -172,7 +173,7 @@ export default function CreateLoveProfileScreen() {
   }
 
   return (
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardAvoidingView style={styles.flex} behavior="padding" automaticOffset={Platform.OS !== "web"}>
       <LoveScreenShell title="Create profile" onBack={back} stepLabel={values.accountType === "private" ? "Step 2 of 3" : "Step 2 of 2"}>
         {saveError ? <InlineError message={saveError} /> : null}
         <LoveProfileForm

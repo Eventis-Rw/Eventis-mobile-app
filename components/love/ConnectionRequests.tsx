@@ -6,7 +6,6 @@ import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   Image,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -15,6 +14,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
@@ -271,7 +271,7 @@ export function RequestMessageSheet({ profile, onClose }: { profile: LoveProfile
 
   return (
     <Modal visible={!!profile} transparent animationType="slide" onRequestClose={close} statusBarTranslucent>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <KeyboardAvoidingView style={styles.flex} behavior="padding" automaticOffset={Platform.OS !== "web"}>
         <Pressable style={styles.overlay} onPress={close} accessibilityRole="button" accessibilityLabel="Close">
           <Pressable
             onPress={() => undefined}

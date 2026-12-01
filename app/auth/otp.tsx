@@ -5,13 +5,13 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
@@ -177,7 +177,8 @@ export default function OTPScreen() {
 
       <KeyboardAvoidingView
         style={[styles.container, { paddingBottom: Math.max(insets.bottom, 16) + 20 }]}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior="padding"
+        automaticOffset={Platform.OS !== "web"}
       >
         {/* Verification Icon Badge */}
         <Animated.View

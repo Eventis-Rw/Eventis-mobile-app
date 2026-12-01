@@ -4,7 +4,6 @@ import {
   Animated,
   ImageBackground,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -17,6 +16,7 @@ import {
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { LinearGradient } from "expo-linear-gradient";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import {
   LIVE_GIFTS,
@@ -405,7 +405,8 @@ export function LiveRoomView({
       ) : null}
       <KeyboardAvoidingView
         pointerEvents="box-none"
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior="padding"
+        automaticOffset={Platform.OS !== "web"}
         style={StyleSheet.absoluteFill}
       >
         <View pointerEvents="box-none" onLayout={event => setBottomHeight(event.nativeEvent.layout.height)} style={[ui.bottomAnchor, sharedStage && !immersiveStage && ui.sharedBottom]}>
