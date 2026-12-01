@@ -37,8 +37,8 @@ const LoveProfilesContext = createContext<LoveProfilesContextValue | null>(null)
 export function LoveProfilesProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   // Discovery starts after onboarding submissions; interactions need approval.
-  const { canInteract, onboardingStep, status } = useMyLoveProfileState();
-  const readyToBrowse = !!user && status === "ready" && onboardingStep === "complete";
+  const { canInteract, onboardingStep, status, sessionStatus } = useMyLoveProfileState();
+  const readyToBrowse = sessionStatus === "active" && !!user && status === "ready" && onboardingStep === "complete";
   const [profiles, setProfiles] = useState<LoveProfile[]>([]);
   // True until the first load finishes, so screens show loading, not "unavailable".
   const [isLoading, setIsLoading] = useState(true);

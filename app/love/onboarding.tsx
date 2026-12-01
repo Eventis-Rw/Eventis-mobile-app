@@ -1,9 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useRouter } from "expo-router";
-import React from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import React, { useCallback, useState } from "react";
 import {
+  BackHandler,
   Image,
   Platform,
   Pressable,
@@ -13,9 +14,12 @@ import {
 } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 
+import { useExitFindLove } from "@/components/love/LoveHeader";
 import { useAuth } from "@/context/AuthContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { loveOnboardingRoute } from "@/utils/findLoveOnboarding";
+import { describeError } from "@/services/organiserService";
+import { InlineError } from "@/components/profile/ProfileSection";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 
 export const FINDLOVE_ONBOARDING_KEY = "@findlove_onboarding_seen_v1";
@@ -25,12 +29,35 @@ const heroArt = require("@/assets/images/findlove-onboarding-dark.png");
 
 export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => void } = {}) {
   const router = useRouter();
+  const exit = useExitFindLove();
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS === "web") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => { exit(); return true; });
+    return () => subscription.remove();
+  }, [exit]));
   const insets = useAppSafeAreaInsets();
-  const { onboardingStep, status } = useMyLoveProfile();
+  const { onboardingStep, status, myProfile, sessionStatus, sessionError, retrySession, signIn } = useMyLoveProfile();
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
 
   const { user } = useAuth();
+  const returning = !!user && sessionStatus === "signed_out";
+  const actionLabel = returning ? "Log in to FindLove" : sessionStatus === "error" ? "Try again" : myProfile ? "Continue to FindLove" : "Get started";
   const handleFinish = async () => {
+    if (opening) return;
     if (!user) { router.push("/auth/login" as any); return; }
+    if (sessionStatus === "error") { await retrySession(); return; }
+    if (returning) {
+      setOpening(true);
+      setOpenError(null);
+      try {
+        await signIn();
+        router.replace("/love");
+      } catch (err) {
+        setOpenError(describeError(err, "We couldn't log you into FindLove. Please try again."));
+      } finally { setOpening(false); }
+      return;
+    }
     if (status !== "ready") return;
     try {
       await AsyncStorage.setItem(FINDLOVE_ONBOARDING_KEY, "true");
@@ -45,13 +72,7 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
     if (!onDone) router.replace(loveOnboardingRoute(onboardingStep) as any);
   };
 
-  const handleExitToEventis = () => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace("/(tabs)");
-    }
-  };
+  const handleExitToEventis = exit;
 
   return (
     <View style={styles.root}>
@@ -107,9 +128,9 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
           entering={Platform.OS !== "web" ? FadeInDown.delay(100).duration(450) : undefined}
           style={styles.textBlock}
         >
-          <Text style={styles.title}>Find love where moments happen.</Text>
+          <Text style={styles.title}>{returning ? "Welcome back to FindLove." : "Find love where moments happen."}</Text>
           <Text style={styles.subtitle}>
-            Connect with people who share your vibe at concerts, festivals, and nights out.
+            {returning ? "Log in with your Eventis account to return to your FindLove profile." : "Connect with people who share your vibe at concerts, festivals, and nights out."}
           </Text>
         </Animated.View>
 
@@ -117,18 +138,20 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
           entering={Platform.OS !== "web" ? FadeInDown.delay(200).duration(450) : undefined}
           style={styles.actionSection}
         >
-          {/* Primary CTA Button (Solid Brand Pink, No Gradient, No Arrow) */}
+          {openError || sessionError ? <InlineError message={openError ?? sessionError!} /> : null}
+          {/* The same welcome illustration is used for first-time setup and login. */}
           <Pressable
             onPress={() => void handleFinish()}
-            disabled={!!user && status !== "ready"}
+            disabled={opening || (!!user && sessionStatus !== "signed_out" && sessionStatus !== "error" && status !== "ready")}
             style={({ pressed }) => [
               styles.primaryBtn,
               { opacity: pressed ? 0.88 : 1 },
             ]}
             accessibilityRole="button"
-            accessibilityLabel="Get started with FindLove"
+            accessibilityLabel={actionLabel}
+            accessibilityState={{ busy: opening }}
           >
-            <Text style={styles.primaryBtnText}>Get started</Text>
+            <Text style={styles.primaryBtnText}>{opening ? "Logging in…" : actionLabel}</Text>
           </Pressable>
 
         </Animated.View>

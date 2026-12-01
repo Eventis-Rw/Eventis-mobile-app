@@ -9,6 +9,7 @@ import { RequestMessageSheet, useConnectionActions } from "@/components/love/Con
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import { useLoveConnect } from "@/components/love/UpgradePrompt";
 import { useLoveProfiles } from "@/context/LoveProfilesContext";
+import { useLoveMessageNavigation } from "@/hooks/useLoveMessageNavigation";
 import { useColors } from "@/hooks/useColors";
 
 export default function LoveProfileDetailScreen() {
@@ -19,6 +20,7 @@ export default function LoveProfileDetailScreen() {
   const { isLoading, getProfileById, getConnectionStatus } = useLoveProfiles();
   const { connectWithNote, upgradePrompt } = useLoveConnect();
   const { accept } = useConnectionActions();
+  const openMessage = useLoveMessageNavigation();
   const [imageFailed, setImageFailed] = useState(false);
   const [replyOpen, setReplyOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -71,8 +73,7 @@ export default function LoveProfileDetailScreen() {
   // Message works before connecting too: one message goes with the request
   // (or, for a request they sent, one reply). Connected members chat freely.
   function messageAction() {
-    if (received) setReplyOpen(true);
-    else router.push({ pathname: "/love/chat/[id]", params: { id: profileId } } as any);
+    openMessage(profileId, received ? () => setReplyOpen(true) : undefined);
   }
 
   const connectLabel = connected ? "Connected" : pending ? "Pending" : received ? "Accept" : "Connect";

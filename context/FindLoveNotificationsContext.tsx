@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 
+import { useMyLoveProfileState } from "@/context/MyLoveProfileContext";
 import { useAuth } from "@/context/AuthContext";
 import { useFindLoveDemo, type LoveActivityType } from "@/context/FindLoveDemoContext";
 import {
@@ -46,7 +47,10 @@ const FindLoveNotificationsContext = createContext<FindLoveNotificationsValue | 
 
 export function FindLoveNotificationsProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
-  const userId = user?.id;
+  const { sessionStatus } = useMyLoveProfileState();
+  const userId = sessionStatus === "active" ? user?.id : undefined;
+  const activeUser = useRef(userId);
+  activeUser.current = userId;
   const { activity } = useFindLoveDemo();
   const [items, setItems] = useState<LoveNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -59,10 +63,12 @@ export function FindLoveNotificationsProvider({ children }: { children: React.Re
     if (!USE_FINDLOVE_API || !userId) return;
     try {
       const reply = await apiListNotifications();
+      if (activeUser.current !== userId) return;
       setItems(reply.items.map(fromApi));
       setUnreadCount(reply.unreadCount);
       setError(null);
     } catch (err) {
+      if (activeUser.current !== userId) return;
       setError(err instanceof Error && err.message ? err.message : "Notifications could not be loaded. Pull to refresh.");
     }
   }, [userId]);

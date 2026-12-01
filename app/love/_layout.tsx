@@ -29,7 +29,9 @@ export default function LoveLayout() {
 function LoveStack() {
   const colors = useColors();
   const segments = useSegments() as string[];
-  const { myProfile, verification, requiresPayment, status, onboardingStep } = useMyLoveProfile();
+  const { myProfile, verification, requiresPayment, status, onboardingStep, sessionStatus } = useMyLoveProfile();
+  if (sessionStatus !== "active" && sessionStatus !== "loading" && !segments.includes("onboarding")) return <Redirect href="/love/onboarding" />;
+  if (sessionStatus === "loading") return <View style={{ flex: 1, backgroundColor: colors.background }} />;
   const interactive = segments.includes("chat") || segments.includes("messages");
   const browsing = segments.includes("[id]") || segments.includes("(tabs)");
   if ((interactive || browsing) && status === "ready" && onboardingStep !== "complete") return <Redirect href={loveOnboardingRoute(onboardingStep) as any} />;
