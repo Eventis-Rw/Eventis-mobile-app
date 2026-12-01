@@ -1073,3 +1073,18 @@ test("with the real API on, sample chats never load and never count as unread", 
   await apiChatStore.saveLoveChats("api-old", { "love-amara": { messages: [msg] }, [realId]: { messages: [msg] } });
   assert.deepEqual(Object.keys(await apiChatStore.loadLoveChats("api-old")), [realId], "leftover demo chats are dropped");
 });
+
+test("verified free browsing skips subscription-protected connections and follows discovery pages", async () => {
+  apiHandler = async (_method, url) => {
+    if (!url.includes("/discover?")) throw new Error("Free discovery requested a paid endpoint");
+    const page = Number(new URL(url, "https://fixture").searchParams.get("page"));
+    return {
+      items: [{ id: `page-${page}`, username: `person${page}`, gender: "WOMAN", country: "RW" }],
+      total: 2, limit: 1,
+    };
+  };
+  const result = await real.fetchLoveProfiles("RW", false);
+  assert.equal(result.length, 2);
+  assert.equal(apiCalls.length, 2);
+  assert.ok(apiCalls.every(([, url]) => url.includes("/discover?") && url.includes("country=RW")));
+});

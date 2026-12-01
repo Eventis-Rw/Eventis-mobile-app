@@ -162,7 +162,7 @@ export function ConnectNoteSheet({
  */
 export function useLoveConnect() {
   const router = useRouter();
-  const { accountType } = useMyLoveProfile();
+  const { accountType, canInteract, verification, myProfile } = useMyLoveProfile();
   const { sendConnectionRequest, getConnectionStatus } = useLoveProfilesState();
   const [upgradeFor, setUpgradeFor] = useState<string | null>(null);
   const [noteFor, setNoteFor] = useState<LoveProfile | null>(null);
@@ -170,7 +170,11 @@ export function useLoveConnect() {
   /** Resolves true when the request was sent (or accepted), false otherwise. */
   const connect = useCallback(
     async (profile: LoveProfile, message?: string): Promise<boolean> => {
-      // Accepting someone who asked first needs no particular membership.
+      if (!canInteract) {
+        router.push((verification.status !== "verified" ? "/love/verify" : !myProfile ? "/love/create" : "/love/membership") as any);
+        return false;
+      }
+      // Apply the existing tier permissions after checking verification and account access.
       const accepting = getConnectionStatus(profile.id) === "received";
       if (!accepting && !canConnect(accountType, profile.accountType).allowed) {
         if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -179,10 +183,10 @@ export function useLoveConnect() {
       }
       if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       const result = await sendConnectionRequest(profile.id, message);
-      if (result === "upgrade_required") setUpgradeFor(profile.username);
+      if (result === "upgrade_required") router.push("/love/membership" as any);
       return result === "sent";
     },
-    [accountType, getConnectionStatus, sendConnectionRequest],
+    [accountType, canInteract, verification, myProfile, router, getConnectionStatus, sendConnectionRequest],
   );
 
   /**
@@ -192,13 +196,13 @@ export function useLoveConnect() {
   const connectWithNote = useCallback(
     async (profile: LoveProfile): Promise<void> => {
       const accepting = getConnectionStatus(profile.id) === "received";
-      if (accepting || !canConnect(accountType, profile.accountType).allowed) {
+      if (!canInteract || accepting || !canConnect(accountType, profile.accountType).allowed) {
         await connect(profile);
         return;
       }
       setNoteFor(profile);
     },
-    [accountType, connect, getConnectionStatus],
+    [accountType, canInteract, connect, getConnectionStatus],
   );
 
   const sendWithNote = useCallback(

@@ -1,3 +1,4 @@
+import { MessageReactions, ReactionPicker } from "@/components/MessageReactions";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
@@ -439,6 +440,7 @@ function MessageBubble({
                 />
               ) : null}
             </View>
+            <MessageReactions reactions={message.deleted ? [] : message.reactions} viewerId={yourUserId} onPress={showActions} />
           </Pressable>
         </View>
       </ReanimatedSwipeable>
@@ -2074,6 +2076,14 @@ export default function ConversationScreen() {
         visible={Boolean(selected)}
         layout="list"
         title="Message"
+        header={selected && selected.status !== "pending" && !selected.deleted ? <ReactionPicker
+          reactions={allMessages.find(item => item.id === selected.id)?.reactions}
+          viewerId={yourUserId}
+          onReact={emoji => {
+            const messageId = selected.id;
+            setSelected(null);
+            void chat.reactToMessage(id, messageId, emoji).catch(cause => setNotice(cause instanceof Error ? cause.message : "Could not react. Try again."));
+          }} /> : undefined}
         actions={messageActions}
         onClose={() => setSelected(null)}
       />

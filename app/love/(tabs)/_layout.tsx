@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Tabs, useRouter } from "expo-router";
+import { Tabs } from "expo-router";
 import React from "react";
 import { Platform, StyleSheet, View } from "react-native";
 
@@ -12,19 +12,15 @@ import { useFindLoveDemo } from "@/context/FindLoveDemoContext";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
-import { describeAgeVerification, isAgeVerified } from "@/utils/findLoveAgeVerification";
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
-// Members see the intro until they have a FindLove profile of their own, then
-// the ID age check until the server says they're verified, then a plan to pay
-// for (Public or Private). Only then the tabs.
+// Verified members can browse. Interaction routes check membership separately.
 export default function FindLoveTabsLayout() {
   const colors = useColors();
   const { user } = useAuth();
-  const { myProfile, status, error, reload, verification, hasMembership } = useMyLoveProfile();
-  if (myProfile && isAgeVerified(verification)) return hasMembership ? <LoveTabs /> : <MembershipGate />;
-  if (myProfile) return <AgeCheckGate />;
+  const { status, error, reload } = useMyLoveProfile();
+  if (user && status === "ready") return <LoveTabs />;
   // Signed-out visitors also get the intro; "Get started" asks them to sign in.
   if (status === "ready" || !user) {
     return (
@@ -43,59 +39,6 @@ export default function FindLoveTabsLayout() {
         ) : (
           <SectionState kind="loading" message="Opening FindLove…" />
         )}
-      </View>
-    </View>
-  );
-}
-
-/** Shown instead of FindLove until the member's ID age check is approved. */
-function AgeCheckGate() {
-  const colors = useColors();
-  const router = useRouter();
-  const { verification } = useMyLoveProfile();
-  const copy = describeAgeVerification(verification);
-  const rejected = verification.status === "rejected";
-  return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <LoveHeader title="FindLove" />
-      <View style={styles.gateState}>
-        <SectionState
-          kind="empty"
-          icon={rejected ? "hand-left-outline" : "shield-checkmark-outline"}
-          title={copy.title}
-          message={copy.message}
-          actionLabel={
-            rejected ? undefined : verification.status === "not_started" || verification.status === "failed" ? copy.action ?? undefined : "View status"
-          }
-          onAction={rejected ? undefined : () => router.push("/love/verify" as any)}
-        />
-      </View>
-    </View>
-  );
-}
-
-/** Shown instead of FindLove until the member has a paid, unexpired Public or Private plan. */
-function MembershipGate() {
-  const colors = useColors();
-  const router = useRouter();
-  const { myProfile } = useMyLoveProfile();
-  const expired = myProfile?.membership.status === "expired" || !!myProfile?.membership.expiresAt;
-  return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <LoveHeader title="FindLove" />
-      <View style={styles.gateState}>
-        <SectionState
-          kind="empty"
-          icon="diamond-outline"
-          title={expired ? "Your membership has ended" : "Choose your plan"}
-          message={
-            expired
-              ? "Renew your Public or Private plan to keep using FindLove."
-              : "FindLove is for members with a Public or Private plan. Pay weekly, monthly or yearly."
-          }
-          actionLabel={expired ? "Renew membership" : "See plans"}
-          onAction={() => router.push("/love/membership" as any)}
-        />
       </View>
     </View>
   );

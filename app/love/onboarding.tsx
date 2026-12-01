@@ -40,11 +40,7 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
     if (target === "create" && !myProfile) {
       router.push("/love/create" as any);
     } else if (!onDone) {
-      if (router.canGoBack()) {
-        router.back();
-      } else {
-        router.replace("/love/(tabs)" as any);
-      }
+      router.replace("/love/(tabs)" as any);
     }
   };
 

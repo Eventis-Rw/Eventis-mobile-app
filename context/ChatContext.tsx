@@ -1,3 +1,4 @@
+import { publishMessageReactionUpdate, type MessageReaction, type MessageReactionUpdate } from "@/utils/messageReactions";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Contacts from "expo-contacts";
 import { useRouter } from "expo-router";
@@ -88,6 +89,7 @@ interface ChatContextValue {
     text: string,
     options?: SendMessageOptions,
   ) => Promise<void>;
+  reactToMessage: (conversationId: string, messageId: string, emoji: string | null) => Promise<void>;
   editMessage: (
     conversationId: string,
     messageId: string,
@@ -591,6 +593,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     [refresh],
   );
 
+  const reactToMessage = useCallback(async (conversationId: string, messageId: string, emoji: string | null) => {
+    const source = serviceRef.current;
+    const reactions: MessageReaction[] = await source.reactToMessage(conversationId, messageId, emoji);
+    if (source !== serviceRef.current) return;
+    const apply = (items: ChatMessage[]) => items.map(item => item.id === messageId ? { ...item, reactions } : item);
+    setMessagesByConversation(current => ({ ...current, [conversationId]: apply(current[conversationId] ?? []) }));
+    setAllMessages(apply);
+  }, []);
+
   const editMessage = useCallback(
     async (conversationId: string, messageId: string, text: string) => {
       await serviceRef.current.editMessage(conversationId, messageId, text);
@@ -913,6 +924,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         // Picks up the now-matched ContactAlias (and the new user as a contact).
         void refresh();
       });
+      client.on("chat:message:reactions", (update: MessageReactionUpdate & { conversationId: string }) => {
+        if (cancelled || !Array.isArray(update.reactions)) return;
+        const apply = (items: ChatMessage[]) => items.map(item => item.id === update.messageId && !item.deleted ? { ...item, reactions: update.reactions } : item);
+        setAllMessages(apply);
+        setMessagesByConversation(current => current[update.conversationId]
+          ? { ...current, [update.conversationId]: apply(current[update.conversationId]) } : current);
+        publishMessageReactionUpdate(update);
+      });
       client.on("chat:message:new", onNewMessage);
       for (const event of REALTIME_SYNC_EVENTS) client.on(event, sync);
     });
@@ -970,6 +989,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       loadMessages,
       startConversation,
       sendMessage,
+      reactToMessage,
       editMessage,
       deleteMessage,
       createPoll,
@@ -1028,6 +1048,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       loadMessages,
       startConversation,
       sendMessage,
+      reactToMessage,
       editMessage,
       deleteMessage,
       createPoll,

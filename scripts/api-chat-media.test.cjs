@@ -151,3 +151,32 @@ test("inbox receipts follow the last outgoing message, including group delivery"
   assert.equal(await receipt(), undefined);
   assert.equal(directoryCalls, 3);
 });
+
+
+test("reaction mutations use the message endpoint and history maps stored reactions", async () => {
+  const { service, api } = setup();
+  const mutations = [];
+  api.put = async (url, body) => {
+    mutations.push([url, body]);
+    return { reactions: body.emoji ? [{ userId: "self", emoji: body.emoji }] : [] };
+  };
+  assert.deepEqual(await service.reactToMessage("c1", "m/1", "👍"), [{ userId: "self", emoji: "👍" }]);
+  assert.deepEqual(await service.reactToMessage("c1", "m/1", null), []);
+  assert.deepEqual(mutations, [
+    ["/api/v1/chat/messages/m%2F1/reaction", { emoji: "👍" }],
+    ["/api/v1/chat/messages/m%2F1/reaction", { emoji: null }],
+  ]);
+  api.get = async () => ({ items: [{
+    id: "text", conversationId: "c1", senderId: "other", type: "TEXT", content: "Hello",
+    createdAt: "2026-01-01T00:00:00Z", attachments: [], receipts: [], reactions: [{ userId: "other", emoji: "❤️" }],
+  }] });
+  assert.deepEqual((await service.getMessages("c1"))[0].reactions, [{ userId: "other", emoji: "❤️" }]);
+});
+
+test("a server without reactions gives a clear availability message", async () => {
+  const { service, api } = setup();
+  api.put = async () => { throw new Error("Cannot PUT /api/v1/chat/messages/message-id/reaction"); };
+  await assert.rejects(service.reactToMessage("conversation", "message-id", "👍"), /temporarily unavailable/);
+  api.put = async () => { throw new Error("Message not found"); };
+  await assert.rejects(service.reactToMessage("conversation", "message-id", "👍"), /Message not found/);
+});
