@@ -45,14 +45,22 @@ test("tapping the feed-card message bubble opens pending verification directly, 
   const nav = navigation();
   let openedProfile = 0, stopped = 0;
   const { LoveProfileCard } = load("components/LoveProfileCard.tsx", {
-    react: { memo: (component) => component, useState: (initial) => [initial, () => {}] },
+    react: {
+      memo: (component) => component,
+      useState: (initial) => [initial, () => {}],
+      useMemo: (factory) => factory(),
+      useCallback: (callback) => callback,
+      useRef: (initial) => ({ current: initial }),
+      useEffect: () => {},
+    },
     "react/jsx-runtime": runtime,
-    "react-native": native,
+    "react-native": { ...native, Animated: { Image: "AnimatedImage", Value: class { interpolate() { return 1; } } } },
+    "expo-linear-gradient": { LinearGradient: "Gradient" },
     "@expo/vector-icons": { Ionicons: "Icon" },
     "@/components/love/MembershipBadge": { MembershipBadge: "Badge" },
     "@/hooks/useColors": { useColors: () => ({}) },
   });
-  const tree = LoveProfileCard({ profile: { id: "bob", username: "bob", interests: [] }, connectionStatus: "none", onOpen: () => openedProfile++, onConnect: () => {}, onMessage: () => nav.open("bob") });
+  const tree = LoveProfileCard({ profile: { id: "bob", username: "bob", interests: [], postImageUrls: [] }, connectionStatus: "none", onOpen: () => openedProfile++, onConnect: () => {}, onMessage: () => nav.open("bob") });
   const button = find(tree, (node) => node.props?.accessibilityLabel === "Message bob");
   assert.ok(button);
   button.props.onPress({ stopPropagation: () => stopped++ });
