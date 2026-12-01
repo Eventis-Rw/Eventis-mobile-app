@@ -71,7 +71,7 @@ function Chip({
 }
 
 const styles = StyleSheet.create({
-  row: { gap: 8, paddingVertical: 14, alignItems: "center" },
-  chip: { height: 38, paddingHorizontal: 14, borderRadius: 99, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 6 },
-  chipText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  row: { gap: 8, paddingVertical: 8, alignItems: "center" },
+  chip: { height: 34, paddingHorizontal: 13, borderRadius: 99, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 5 },
+  chipText: { fontSize: 12.5, fontFamily: "Inter_600SemiBold" },
 });

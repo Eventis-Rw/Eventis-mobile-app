@@ -113,8 +113,28 @@ function normalizeSubmission(value: unknown): ManualPaymentSubmission {
 
 /** Active payment numbers for the platform the member is paying for. Only active ones come back. */
 export async function fetchManualPaymentMethods(platform: ManualPaymentPlatform): Promise<ManualPaymentMethod[]> {
-  const reply = await api.get<{ items?: unknown[] }>(`/api/v1/manual-payments/methods?platform=${encodeURIComponent(platform)}`);
-  return (reply?.items ?? []).map(normalizeMethod).filter((method): method is ManualPaymentMethod => method !== null);
+  const parse = (reply: { items?: unknown[] } | null | undefined) =>
+    (reply?.items ?? [])
+      .map(normalizeMethod)
+      .filter((method): method is ManualPaymentMethod => method !== null)
+      .sort((a, b) => a.displayOrder - b.displayOrder);
+
+  const primary = parse(
+    await api.get<{ items?: unknown[] }>(`/api/v1/manual-payments/methods?platform=${encodeURIComponent(platform)}`),
+  );
+  if (primary.length > 0) return primary;
+
+  // If no platform-specific methods are configured yet, fall back to any active methods on the backend
+  // (e.g. methods configured without a platform filter or under the shared organiser platform).
+  const all = parse(await api.get<{ items?: unknown[] }>("/api/v1/manual-payments/methods").catch(() => null));
+  if (all.length > 0) return all;
+
+  const fallbackPlatform: ManualPaymentPlatform = platform === "findlove" ? "organiser" : "findlove";
+  return parse(
+    await api
+      .get<{ items?: unknown[] }>(`/api/v1/manual-payments/methods?platform=${encodeURIComponent(fallbackPlatform)}`)
+      .catch(() => null),
+  );
 }
 
 function mimeFor(uri: string): { type: string; ext: string } {

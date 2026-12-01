@@ -152,6 +152,37 @@ interface ApiDiscoverableUser {
 
 const FALLBACK_AVATAR = "";
 
+export function resolveAvatarUrl(raw?: string | null): string {
+  if (!raw || typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed) || /^(file|content|blob|data):/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith("/")) {
+    return `${API_BASE}${trimmed}`;
+  }
+  return `${API_BASE}/${trimmed}`;
+}
+
+export function extractAvatarFromProfile(profile: any): string {
+  if (!profile || typeof profile !== "object") return "";
+  const raw =
+    profile.avatarUrl ??
+    profile.avatar_url ??
+    profile.avatar ??
+    profile.photoUrl ??
+    profile.photo_url ??
+    profile.photo ??
+    profile.profileImageUrl ??
+    profile.profile_image_url ??
+    profile.profileImage ??
+    profile.image ??
+    profile.imageUrl ??
+    profile.image_url;
+  return resolveAvatarUrl(raw);
+}
+
 function normalizePhone(phone: string) {
   return phone.replace(/\D/g, "");
 }
@@ -347,19 +378,46 @@ export class ApiChatService implements ChatService {
     settings?: GroupSettingsInput,
   ): Promise<ChatConversation> {
     const groupName = title.trim() || "Eventis Group";
-    const result = await api.post<ApiConversation>("/api/v1/chat/conversations", {
-      type: "GROUP",
-      title: groupName,
-      userIds: memberContactIds,
-      service: "EVENTIS",
-      ...(settings?.description !== undefined ? { description: settings.description } : {}),
-      ...(settings?.category !== undefined ? { category: settings.category } : {}),
-      ...(settings?.isPublic !== undefined ? { isPublic: settings.isPublic } : {}),
-      ...(settings?.requiresApproval !== undefined
-        ? { requiresApproval: settings.requiresApproval }
-        : {}),
-    });
-    return this.mapConversation(result);
+    const userIds = memberContactIds.filter(
+      (id) => !id.startsWith("phone:") && !id.startsWith("group:"),
+    );
+
+    if (memberContactIds.length === 0 || userIds.length === 0) {
+      throw new Error("Please select at least 1 member to add to the group.");
+    }
+
+    try {
+      const result = await api.post<ApiConversation>("/api/v1/chat/conversations", {
+        type: "GROUP",
+        isGroup: true,
+        title: groupName,
+        userIds,
+        participantIds: userIds,
+        service: "EVENTIS",
+        ...(settings?.description !== undefined ? { description: settings.description } : {}),
+        ...(settings?.category !== undefined ? { category: settings.category } : {}),
+        ...(settings?.isPublic !== undefined ? { isPublic: settings.isPublic } : {}),
+        ...(settings?.requiresApproval !== undefined
+          ? { requiresApproval: settings.requiresApproval }
+          : {}),
+      });
+      return this.mapConversation(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.toLowerCase().includes("too_small") ||
+        msg.toLowerCase().includes("too small") ||
+        msg.toLowerCase().includes("must contain at least")
+      ) {
+        if (msg.toLowerCase().includes("user") || msg.toLowerCase().includes("participant") || msg.toLowerCase().includes("array")) {
+          throw new Error("Please select at least 1 member to create the group.");
+        }
+        if (msg.toLowerCase().includes("title") || msg.toLowerCase().includes("string") || msg.toLowerCase().includes("character")) {
+          throw new Error("Group name must be at least 3 characters.");
+        }
+      }
+      throw err;
+    }
   }
 
   async addMembersToGroup(conversationId: string, contactIds: string[]): Promise<ChatConversation> {
@@ -872,7 +930,7 @@ export class ApiChatService implements ChatService {
           username,
           name: displayName(profile, username ? `@${username}` : "Eventis user"),
           phone: "",
-          avatarUrl: profile.avatarUrl ?? FALLBACK_AVATAR,
+          avatarUrl: extractAvatarFromProfile(profile) || FALLBACK_AVATAR,
           headline: username ? `@${username} · On Eventis` : "On Eventis",
           isEventisUser: true,
           firstName: profile.firstName ?? undefined,
@@ -920,7 +978,7 @@ export class ApiChatService implements ChatService {
       id,
       name: contact.name?.trim() || displayName(profile, contact.phoneNumber),
       phone: contact.phoneNumber,
-      avatarUrl: profile?.avatarUrl ?? FALLBACK_AVATAR,
+      avatarUrl: extractAvatarFromProfile(profile) || extractAvatarFromProfile(contact) || FALLBACK_AVATAR,
       headline: contact.isRegistered ? "On Eventis" : "Saved in your contacts",
       isEventisUser: contact.isRegistered,
       firstName: profile?.firstName ?? undefined,
@@ -939,6 +997,27 @@ export class ApiChatService implements ChatService {
     const activeParticipants = conversation.participants.filter(
       (participant) => participant.status === "ACTIVE",
     );
+    // Index every participant into contacts cache so avatars & names are accessible everywhere
+    for (const participant of conversation.participants) {
+      if (participant.userId) {
+        const pProfile = participant.profile || (participant as any).user;
+        const pAvatar = extractAvatarFromProfile(pProfile) || extractAvatarFromProfile(participant);
+        const existing = this.contacts.get(participant.userId);
+        if (existing) {
+          if (!existing.avatarUrl && pAvatar) existing.avatarUrl = pAvatar;
+        } else {
+          this.contacts.set(participant.userId, {
+            id: participant.userId,
+            name: displayName(pProfile, "Eventis user"),
+            phone: "",
+            avatarUrl: pAvatar,
+            headline: "On Eventis",
+            isEventisUser: true,
+            isOnline: participant.isOnline ?? false,
+          });
+        }
+      }
+    }
     return {
       id: conversation.id,
       contactId: contact.id,
@@ -957,7 +1036,7 @@ export class ApiChatService implements ChatService {
             category: conversation.category ?? undefined,
             isPublic: conversation.isPublic,
             requiresApproval: conversation.requiresApproval,
-            avatarUrl: conversation.avatarUrl ?? undefined,
+            avatarUrl: resolveAvatarUrl(conversation.avatarUrl ?? (conversation as any).avatar_url) || undefined,
             memberCount: activeParticipants.length,
             memberIds: activeParticipants.map((participant) => participant.userId),
             inviteCode: conversation.inviteCode ?? undefined,
@@ -975,11 +1054,12 @@ export class ApiChatService implements ChatService {
       const activeCount = conversation.participants.filter(
         (participant) => participant.status === "ACTIVE",
       ).length;
+      const groupAvatar = resolveAvatarUrl(conversation.avatarUrl ?? (conversation as any).avatar_url);
       return {
         id: `group:${conversation.id}`,
         name: conversation.title?.trim() || "Group chat",
         phone: "",
-        avatarUrl: conversation.avatarUrl ?? FALLBACK_AVATAR,
+        avatarUrl: groupAvatar || FALLBACK_AVATAR,
         headline: `${activeCount} member${activeCount === 1 ? "" : "s"}`,
         isEventisUser: true,
         isGroup: true,
@@ -990,14 +1070,15 @@ export class ApiChatService implements ChatService {
       conversation.participants.find(
         (participant) => participant.userId !== this.currentUserId(),
       ) ?? conversation.participants[0];
-    const profile = peer?.profile ?? null;
+    const profile = peer?.profile ?? (peer as any)?.user ?? null;
     const alias = profile ? this.aliasByUserId.get(profile.id) : undefined;
     const id = peer?.userId ?? `conversation:${conversation.id}`;
+    const peerAvatar = extractAvatarFromProfile(profile) || extractAvatarFromProfile(peer) || resolveAvatarUrl((peer as any)?.avatarUrl);
     return {
       id,
       name: displayName(profile, conversation.title ?? "Eventis user"),
       phone: alias?.phone ?? "",
-      avatarUrl: profile?.avatarUrl ?? FALLBACK_AVATAR,
+      avatarUrl: peerAvatar || FALLBACK_AVATAR,
       headline: "On Eventis",
       isEventisUser: true,
       isOnline: peer?.isOnline ?? false,
@@ -1093,6 +1174,11 @@ export class ApiChatService implements ChatService {
       }
     }
     const mimeType = attachment?.mimeType ?? "";
+    const sender = (message as any).sender || (message as any).user;
+    const senderContact = this.contacts.get(message.senderId);
+    const senderAvatar = extractAvatarFromProfile(sender) || senderContact?.avatarUrl;
+    const senderName = displayName(sender, senderContact?.name || "");
+
     const result: ChatMessage = {
       reactions: message.reactions ?? [],
       deleted: !!message.deletedAt,
@@ -1103,6 +1189,9 @@ export class ApiChatService implements ChatService {
       direction:
         message.senderId === this.currentUserId() ? "outgoing" : "incoming",
       status: this.receiptStatus(message),
+      senderId: message.senderId,
+      ...(senderName ? { senderName } : {}),
+      ...(senderAvatar ? { senderAvatarUrl: senderAvatar } : {}),
       ...(message.editedAt ? { editedAt: message.editedAt } : {}),
       ...(message.forwardedFromId ? { forwarded: true } : {}),
       ...(reply

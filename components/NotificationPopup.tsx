@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import {
   Animated,
   Image,
@@ -9,7 +9,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 
@@ -36,14 +35,13 @@ export function NotificationPopupHost() {
   const opacity = useRef(new Animated.Value(0)).current;
   const swipeX = useRef(new Animated.Value(0)).current;
   const swipeY = useRef(new Animated.Value(0)).current;
-  const [reply, setReply] = useState("");
-  const [sending, setSending] = useState(false);
-  const [failedReply, setFailedReply] = useState<typeof message>(null);
-  const pendingReply = useRef(false);
+
   const conversation = message
     ? chat?.getConversation(message.conversationId)
     : undefined;
-  const senderPhoto = chat?.contacts.find(c => c.id === (message?.senderId ?? conversation?.contactId))?.avatarUrl;
+  const senderPhoto = chat?.contacts.find(
+    (c) => c.id === (message?.senderId ?? conversation?.contactId),
+  )?.avatarUrl;
   const senderName =
     (message?.senderId
       ? chat?.contacts.find((contact) => contact.id === message.senderId)?.name
@@ -88,8 +86,6 @@ export function NotificationPopupHost() {
     swipeY.setValue(0);
   }, [message, joined, popup, swipeX, swipeY]);
 
-  useEffect(() => setReply(""), [message?.conversationId]);
-
   // Ambient, non-actionable banner — auto-dismiss like the generic popup does.
   useEffect(() => {
     if (!joined) return;
@@ -131,26 +127,6 @@ export function NotificationPopupHost() {
     }
   }, [visible, translate, opacity]);
 
-  const sendReply = () => {
-    const text = reply.trim();
-    if (!message || !text || pendingReply.current || !chat) return;
-    pendingReply.current = true;
-    setFailedReply(null);
-    setSending(true);
-    void chat.markConversationRead(message.conversationId).catch(() => undefined);
-    void chat
-      .sendMessage(message.conversationId, text)
-      .then(() => {
-        setReply(current => current.trim() === text ? "" : current);
-        chat.dismissNotification(message);
-      })
-      .catch(() => setFailedReply(message))
-      .finally(() => {
-        pendingReply.current = false;
-        setSending(false);
-      });
-  };
-
   if (!ctx && !chat) return null;
 
   return (
@@ -174,7 +150,36 @@ export function NotificationPopupHost() {
         ]}
       >
         {message || joined || popup ? (
-          <View
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              message
+                ? `Open chat with ${senderName || "user"}`
+                : joined
+                  ? `Start chat with ${joined.name}`
+                  : "Open notification"
+            }
+            onPress={() => {
+              dismiss?.();
+              if (message) {
+                router.navigate({
+                  pathname: "/chat/[id]",
+                  params: { id: message.conversationId },
+                });
+              } else if (joined) {
+                void chat
+                  ?.startConversation(joined.contactId)
+                  .then((convo) =>
+                    router.navigate({
+                      pathname: "/chat/[id]",
+                      params: { id: convo.id },
+                    }),
+                  )
+                  .catch(() => undefined);
+              } else {
+                router.push("/notifications");
+              }
+            }}
             style={[
               styles.card,
               { backgroundColor: palette.surface, borderColor: palette.border },
@@ -185,7 +190,7 @@ export function NotificationPopupHost() {
                 {(message && senderPhoto) || (joined && joined.avatarUrl) ? (
                   <Image
                     source={{ uri: (message ? senderPhoto : joined?.avatarUrl)! }}
-                    style={{ width: 40, height: 40, borderRadius: 20 }}
+                    style={styles.avatarImg}
                   />
                 ) : (
                   <Ionicons
@@ -201,29 +206,7 @@ export function NotificationPopupHost() {
                   />
                 )}
               </View>
-              <Pressable
-                accessibilityRole="button"
-                style={styles.body}
-                onPress={() => {
-                  dismiss?.();
-                  if (message) {
-                    router.navigate({
-                      pathname: "/chat/[id]",
-                      params: { id: message.conversationId },
-                    });
-                  } else if (joined) {
-                    void chat
-                      ?.startConversation(joined.contactId)
-                      .then((convo) =>
-                        router.navigate({
-                          pathname: "/chat/[id]",
-                          params: { id: convo.id },
-                        }),
-                      )
-                      .catch(() => undefined);
-                  } else router.push("/notifications");
-                }}
-              >
+              <View style={styles.body}>
                 <Text
                   style={[styles.title, { color: colors.foreground }]}
                   numberOfLines={1}
@@ -236,7 +219,7 @@ export function NotificationPopupHost() {
                 </Text>
                 <Text
                   style={[styles.text, { color: colors.mutedForeground }]}
-                  numberOfLines={3}
+                  numberOfLines={2}
                 >
                   {message
                     ? (message.previews?.join("\n") ?? message.text)
@@ -244,55 +227,25 @@ export function NotificationPopupHost() {
                       ? `${joined.name} has joined Eventis!`
                       : popup?.body}
                 </Text>
-              </Pressable>
+              </View>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Dismiss notification"
-                onPress={() => dismiss?.()}
+                onPress={(e) => {
+                  e.stopPropagation?.();
+                  dismiss?.();
+                }}
+                hitSlop={8}
                 style={styles.close}
               >
                 <Ionicons
                   name="close"
-                  size={19}
+                  size={18}
                   color={colors.mutedForeground}
                 />
               </Pressable>
             </View>
-            {message && failedReply === message && (
-              <Text accessibilityLiveRegion="polite" style={{ color: colors.destructive }}>Reply couldn’t send. Try again.</Text>
-            )}
-            {message ? (
-              <View
-                style={[styles.replyRow, { backgroundColor: palette.input }]}
-              >
-                <TextInput
-                  value={reply}
-                  onChangeText={setReply}
-                  placeholder="Reply to message…"
-                  placeholderTextColor={colors.mutedForeground}
-                  accessibilityLabel="Reply to message"
-                  returnKeyType="send"
-                  style={[styles.reply, { color: colors.foreground }]}
-                  onSubmitEditing={sendReply}
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Send reply"
-                  disabled={sending || !reply.trim()}
-                  onPress={sendReply}
-                  style={[
-                    styles.send,
-                    {
-                      backgroundColor: colors.primary,
-                      opacity: sending || !reply.trim() ? 0.4 : 1,
-                    },
-                  ]}
-                >
-                  <Ionicons name="arrow-up" size={19} color="#FFFFFF" />
-                </Pressable>
-              </View>
-            ) : null}
-          </View>
+          </Pressable>
         ) : null}
       </Animated.View>
     </View>
@@ -300,60 +253,43 @@ export function NotificationPopupHost() {
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: "absolute", left: 12, right: 12 },
+  wrap: { position: "absolute", left: 16, right: 16 },
   card: {
     borderWidth: 1,
-    borderRadius: 18,
-    padding: 14,
-    gap: 12,
+    borderRadius: 26,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     ...(Platform.OS === "web"
-      ? { boxShadow: "0 4px 16px rgba(0,0,0,0.10)" }
+      ? { boxShadow: "0 6px 20px rgba(0,0,0,0.12)" }
       : {
-          elevation: 4,
+          elevation: 6,
           shadowColor: "#000",
-          shadowOpacity: 0.1,
-          shadowRadius: 10,
+          shadowOpacity: 0.15,
+          shadowRadius: 12,
           shadowOffset: { width: 0, height: 4 },
         }),
   },
-  row: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  row: { flexDirection: "row", alignItems: "center", gap: 12 },
   icon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: "center",
     justifyContent: "center",
+    overflow: "hidden",
   },
-  body: { flex: 1, gap: 4, paddingTop: 1 },
-  replyRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderRadius: 12,
-    paddingLeft: 12,
-    paddingRight: 5,
-    gap: 8,
+  avatarImg: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
   },
-  reply: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 44,
-    paddingVertical: 10,
-    fontSize: 14,
-    fontFamily: "Inter_400Regular",
-  },
-  send: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  body: { flex: 1, gap: 2 },
   title: { fontSize: 14, fontFamily: "Inter_700Bold" },
-  text: { fontSize: 13, fontFamily: "Inter_400Regular", lineHeight: 19 },
+  text: { fontSize: 13, fontFamily: "Inter_400Regular", lineHeight: 18 },
   close: {
-    width: 32,
-    height: 40,
-    marginRight: -6,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
   },

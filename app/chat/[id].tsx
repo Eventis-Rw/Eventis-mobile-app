@@ -99,6 +99,8 @@ type ComposerMedia = {
 function MessageBubble({
   message: summary,
   previous,
+  isGroupChat = false,
+  resolveSender,
   onActions,
   onImage,
   loadAttachment,
@@ -114,6 +116,8 @@ function MessageBubble({
 }: {
   message: ChatMessage;
   previous?: ChatMessage;
+  isGroupChat?: boolean;
+  resolveSender?: (userId: string) => ChatContact | undefined;
   onActions: (message: ChatMessage) => void;
   onImage: (uri: string) => void;
   loadAttachment: (id: string) => Promise<Partial<ChatMessage>>;
@@ -152,6 +156,11 @@ function MessageBubble({
     sameDay &&
     previous.direction === message.direction &&
     Date.parse(message.sentAt) - Date.parse(previous.sentAt) < 300000;
+  const senderContact = !own && isGroupChat && message.senderId && resolveSender ? resolveSender(message.senderId) : undefined;
+  const senderName = message.senderName || senderContact?.name || contactName;
+  const senderAvatar = message.senderAvatarUrl || senderContact?.avatarUrl;
+  const showSenderInfo = isGroupChat && !own && (!previous || previous.direction === "outgoing" || previous.senderId !== message.senderId);
+
   return (
     <View>
       {!sameDay ? (
@@ -191,6 +200,19 @@ function MessageBubble({
             },
           ]}
         >
+          {!own && isGroupChat ? (
+            <View style={styles.bubbleAvatarWrap}>
+              {senderAvatar ? (
+                <Image source={{ uri: senderAvatar }} style={styles.bubbleAvatar} />
+              ) : (
+                <View style={[styles.bubbleAvatar, { backgroundColor: colors.secondary, alignItems: "center", justifyContent: "center" }]}>
+                  <Text style={{ fontSize: 10, fontFamily: "Inter_700Bold", color: colors.mutedForeground }}>
+                    {senderName.charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+              )}
+            </View>
+          ) : null}
           <Pressable
             onLongPress={showActions}
             onPress={
@@ -222,6 +244,11 @@ function MessageBubble({
               },
             ]}
           >
+            {showSenderInfo ? (
+              <Text style={[styles.bubbleSenderName, { color: colors.primary }]}>
+                {senderName}
+              </Text>
+            ) : null}
             {message.forwarded ? (
               <Text
                 style={[styles.smallText, { color: colors.mutedForeground }]}
@@ -1326,8 +1353,8 @@ export default function ConversationScreen() {
             style={styles.profile}
           >
             <View style={styles.avatarWrap}>
-              {contact.avatarUrl ? (
-                <Image source={{ uri: contact.avatarUrl }} style={styles.avatar} />
+              {(conversation?.avatarUrl || contact.avatarUrl) ? (
+                <Image source={{ uri: conversation?.avatarUrl || contact.avatarUrl }} style={styles.avatar} />
               ) : (
                 <View style={[styles.avatar, styles.avatarFallback]}>
                   <Ionicons
@@ -1526,8 +1553,8 @@ export default function ConversationScreen() {
         ) : null}
         <KeyboardAvoidingView
           style={{ flex: 1 }}
-          behavior="padding"
-          automaticOffset
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 56 : 0}
         >
           <View style={{ flex: 1 }}>
             <FlatList
@@ -1542,7 +1569,9 @@ export default function ConversationScreen() {
               renderItem={({ item, index }) => (
                 <MessageBubble
                   message={item}
-                  contactName={contact.name}
+                  contactName={contactDisplayName || "Chat"}
+                  isGroupChat={isGroupChat}
+                  resolveSender={(userId) => chat.getContact(userId)}
                   previous={messages[index + 1]}
                   highlighted={item.id === highlightedId}
                   replyEnabled={!contact.blocked && item.status !== "pending"}
@@ -1876,7 +1905,6 @@ export default function ConversationScreen() {
                     if (attachOpen) setAttachOpen(false);
                     if (quickReplyOpen) setQuickReplyOpen(false);
                   }}
-                  selection={composerSelection}
                   onSelectionChange={(event) =>
                     setComposerSelection(event.nativeEvent.selection)
                   }
@@ -2516,6 +2544,21 @@ const styles = StyleSheet.create({
   },
   messageRow: { flexDirection: "row", width: "100%" },
   swipeReply: { width: 48, alignItems: "center", justifyContent: "center" },
+  bubbleAvatarWrap: {
+    marginRight: 6,
+    alignSelf: "flex-end",
+    marginBottom: 4,
+  },
+  bubbleAvatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+  },
+  bubbleSenderName: {
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+    marginBottom: 3,
+  },
   bubble: {
     maxWidth: "84%",
     minWidth: 75,
@@ -2643,14 +2686,14 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     minWidth: 0,
-    minHeight: 48,
+    minHeight: 44,
     maxHeight: 140,
     borderRadius: 22,
-    paddingHorizontal: Platform.OS === "android" ? 6 : 13,
-    paddingTop: 13,
-    paddingBottom: 11,
+    paddingHorizontal: Platform.OS === "android" ? 10 : 13,
+    paddingTop: Platform.OS === "android" ? 10 : 12,
+    paddingBottom: Platform.OS === "android" ? 10 : 11,
     fontSize: 16,
-    lineHeight: 22,
+    textAlignVertical: "center",
   },
   send: {
     width: 46,

@@ -1,19 +1,24 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
+import * as ImagePicker from "expo-image-picker";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, BackHandler, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, BackHandler, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import Animated, { FadeIn } from "react-native-reanimated";
 
+import { OrganiserAtmosphere } from "@/components/OrganiserAtmosphere";
+import { OrganiserFlowHeader } from "@/components/OrganiserFlowHeader";
 import { LoveScreenShell } from "@/components/love/LoveScreenShell";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import { Section } from "@/components/love/LoveProfileForm";
-import { ReceiptPhotoPicker } from "@/components/payments/ReceiptPhotoPicker";
 import { COUNTRIES, PhoneInput, type Country } from "@/components/PhoneInput";
 import { InlineError, SectionState } from "@/components/profile/ProfileSection";
 import { useAuth } from "@/context/AuthContext";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
+import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
+import { useOrganiserPalette } from "@/hooks/useOrganiserPalette";
 import { describeError } from "@/services/organiserService";
 import { apiFetchInstallmentPlans, apiFindInstallmentPlan, type ApiInstallmentPlan } from "@/services/findLoveApi";
 import {
@@ -56,6 +61,43 @@ const TYPE_DESCRIPTION: Record<LoveAccountType, string> = {
 
 const PROVIDER_LABEL: Record<ManualPaymentMethod["provider"], string> = { mtn_momo: "MTN MoMo", airtel_money: "Airtel Money" };
 
+const MTN_LOGO = require("@/assets/images/mtn-logo.png");
+const AIRTEL_LOGO = require("@/assets/images/airtel-logo.png");
+
+const USSD_CODES: Record<ManualPaymentMethod["provider"], string> = {
+  mtn_momo: "*182*8*1*0202565#",
+  airtel_money: "*185*9*33918481#",
+};
+
+const MERCHANT_NAME = "Travelis Rwanda Ltd";
+
+const DEFAULT_FINDLOVE_METHODS: ManualPaymentMethod[] = [
+  {
+    id: "fallback-mtn-momo",
+    provider: "mtn_momo",
+    platform: "findlove",
+    accountName: MERCHANT_NAME,
+    phoneNumber: "0202565",
+    instructions: "Dial *182*8*1*0202565# to pay Travelis Rwanda Ltd, then upload your confirmation screenshot.",
+    currency: "RWF",
+    displayOrder: 1,
+  },
+  {
+    id: "fallback-airtel-money",
+    provider: "airtel_money",
+    platform: "findlove",
+    accountName: MERCHANT_NAME,
+    phoneNumber: "33918481",
+    instructions: "Dial *185*9*33918481# to pay Travelis Rwanda Ltd, then upload your confirmation screenshot.",
+    currency: "RWF",
+    displayOrder: 2,
+  },
+];
+
+function isFallbackMethodId(id: string): boolean {
+  return id.startsWith("fallback-");
+}
+
 /** Splits a stored number like "+250 788 587 420" into a known country and the local digits. */
 function splitPhone(phone?: string): { country: Country; local: string } {
   const compact = (phone ?? "").replace(/\s/g, "");
@@ -81,18 +123,26 @@ export default function LoveMembershipScreen() {
 // Real flow: manual payment (pick plan -> pick method & pay -> upload receipt -> submitted)
 // ---------------------------------------------------------------------------
 
-type RealStep = "plan" | "method" | "upload" | "result";
+type RealStep = "plan" | "method" | "result";
+
+function formatWholeAmount(amountMinor: string): string {
+  try {
+    const amount = BigInt(amountMinor || "0");
+    return amount.toLocaleString("en-US");
+  } catch {
+    return amountMinor || "0";
+  }
+}
 
 function ManualMembershipCheckout() {
   const colors = useColors();
+  const palette = useOrganiserPalette();
+  const insets = useAppSafeAreaInsets();
   const router = useRouter();
-  const { from, interval, accountType: requestedType } = useLocalSearchParams<{ from?: string; interval?: string; accountType?: string }>();
+  const { from, interval } = useLocalSearchParams<{ from?: string; interval?: string; accountType?: string }>();
   const { user } = useAuth();
   const { myProfile, status, hasMembership, reload } = useMyLoveProfile();
 
-  const [chosenType, setChosenType] = useState<LoveAccountType | null>(
-    "private",
-  );
   const [period, setPeriod] = useState<MembershipInterval>(
     MEMBERSHIP_INTERVALS.find((option) => option.id === interval)?.id ?? "month",
   );
@@ -101,8 +151,7 @@ function ManualMembershipCheckout() {
   const [planError, setPlanError] = useState<string | null>(null);
   const [realPlan, setRealPlan] = useState<ApiInstallmentPlan | null>(null);
 
-  // The account-type/billing-period picker shows live prices (and picks them
-  // up the moment an admin changes a plan), instead of a hardcoded table.
+  // Live plans from backend (GET /api/v1/installments?account_type=private)
   const [planCatalog, setPlanCatalog] = useState<Record<LoveAccountType, ApiInstallmentPlan[]>>({
     public: [],
     private: [],
@@ -134,10 +183,10 @@ function ManualMembershipCheckout() {
     MEMBERSHIP_INTERVALS.find((option) => option.id === intervalId)?.periodLabel ?? intervalId;
 
   const [methods, setMethods] = useState<ManualPaymentMethod[]>([]);
-  const [methodsError, setMethodsError] = useState<string | null>(null);
   const [selectedMethodId, setSelectedMethodId] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
+  const [confirmModalVisible, setConfirmModalVisible] = useState(false);
   const [receiptUri, setReceiptUri] = useState<string | undefined>();
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -175,25 +224,27 @@ function ManualMembershipCheckout() {
     );
   }
 
-  const type: LoveAccountType = chosenType ?? "private";
+  const type: LoveAccountType = "private";
   const plan = planFor(type, period);
-  const price = plan ? formatMinorAmount(plan.priceMinor, plan.currency) : null;
   const periodLabel = periodLabelFor(period);
+
+  // Order plans with Monthly (Recommended) first, matching organiser subscribe screen
+  const orderedIntervals: MembershipInterval[] = ["month", "week", "year"];
 
   const goToMethods = async () => {
     setPlanError(null);
     setResolvingPlan(true);
     try {
-      const found = await apiFindInstallmentPlan(type, period);
+      const found = plan ?? (await apiFindInstallmentPlan(type, period));
       if (!found) {
         setPlanError("This plan isn't available right now. Try a different billing period.");
         return;
       }
-      const list = await fetchManualPaymentMethods("findlove");
+      const list = await fetchManualPaymentMethods("findlove").catch(() => []);
+      const resolved = list.length > 0 ? list : DEFAULT_FINDLOVE_METHODS;
       setRealPlan(found);
-      setMethods(list);
-      setSelectedMethodId(list[0]?.id ?? null);
-      setMethodsError(list.length ? null : "No payment method is available right now. Please try again later.");
+      setMethods(resolved);
+      setSelectedMethodId(resolved[0]?.id ?? null);
       setStep("method");
     } catch (err) {
       setPlanError(describeError(err, "We couldn't load this plan. Please try again."));
@@ -202,25 +253,70 @@ function ManualMembershipCheckout() {
     }
   };
 
-  const reloadMethods = async () => {
-    setMethodsError(null);
+  const copyCode = async (code: string) => {
     try {
-      const list = await fetchManualPaymentMethods("findlove");
-      setMethods(list);
-      setSelectedMethodId(list[0]?.id ?? null);
-      if (!list.length) setMethodsError("No payment method is available right now. Please try again later.");
-    } catch (err) {
-      setMethodsError(describeError(err, "We couldn't load payment methods. Please try again."));
+      await Clipboard.setStringAsync(code);
+      if (Platform.OS !== "web") {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      }
+      setCopiedCode(code);
+      setTimeout(() => setCopiedCode(null), 3500);
+    } catch {}
+  };
+
+  const dialToPay = async (targetMethod: ManualPaymentMethod) => {
+    const code =
+      USSD_CODES[targetMethod.provider] ??
+      (targetMethod.provider === "mtn_momo" ? "*182*8*1*0202565#" : "*185*9*33918481#");
+    if (Platform.OS !== "web") {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    }
+    try {
+      await Clipboard.setStringAsync(code);
+      setCopiedCode(code);
+      setTimeout(() => setCopiedCode(null), 4000);
+    } catch {}
+
+    const dialUrl = `tel:${encodeURIComponent(code)}`;
+    const fallbackUrl = `tel:${encodeURIComponent(targetMethod.phoneNumber.replace(/\s+/g, ""))}`;
+    try {
+      const canOpen = await Linking.canOpenURL(dialUrl).catch(() => false);
+      if (canOpen) {
+        await Linking.openURL(dialUrl);
+      } else {
+        await Linking.openURL(fallbackUrl);
+      }
+    } catch {
+      void Linking.openURL(fallbackUrl).catch(() => {});
     }
   };
 
-  const copyPhone = async (phone: string) => {
+  const chooseFromGallery = async () => {
     try {
-      await Clipboard.setStringAsync(phone);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.8 });
+      if (!result.canceled) {
+        setPhotoError(null);
+        setReceiptUri(result.assets[0].uri);
+      }
     } catch {
-      // Clipboard access can fail on web without a user gesture; nothing to show for it.
+      setPhotoError("We couldn't open your photos. Check photo permissions and try again.");
+    }
+  };
+
+  const takeCameraPhoto = async () => {
+    try {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        setPhotoError("Allow camera access to photograph your payment screenshot, or choose one from your photos.");
+        return;
+      }
+      const result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.8 });
+      if (!result.canceled) {
+        setPhotoError(null);
+        setReceiptUri(result.assets[0].uri);
+      }
+    } catch {
+      setPhotoError("We couldn't open the camera. Try choosing a photo instead.");
     }
   };
 
@@ -229,15 +325,26 @@ function ManualMembershipCheckout() {
     setSubmitting(true);
     setSubmitError(null);
     try {
+      let methodIdToSend = selectedMethodId;
+      if (isFallbackMethodId(methodIdToSend)) {
+        const selectedFallback = methods.find((m) => m.id === methodIdToSend);
+        const liveMethods = await fetchManualPaymentMethods("findlove").catch(() => []);
+        const matched =
+          liveMethods.find((m) => m.provider === selectedFallback?.provider) ?? liveMethods[0];
+        if (matched) {
+          methodIdToSend = matched.id;
+        }
+      }
       const receiptUploadId = await uploadPaymentReceipt(receiptUri);
       const created = await submitManualPayment({
         platform: "findlove",
         installmentPlanId: realPlan.id,
-        paymentMethodId: selectedMethodId,
+        paymentMethodId: methodIdToSend,
         receiptUploadId,
       });
       await reload();
       setSubmission(created);
+      setConfirmModalVisible(false);
       setStep("result");
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err) {
@@ -249,244 +356,644 @@ function ManualMembershipCheckout() {
     }
   };
 
+  // Step 3: Confirmation Screen (matching organiser post-payment layout)
   if (step === "result" && submission) {
+    const formattedAmount = realPlan
+      ? `${formatWholeAmount(realPlan.priceMinor)} ${realPlan.currency || "RWF"}`
+      : formatMinorAmount(submission.amountMinor, submission.currency || "RWF");
+
     return (
-      <LoveScreenShell title="Membership" onBack={leave}>
-        <View style={styles.status}>
-          <View style={[styles.statusIcon, { backgroundColor: colors.secondary }]}>
-            <Ionicons name="time-outline" size={30} color={colors.primary} />
-          </View>
-          <Text style={[styles.statusTitle, { color: colors.foreground }]}>Payment submitted</Text>
-          <Text style={[styles.statusText, { color: colors.mutedForeground }]}>
-            Reference <Text style={{ fontFamily: "Inter_700Bold" }}>{submission.reference}</Text>. We've sent your
-            {" "}
-            {submission.plan.name} payment screenshot for review. You'll get an email as soon as it's approved or if we
-            need anything else.
-          </Text>
-          <PrimaryButton label="Track this payment" onPress={() => router.push("/love/payments" as any)} />
-          <TextButton label="Explore profiles while you wait" onPress={() => router.replace("/love" as any)} />
-        </View>
-      </LoveScreenShell>
+      <View style={[styles.orgRoot, { backgroundColor: palette.canvas }]}>
+        <OrganiserAtmosphere />
+        <ScrollView
+          contentContainerStyle={[
+            styles.orgStatusWrap,
+            { paddingTop: insets.top + 36, paddingBottom: insets.bottom + 28 },
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
+          <Animated.View entering={Platform.OS !== "web" ? FadeIn : undefined} style={styles.orgStatus}>
+            <View style={[styles.orgStatusIconWrap, { backgroundColor: palette.surfaceRaised, borderColor: palette.line }]}>
+              <Ionicons name="checkmark-circle" size={44} color={palette.accent} />
+            </View>
+
+            <Text style={[styles.orgStatusTitle, { color: palette.text }]}>You're all set!</Text>
+
+            <Text style={[styles.orgStatusText, { color: palette.muted }]}>
+              We've received your payment of{" "}
+              <Text style={{ fontFamily: "Inter_700Bold", color: palette.text }}>{formattedAmount}</Text> for{" "}
+              <Text style={{ fontFamily: "Inter_600SemiBold", color: palette.text }}>
+                {submission.plan.name || `Private ${periodLabel}`}
+              </Text>
+              !
+              {"\n\n"}
+              Our team is reviewing your confirmation right now, and we'll let you know as soon as your FindLove Private membership is activated.
+              {"\n\n"}
+              <Text style={{ fontSize: 13, color: palette.muted }}>Reference: #{submission.reference}</Text>
+            </Text>
+
+            {/* Enhanced Live Tracking Card */}
+            <View style={[styles.enhancedTrackCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+              <View style={styles.trackCardHeader}>
+                <View style={styles.trackStatusIndicatorRow}>
+                  <View style={[styles.pulseDot, { backgroundColor: palette.accent }]} />
+                  <Text style={[styles.trackStatusLabel, { color: palette.accent }]}>Under review</Text>
+                </View>
+                <Text style={[styles.trackReferenceTag, { color: palette.muted }]}>#{submission.reference}</Text>
+              </View>
+
+              <View style={styles.trackTimeline}>
+                <View style={styles.timelineItem}>
+                  <View style={[styles.timelineIconActive, { backgroundColor: colors.success }]}>
+                    <Ionicons name="checkmark" size={12} color="#FFFFFF" />
+                  </View>
+                  <Text style={[styles.timelineTextActive, { color: palette.text }]}>Submitted</Text>
+                </View>
+                <View style={[styles.timelineLine, { backgroundColor: palette.accent }]} />
+                <View style={styles.timelineItem}>
+                  <View style={[styles.timelineIconPending, { backgroundColor: palette.accent }]}>
+                    <Ionicons name="time" size={12} color="#000000" />
+                  </View>
+                  <Text style={[styles.timelineTextPending, { color: palette.accent }]}>Reviewing</Text>
+                </View>
+                <View style={[styles.timelineLine, { backgroundColor: palette.line }]} />
+                <View style={styles.timelineItem}>
+                  <View style={[styles.timelineIconUpcoming, { backgroundColor: palette.surfaceRaised, borderColor: palette.line }]}>
+                    <Ionicons name="shield-checkmark-outline" size={12} color={palette.muted} />
+                  </View>
+                  <Text style={[styles.timelineTextUpcoming, { color: palette.muted }]}>Activated</Text>
+                </View>
+              </View>
+            </View>
+
+            <View style={[styles.orgStatusActions, { marginTop: 18 }]}>
+              <Pressable
+                style={[styles.orgPrimaryBtn, { backgroundColor: colors.primary }]}
+                onPress={() => router.replace("/love" as any)}
+                accessibilityRole="button"
+                accessibilityLabel="Explore profiles while you wait"
+              >
+                <Text style={styles.orgPrimaryBtnText}>Explore profiles while you wait</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => router.push("/love/payments" as any)}
+                style={styles.trackTextLink}
+                accessibilityRole="link"
+                accessibilityLabel="Track this payment"
+              >
+                <Text style={[styles.trackTextLinkText, { color: palette.muted }]}>Track this payment</Text>
+                <Ionicons name="chevron-forward" size={14} color={palette.muted} />
+              </Pressable>
+            </View>
+          </Animated.View>
+        </ScrollView>
+      </View>
     );
   }
 
+  // Duplicate payment state (matching organiser layout)
   if (submitError && duplicatePayment) {
     return (
-      <LoveScreenShell title="Membership" onBack={() => router.replace("/(tabs)" as any)}>
-        <View style={styles.status}>
-          <View style={[styles.statusIcon, { backgroundColor: colors.secondary }]}>
-            <Ionicons name="time-outline" size={30} color={colors.warning} />
-          </View>
-          <Text style={[styles.statusTitle, { color: colors.foreground }]}>Payment already submitted</Text>
-          <Text style={[styles.statusText, { color: colors.mutedForeground }]}>{submitError}</Text>
-          <PrimaryButton label="View my payments" onPress={() => router.push("/love/payments" as any)} />
-          <TextButton label="Back to home" onPress={() => router.replace("/(tabs)" as any)} />
-        </View>
-      </LoveScreenShell>
+      <View style={[styles.orgRoot, { backgroundColor: palette.canvas }]}>
+        <OrganiserAtmosphere />
+        <OrganiserFlowHeader title="Membership" step={2} canGoBack={true} onBack={() => router.replace("/love/(tabs)" as any)} />
+        <ScrollView contentContainerStyle={[styles.orgStatusWrap, { paddingBottom: insets.bottom + 24 }]}>
+          <Animated.View entering={Platform.OS !== "web" ? FadeIn : undefined} style={styles.orgStatus}>
+            <View style={[styles.orgStatusIconWrap, { backgroundColor: `${colors.warning}20`, borderColor: `${colors.primary}40` }]}>
+              <Ionicons name="time-outline" size={44} color={colors.warning} />
+            </View>
+            <Text style={[styles.orgStatusTitle, { color: palette.text }]}>Payment already submitted</Text>
+            <Text style={[styles.orgStatusText, { color: palette.muted }]}>{submitError}</Text>
+            <View style={styles.orgStatusActions}>
+              <Pressable
+                style={[styles.orgPrimaryBtn, { backgroundColor: colors.primary }]}
+                onPress={() => router.push("/love/payments" as any)}
+              >
+                <Text style={styles.orgPrimaryBtnText}>View my payments</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => router.replace("/love/(tabs)" as any)}
+                style={styles.modalCancelBtn}
+                accessibilityRole="button"
+              >
+                <Text style={[styles.modalCancelText, { color: palette.muted }]}>Back to FindLove</Text>
+              </Pressable>
+            </View>
+          </Animated.View>
+        </ScrollView>
+      </View>
     );
   }
 
-  if (step === "upload") {
-    return (
-      <LoveScreenShell title="Membership" onBack={() => setStep("method")} stepLabel="Upload receipt">
-        <Stack.Screen options={{ gestureEnabled: !submitting }} />
-        <Text style={[styles.lead, { color: colors.foreground }]}>Add your payment screenshot</Text>
-        <Text style={[styles.leadText, { color: colors.mutedForeground }]}>
-          A clear screenshot of the mobile money confirmation is enough. An admin reviews it and your {TYPE_LABEL[type]}
-          {" "}
-          membership starts as soon as it's approved.
-        </Text>
-        <ReceiptPhotoPicker
-          uri={receiptUri}
-          onPicked={(uri) => {
-            setPhotoError(null);
-            setReceiptUri(uri);
-          }}
-          onError={setPhotoError}
-          colors={colors}
-        />
-        {photoError ? <InlineError message={photoError} /> : null}
-        {submitError ? <InlineError message={submitError} /> : null}
-        {submitError ? <TextButton label="Back to home" onPress={() => router.replace("/(tabs)" as any)} /> : null}
-        <PrimaryButton
-          label={submitting ? "Submitting…" : "Submit for review"}
-          onPress={() => void submit()}
-          busy={submitting}
-          disabled={!receiptUri}
-        />
-      </LoveScreenShell>
-    );
-  }
-
+  // Step 2: Pay and continue (exact organiser checkout screen + Confirm Payment bottom sheet modal)
   if (step === "method") {
-    const selectedMethod = methods.find((m) => m.id === selectedMethodId) ?? null;
+    const selectedMethod = methods.find((m) => m.id === selectedMethodId) ?? methods[0] ?? null;
+
     return (
-      <LoveScreenShell title="Membership" onBack={() => setStep("plan")} stepLabel="Pay and continue">
-        {methodsError && !methods.length ? (
-          <SectionState kind="error" message={methodsError} onRetry={() => void reloadMethods()} />
-        ) : (
-          <>
-            {methods.length > 1 ? (
-              <Section title="Pay with">
-                <View style={styles.methods} accessibilityRole="radiogroup">
-                  {methods.map((m) => {
-                    const selected = m.id === selectedMethodId;
-                    return (
-                      <Pressable
-                        key={m.id}
-                        onPress={() => setSelectedMethodId(m.id)}
-                        style={[styles.method, { backgroundColor: colors.card, borderColor: selected ? colors.primary : colors.border }]}
-                        accessibilityRole="radio"
-                        accessibilityState={{ checked: selected }}
-                      >
-                        <Ionicons name={selected ? "radio-button-on" : "radio-button-off"} size={20} color={selected ? colors.primary : colors.mutedForeground} />
-                        <Text style={[styles.methodLabel, { color: colors.foreground }]}>{PROVIDER_LABEL[m.provider]}</Text>
-                      </Pressable>
-                    );
-                  })}
+      <View style={[styles.orgRoot, { backgroundColor: palette.canvas }]}>
+        <OrganiserAtmosphere />
+        <Stack.Screen options={{ gestureEnabled: !submitting }} />
+        <OrganiserFlowHeader title="Pay and continue" step={2} canGoBack={!submitting} onBack={() => setStep("plan")} />
+        <ScrollView
+          contentContainerStyle={[styles.orgContent, { paddingBottom: insets.bottom + 40 }]}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Top Amount to Pay to Travelis Rwanda Ltd Invoice Card */}
+          {realPlan ? (
+            <View style={[styles.invoiceCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+              <View style={styles.invoiceRow}>
+                <View style={styles.invoiceColLeft}>
+                  <Text style={[styles.invoiceLabel, { color: palette.muted }]}>Amount to pay</Text>
+                  <View style={styles.invoiceAmountRow}>
+                    <Text style={[styles.invoiceCurrencyTag, { color: palette.accent }]}>{realPlan.currency || "RWF"}</Text>
+                    <Text style={[styles.invoiceAmountValue, { color: palette.text }]}>
+                      {formatWholeAmount(realPlan.priceMinor)}
+                    </Text>
+                  </View>
+                  <Text style={[styles.invoicePlanName, { color: palette.muted }]}>
+                    Private · {MEMBERSHIP_INTERVALS.find((i) => i.id === realPlan.interval)?.label ?? realPlan.interval}
+                  </Text>
                 </View>
-              </Section>
-            ) : null}
 
-            {selectedMethod && realPlan ? (
-              <Section title="Pay this number">
-                <View style={[styles.instructionsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                  <View style={styles.instructionsRow}>
-                    <Ionicons name="phone-portrait-outline" size={20} color={colors.primary} />
-                    <View style={styles.instructionsCopy}>
-                      <Text style={[styles.instructionsLabel, { color: colors.mutedForeground }]}>
-                        {PROVIDER_LABEL[selectedMethod.provider]}
-                        {selectedMethod.accountName ? ` · ${selectedMethod.accountName}` : ""}
-                      </Text>
-                      <Text style={[styles.instructionsValue, { color: colors.foreground }]}>{selectedMethod.phoneNumber}</Text>
+                <View style={[styles.invoiceVerticalDivider, { backgroundColor: palette.line }]} />
+
+                <View style={styles.invoiceColRight}>
+                  <Text style={[styles.invoiceLabel, { color: palette.muted }]}>Pay to</Text>
+                  <Text style={[styles.invoicePayToName, { color: palette.text }]} numberOfLines={2}>
+                    {selectedMethod?.accountName || MERCHANT_NAME}
+                  </Text>
+                  <View style={styles.merchantBadge}>
+                    <Ionicons name="shield-checkmark" size={12} color={palette.accent} />
+                    <Text style={[styles.merchantBadgeText, { color: palette.accent }]}>Official Merchant</Text>
+                  </View>
+                </View>
+              </View>
+            </View>
+          ) : null}
+
+          {/* Network Selection */}
+          <View style={styles.methodSelectionSection}>
+            <Text style={[styles.orgSectionTitle, { color: palette.text }]}>Select payment network</Text>
+            <View style={styles.methodsVerticalList}>
+              {methods.map((m) => {
+                const isSelected = m.id === selectedMethod?.id;
+                const isMtn = m.provider === "mtn_momo";
+                const logo = isMtn ? MTN_LOGO : AIRTEL_LOGO;
+                const ussdCode =
+                  USSD_CODES[m.provider] ?? (isMtn ? "*182*8*1*0202565#" : "*185*9*33918481#");
+                const isCodeCopied = copiedCode === ussdCode;
+
+                return (
+                  <Pressable
+                    key={m.id}
+                    onPress={() => setSelectedMethodId(m.id)}
+                    style={[
+                      styles.logoMethodCard,
+                      {
+                        backgroundColor: isSelected
+                          ? palette.dark
+                            ? "rgba(56,189,248,0.10)"
+                            : "rgba(14,165,233,0.07)"
+                          : palette.surface,
+                        borderColor: isSelected ? palette.accent : palette.line,
+                        borderWidth: isSelected ? 2 : 1,
+                      },
+                    ]}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: isSelected }}
+                  >
+                    <View style={[styles.logoContainer, { backgroundColor: isMtn ? "#FFCC00" : "#FFFFFF" }]}>
+                      <Image source={logo} style={styles.providerLogoImg} resizeMode="contain" />
                     </View>
-                    <Pressable
-                      onPress={() => void copyPhone(selectedMethod.phoneNumber)}
-                      style={[styles.copyBtn, { backgroundColor: colors.secondary }]}
-                      accessibilityRole="button"
-                      accessibilityLabel="Copy phone number"
+                    <View style={{ flex: 1, minWidth: 0, paddingLeft: 12 }}>
+                      <Text style={[styles.methodTitleText, { color: palette.text }]}>{PROVIDER_LABEL[m.provider]}</Text>
+                      <View style={styles.methodCodeRow}>
+                        <Text style={[styles.methodUssdCodeBadge, { color: palette.accent }]}>{ussdCode}</Text>
+                        <Pressable
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            void copyCode(ussdCode);
+                          }}
+                          style={[
+                            styles.miniCopyBtn,
+                            {
+                              backgroundColor: isCodeCopied ? palette.accent + "25" : palette.surfaceRaised,
+                              borderColor: isCodeCopied ? palette.accent : palette.line,
+                            },
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Copy ${PROVIDER_LABEL[m.provider]} code`}
+                        >
+                          <Ionicons
+                            name={isCodeCopied ? "checkmark" : "copy-outline"}
+                            size={12}
+                            color={isCodeCopied ? palette.accent : palette.text}
+                          />
+                          <Text style={[styles.miniCopyText, { color: isCodeCopied ? palette.accent : palette.text }]}>
+                            {isCodeCopied ? "Copied" : "Copy"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                    <View
+                      style={[
+                        styles.premiumRadio,
+                        {
+                          borderColor: isSelected ? palette.accent : palette.line,
+                          backgroundColor: isSelected
+                            ? palette.dark
+                              ? "rgba(56,189,248,0.18)"
+                              : "rgba(14,165,233,0.12)"
+                            : "transparent",
+                        },
+                      ]}
                     >
-                      <Ionicons name={copied ? "checkmark" : "copy-outline"} size={16} color={colors.foreground} />
-                    </Pressable>
-                  </View>
-                  <View style={[styles.divider, { backgroundColor: colors.border }]} />
-                  <View style={styles.instructionsRow}>
-                    <Ionicons name="cash-outline" size={20} color={colors.primary} />
-                    <View style={styles.instructionsCopy}>
-                      <Text style={[styles.instructionsLabel, { color: colors.mutedForeground }]}>Amount to pay</Text>
-                      <Text style={[styles.instructionsValue, { color: colors.foreground }]}>{formatMinorAmount(realPlan.priceMinor, realPlan.currency)}</Text>
+                      {isSelected ? <View style={[styles.premiumRadioDot, { backgroundColor: palette.accent }]} /> : null}
                     </View>
-                  </View>
-                  {selectedMethod.instructions ? (
-                    <>
-                      <View style={[styles.divider, { backgroundColor: colors.border }]} />
-                      <Text style={[styles.instructionsText, { color: colors.mutedForeground }]}>{selectedMethod.instructions}</Text>
-                    </>
-                  ) : null}
-                </View>
-              </Section>
-            ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
 
-            <PrimaryButton label="I've paid — upload screenshot" onPress={() => setStep("upload")} disabled={!selectedMethodId} />
-          </>
-        )}
-      </LoveScreenShell>
+          {/* Copied Feedback Toast */}
+          {copiedCode ? (
+            <View style={[styles.copiedAlertPill, { backgroundColor: palette.accent + "18", borderColor: palette.accent + "40" }]}>
+              <Ionicons name="checkmark-circle" size={16} color={palette.accent} />
+              <Text style={[styles.copiedAlertText, { color: palette.accent }]}>
+                Code {copiedCode} copied to clipboard!
+              </Text>
+            </View>
+          ) : null}
+
+          {/* Dial to Pay Button */}
+          {selectedMethod ? (
+            <Pressable
+              style={[styles.dialPayBtn, { backgroundColor: palette.accent }]}
+              onPress={() => void dialToPay(selectedMethod)}
+              accessibilityRole="button"
+            >
+              <Ionicons name="call" size={18} color="#000000" />
+              <Text style={styles.dialPayBtnText}>Dial to pay</Text>
+            </Pressable>
+          ) : null}
+
+          {/* NB Notice Card */}
+          {selectedMethod && realPlan ? (
+            <View style={[styles.nbNoticeCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+              <View style={styles.nbHeaderRow}>
+                <Ionicons name="information-circle" size={17} color={palette.accent} />
+                <Text style={[styles.nbTitle, { color: palette.accent }]}>NB:</Text>
+              </View>
+              <Text style={[styles.nbBodyText, { color: palette.text }]}>
+                Please keep a screenshot of your payment confirmation message for verification. Tap{" "}
+                <Text style={{ color: palette.accent, fontFamily: "Inter_700Bold" }}>I have paid</Text> below to upload your screenshot or take a photo to confirm.
+              </Text>
+            </View>
+          ) : null}
+
+          {/* I have paid Button */}
+          <Pressable
+            disabled={!selectedMethod || submitting}
+            style={[
+              styles.orgPrimaryBtn,
+              {
+                backgroundColor: colors.primary,
+                opacity: !selectedMethod || submitting ? 0.6 : 1,
+                marginTop: 10,
+              },
+            ]}
+            onPress={() => setConfirmModalVisible(true)}
+            accessibilityRole="button"
+          >
+            <Ionicons name="checkmark-circle-outline" size={20} color="#FFFFFF" />
+            <Text style={styles.orgPrimaryBtnText}>I have paid</Text>
+          </Pressable>
+
+          {/* Confirm Payment Modal (brought up by I have paid) */}
+          <Modal
+            visible={confirmModalVisible}
+            transparent
+            animationType="slide"
+            statusBarTranslucent
+            onRequestClose={() => {
+              if (!submitting) setConfirmModalVisible(false);
+            }}
+          >
+            <Pressable
+              style={styles.modalOverlay}
+              onPress={() => {
+                if (!submitting) setConfirmModalVisible(false);
+              }}
+            >
+              <Pressable
+                style={[
+                  styles.confirmModalCard,
+                  {
+                    backgroundColor: palette.surface,
+                    borderColor: palette.line,
+                    paddingBottom: insets.bottom + 20,
+                  },
+                ]}
+                onPress={(e) => e.stopPropagation()}
+              >
+                <View style={styles.modalHandle} />
+
+                {!receiptUri ? (
+                  <>
+                    <View style={styles.modalHeader}>
+                      <View style={[styles.modalIconWrap, { backgroundColor: palette.accent + "18" }]}>
+                        <Ionicons name="receipt-outline" size={24} color={palette.accent} />
+                      </View>
+                      <Text style={[styles.modalTitle, { color: palette.text }]}>Confirm payment</Text>
+                      <Text style={[styles.modalSubtitle, { color: palette.muted }]}>
+                        Upload a screenshot or take a photo of your payment confirmation to confirm.
+                      </Text>
+                    </View>
+
+                    <View style={styles.modalActionButtons}>
+                      <Pressable
+                        style={[styles.modalActionBtn, { backgroundColor: palette.accent }]}
+                        onPress={() => void chooseFromGallery()}
+                        accessibilityRole="button"
+                      >
+                        <Ionicons name="images-outline" size={20} color="#000000" />
+                        <Text style={styles.modalActionBtnTextDark}>Upload screenshot</Text>
+                      </Pressable>
+
+                      <Pressable
+                        style={[
+                          styles.modalActionBtn,
+                          { backgroundColor: palette.surfaceRaised, borderColor: palette.line, borderWidth: 1 },
+                        ]}
+                        onPress={() => void takeCameraPhoto()}
+                        accessibilityRole="button"
+                      >
+                        <Ionicons name="camera-outline" size={20} color={palette.text} />
+                        <Text style={[styles.modalActionBtnText, { color: palette.text }]}>Take photo</Text>
+                      </Pressable>
+                    </View>
+                  </>
+                ) : (
+                  <>
+                    <View style={styles.modalHeader}>
+                      <Text style={[styles.modalTitle, { color: palette.text }]}>Confirm payment</Text>
+                      <Text style={[styles.modalSubtitle, { color: palette.muted }]}>
+                        Payment screenshot attached. Confirm to submit for verification.
+                      </Text>
+                    </View>
+
+                    <View style={styles.modalPreviewWrap}>
+                      <Image source={{ uri: receiptUri }} style={styles.modalPreviewImage} resizeMode="cover" />
+                      <Pressable
+                        onPress={() => setReceiptUri(undefined)}
+                        style={styles.modalRemoveBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="Remove screenshot"
+                      >
+                        <Ionicons name="close-circle" size={26} color="#EF4444" />
+                      </Pressable>
+                    </View>
+
+                    <View style={styles.modalConfirmActions}>
+                      <Pressable
+                        disabled={submitting}
+                        style={[
+                          styles.orgPrimaryBtn,
+                          {
+                            backgroundColor: colors.primary,
+                            opacity: submitting ? 0.6 : 1,
+                          },
+                        ]}
+                        onPress={() => void submit()}
+                        accessibilityRole="button"
+                      >
+                        {submitting ? (
+                          <ActivityIndicator color="#fff" />
+                        ) : (
+                          <>
+                            <Ionicons name="checkmark-circle" size={20} color="#FFFFFF" />
+                            <Text style={styles.orgPrimaryBtnText}>Confirm and submit</Text>
+                          </>
+                        )}
+                      </Pressable>
+
+                      <Pressable
+                        disabled={submitting}
+                        onPress={() => void chooseFromGallery()}
+                        style={styles.modalRetakeBtn}
+                        accessibilityRole="button"
+                      >
+                        <Text style={[styles.modalRetakeText, { color: palette.accent }]}>Change photo</Text>
+                      </Pressable>
+                    </View>
+                  </>
+                )}
+
+                {photoError ? <InlineError message={photoError} /> : null}
+                {submitError ? <InlineError message={submitError} /> : null}
+
+                {!submitting ? (
+                  <Pressable
+                    onPress={() => setConfirmModalVisible(false)}
+                    style={styles.modalCancelBtn}
+                    accessibilityRole="button"
+                  >
+                    <Text style={[styles.modalCancelText, { color: palette.muted }]}>Cancel</Text>
+                  </Pressable>
+                ) : null}
+              </Pressable>
+            </Pressable>
+          </Modal>
+        </ScrollView>
+      </View>
     );
   }
 
-  // step === "plan"
+  // Step 1: Choose packages (matching organiser Choose access screen)
   return (
-    <LoveScreenShell title="Membership" onBack={leave} stepLabel={from === "create" ? "Last step" : undefined}>
-      {hasMembership ? (
-        <View style={[styles.activeBanner, { backgroundColor: colors.secondary }]}>
-          <Ionicons name="checkmark-circle" size={18} color={colors.success} />
-          <Text style={[styles.activeBannerText, { color: colors.foreground }]}>
-            You already have an active {TYPE_LABEL[myProfile.membership.type]} membership
-            {myProfile.membership.expiresAt ? ` until ${formatDateOfBirth(myProfile.membership.expiresAt.slice(0, 10))}` : ""}.
+    <View style={[styles.orgRoot, { backgroundColor: palette.canvas }]}>
+      <OrganiserAtmosphere />
+      <OrganiserFlowHeader title="Choose packages" step={1} canGoBack={true} onBack={leave} />
+      <ScrollView
+        contentContainerStyle={[styles.orgContent, { paddingBottom: insets.bottom + 40 }]}
+        showsVerticalScrollIndicator={false}
+      >
+        {hasMembership ? (
+          <View style={[styles.activeBanner, { backgroundColor: palette.surface, borderColor: palette.line, borderWidth: 1 }]}>
+            <Ionicons name="checkmark-circle" size={18} color={colors.success} />
+            <Text style={[styles.activeBannerText, { color: palette.text }]}>
+              You already have an active {TYPE_LABEL[myProfile.membership.type]} membership
+              {myProfile.membership.expiresAt ? ` until ${formatDateOfBirth(myProfile.membership.expiresAt.slice(0, 10))}` : ""}.
+            </Text>
+          </View>
+        ) : null}
+
+        <View style={styles.orgHeaderBlock}>
+          <Text style={[styles.orgHeading, { color: palette.text }]}>Choose your Private access</Text>
+          <Text style={[styles.orgSubtitle, { color: palette.muted }]}>
+            Public accounts connect with Public members for free. Upgrade to Private with Mobile Money to connect with anyone.
           </Text>
         </View>
-      ) : null}
 
-      <Text style={[styles.note, { color: colors.mutedForeground }]}>
-        Public accounts can connect and chat with Public members for free after age verification. Upgrade to Private for Private connection access.
-      </Text>
-      <Section title="Private membership">
-        <View style={styles.types} accessibilityRole="radiogroup">
-          {(["private"] as LoveAccountType[]).map((option) => {
-            const selected = type === option;
-            const optionPlan = planFor(option, period);
-            return (
-              <Pressable
-                key={option}
-                onPress={() => setChosenType(option)}
-                style={[styles.typeOption, { backgroundColor: colors.card, borderColor: selected ? colors.primary : colors.border }]}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: selected }}
-              >
-                <View style={styles.typeHead}>
-                  <MembershipBadge type={option} size="sm" />
-                  <Ionicons name={selected ? "radio-button-on" : "radio-button-off"} size={20} color={selected ? colors.primary : colors.mutedForeground} />
-                </View>
-                <Text style={[styles.typeText, { color: colors.mutedForeground }]}>{TYPE_DESCRIPTION[option]}</Text>
-                <Text style={[styles.typeFrom, { color: colors.foreground }]}>
-                  {optionPlan ? `${formatMinorAmount(optionPlan.priceMinor, optionPlan.currency)} / ${periodLabel}` : "Not available"}
-                </Text>
-              </Pressable>
-            );
-          })}
+        {planCatalogLoading ? (
+          <View style={styles.inlineState}>
+            <ActivityIndicator color={palette.accent} />
+            <Text style={[styles.orgSubtitle, { color: palette.muted }]}>Loading plans…</Text>
+          </View>
+        ) : planCatalogError ? (
+          <View style={[styles.orgErrorCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+            <Ionicons name="cloud-offline-outline" size={34} color={colors.destructive} />
+            <Text style={[styles.orgSubtitle, { color: palette.muted, textAlign: "center" }]}>{planCatalogError}</Text>
+            <Pressable style={[styles.smallBtn, { backgroundColor: colors.primary }]} onPress={() => void loadPlanCatalog()} accessibilityRole="button">
+              <Text style={styles.smallBtnText}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.gridContainer}>
+            {orderedIntervals.map((intervalId) => {
+              const option = MEMBERSHIP_INTERVALS.find((i) => i.id === intervalId)!;
+              const optionPlan = planFor(type, intervalId);
+              const selected = period === intervalId;
+              const isRecommended = intervalId === "month";
+              const subtext =
+                intervalId === "month"
+                  ? "30 days · Most popular"
+                  : intervalId === "week"
+                    ? "7 days · Quick try"
+                    : "1 year · Best rate";
+
+              return (
+                <Pressable
+                  key={intervalId}
+                  onPress={() => {
+                    if (Platform.OS !== "web") {
+                      Haptics.selectionAsync().catch(() => {});
+                    }
+                    setPeriod(intervalId);
+                  }}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected }}
+                  style={intervalId === "year" ? styles.gridFullWrapper : styles.gridItemWrapper}
+                >
+                  <View
+                    style={[
+                      styles.gridCard,
+                      {
+                        backgroundColor: selected
+                          ? palette.dark
+                            ? "rgba(56,189,248,0.08)"
+                            : "rgba(14,165,233,0.06)"
+                          : palette.surface,
+                        borderColor: selected
+                          ? palette.accent
+                          : isRecommended
+                            ? palette.dark
+                              ? "rgba(56,189,248,0.45)"
+                              : "rgba(14,165,233,0.4)"
+                            : palette.line,
+                        borderWidth: selected ? 2 : 1,
+                      },
+                    ]}
+                  >
+                    <View style={styles.gridCardTopRow}>
+                      {isRecommended ? (
+                        <View style={[styles.heroBadgePill, { backgroundColor: palette.accent }]}>
+                          <Text style={styles.heroBadgeText}>RECOMMENDED</Text>
+                        </View>
+                      ) : (
+                        <View style={[styles.subBadgePill, { backgroundColor: palette.surfaceRaised, borderColor: palette.line }]}>
+                          <Text style={[styles.subBadgeText, { color: palette.muted }]}>
+                            {intervalId === "week" ? "7 DAYS" : "365 DAYS"}
+                          </Text>
+                        </View>
+                      )}
+
+                      <View
+                        style={[
+                          styles.premiumRadio,
+                          {
+                            borderColor: selected ? palette.accent : palette.line,
+                            backgroundColor: selected
+                              ? palette.dark
+                                ? "rgba(56,189,248,0.18)"
+                                : "rgba(14,165,233,0.12)"
+                              : "transparent",
+                          },
+                        ]}
+                      >
+                        {selected ? <View style={[styles.premiumRadioDot, { backgroundColor: palette.accent }]} /> : null}
+                      </View>
+                    </View>
+
+                    <View style={styles.gridCardMiddle}>
+                      <Text style={[styles.gridPlanName, { color: palette.text }]}>{option.label}</Text>
+                      <Text style={[styles.gridPlanSubtext, { color: palette.muted }]}>{subtext}</Text>
+                    </View>
+
+                    <View style={styles.gridCardPriceBlock}>
+                      {optionPlan ? (
+                        <>
+                          <View style={styles.priceRowInline}>
+                            <Text style={[styles.priceCurrencyTag, { color: isRecommended ? palette.accent : palette.muted }]}>
+                              {optionPlan.currency || "RWF"}
+                            </Text>
+                            <Text style={[styles.gridPriceNumber, { color: palette.text }]}>
+                              {formatWholeAmount(optionPlan.priceMinor)}
+                            </Text>
+                          </View>
+                          <Text style={[styles.gridPricePeriod, { color: palette.muted }]}>/ {option.periodLabel}</Text>
+                        </>
+                      ) : (
+                        <Text style={[styles.gridPlanSubtext, { color: palette.muted }]}>Not available</Text>
+                      )}
+                    </View>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+
+        {/* Included Benefits Card */}
+        <View style={[styles.benefitsCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+          <View style={styles.benefitsHeaderRow}>
+            <MembershipBadge type="private" size="sm" />
+            <Text style={[styles.benefitsHeaderText, { color: palette.muted }]}>Included with every plan</Text>
+          </View>
+          <View style={styles.benefits}>
+            {MEMBERSHIP_BENEFITS.private.map((benefit) => (
+              <View key={benefit} style={styles.benefit}>
+                <Ionicons name="checkmark-circle" size={17} color={palette.accent} />
+                <Text style={[styles.benefitText, { color: palette.text, fontSize: 13 }]}>{benefit}</Text>
+              </View>
+            ))}
+          </View>
         </View>
 
-        <Text style={[styles.periodHeading, { color: colors.foreground }]}>Choose a billing period</Text>
-        <View style={[styles.periods, { backgroundColor: colors.secondary }]} accessibilityRole="radiogroup">
-          {MEMBERSHIP_INTERVALS.map((option) => {
-            const selected = period === option.id;
-            return (
-              <Pressable
-                key={option.id}
-                onPress={() => setPeriod(option.id)}
-                style={[styles.periodTab, selected && { backgroundColor: colors.card }]}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: selected }}
-              >
-                <Text style={[styles.periodTabText, { color: selected ? colors.foreground : colors.mutedForeground }]}>{option.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </Section>
+        {planError ? <InlineError message={planError} /> : null}
 
-      <View style={[styles.plan, { backgroundColor: colors.card, borderColor: type === "private" ? "#D4A017" : colors.border }]}>
-        <MembershipBadge type={type} />
-        <Text style={[styles.price, { color: colors.foreground }]}>
-          {price ?? "Not available"}
-          <Text style={[styles.period, { color: colors.mutedForeground }]}> / {periodLabel}</Text>
-        </Text>
-        <View style={styles.benefits}>
-          {MEMBERSHIP_BENEFITS[type].map((benefit) => (
-            <View key={benefit} style={styles.benefit}>
-              <Ionicons name="checkmark-circle" size={18} color={colors.success} />
-              <Text style={[styles.benefitText, { color: colors.foreground }]}>{benefit}</Text>
-            </View>
-          ))}
-        </View>
-      </View>
-
-      {planCatalogError ? <InlineError message={planCatalogError} /> : null}
-      {planError ? <InlineError message={planError} /> : null}
-      {planCatalogError ? (
-        <TextButton label="Try again" onPress={() => void loadPlanCatalog()} />
-      ) : (
-        <PrimaryButton
-          label={planCatalogLoading ? "Loading…" : resolvingPlan ? "Loading…" : "Continue"}
+        <Pressable
+          disabled={!plan || resolvingPlan || planCatalogLoading}
           onPress={() => void goToMethods()}
-          busy={resolvingPlan || planCatalogLoading}
-          disabled={!plan}
-        />
-      )}
-      <Text style={[styles.note, { color: colors.mutedForeground }]}>
-        Your {TYPE_LABEL[type].toUpperCase()} membership starts only once we confirm and approve your payment.
-      </Text>
-    </LoveScreenShell>
+          style={[
+            styles.orgPrimaryBtn,
+            {
+              backgroundColor: colors.primary,
+              opacity: !plan || resolvingPlan || planCatalogLoading ? 0.55 : 1,
+            },
+          ]}
+          accessibilityRole="button"
+        >
+          {resolvingPlan || planCatalogLoading ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={styles.orgPrimaryBtnText}>Continue</Text>
+          )}
+        </Pressable>
+      </ScrollView>
+    </View>
   );
 }
 
@@ -857,4 +1364,125 @@ const styles = StyleSheet.create({
   instructionsText: { fontSize: 13, lineHeight: 19, fontFamily: "Inter_400Regular" },
   copyBtn: { width: 36, height: 36, borderRadius: 11, alignItems: "center", justifyContent: "center" },
   divider: { height: StyleSheet.hairlineWidth },
+
+  // Organiser-matched checkout styles
+  orgRoot: { flex: 1 },
+  orgContent: { paddingHorizontal: 18, paddingTop: 10, gap: 16, width: "100%", maxWidth: 640, alignSelf: "center" },
+  orgHeaderBlock: { gap: 4 },
+  orgHeading: { fontSize: 19, fontFamily: "Inter_700Bold", letterSpacing: -0.3 },
+  orgSubtitle: { fontSize: 13.5, fontFamily: "Inter_400Regular", lineHeight: 20 },
+  orgSectionTitle: { fontSize: 16, fontFamily: "Inter_700Bold" },
+  inlineState: { alignItems: "center", justifyContent: "center", paddingVertical: 36, gap: 10 },
+  orgErrorCard: { borderRadius: 16, borderWidth: 1, padding: 24, alignItems: "center", gap: 12 },
+  smallBtn: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 10 },
+  smallBtnText: { color: "#FFFFFF", fontFamily: "Inter_600SemiBold", fontSize: 13 },
+
+  gridContainer: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  gridItemWrapper: { width: "48.3%" },
+  gridFullWrapper: { width: "100%" },
+  gridCard: { borderRadius: 18, padding: 14, gap: 12, justifyContent: "space-between", minHeight: 146 },
+  gridCardTopRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
+  gridCardMiddle: { gap: 2 },
+  gridPlanName: { fontSize: 16, fontFamily: "Inter_700Bold", letterSpacing: -0.3 },
+  gridPlanSubtext: { fontSize: 11.5, fontFamily: "Inter_400Regular" },
+  gridCardPriceBlock: { gap: 1 },
+  priceRowInline: { flexDirection: "row", alignItems: "baseline", gap: 4 },
+  priceCurrencyTag: { fontSize: 11, fontFamily: "Inter_700Bold" },
+  gridPriceNumber: { fontSize: 22, fontFamily: "Inter_700Bold", letterSpacing: -0.5 },
+  gridPricePeriod: { fontSize: 11.5, fontFamily: "Inter_400Regular" },
+
+  heroBadgePill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, alignItems: "center", justifyContent: "center" },
+  heroBadgeText: { fontSize: 9.5, fontFamily: "Inter_800ExtraBold", color: "#000000", letterSpacing: 0.4, textTransform: "uppercase" },
+  subBadgePill: { paddingHorizontal: 7, paddingVertical: 2.5, borderRadius: 5, borderWidth: 1 },
+  subBadgeText: { fontSize: 9.5, fontFamily: "Inter_600SemiBold", letterSpacing: 0.3 },
+  premiumRadio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, alignItems: "center", justifyContent: "center" },
+  premiumRadioDot: { width: 10, height: 10, borderRadius: 5 },
+
+  benefitsCard: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 10 },
+  benefitsHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  benefitsHeaderText: { fontSize: 12, fontFamily: "Inter_500Medium" },
+
+  invoiceCard: { borderRadius: 18, borderWidth: 1, padding: 16, marginBottom: 2 },
+  invoiceRow: { flexDirection: "row", alignItems: "center" },
+  invoiceColLeft: { flex: 1.1, gap: 2 },
+  invoiceColRight: { flex: 1, paddingLeft: 14, gap: 3 },
+  invoiceLabel: { fontSize: 11.5, fontFamily: "Inter_500Medium", letterSpacing: 0.2, textTransform: "uppercase" },
+  invoiceAmountRow: { flexDirection: "row", alignItems: "baseline", gap: 5, marginTop: 2 },
+  invoiceCurrencyTag: { fontSize: 12, fontFamily: "Inter_700Bold" },
+  invoiceAmountValue: { fontSize: 22, fontFamily: "Inter_700Bold", letterSpacing: -0.5 },
+  invoicePlanName: { fontSize: 11, fontFamily: "Inter_400Regular" },
+  invoiceVerticalDivider: { width: 1, alignSelf: "stretch", marginVertical: 2 },
+  invoicePayToName: { fontSize: 14, fontFamily: "Inter_700Bold", letterSpacing: -0.2, lineHeight: 18 },
+  merchantBadge: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 },
+  merchantBadgeText: { fontSize: 10.5, fontFamily: "Inter_600SemiBold" },
+
+  methodSelectionSection: { gap: 12 },
+  methodsVerticalList: { gap: 10 },
+  logoMethodCard: { flexDirection: "row", alignItems: "center", borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14 },
+  logoContainer: { width: 46, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center", overflow: "hidden", padding: 3 },
+  providerLogoImg: { width: "100%", height: "100%" },
+  methodTitleText: { fontSize: 15, fontFamily: "Inter_700Bold" },
+  methodCodeRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 },
+  methodUssdCodeBadge: { fontSize: 12.5, fontFamily: "Inter_700Bold", letterSpacing: 0.2 },
+  miniCopyBtn: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 7, paddingVertical: 2.5, borderRadius: 6, borderWidth: 1 },
+  miniCopyText: { fontSize: 10.5, fontFamily: "Inter_600SemiBold" },
+
+  copiedAlertPill: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, borderWidth: 1, marginTop: -4 },
+  copiedAlertText: { fontSize: 12.5, fontFamily: "Inter_600SemiBold", flex: 1 },
+
+  dialPayBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", minHeight: 52, paddingHorizontal: 20, borderRadius: 26, gap: 10, marginTop: 2 },
+  dialPayBtnText: { fontSize: 15, fontFamily: "Inter_700Bold", color: "#000000" },
+
+  nbNoticeCard: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 6, marginTop: 2 },
+  nbHeaderRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  nbTitle: { fontSize: 13, fontFamily: "Inter_800ExtraBold", letterSpacing: 0.5 },
+  nbBodyText: { fontSize: 12.5, fontFamily: "Inter_400Regular", lineHeight: 18 },
+
+  orgPrimaryBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", minHeight: 52, paddingHorizontal: 20, borderRadius: 26, gap: 10, overflow: "hidden" },
+  orgPrimaryBtnText: { flexShrink: 1, textAlign: "center", fontSize: 15, fontFamily: "Inter_700Bold", color: "#FFFFFF" },
+
+  modalOverlay: { flex: 1, backgroundColor: "rgba(0, 0, 0, 0.6)", justifyContent: "flex-end" },
+  confirmModalCard: { borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, paddingHorizontal: 20, paddingTop: 12, gap: 14 },
+  modalHandle: { width: 36, height: 4, borderRadius: 2, backgroundColor: "rgba(150,150,150,0.35)", alignSelf: "center", marginBottom: 6 },
+  modalHeader: { alignItems: "center", gap: 6, paddingVertical: 6 },
+  modalIconWrap: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", marginBottom: 4 },
+  modalTitle: { fontSize: 18, fontFamily: "Inter_700Bold", letterSpacing: -0.3, textAlign: "center" },
+  modalSubtitle: { fontSize: 13, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 18, paddingHorizontal: 16 },
+  modalActionButtons: { gap: 10, marginTop: 4 },
+  modalActionBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", minHeight: 52, borderRadius: 26, gap: 10 },
+  modalActionBtnTextDark: { fontSize: 15, fontFamily: "Inter_700Bold", color: "#000000" },
+  modalActionBtnText: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
+  modalPreviewWrap: { width: "100%", height: 180, borderRadius: 14, overflow: "hidden", position: "relative", marginVertical: 4 },
+  modalPreviewImage: { width: "100%", height: "100%" },
+  modalRemoveBtn: { position: "absolute", top: 8, right: 8, backgroundColor: "#FFFFFF", borderRadius: 13 },
+  modalConfirmActions: { gap: 10 },
+  modalRetakeBtn: { alignItems: "center", paddingVertical: 8 },
+  modalRetakeText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  modalCancelBtn: { alignItems: "center", paddingVertical: 8 },
+  modalCancelText: { fontSize: 13.5, fontFamily: "Inter_500Medium" },
+
+  orgStatusWrap: { flexGrow: 1, paddingTop: 24, justifyContent: "center", paddingHorizontal: 24 },
+  orgStatus: { alignItems: "center", gap: 14 },
+  orgStatusIconWrap: { width: 76, height: 76, borderRadius: 38, borderWidth: 1, alignItems: "center", justifyContent: "center", marginBottom: 4 },
+  orgStatusTitle: { fontSize: 24, fontFamily: "Inter_700Bold", letterSpacing: -0.3, textAlign: "center" },
+  orgStatusText: { fontSize: 14.5, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 23, paddingHorizontal: 8 },
+  orgStatusActions: { width: "100%", gap: 12, marginTop: 14 },
+
+  enhancedTrackCard: { width: "100%", borderRadius: 18, borderWidth: 1, padding: 16, gap: 14, marginTop: 6 },
+  trackCardHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  trackStatusIndicatorRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  pulseDot: { width: 8, height: 8, borderRadius: 4 },
+  trackStatusLabel: { fontSize: 13, fontFamily: "Inter_700Bold", letterSpacing: 0.2 },
+  trackReferenceTag: { fontSize: 12.5, fontFamily: "Inter_600SemiBold" },
+  trackTimeline: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 4 },
+  timelineItem: { alignItems: "center", gap: 6 },
+  timelineIconActive: { width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  timelineIconPending: { width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  timelineIconUpcoming: { width: 24, height: 24, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  timelineTextActive: { fontSize: 11, fontFamily: "Inter_600SemiBold" },
+  timelineTextPending: { fontSize: 11, fontFamily: "Inter_700Bold" },
+  timelineTextUpcoming: { fontSize: 11, fontFamily: "Inter_500Medium" },
+  timelineLine: { flex: 1, height: 2, marginHorizontal: 8, marginBottom: 16, borderRadius: 1 },
+  trackTextLink: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 8 },
+  trackTextLinkText: { fontSize: 14, fontFamily: "Inter_500Medium" },
 });
