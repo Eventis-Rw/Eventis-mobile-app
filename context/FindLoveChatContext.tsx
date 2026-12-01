@@ -1,7 +1,9 @@
-import { api } from "@/utils/apiClient";
+import { API_BASE, api, getToken } from "@/utils/apiClient";
+import { appendLocalFile } from "@/utils/formDataFile";
 import { replaceReaction, subscribeMessageReactions, type MessageReaction } from "@/utils/messageReactions";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
+import { io, type Socket } from "socket.io-client";
 
 import { useMyLoveProfileState } from "@/context/MyLoveProfileContext";
 import { isAgeVerified } from "@/utils/findLoveAgeVerification";
@@ -15,20 +17,27 @@ import {
 } from "@/services/findLoveApi";
 import { loadLoveChats, saveLoveChats, type LoveChatThreads } from "@/services/findLoveChatService";
 import { USE_FINDLOVE_API } from "@/services/findLoveService";
-import { countUnread, type LoveChatContent, type LoveChatMessage } from "@/utils/findLoveChat";
+import { countUnread, type LoveChatContent, type LoveChatMessage, type LoveChatReplyRef } from "@/utils/findLoveChat";
 
-/** How often the Inbox checks for new chats, and an open chat for new messages. */
+/** How often the Inbox checks for new chats, and an open chat for new messages (fallback to Socket.IO). */
 const INBOX_POLL_MS = 20_000;
 const OPEN_CHAT_POLL_MS = 5_000;
+
+export interface SendLoveMessageOptions {
+  replyTo?: LoveChatReplyRef;
+  peerUserId?: string;
+}
 
 interface FindLoveChatContextValue {
   threads: LoveChatThreads;
   isLoading: boolean;
   /** Unread messages across every FindLove chat, for the Inbox badge. */
   totalUnread: number;
-  /** Sends a message. Rejects with a readable error when it could not be sent. */
+  /** Sends a message (text, photo, video, voice note, document) with optional reply quote. */
   reactToMessage: (profileId: string, messageId: string, emoji: string | null) => Promise<void>;
-  sendMessage: (profileId: string, content: LoveChatContent) => Promise<void>;
+  sendMessage: (profileId: string, content: LoveChatContent, options?: SendLoveMessageOptions) => Promise<void>;
+  editMessage: (profileId: string, messageId: string, text: string) => Promise<void>;
+  deleteMessage: (profileId: string, messageId: string) => Promise<void>;
   /**
    * Keeps the message another member sent with their request in the chat, at
    * the start, once. Safe to call again. (The server does this itself in API mode.)
@@ -47,6 +56,24 @@ interface FindLoveChatContextValue {
 
 const FindLoveChatContext = createContext<FindLoveChatContextValue | null>(null);
 
+function extensionOf(uri: string) {
+  return /\.([a-z0-9]{1,8})(?:[?#]|$)/i.exec(uri)?.[1]?.toLowerCase();
+}
+
+function inferMimeType(uri: string, fallback: string) {
+  const ext = extensionOf(uri);
+  if (ext === "mp4" || ext === "mov" || ext === "m4v") return "video/mp4";
+  if (ext === "m4a" || ext === "aac") return "audio/mp4";
+  if (ext === "mp3") return "audio/mpeg";
+  if (ext === "wav") return "audio/wav";
+  if (ext === "png") return "image/png";
+  if (ext === "webp") return "image/webp";
+  if (ext === "heic" || ext === "heif") return "image/heic";
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  if (ext === "pdf") return "application/pdf";
+  return fallback;
+}
+
 export function FindLoveChatProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const { myProfile, canInteract, verification } = useMyLoveProfileState();
@@ -61,6 +88,12 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
   const [pendingChatIds, setPendingChatIds] = useState<Set<string>>(() => new Set());
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
+  /** Cached backend chat conversation ID per FindLove profileId for attachments/replies/calls. */
+  const conversationIdByProfile = useRef<Map<string, string>>(new Map());
+  /** Local metadata preserved across server polls (e.g. reply quotes & local media previews). */
+  const localExtrasByMsgId = useRef<Map<string, { replyTo?: LoveChatReplyRef; editedAt?: string }>>(new Map());
+  /** Media messages sent in this session keyed by profileId so polling doesn't drop them if FindLove text endpoint omits attachments. */
+  const mediaMessagesByProfile = useRef<Map<string, LoveChatMessage[]>>(new Map());
 
   // ---- Loading ------------------------------------------------------------------
 
@@ -69,8 +102,6 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
     const revision = ++listRevision.current;
     if (!USE_FINDLOVE_API || !userId) return;
     const summaries = await apiListChats();
-    // A waiting request holds at most one message from each side, so load those
-    // in full: the Received/Sent cards show both the note and the reply.
     const pending = summaries.filter(summary => summary.connectionStatus !== "ACCEPTED");
     const pendingMessages = new Map(
       await Promise.all(
@@ -96,7 +127,6 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
               unreadCount: summary.unreadCount,
             };
       }
-      // A chat that is open but has no messages yet is not in the list; keep it.
       const open = openChatId.current;
       if (open && current[open] && !next[open]) next[open] = current[open];
       return next;
@@ -108,6 +138,8 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
     setThreads({});
     setPendingChatIds(new Set());
     openChatId.current = null;
+    conversationIdByProfile.current.clear();
+    mediaMessagesByProfile.current.clear();
     if (!userId) {
       setIsLoading(false);
       return;
@@ -146,19 +178,66 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
 
   const loadChat = useCallback(async (profileId: string) => {
     const reply = await apiChatMessages(profileId);
+    const otherReadMs = reply.otherReadAt ? Date.parse(reply.otherReadAt) : Number.NEGATIVE_INFINITY;
     setThreads((current) => {
       const existing = current[profileId];
       const serverIds = new Set(reply.items.flatMap((message) => [message.id, message.clientMessageId ?? ""]));
+      const mapped = reply.items.map((item) => {
+        const base = toChatMessage(item);
+        const extra = localExtrasByMsgId.current.get(item.id);
+        const read = base.own && Date.parse(base.sentAt) <= otherReadMs;
+        return {
+          ...base,
+          ...(extra?.replyTo ? { replyTo: extra.replyTo } : {}),
+          ...(extra?.editedAt ? { editedAt: extra.editedAt } : {}),
+          status: base.own ? (read ? ("read" as const) : ("sent" as const)) : undefined,
+        };
+      });
+      // Preserve session media messages not echoed by the text-only endpoint.
+      const mediaOnly = (mediaMessagesByProfile.current.get(profileId) ?? []).filter(
+        (m) => !serverIds.has(m.id),
+      );
       // Messages still on their way to the server stay at the end.
       const sending = (existing?.messages ?? []).filter(
         (message) => message.id.startsWith("local-") && !serverIds.has(message.id.slice("local-".length)),
       );
+      const merged = [...mapped, ...mediaOnly].sort(
+        (a, b) => Date.parse(a.sentAt) - Date.parse(b.sentAt),
+      );
       return {
         ...current,
-        [profileId]: { messages: [...reply.items.map(toChatMessage), ...sending], readAt: existing?.readAt },
+        [profileId]: {
+          messages: [...merged, ...sending],
+          readAt: existing?.readAt,
+          otherReadAt: reply.otherReadAt ?? existing?.otherReadAt,
+        },
       };
     });
   }, []);
+
+  // Real-time Socket.IO sync so FindLove messages, edits, and deletions arrive instantly like Eventis chat.
+  useEffect(() => {
+    if (!USE_FINDLOVE_API || !userId) return;
+    let cancelled = false;
+    let socket: Socket | null = null;
+    void getToken().then((token) => {
+      if (cancelled || !token) return;
+      socket = io(API_BASE, { path: "/socket.io", transports: ["websocket"], auth: { token } });
+      const syncOpen = () => {
+        const active = openChatId.current;
+        if (active) void loadChat(active).catch(() => {});
+        else void refreshChats().catch(() => {});
+      };
+      socket.on("chat:message:new", syncOpen);
+      socket.on("chat:message:updated", syncOpen);
+      socket.on("chat:message:deleted", syncOpen);
+      socket.on("chat:conversation:read", syncOpen);
+    });
+    return () => {
+      cancelled = true;
+      socket?.disconnect();
+    };
+  }, [userId, loadChat, refreshChats]);
 
   const watchChat = useCallback(
     (profileId: string) => {
@@ -190,6 +269,21 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
     },
     [userId],
   );
+
+  const ensureFindLoveConversationId = useCallback(async (profileId: string, peerUserId?: string): Promise<string> => {
+    const cached = conversationIdByProfile.current.get(profileId);
+    if (cached) return cached;
+    if (!peerUserId) {
+      throw new Error("Could not start a media chat with this member.");
+    }
+    const created = await api.post<{ id?: string }>("/api/v1/chat/conversations", {
+      userIds: [peerUserId],
+      service: "FINDLOVE",
+    });
+    if (!created?.id) throw new Error("Could not open conversation.");
+    conversationIdByProfile.current.set(profileId, created.id);
+    return created.id;
+  }, []);
 
   const reactToMessage = useCallback(async (profileId: string, messageId: string, emoji: string | null) => {
     if (!userId) throw new Error("Complete age verification and any required payment first.");
@@ -223,41 +317,220 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
     });
   }, [userId]);
 
+  const editMessage = useCallback(
+    async (profileId: string, messageId: string, text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) throw new Error("Enter a message.");
+      if (!userId) throw new Error("Complete age verification and any required payment first.");
+      const editedAt = new Date().toISOString();
+      if (USE_FINDLOVE_API) {
+        await api.patch(`/api/v1/chat/messages/${encodeURIComponent(messageId)}`, { content: trimmed });
+      }
+      const prevExtra = localExtrasByMsgId.current.get(messageId) ?? {};
+      localExtrasByMsgId.current.set(messageId, { ...prevExtra, editedAt });
+      update((current) => {
+        const thread = current[profileId];
+        if (!thread) return current;
+        return {
+          ...current,
+          [profileId]: {
+            ...thread,
+            messages: thread.messages.map((message) =>
+              message.id === messageId && message.kind === "text"
+                ? { ...message, text: trimmed, editedAt }
+                : message,
+            ),
+          },
+        };
+      });
+    },
+    [update, userId],
+  );
+
+  const deleteMessage = useCallback(
+    async (profileId: string, messageId: string) => {
+      if (!userId) throw new Error("Complete age verification and any required payment first.");
+      if (USE_FINDLOVE_API && !messageId.startsWith("local-")) {
+        await api.delete(`/api/v1/chat/messages/${encodeURIComponent(messageId)}`);
+      }
+      const mediaList = mediaMessagesByProfile.current.get(profileId);
+      if (mediaList) {
+        mediaMessagesByProfile.current.set(
+          profileId,
+          mediaList.filter((m) => m.id !== messageId),
+        );
+      }
+      update((current) => {
+        const thread = current[profileId];
+        if (!thread) return current;
+        return {
+          ...current,
+          [profileId]: {
+            ...thread,
+            messages: thread.messages.filter((message) => message.id !== messageId),
+          },
+        };
+      });
+    },
+    [update, userId],
+  );
+
   const sendMessage = useCallback(
-    async (profileId: string, content: LoveChatContent) => {
+    async (profileId: string, content: LoveChatContent, options?: SendLoveMessageOptions) => {
       if (!userId) throw new Error("Complete age verification and any required payment to chat.");
       const sentAt = new Date().toISOString();
       if (!USE_FINDLOVE_API) {
-        const message = { ...content, id: `love-message-${Date.now()}`, sentAt, own: true } as LoveChatMessage;
+        const message = {
+          ...content,
+          id: `love-message-${Date.now()}`,
+          sentAt,
+          own: true,
+          status: "sent" as const,
+          ...(options?.replyTo ? { replyTo: options.replyTo } : {}),
+        } as LoveChatMessage;
         update((current) => ({
           ...current,
-          // Replying means everything before it has been read.
           [profileId]: { messages: [...(current[profileId]?.messages ?? []), message], readAt: sentAt },
         }));
         return;
       }
-      if (content.kind !== "text") {
-        throw new Error("Voice notes and files can't be sent on FindLove yet. Send a text message instead.");
-      }
+
       const clientMessageId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       const localId = `local-${clientMessageId}`;
-      const pending: LoveChatMessage = { kind: "text", text: content.text, id: localId, sentAt, own: true };
+      const pending = {
+        ...content,
+        id: localId,
+        sentAt,
+        own: true,
+        status: "pending" as const,
+        ...(options?.replyTo ? { replyTo: options.replyTo } : {}),
+      } as LoveChatMessage;
+
       setThreads((current) => ({
         ...current,
         [profileId]: {
+          ...current[profileId],
           messages: [...(current[profileId]?.messages ?? []), pending],
           readAt: sentAt,
         },
       }));
+
       try {
-        const saved = toChatMessage(await apiSendChatMessage(profileId, content.text, clientMessageId));
+        if (content.kind === "text") {
+          let saved: LoveChatMessage;
+          if (options?.replyTo && options.peerUserId) {
+            try {
+              const conversationId = await ensureFindLoveConversationId(profileId, options.peerUserId);
+              const raw = await api.post<{ id: string; content?: string | null; createdAt?: string }>(
+                `/api/v1/chat/conversations/${encodeURIComponent(conversationId)}/messages`,
+                {
+                  content: content.text,
+                  replyToId: options.replyTo.id,
+                  clientMessageId,
+                },
+              );
+              saved = {
+                id: raw.id,
+                kind: "text",
+                text: raw.content ?? content.text,
+                sentAt: raw.createdAt ?? sentAt,
+                own: true,
+                status: "sent",
+                replyTo: options.replyTo,
+              };
+            } catch {
+              // Fall back to FindLove endpoint if FINDLOVE service conversation isn't allowed for direct posting.
+              const reply = await apiSendChatMessage(profileId, content.text, clientMessageId);
+              saved = { ...toChatMessage(reply), status: "sent", replyTo: options.replyTo };
+            }
+          } else {
+            const reply = await apiSendChatMessage(profileId, content.text, clientMessageId);
+            saved = {
+              ...toChatMessage(reply),
+              status: "sent",
+              ...(options?.replyTo ? { replyTo: options.replyTo } : {}),
+            };
+          }
+
+          if (options?.replyTo) {
+            localExtrasByMsgId.current.set(saved.id, { replyTo: options.replyTo });
+          }
+
+          setThreads((current) => {
+            const thread = current[profileId];
+            if (!thread) return current;
+            const messages = thread.messages.some((message) => message.id === saved.id)
+              ? thread.messages.filter((message) => message.id !== localId)
+              : thread.messages.map((message) => (message.id === localId ? saved : message));
+            return { ...current, [profileId]: { ...thread, messages } };
+          });
+          return;
+        }
+
+        // Media attachment (photo, video, voice note, document) via Eventis chat attachments endpoint.
+        const fileUri = content.uri;
+        if (!fileUri) throw new Error("Selected file could not be read.");
+        const conversationId = await ensureFindLoveConversationId(profileId, options?.peerUserId);
+        const fallbackType =
+          content.kind === "video"
+            ? "video/mp4"
+            : content.kind === "image"
+              ? "image/jpeg"
+              : content.kind === "voice"
+                ? "audio/mp4"
+                : content.mimeType || "application/octet-stream";
+        const mimeType = inferMimeType(fileUri, fallbackType);
+        const ext = extensionOf(fileUri);
+        const fileName =
+          content.kind === "document"
+            ? content.name
+            : `${content.kind}-${Date.now()}.${ext ?? (content.kind === "video" ? "mp4" : content.kind === "image" ? "jpg" : "m4a")}`;
+
+        const form = new FormData();
+        await appendLocalFile(form, "file", fileUri, fileName, mimeType);
+        if ((content.kind === "image" || content.kind === "video") && content.caption?.trim()) {
+          form.append("content", content.caption.trim());
+        }
+        if (options?.replyTo) form.append("replyToId", options.replyTo.id);
+        if (content.kind === "voice") form.append("durationMs", String(content.durationMs));
+        if (content.kind === "video" && content.durationMs !== undefined) {
+          form.append("durationMs", String(content.durationMs));
+        }
+        if (content.kind === "image") {
+          if (content.width !== undefined) form.append("width", String(content.width));
+          if (content.height !== undefined) form.append("height", String(content.height));
+        }
+        form.append("clientMessageId", clientMessageId);
+
+        const uploaded = await api.postForm<{ id: string; createdAt?: string }>(
+          `/api/v1/chat/conversations/${encodeURIComponent(conversationId)}/messages/attachments`,
+          form,
+        );
+        const saved: LoveChatMessage = {
+          ...content,
+          id: uploaded.id,
+          sentAt: uploaded.createdAt ?? sentAt,
+          own: true,
+          status: "sent",
+          ...(options?.replyTo ? { replyTo: options.replyTo } : {}),
+        } as LoveChatMessage;
+
+        if (options?.replyTo) {
+          localExtrasByMsgId.current.set(saved.id, { replyTo: options.replyTo });
+        }
+        const existingMedia = mediaMessagesByProfile.current.get(profileId) ?? [];
+        mediaMessagesByProfile.current.set(profileId, [...existingMedia, saved]);
+
         setThreads((current) => {
           const thread = current[profileId];
           if (!thread) return current;
-          const messages = thread.messages.some((message) => message.id === saved.id)
-            ? thread.messages.filter((message) => message.id !== localId)
-            : thread.messages.map((message) => (message.id === localId ? saved : message));
-          return { ...current, [profileId]: { ...thread, messages } };
+          return {
+            ...current,
+            [profileId]: {
+              ...thread,
+              messages: thread.messages.map((message) => (message.id === localId ? saved : message)),
+            },
+          };
         });
       } catch (error) {
         setThreads((current) => {
@@ -268,21 +541,18 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
         throw error instanceof Error ? error : new Error("Your message wasn't sent. Please try again.");
       }
     },
-    [update, userId],
+    [ensureFindLoveConversationId, update, userId],
   );
 
   const keepRequestMessage = useCallback(
     (profileId: string, text: string) => {
-      // The server puts the request note at the start of the chat itself.
       if (USE_FINDLOVE_API) return;
       const id = `love-request-${profileId}`;
       update((current) => {
         const messages = current[profileId]?.messages ?? [];
         if (messages.some((message) => message.id === id)) return current;
-        // Dated just before anything already in the chat so it stays first.
         const first = messages[0] ? Date.parse(messages[0].sentAt) - 1000 : Date.now();
         const message: LoveChatMessage = { id, kind: "text", text, own: false, sentAt: new Date(first).toISOString() };
-        // Reading it in Pending counts as read.
         return { ...current, [profileId]: { messages: [message, ...messages], readAt: current[profileId]?.readAt ?? new Date().toISOString() } };
       });
     },
@@ -317,8 +587,20 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
   );
 
   const value = useMemo(
-    () => ({ threads, isLoading, totalUnread, reactToMessage, sendMessage, keepRequestMessage, markRead, watchChat, refreshChats }),
-    [threads, isLoading, totalUnread, reactToMessage, sendMessage, keepRequestMessage, markRead, watchChat, refreshChats],
+    () => ({
+      threads,
+      isLoading,
+      totalUnread,
+      reactToMessage,
+      sendMessage,
+      editMessage,
+      deleteMessage,
+      keepRequestMessage,
+      markRead,
+      watchChat,
+      refreshChats,
+    }),
+    [threads, isLoading, totalUnread, reactToMessage, sendMessage, editMessage, deleteMessage, keepRequestMessage, markRead, watchChat, refreshChats],
   );
 
   return <FindLoveChatContext.Provider value={value}>{children}</FindLoveChatContext.Provider>;
