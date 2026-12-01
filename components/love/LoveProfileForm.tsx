@@ -36,15 +36,17 @@ export interface LoveProfileFormValues {
   photoUrls: string[];
 }
 
-export type LoveProfileFormErrors = Partial<Record<"username" | "gender" | "interestedIn" | "country" | "accountType" | "photoUrls", string>>;
+export type LoveProfileFormErrors = Partial<Record<"username" | "gender" | "interestedIn" | "country" | "accountType" | "photoUrls" | "phone", string>>;
 
 interface Props {
   values: LoveProfileFormValues;
   errors: LoveProfileFormErrors;
   onChange: (next: LoveProfileFormValues) => void;
   onBlur: (field: keyof LoveProfileFormErrors) => void;
-  /** The Eventis account phone; FindLove uses it as-is. */
+  /** Read-only number on edit screens; creation supplies editable phoneSetup controls. */
   phone?: string;
+  /** Create only: editable phone and frontend preview confirmation controls. */
+  phoneSetup?: React.ReactNode;
   /** Create only: lets the member pick Public or Private and a billing period. */
   showAccountType?: boolean;
   membershipPlans?: ApiInstallmentPlan[];
@@ -55,7 +57,7 @@ interface Props {
 }
 
 /** Fields shared by "Create profile" and "Edit profile". */
-export function LoveProfileForm({ values, errors, onChange, onBlur, phone, showAccountType, disabled, membershipPlans, membershipPlansLoading, membershipPlansError, onRetryPlans }: Props) {
+export function LoveProfileForm({ values, errors, onChange, onBlur, phone, phoneSetup, showAccountType, disabled, membershipPlans, membershipPlansLoading, membershipPlansError, onRetryPlans }: Props) {
   const colors = useColors();
   const selectedInterval = values.membershipInterval ?? "month";
   const priceLabel = (type: LoveAccountType) => {
@@ -188,19 +190,19 @@ export function LoveProfileForm({ values, errors, onChange, onBlur, phone, showA
             Your location appears on your profile.
           </Text>
 
-          <View style={styles.group}>
+          {phoneSetup ?? <View style={styles.group}>
             <Text style={[styles.label, { color: colors.foreground }]}>Phone number</Text>
             <View style={[styles.readOnly, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
               <Ionicons name="call-outline" size={18} color={colors.mutedForeground} />
               <Text style={[styles.readOnlyText, { color: colors.mutedForeground }]} numberOfLines={1}>
-                {phone || "No phone number on your account"}
+                {phone || "No FindLove phone number added"}
               </Text>
               <Ionicons name="lock-closed-outline" size={14} color={colors.mutedForeground} />
             </View>
             <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-              From your Eventis account. It is never shown to other members. Change it in Edit Profile.
+              Saved for your FindLove setup on this device (preview). It is never shown to other members.
             </Text>
-          </View>
+          </View>}
         </View>
       </Section>
 

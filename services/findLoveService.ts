@@ -386,6 +386,7 @@ export class LoveProfileInputError extends Error {
       | "interestedIn"
       | "dateOfBirth"
       | "photoUrls"
+      | "phone"
       | "country"
       | "confirmedAdult"
       | "bio"

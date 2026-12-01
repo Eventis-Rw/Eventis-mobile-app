@@ -26,6 +26,7 @@ import { useLoveProfiles } from "@/context/LoveProfilesContext";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
+import { useLoveMessageNavigation } from "@/hooks/useLoveMessageNavigation";
 import { useLoveAgeRangeMatches } from "@/hooks/useLoveAgeRangeMatches";
 import { formatAgeRange } from "@/utils/findLoveAgeRange";
 import {
@@ -44,6 +45,7 @@ export default function HomeScreen() {
   const { profiles, isLoading, error, refreshProfiles, getConnectionStatus } = useLoveProfiles();
   const { connectWithNote, upgradePrompt } = useLoveConnect();
   const { accept } = useConnectionActions();
+  const openMessage = useLoveMessageNavigation();
   const { accountType } = useMyLoveProfile();
   const country = undefined;
   const defaultFilters = useMemo(() => defaultFiltersFor(undefined), []);
@@ -135,8 +137,8 @@ export default function HomeScreen() {
   }, [router]);
 
   const openChat = useCallback((profile: LoveProfile) => {
-    router.push({ pathname: "/love/chat/[id]", params: { id: profile.id } } as any);
-  }, [router]);
+    openMessage(profile.id);
+  }, [openMessage]);
 
   const renderProfile = useCallback(({ item }: { item: LoveProfile }) => (
     <View style={[styles.cardCell, { width: cellWidth }]}>

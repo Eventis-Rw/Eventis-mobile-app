@@ -5,6 +5,7 @@ import React, { useMemo, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { validateLovePhotos } from "@/utils/findLovePhotos";
+import { LovePhoneVerification } from "@/components/love/LovePhoneVerification";
 import { LoveScreenShell } from "@/components/love/LoveScreenShell";
 import { LoveProfileForm, type LoveProfileFormErrors, type LoveProfileFormValues } from "@/components/love/LoveProfileForm";
 import { InlineError, SectionState } from "@/components/profile/ProfileSection";
@@ -26,7 +27,7 @@ export default function CreateLoveProfileScreen() {
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const { user } = useAuth();
-  const { myProfile, status, save, verification, onboardingStep, error, reload } = useMyLoveProfile();
+  const { myProfile, status, save, verification, onboardingStep, error, reload, phoneConfirmation, confirmPhone, resetPhoneConfirmation } = useMyLoveProfile();
 
   const [values, setValues] = useState<LoveProfileFormValues>({ username: "", photoUrls: [], accountType: "public" });
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -43,9 +44,10 @@ export default function CreateLoveProfileScreen() {
       interestedIn: shown("interestedIn") ? validateLoveInterestedIn(values.interestedIn) : undefined,
       country: serverErrors.country ?? (shown("country") ? validateLoveCountry(values.country) : undefined),
       accountType: shown("accountType") && !values.accountType ? "Choose Public or Private." : undefined,
+      phone: serverErrors.phone ?? (shown("phone") && !phoneConfirmation ? "Confirm your phone number to continue." : undefined),
       photoUrls: serverErrors.photoUrls ?? (shown("photoUrls") ? validateLovePhotos(values.photoUrls) : undefined),
     };
-  }, [values, touched, submitAttempted, serverErrors]);
+  }, [values, touched, submitAttempted, serverErrors, phoneConfirmation]);
 
   const back = () => (router.canGoBack() ? router.back() : router.replace("/love" as any));
 
@@ -101,6 +103,7 @@ export default function CreateLoveProfileScreen() {
     setSubmitAttempted(true);
     setSaveError(null);
     const hasErrors =
+      !phoneConfirmation ||
       !!validateLovePhotos(values.photoUrls) ||
       !!validateLoveUsername(values.username) ||
       !!validateLoveGender(values.gender) ||
@@ -130,7 +133,7 @@ export default function CreateLoveProfileScreen() {
     } catch (err) {
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       if (err instanceof LoveProfileInputError) {
-        if (err.field === "username" || err.field === "country" || err.field === "photoUrls") {
+        if (err.field === "username" || err.field === "country" || err.field === "photoUrls" || err.field === "phone") {
           setServerErrors({ [err.field]: err.message });
         } else {
           setSaveError(err.message);
@@ -182,7 +185,8 @@ export default function CreateLoveProfileScreen() {
             setValues(next);
           }}
           onBlur={(field) => setTouched((t) => ({ ...t, [field]: true }))}
-          phone={user.phone}
+          phoneSetup={<LovePhoneVerification key={user.id} confirmation={phoneConfirmation} onConfirm={confirmPhone}
+            onReset={() => { resetPhoneConfirmation(); setServerErrors((previous) => ({ ...previous, phone: undefined })); }} error={errors.phone} disabled={saving} />}
           disabled={saving}
         />
         <Pressable

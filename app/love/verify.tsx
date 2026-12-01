@@ -90,18 +90,24 @@ export default function VerifyAgeScreen() {
   }, [sending]);
 
   useEffect(() => {
-    if (status === "ready" && isAgeVerified(verification)) {
+    if (from !== "interaction" && status === "ready" && isAgeVerified(verification)) {
       router.replace(loveOnboardingRoute(onboardingStep) as any);
     }
-  }, [status, verification, onboardingStep, router]);
+  }, [from, status, verification, onboardingStep, router]);
 
   const leave = () => {
+    if (from === "interaction") {
+      if (router.canGoBack()) router.back();
+      else router.replace("/love/(tabs)");
+      return;
+    }
     if (from === "create" || !router.canGoBack()) router.replace("/love" as any);
     else router.back();
   };
 
   // Verified: on to the profile, unless the member already has one.
   const continueAfterVerified = () => {
+    if (from === "interaction" && onboardingStep === "complete") { leave(); return; }
     router.replace(loveOnboardingRoute(onboardingStep) as any);
   };
 
@@ -214,7 +220,10 @@ export default function VerifyAgeScreen() {
   const showForm = capturing || verification.status === "not_started";
 
   if (!showForm) {
-    const copy = describeAgeVerification(verification);
+    const pendingInteraction = from === "interaction" && (verification.status === "processing" || verification.status === "manual_review");
+    const copy = pendingInteraction
+      ? { title: "Waiting for age verification", message: "Your ID is waiting for review. You can keep browsing profiles. Connecting and messaging unlock after approval." }
+      : describeAgeVerification(verification);
     const icon =
       verification.status === "verified"
         ? { name: "shield-checkmark" as const, color: colors.success }
@@ -249,7 +258,7 @@ export default function VerifyAgeScreen() {
                 onPress={() => void checkAgain()}
                 busy={checking}
               />
-              <TextButton label={onboardingStep === "complete" ? "Explore people while you wait" : "Continue onboarding"} onPress={continueAfterVerified} />
+              <TextButton label={onboardingStep === "complete" ? from === "interaction" ? "Back to browsing" : "Explore people while you wait" : "Continue onboarding"} onPress={continueAfterVerified} />
             </>
           ) : (
             <PrimaryButton label="Back to events" onPress={() => router.replace("/(tabs)" as any)} />

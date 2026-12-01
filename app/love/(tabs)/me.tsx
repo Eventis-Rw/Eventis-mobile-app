@@ -6,7 +6,6 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { LoveHeader } from "@/components/love/LoveHeader";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
-import { useAuth } from "@/context/AuthContext";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { useColors } from "@/hooks/useColors";
 import { USE_FINDLOVE_API } from "@/services/findLoveService";
@@ -18,8 +17,7 @@ type IconName = keyof typeof Ionicons.glyphMap;
 export default function LoveMeScreen() {
   const colors = useColors();
   const router = useRouter();
-  const { myProfile, accountType, verification, requiresPayment } = useMyLoveProfile();
-  const { logout } = useAuth();
+  const { myProfile, accountType, verification, requiresPayment, signOut } = useMyLoveProfile();
   const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
   const [confirmingLogout, setConfirmingLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -29,8 +27,9 @@ export default function LoveMeScreen() {
     setLoggingOut(true);
     setLogoutError(null);
     try {
-      await logout();
+      await signOut();
       setConfirmingLogout(false);
+      router.replace("/love/onboarding");
     } catch {
       setConfirmingLogout(false);
       setLogoutError("We couldn't log you out. Please try again.");
@@ -141,20 +140,20 @@ export default function LoveMeScreen() {
             { backgroundColor: colors.card, borderColor: colors.border, opacity: pressed ? 0.7 : 1 },
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Log out of Eventis"
+          accessibilityLabel="Log out of FindLove"
         >
           <View style={[styles.rowIcon, { backgroundColor: colors.glass }]}>
             <Ionicons name="log-out-outline" size={19} color={colors.destructive} />
           </View>
-          <Text style={[styles.rowLabel, { color: colors.destructive }]}>Log out</Text>
+          <Text style={[styles.rowLabel, { color: colors.destructive }]}>Log out of FindLove</Text>
         </Pressable>
         {logoutError ? <Text style={[styles.error, { color: colors.destructive }]}>{logoutError}</Text> : null}
       </ScrollView>
 
       <ChatConfirmDialog
         visible={confirmingLogout}
-        title="Log out of Eventis?"
-        description="You'll need to sign in again to use FindLove, see your tickets and bookings."
+        title="Log out of FindLove?"
+        description="You'll stay signed in to Eventis. You can log back into FindLove from its welcome screen."
         confirmLabel="Log out"
         destructive
         busy={loggingOut}

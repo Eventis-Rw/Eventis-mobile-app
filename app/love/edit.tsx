@@ -41,7 +41,7 @@ export default function EditLoveProfileScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const { user } = useAuth();
-  const { myProfile, status, error, reload, save, accountType } = useMyLoveProfile();
+  const { myProfile, status, error, reload, save, accountType, phoneConfirmation } = useMyLoveProfile();
   const [allowLeave, setAllowLeave] = useState(false);
 
   const initial = useMemo<EditValues | null>(
@@ -209,7 +209,7 @@ export default function EditLoveProfileScreen() {
             });
           }}
           onBlur={(field) => setTouched((t) => ({ ...t, [field]: true }))}
-          phone={user.phone}
+          phone={phoneConfirmation?.phoneNumber}
           disabled={saving}
         />
 
