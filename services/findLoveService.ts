@@ -248,7 +248,7 @@ function demoStatusOf(profile: LoveProfile, saved: DemoConnections, now: number)
 // connectionStatus on each row is the caller's status with that member.
 // lastActiveAt drives presence (utils/findLoveDiscovery.ts). accountType is the
 // member's ACTUAL type (active membership), so badges never show an unpaid Private.
-export async function fetchLoveProfiles(country?: string): Promise<LoveProfile[]> {
+export async function fetchLoveProfiles(country?: string, includeConnections = true): Promise<LoveProfile[]> {
   if (!USE_FINDLOVE_API) {
     await wait(400);
     const saved = await readDemoConnections();
@@ -266,14 +266,14 @@ export async function fetchLoveProfiles(country?: string): Promise<LoveProfile[]
   }
   // Discover lists people to meet; connections carry each one's status with the
   // viewer (and people already connected, who may not be in discover any more).
-  const [discovered, connections] = await withTimeout(Promise.all([apiDiscover(country), apiConnections()]), PROFILES_TIMEOUT_MS);
+  const [discovered, connections] = await withTimeout(Promise.all([apiDiscover(country), includeConnections ? apiConnections() : Promise.resolve([])]), PROFILES_TIMEOUT_MS);
   const byId = new Map<string, LoveProfile>();
   for (const profile of readLoveProfilesResponse(discovered)) byId.set(profile.id, profile);
   for (const profile of readLoveProfilesResponse(connections)) {
     const seen = byId.get(profile.id);
     byId.set(profile.id, seen ? { ...seen, connectionStatus: profile.connectionStatus, requestMessage: profile.requestMessage } : profile);
   }
-  return [...byId.values()];
+  return [...byId.values()].filter(profile => !country || profile.country === country);
 }
 
 // API: GET /api/v1/findlove/discover?country=RW&minAge=25&maxAge=32
@@ -302,9 +302,9 @@ export async function fetchLoveProfileIdsInAgeRange(country: string | undefined,
   return new Set(readLoveProfilesResponse(rows).map((profile) => profile.id));
 }
 
-/** The member needs an active Private membership to connect with this person. */
+/** The interaction needs a paid membership or a permitted membership tier. */
 export class MembershipRequiredError extends Error {
-  constructor(message = "Connecting with Private members needs a Private membership.") {
+  constructor(message = "An active membership is required to connect.") {
     super(message);
     this.name = "MembershipRequiredError";
   }
@@ -317,7 +317,7 @@ export class MembershipRequiredError extends Error {
 // The server MUST check membership (canConnect in utils/findLoveMembership.ts)
 // and answer 403 when the caller needs Private; that becomes MembershipRequiredError.
 // It must also refuse callers with no active (paid) Public or Private plan
-// (hasActiveMembership); the app keeps those members out of FindLove entirely.
+// (hasActiveMembership); verified members may browse freely.
 export async function requestLoveConnection(profileId: string, userId?: string, message?: string): Promise<LoveConnectionStatus> {
   if (!USE_FINDLOVE_API) {
     await wait(300);

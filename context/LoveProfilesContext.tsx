@@ -11,7 +11,6 @@ import {
   requestLoveConnection,
   respondToLoveConnection,
 } from "@/services/findLoveService";
-import { inCountry } from "@/utils/findLoveDiscovery";
 
 /** "upgrade_required": the server says this connection needs a Private membership. */
 export type LoveConnectResult = "sent" | "upgrade_required" | "failed";
@@ -37,28 +36,33 @@ const LoveProfilesContext = createContext<LoveProfilesContextValue | null>(null)
 
 export function LoveProfilesProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
-  // Members only discover people from the country on their FindLove profile.
-  const country = useMyLoveProfileState().myProfile?.country;
+  // Everyone may explore, while connections load only after interaction access is granted.
+  const { canInteract } = useMyLoveProfileState();
   const [profiles, setProfiles] = useState<LoveProfile[]>([]);
   // True until the first load finishes, so screens show loading, not "unavailable".
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const scope = `${user?.id ?? ""}:${canInteract}`;
+  const loadedScope = useRef<string | null>(null);
   const loadStarted = useRef(false);
+  const loadRevision = useRef(0);
 
   const refreshProfiles = useCallback(async () => {
+    const revision = ++loadRevision.current;
     loadStarted.current = true;
     setIsLoading(true);
     setError(null);
     try {
-      setProfiles(await fetchLoveProfiles(country));
+      const next = await fetchLoveProfiles(undefined, canInteract);
+      if (revision === loadRevision.current) { loadedScope.current = scope; setProfiles(next); }
     } catch (err) {
-      setError(describeError(err, "FindLove could not be reached. Pull to try again."));
+      if (revision === loadRevision.current) setError(describeError(err, "FindLove could not be reached. Pull to try again."));
     } finally {
-      setIsLoading(false);
+      if (revision === loadRevision.current) setIsLoading(false);
     }
-  }, [country]);
+  }, [canInteract, scope]);
 
-  // A new country means a different list; reload if one was already shown.
+  // Reload when the account or its interaction access changes.
   useEffect(() => {
     if (loadStarted.current) void refreshProfiles();
   }, [refreshProfiles]);
@@ -70,15 +74,14 @@ export function LoveProfilesProvider({ children }: { children: React.ReactNode }
 
   const visibleProfiles = useMemo(
     () =>
-      profiles.filter(
+      loadedScope.current === scope ? profiles.filter(
         (profile) =>
           // Public and Private members are both discoverable; membership only limits connecting.
           profile.active &&
           profile.eligible &&
-          profile.userId !== user?.id &&
-          inCountry(profile, country),
-      ),
-    [profiles, user?.id, country],
+          profile.userId !== user?.id,
+      ) : [],
+    [profiles, user?.id, scope],
   );
 
   const getProfileById = useCallback(
@@ -98,6 +101,7 @@ export function LoveProfilesProvider({ children }: { children: React.ReactNode }
   }, []);
 
   const sendConnectionRequest = useCallback(async (id: string, message?: string): Promise<LoveConnectResult> => {
+    if (!canInteract) return "upgrade_required";
     setError(null);
     const before = profiles.find((profile) => profile.id === id)?.connectionStatus ?? "none";
     setStatus(id, before === "received" ? "connected" : "pending");
@@ -110,10 +114,11 @@ export function LoveProfilesProvider({ children }: { children: React.ReactNode }
       setError(describeError(err, "Your request was not sent. Please try again."));
       return "failed";
     }
-  }, [profiles, setStatus, user?.id]);
+  }, [profiles, setStatus, user?.id, canInteract]);
 
   // Not optimistic: the request leaves its list only once the server agrees.
   const respondToRequest = useCallback(async (id: string, accept: boolean) => {
+    if (!canInteract) return false;
     setError(null);
     try {
       setStatus(id, await respondToLoveConnection(id, accept));
@@ -122,9 +127,10 @@ export function LoveProfilesProvider({ children }: { children: React.ReactNode }
       setError(describeError(err, accept ? "We couldn't accept this request. Please try again." : "We couldn't decline this request. Please try again."));
       return false;
     }
-  }, [setStatus]);
+  }, [setStatus, canInteract]);
 
   const cancelRequest = useCallback(async (id: string) => {
+    if (!canInteract) return false;
     setError(null);
     try {
       await cancelLoveConnection(id);
@@ -136,7 +142,7 @@ export function LoveProfilesProvider({ children }: { children: React.ReactNode }
       void refreshProfiles();
       return false;
     }
-  }, [refreshProfiles, setStatus]);
+  }, [refreshProfiles, setStatus, canInteract]);
 
   const value = useMemo(
     () => ({

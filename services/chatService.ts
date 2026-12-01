@@ -1,3 +1,4 @@
+import { replaceReaction, type MessageReaction } from "@/utils/messageReactions";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export interface ChatContact {
@@ -113,6 +114,8 @@ export interface ChatPoll {
 }
 
 export interface ChatMessage {
+  reactions?: MessageReaction[];
+  deleted?: boolean;
   id: string;
   conversationId: string;
   text: string;
@@ -244,6 +247,7 @@ export interface ChatService {
     text: string,
   ): Promise<void>;
   deleteMessage(conversationId: string, messageId: string): Promise<void>;
+  reactToMessage(conversationId: string, messageId: string, emoji: string | null): Promise<MessageReaction[]>;
   createPoll(
     conversationId: string,
     question: string,
@@ -1052,6 +1056,17 @@ export class MockChatService implements ChatService {
           : item,
       ),
     };
+  }
+
+  async reactToMessage(conversationId: string, messageId: string, emoji: string | null) {
+    const state = await this.getState();
+    const message = state.messages.find(item => item.id === messageId && item.conversationId === conversationId);
+    if (!message) throw new Error("Message unavailable.");
+    const conversation = state.conversations.find(item => item.id === conversationId);
+    if (state.contacts.find(item => item.id === conversation?.contactId)?.blocked) throw new Error("Unblock this contact to react.");
+    const reactions = replaceReaction(message.reactions, DEMO_SELF_ID, emoji);
+    await this.persist({ ...state, messages: state.messages.map(item => item.id === messageId ? { ...item, reactions } : item) });
+    return reactions;
   }
 
   async editMessage(conversationId: string, messageId: string, text: string) {

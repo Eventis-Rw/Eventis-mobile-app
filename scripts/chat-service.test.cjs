@@ -14,6 +14,11 @@ const storage = {
     stored.set(key, value);
   },
 };
+const reactionsModule = {};
+new Function("exports", ts.transpileModule(
+  fs.readFileSync(path.join(__dirname, "../utils/messageReactions.ts"), "utf8"),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+).outputText)(reactionsModule);
 const source = fs.readFileSync(
   path.join(__dirname, "../services/chatService.ts"),
   "utf8",
@@ -28,6 +33,7 @@ const compiled = ts.transpileModule(source, {
 const exportsObject = {};
 new Function("require", "exports", compiled)((name) => {
   if (name === "@react-native-async-storage/async-storage") return storage;
+  if (name === "@/utils/messageReactions") return reactionsModule;
   throw new Error(`Unexpected dependency: ${name}`);
 }, exportsObject);
 const { MockChatService, serializeChatService } = exportsObject;
@@ -249,4 +255,19 @@ test("oversize state and empty messages are rejected", async () => {
     service.sendMessage("conversation-aline", "  "),
     /Enter a message/,
   );
+});
+
+test("message reactions persist, replace one person's emoji, and can be removed", async () => {
+  const service = freshService();
+  const conversation = await service.startConversation("contact-kevin");
+  const message = await service.sendMessage(conversation.id, "Hello");
+  await service.reactToMessage(conversation.id, message.id, "👍");
+  await service.reactToMessage(conversation.id, message.id, "👍");
+  let loaded = (await freshService().getMessages(conversation.id)).find(item => item.id === message.id);
+  assert.deepEqual(loaded.reactions, [{ userId: "me", emoji: "👍" }]);
+  await service.reactToMessage(conversation.id, message.id, "❤️");
+  loaded = (await freshService().getMessages(conversation.id)).find(item => item.id === message.id);
+  assert.deepEqual(loaded.reactions, [{ userId: "me", emoji: "❤️" }]);
+  await service.reactToMessage(conversation.id, message.id, null);
+  assert.deepEqual((await freshService().getMessages(conversation.id)).find(item => item.id === message.id).reactions, []);
 });

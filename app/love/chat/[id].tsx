@@ -1,3 +1,6 @@
+import { useAuth } from "@/context/AuthContext";
+import { ChatActionSheet } from "@/components/ChatActionSheet";
+import { MessageReactions, ReactionPicker } from "@/components/MessageReactions";
 import { Ionicons } from "@expo/vector-icons";
 import {
   RecordingPresets,
@@ -54,13 +57,15 @@ function formatRecordingTime(ms: number) {
 }
 
 export default function LoveChatScreen() {
+  const { user } = useAuth();
+  const [reactionMessageId, setReactionMessageId] = useState<string | null>(null);
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const colors = useColors();
   const insets = useAppSafeAreaInsets();
   const { isLoading, getProfileById, getConnectionStatus } = useLoveProfiles();
   const { recordMessage, recordConnection } = useFindLoveDemo();
-  const { threads, sendMessage: saveMessage, markRead, watchChat } = useFindLoveChat();
+  const { threads, sendMessage: saveMessage, markRead, watchChat, reactToMessage } = useFindLoveChat();
   const { connect, upgradePrompt } = useLoveConnect();
   const { accept } = useConnectionActions();
   const profile = getProfileById(id ?? "");
@@ -290,7 +295,9 @@ export default function LoveChatScreen() {
                 </View>
               ) : null}
               <View style={[styles.messageRow, item.own ? styles.ownRow : styles.otherRow]}>
-                <View style={[
+                <Pressable onLongPress={() => { if (!item.id.startsWith("local-")) setReactionMessageId(item.id); }}
+                  onAccessibilityTap={() => { if (!item.id.startsWith("local-")) setReactionMessageId(item.id); }}
+                  accessibilityRole="button" accessibilityLabel="Message. Long press to react" style={[
                   styles.bubble,
                   item.own && !plain
                     ? { backgroundColor: colors.primary }
@@ -312,7 +319,8 @@ export default function LoveChatScreen() {
                     </View>
                   )}
                   <Text style={[styles.messageTime, { color: item.own && !plain ? "rgba(255,255,255,0.7)" : colors.mutedForeground }]}>{formatMessageTime(item.sentAt)}</Text>
-                </View>
+                  <MessageReactions reactions={item.reactions} viewerId={user?.id} onPress={() => setReactionMessageId(item.id)} />
+                </Pressable>
               </View>
               </>
             );
@@ -409,6 +417,15 @@ export default function LoveChatScreen() {
           </View>
         )}
       </KeyboardAvoidingView>
+      <ChatActionSheet visible={!!reactionMessageId} layout="list" title="React to message" actions={[]}
+        header={<ReactionPicker reactions={messages.find(message => message.id === reactionMessageId)?.reactions} viewerId={user?.id}
+          onReact={emoji => {
+            if (!reactionMessageId || !id) return;
+            const messageId = reactionMessageId;
+            setReactionMessageId(null);
+            void reactToMessage(id, messageId, emoji).catch(cause => setNotice(cause instanceof Error ? cause.message : "Could not react. Try again."));
+          }} />}
+        onClose={() => setReactionMessageId(null)} />
       {upgradePrompt}
     </View>
   );

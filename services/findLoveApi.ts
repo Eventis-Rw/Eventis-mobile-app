@@ -1,3 +1,4 @@
+import type { MessageReaction } from "@/utils/messageReactions";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import type { LoveConnectionStatus, LoveMembership, MyLoveProfileInput } from "@/constants/loveProfiles";
@@ -345,14 +346,24 @@ function toLooseProfile(row: Record<string, unknown>): Record<string, unknown> {
 
 /** GET /findlove/discover -> rows ready for normalizeLoveProfile. */
 export async function apiDiscover(country: string | undefined, range?: LoveAgeRange): Promise<Record<string, unknown>[]> {
-  const params = ["page=1", "limit=100"];
+  const params = ["limit=100"];
   if (country) params.push(`country=${encodeURIComponent(country)}`);
   if (range && !isAnyAgeRange(range)) {
     if (range.min > LOVE_AGE_RANGE_MIN) params.push(`minAge=${range.min}`);
     if (range.max < LOVE_AGE_RANGE_MAX) params.push(`maxAge=${range.max}`);
   }
-  const reply = await api.get<{ items?: Record<string, unknown>[] }>(`${BASE}/discover?${params.join("&")}`);
-  return (reply?.items ?? []).map(toLooseProfile);
+  const rows: Record<string, unknown>[] = [];
+  let page = 1;
+  for (;;) {
+    const reply = await api.get<{ items?: Record<string, unknown>[]; total?: number; limit?: number }>(
+      `${BASE}/discover?page=${page}&${params.join("&")}`,
+    );
+    const items = reply?.items ?? [];
+    rows.push(...items.map(toLooseProfile));
+    if (!items.length || reply.total === undefined || page * (reply.limit ?? 100) >= reply.total) break;
+    page++;
+  }
+  return rows;
 }
 
 type ApiConnection = {
@@ -423,6 +434,7 @@ export async function apiRespondToConnection(profileId: string, accept: boolean)
 
 /** A chat message as the screens use it (utils/findLoveChat LoveChatMessage, text only). */
 export type ApiLoveChatMessage = {
+  reactions?: MessageReaction[];
   id: string;
   clientMessageId?: string | null;
   kind: "text";

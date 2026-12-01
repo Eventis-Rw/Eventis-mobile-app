@@ -10,7 +10,6 @@ import { useAuth } from "@/context/AuthContext";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { useColors } from "@/hooks/useColors";
 import { USE_FINDLOVE_API } from "@/services/findLoveService";
-import { cheapestPlan, formatMembershipPrice } from "@/utils/findLoveMembership";
 import { countryName, formatDateOfBirth } from "@/utils/findLoveProfile";
 
 type IconName = keyof typeof Ionicons.glyphMap;
@@ -19,7 +18,7 @@ type IconName = keyof typeof Ionicons.glyphMap;
 export default function LoveMeScreen() {
   const colors = useColors();
   const router = useRouter();
-  const { myProfile, accountType, verification } = useMyLoveProfile();
+  const { myProfile, accountType, verification, requiresPayment } = useMyLoveProfile();
   const { logout } = useAuth();
   const [photoFailed, setPhotoFailed] = useState(false);
   const [confirmingLogout, setConfirmingLogout] = useState(false);
@@ -43,7 +42,6 @@ export default function LoveMeScreen() {
   const isPrivate = accountType === "private";
   const expiresAt = myProfile?.membership.expiresAt;
   const runsUntil = expiresAt ? ` Runs until ${formatDateOfBirth(expiresAt.slice(0, 10))}.` : "";
-  const privateFrom = cheapestPlan("private");
 
   const rows: { icon: IconName; label: string; value?: string; onPress: () => void }[] = [
     { icon: "create-outline", label: "Edit profile, bio & photos", onPress: () => router.push("/love/edit" as any) },
@@ -89,11 +87,13 @@ export default function LoveMeScreen() {
             <Ionicons name={isPrivate ? "diamond" : "diamond-outline"} size={20} color={colors.primary} />
           </View>
           <View style={styles.profileCopy}>
-            <Text style={[styles.membershipTitle, { color: colors.foreground }]}>{isPrivate ? "Private member" : "Public member"}</Text>
+            <Text style={[styles.membershipTitle, { color: colors.foreground }]}>{requiresPayment ? "Private membership pending" : isPrivate ? "Private member" : "Public member"}</Text>
             <Text style={[styles.meta, { color: colors.mutedForeground }]}>
-              {isPrivate
-                ? `You can connect with every member.${runsUntil}`
-                : `Go Private to connect with Private members, from ${formatMembershipPrice(privateFrom.price)} / ${privateFrom.periodLabel}.${runsUntil}`}
+              {requiresPayment
+                ? "Browse profiles while your Private access awaits payment approval."
+                : isPrivate
+                  ? `You can connect with every member.${runsUntil}`
+                  : "Public connections and chats are free after age verification."}
             </Text>
           </View>
           <Pressable

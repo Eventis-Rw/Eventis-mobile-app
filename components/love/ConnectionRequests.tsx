@@ -1,3 +1,4 @@
+import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
@@ -29,29 +30,34 @@ type RequestsTab = "received" | "sent";
 
 /** Accept, decline and cancel, with the matching notification and haptics. */
 export function useConnectionActions() {
+  const { canInteract, verification, myProfile } = useMyLoveProfile();
+  const router = useRouter();
   const { respondToRequest, cancelRequest } = useLoveProfilesState();
   const { recordConnection } = useFindLoveDemo();
   const { keepRequestMessage } = useFindLoveChat();
 
   const accept = useCallback(async (profile: LoveProfile) => {
+    if (!canInteract) { router.push((verification.status !== "verified" ? "/love/verify" : !myProfile ? "/love/create" : "/love/membership") as any); return false; }
     if (!(await respondToRequest(profile.id, true))) return false;
     if (profile.requestMessage) keepRequestMessage(profile.id, profile.requestMessage);
     recordConnection("connection", `You connected with ${profile.username}`, "You can now message each other.");
     if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     return true;
-  }, [keepRequestMessage, recordConnection, respondToRequest]);
+  }, [keepRequestMessage, recordConnection, respondToRequest, canInteract, verification.status, myProfile, router]);
 
   const decline = useCallback(async (profile: LoveProfile) => {
+    if (!canInteract) { router.push((verification.status !== "verified" ? "/love/verify" : !myProfile ? "/love/create" : "/love/membership") as any); return false; }
     if (!(await respondToRequest(profile.id, false))) return false;
     recordConnection("request", `You declined ${profile.username}'s request`, "They won't be told you declined.");
     return true;
-  }, [recordConnection, respondToRequest]);
+  }, [recordConnection, respondToRequest, canInteract, verification.status, myProfile, router]);
 
   const cancel = useCallback(async (profile: LoveProfile) => {
+    if (!canInteract) { router.push((verification.status !== "verified" ? "/love/verify" : !myProfile ? "/love/create" : "/love/membership") as any); return false; }
     if (!(await cancelRequest(profile.id))) return false;
     recordConnection("request", `You cancelled your request to ${profile.username}`, "You can send a new one from their profile.");
     return true;
-  }, [cancelRequest, recordConnection]);
+  }, [cancelRequest, recordConnection, canInteract, verification.status, myProfile, router]);
 
   return { accept, decline, cancel };
 }

@@ -1,4 +1,6 @@
-import { Redirect, Stack } from "expo-router";
+import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
+import { isAgeVerified } from "@/utils/findLoveAgeVerification";
+import { Redirect, Stack, useSegments } from "expo-router";
 import React from "react";
 import { View } from "react-native";
 
@@ -25,6 +27,14 @@ export default function LoveLayout() {
 // Inside the provider so the screens' background picks up the FindLove palette.
 function LoveStack() {
   const colors = useColors();
+  const segments = useSegments() as string[];
+  const { myProfile, verification, requiresPayment, status } = useMyLoveProfile();
+  const interactive = segments.includes("chat") || segments.includes("messages");
+  if (interactive && status === "error") return <Redirect href="/love" />;
+  if (interactive && status !== "ready") return <View style={{ flex: 1, backgroundColor: colors.background }} />;
+  if (interactive && !isAgeVerified(verification)) return <Redirect href="/love/verify" />;
+  if (interactive && !myProfile) return <Redirect href="/love/create" />;
+  if (interactive && requiresPayment) return <Redirect href="/love/membership" />;
   return (
     <Stack
       screenOptions={{

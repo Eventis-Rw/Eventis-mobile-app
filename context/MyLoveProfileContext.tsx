@@ -38,14 +38,16 @@ interface MyLoveProfileContextValue {
   save: (input: MyLoveProfileInput) => Promise<MyLoveProfile>;
   /** Whose connection rules apply now: Private only with an active, paid Private membership. */
   accountType: LoveAccountType;
-  /** A paid, unexpired Public or Private plan. FindLove stays closed without one. */
+  /** Whether a paid plan is active. Public interactions are free after age approval. */
   hasMembership: boolean;
+  canInteract: boolean;
+  requiresPayment: boolean;
   /** Pays for a plan, then reloads the profile so the membership comes from the server. */
   buyMembership: (
     input: { type: LoveAccountType; interval: MembershipInterval; paymentMethod: LovePaymentMethod; payerPhone: string },
     demoOutcome?: LoveDemoOutcome,
   ) => Promise<LoveCheckoutResult>;
-  /** The ID age check, as the server reports it. Comes first: no profile until "verified". */
+  /** The ID age check, as the server reports it. Browsing is available while it is reviewed. */
   verification: AgeVerification;
   /** Sends the ID photos; resolves with the new status. Throws on network errors. */
   submitVerification: (input: AgeVerificationInput, demoOutcome?: LoveDemoVerificationOutcome) => Promise<AgeVerification>;
@@ -151,6 +153,8 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
 
   const accountType = activeAccountType(myProfile?.membership);
   const hasMembership = hasActiveMembership(myProfile?.membership);
+  const requiresPayment = myProfile?.membership.type === "private" && !hasMembership;
+  const canInteract = !!myProfile && verification.status === "verified" && !requiresPayment;
 
   const value = useMemo(
     () => ({
@@ -162,13 +166,15 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
       save,
       accountType,
       hasMembership,
+      canInteract,
+      requiresPayment,
       buyMembership: buyPlan,
       verification,
       submitVerification,
       refreshVerification,
       resetDemoVerification,
     }),
-    [myProfile, status, error, ensureLoaded, reload, save, accountType, hasMembership, buyPlan, verification, submitVerification, refreshVerification, resetDemoVerification],
+    [myProfile, status, error, ensureLoaded, reload, save, accountType, hasMembership, canInteract, requiresPayment, buyPlan, verification, submitVerification, refreshVerification, resetDemoVerification],
   );
 
   return <MyLoveProfileContext.Provider value={value}>{children}</MyLoveProfileContext.Provider>;

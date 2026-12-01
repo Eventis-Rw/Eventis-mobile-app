@@ -26,6 +26,7 @@ export function ChatActionSheet({
   title,
   subtitle,
   actions,
+  header,
   layout = "grid",
   inline = false,
   onClose,
@@ -34,6 +35,7 @@ export function ChatActionSheet({
   title?: string;
   subtitle?: string;
   actions: ChatAction[];
+  header?: React.ReactNode;
   layout?: "grid" | "list";
   /** Docked in the chat layout (like the emoji panel) instead of a full-screen modal — keeps the composer visible above it, WhatsApp-style. */
   inline?: boolean;
@@ -48,6 +50,7 @@ export function ChatActionSheet({
   const body = (
     <>
       {!inline ? <View style={styles.handle} /> : null}
+      {header}
 
       {title && !isGrid ? (
         <Text

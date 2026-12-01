@@ -1,5 +1,5 @@
 /**
- * FindLove membership: Public and Private accounts, both paid subscriptions,
+ * FindLove access: free Public accounts and paid Private subscriptions,
  * and what each may do. No React or storage imports, so screens, contexts, the
  * service and the tests share one definition.
  *
@@ -12,8 +12,8 @@ export type LoveAccountType = "public" | "private";
 
 /**
  * - active: paid; privileges apply until expiresAt.
- * - pending_payment: chose a plan, payment not confirmed yet. No access.
- * - expired: the paid period ended. No access until renewed.
+ * - pending_payment: payment is not confirmed. Private privileges require approval.
+ * - expired: paid privileges ended. Browsing remains available.
  */
 export type LoveMembershipStatus = "active" | "pending_payment" | "expired";
 
@@ -87,7 +87,7 @@ export function formatMembershipPrice(price: number): string {
   return `RWF ${price.toLocaleString("en-US")}`;
 }
 
-/** Paid and not yet expired, for either account type. Without this FindLove stays closed. */
+/** Paid and not yet expired, for either account type. Required for connections and chats. */
 export function hasActiveMembership(membership: LoveMembership | undefined, now: number = Date.now()): boolean {
   if (!membership || membership.status !== "active") return false;
   if (membership.expiresAt) {

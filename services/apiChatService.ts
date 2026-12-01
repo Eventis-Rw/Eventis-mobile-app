@@ -1,3 +1,4 @@
+import type { MessageReaction } from "@/utils/messageReactions";
 import { File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 
@@ -72,6 +73,7 @@ interface ApiPoll {
 }
 
 interface ApiMessage {
+  reactions?: MessageReaction[];
   id: string;
   conversationId: string;
   senderId: string;
@@ -635,6 +637,18 @@ export class ApiChatService implements ChatService {
     return this.mapMessage(message);
   }
 
+  async reactToMessage(_conversationId: string, messageId: string, emoji: string | null) {
+    const result = await api.put<{ reactions: MessageReaction[] }>(
+      `/api/v1/chat/messages/${encodeURIComponent(messageId)}/reaction`, { emoji },
+    ).catch(cause => {
+      if (cause instanceof Error && cause.message.startsWith("Cannot PUT /api/v1/chat/messages/")) {
+        throw new Error("Message reactions are temporarily unavailable. Please try again later.");
+      }
+      throw cause;
+    });
+    return result.reactions;
+  }
+
   async editMessage(
     conversationId: string,
     messageId: string,
@@ -1080,6 +1094,8 @@ export class ApiChatService implements ChatService {
     }
     const mimeType = attachment?.mimeType ?? "";
     const result: ChatMessage = {
+      reactions: message.reactions ?? [],
+      deleted: !!message.deletedAt,
       id: message.id,
       conversationId: message.conversationId,
       text: message.content ?? "",

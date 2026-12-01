@@ -33,7 +33,6 @@ import {
   filterProfiles,
   type DiscoveryFilters as Filters,
 } from "@/utils/findLoveDiscovery";
-import { countryName } from "@/utils/findLoveProfile";
 
 /** FindLove's Home tab: the people grid with like, filters and search. */
 export default function HomeScreen() {
@@ -43,18 +42,10 @@ export default function HomeScreen() {
   const { profiles, isLoading, error, refreshProfiles, getConnectionStatus } = useLoveProfiles();
   const { connectWithNote, upgradePrompt } = useLoveConnect();
   const { accept } = useConnectionActions();
-  const { myProfile, accountType } = useMyLoveProfile();
-  const country = myProfile?.country;
-  const interestedIn = myProfile?.interestedIn;
-  const savedAgeMin = myProfile?.ageRange?.min;
-  const savedAgeMax = myProfile?.ageRange?.max;
-  const savedAgeRange = useMemo(
-    () => (savedAgeMin !== undefined && savedAgeMax !== undefined ? { min: savedAgeMin, max: savedAgeMax } : undefined),
-    [savedAgeMin, savedAgeMax],
-  );
-  // The grid starts on the member's "Interested in" choice and saved age range.
-  const defaultFilters = useMemo(() => defaultFiltersFor(interestedIn, savedAgeRange), [interestedIn, savedAgeRange]);
-  const place = countryName(country);
+  const { accountType } = useMyLoveProfile();
+  const country = undefined;
+  const defaultFilters = useMemo(() => defaultFiltersFor(undefined), []);
+  const place = "around the world";
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [ageSheetOpen, setAgeSheetOpen] = useState(false);
@@ -76,7 +67,7 @@ export default function HomeScreen() {
   const filtering = activeFilterCount(filters, defaultFilters) > 0 || !!query.trim();
   const ageSearching = !!filters.ageRange && ageSearch.loading;
 
-  // The profile can load (or the choices change) after the screen mounts.
+  // Keep the default discovery filters consistent across profile loads.
   useEffect(() => {
     setFilters((current) => ({ ...current, gender: defaultFilters.gender, ageRange: defaultFilters.ageRange }));
   }, [defaultFilters]);
@@ -212,7 +203,7 @@ export default function HomeScreen() {
             ) : null}
 
             <View style={styles.resultsRow}>
-              <Text style={[styles.resultsTitle, { color: colors.foreground }]}>{filtering ? "Results" : place ? `People in ${place}` : "People to discover"}</Text>
+              <Text style={[styles.resultsTitle, { color: colors.foreground }]}>{filtering ? "Results" : place ? "People around the world" : "People to discover"}</Text>
               {ageSearching ? <ActivityIndicator size="small" color={colors.primary} /> : null}
             </View>
           </View>
@@ -234,7 +225,7 @@ export default function HomeScreen() {
                 ? "Try another username, interest, or filter."
                 : filters.ageRange
                   ? `No one aged ${formatAgeRange(filters.ageRange)} here yet. Try a wider age range.`
-                  : `No one${place ? ` in ${place}` : ""} is on FindLove yet. Check back soon.`}
+                  : "No profiles are available yet. Check back soon."}
             </Text>
             {filtering ? (
               <Pressable onPress={clearFilters}>
@@ -252,7 +243,7 @@ export default function HomeScreen() {
       <AgeRangeSheet
         visible={ageSheetOpen}
         value={filters.ageRange}
-        saved={savedAgeRange}
+        saved={defaultFilters.ageRange}
         onApply={(ageRange) => {
           setAgeSheetOpen(false);
           setFilters((current) => ({ ...current, ageRange }));
