@@ -4,7 +4,6 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Image,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -14,6 +13,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useChat } from "@/context/ChatContext";
 import { useChatColors } from "@/hooks/useChatColors";
@@ -116,7 +116,8 @@ export default function EditContactScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: colors.background }]}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      behavior="padding"
+      automaticOffset={Platform.OS !== "web"}
     >
       <View style={[styles.workspace, { paddingTop: insets.top + 4 }]}>
         <View style={[styles.header, { borderBottomColor: colors.border }]}>

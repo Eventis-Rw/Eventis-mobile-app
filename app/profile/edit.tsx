@@ -6,7 +6,6 @@ import React, { type ComponentRef, useCallback, useEffect, useMemo, useRef, useS
 import {
   ActivityIndicator,
   Image,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -14,6 +13,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import {
@@ -370,7 +370,8 @@ export default function EditProfileScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: colors.background }]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior="padding"
+      automaticOffset={Platform.OS !== "web"}
     >
       {cropPhoto && <ProfilePhotoCrop photo={cropPhoto} onCancel={() => setCropPhoto(undefined)} onSave={uri => { setAccount("avatarUri", uri); setCropPhoto(undefined); }} />}
       <Header

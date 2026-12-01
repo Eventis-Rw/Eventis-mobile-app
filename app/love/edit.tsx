@@ -3,7 +3,8 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useNavigation, useRouter } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
 import { validateLovePhotos } from "@/utils/findLovePhotos";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
@@ -190,7 +191,7 @@ export default function EditLoveProfileScreen() {
   const age = ageOn(myProfile.dateOfBirth);
 
   return (
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardAvoidingView style={styles.flex} behavior="padding" automaticOffset={Platform.OS !== "web"}>
       <LoveScreenShell title="My FindLove profile" onBack={back}>
         {saveError ? <InlineError message={saveError} /> : null}
 

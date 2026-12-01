@@ -1077,7 +1077,10 @@ export default function ConversationScreen() {
       setNotice("Unblock this contact before calling.");
       return;
     }
-    void callActions.startCall(conversation.id, type, contactDisplayName || contact.name).catch((error) => {
+    void callActions.startCall(conversation.id, type, contactDisplayName || contact.name, {
+      avatarUrl: contact.avatarUrl,
+      service: "EVENTIS",
+    }).catch((error) => {
       setNotice(error instanceof Error ? error.message : "The call could not be started.");
     });
   };
@@ -1553,8 +1556,8 @@ export default function ConversationScreen() {
         ) : null}
         <KeyboardAvoidingView
           style={{ flex: 1 }}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 56 : 0}
+          behavior="padding"
+          automaticOffset={Platform.OS !== "web"}
         >
           <View style={{ flex: 1 }}>
             <FlatList
@@ -2290,7 +2293,8 @@ export default function ConversationScreen() {
         onRequestClose={resetAddMembersForm}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          behavior="padding"
+          automaticOffset={Platform.OS !== "web"}
           style={styles.modalOverlay}
         >
           <View style={[styles.modalSheet, { backgroundColor: colors.card, maxHeight: "90%" }]}>

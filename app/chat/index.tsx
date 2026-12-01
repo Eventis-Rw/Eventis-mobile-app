@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -16,6 +15,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { ChatListRow } from "@/components/ChatListRow";
@@ -934,7 +934,8 @@ export default function ChatScreen() {
         onRequestClose={resetCreateGroupForm}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          behavior="padding"
+          automaticOffset={Platform.OS !== "web"}
           style={styles.modalOverlay}
         >
           <Pressable
@@ -1639,7 +1640,8 @@ export default function ChatScreen() {
         onRequestClose={() => setJoinGroupOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          behavior="padding"
+          automaticOffset={Platform.OS !== "web"}
           style={styles.modalOverlay}
         >
           <View style={[styles.modalSheet, { backgroundColor: colors.card, maxHeight: "90%" }]}>

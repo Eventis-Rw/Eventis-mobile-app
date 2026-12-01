@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   Animated,
   AppState,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -18,6 +17,7 @@ import {
   View,
 } from "react-native";
 import * as Linking from "expo-linking";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import {
   liveDirectoryApi,
   liveRequestId,
@@ -514,7 +514,8 @@ export function LiveBroadcastEntry({
             /* Clean Live Creation Studio Overlay (No clutter, 100% human camera viewfinder) */
             <KeyboardAvoidingView
               pointerEvents="box-none"
-              behavior={Platform.OS === "ios" ? "padding" : "height"}
+              behavior="padding"
+              automaticOffset={Platform.OS !== "web"}
               style={{ flex: 1 }}
             >
               <View style={entry.setupBottom}>

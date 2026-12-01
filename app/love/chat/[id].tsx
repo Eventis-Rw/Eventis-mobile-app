@@ -14,7 +14,9 @@ import { useChat } from "@/context/ChatContext";
 import { useFindLoveChat } from "@/context/FindLoveChatContext";
 import { useFindLoveDemo } from "@/context/FindLoveDemoContext";
 import { useLoveProfiles } from "@/context/LoveProfilesContext";
+import { KeyboardAvoidingView, useKeyboardState } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
+import { useChatBottomInset } from "@/hooks/useChatBottomInset";
 import { useColors } from "@/hooks/useColors";
 import { USE_FINDLOVE_API } from "@/services/findLoveService";
 import { api } from "@/utils/apiClient";
@@ -48,7 +50,6 @@ import {
   FlatList,
   Image,
   Keyboard,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -270,6 +271,8 @@ export default function LoveChatScreen() {
   const router = useRouter();
   const colors = useColors();
   const insets = useAppSafeAreaInsets();
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
+  const { viewport, measureViewport, bottomInset } = useChatBottomInset(keyboardVisible);
   const { isLoading, getProfileById, getConnectionStatus } = useLoveProfiles();
   const { recordMessage, recordConnection } = useFindLoveDemo();
   const {
@@ -317,6 +320,15 @@ export default function LoveChatScreen() {
   const listRef = useRef<FlatList<LoveChatMessage>>(null);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(recorder, 200);
+
+  // Keep the newest messages visible above the composer whenever the keyboard opens.
+  useEffect(() => {
+    if (!keyboardVisible || searchOpen || !nearBottom.current) return;
+    const timer = setTimeout(() => {
+      listRef.current?.scrollToEnd({ animated: true });
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [keyboardVisible, searchOpen]);
 
   const canSend = composer.trim().length > 0 || Boolean(pendingMedia);
   const subtitle = useMemo(() => {
@@ -642,7 +654,10 @@ export default function LoveChatScreen() {
         const convo = await chat.startConversation(chatProfile.userId);
         conversationId = convo.id;
       }
-      await callActions.startCall(conversationId, type, chatProfile.username);
+      await callActions.startCall(conversationId, type, chatProfile.username, {
+        avatarUrl: chatProfile.imageUrl || undefined,
+        service: "FINDLOVE",
+      });
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "The call could not be started.");
     } finally {
@@ -740,7 +755,11 @@ export default function LoveChatScreen() {
   }, [selectedMessage, connected]);
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
+    <View
+      ref={viewport}
+      onLayout={measureViewport}
+      style={[styles.root, { backgroundColor: colors.background }]}
+    >
       {/* Header */}
       <View
         style={[
@@ -900,8 +919,8 @@ export default function LoveChatScreen() {
 
       <KeyboardAvoidingView
         style={styles.keyboardView}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 56 : 0}
+        behavior="padding"
+        automaticOffset={Platform.OS !== "web"}
       >
         <View style={{ flex: 1 }}>
           <FlatList
@@ -1045,7 +1064,7 @@ export default function LoveChatScreen() {
               {
                 borderTopColor: colors.border,
                 backgroundColor: colors.surface,
-                paddingBottom: Math.max(insets.bottom, 10),
+                paddingBottom: bottomInset + 8,
               },
             ]}
           >
@@ -1101,7 +1120,7 @@ export default function LoveChatScreen() {
               {
                 borderTopColor: colors.border,
                 backgroundColor: colors.surface,
-                paddingBottom: Math.max(insets.bottom, 10),
+                paddingBottom: bottomInset + 8,
               },
             ]}
           >
@@ -1141,7 +1160,7 @@ export default function LoveChatScreen() {
               {
                 borderTopColor: colors.border,
                 backgroundColor: colors.surface,
-                paddingBottom: emojiOpen || quickReplyOpen ? 8 : Math.max(insets.bottom, 10),
+                paddingBottom: emojiOpen || quickReplyOpen ? 8 : bottomInset + 8,
               },
             ]}
           >

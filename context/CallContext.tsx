@@ -1,3 +1,4 @@
+import { setAudioModeAsync } from "expo-audio";
 import * as Notifications from "expo-notifications";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, NativeModules, Platform } from "react-native";
@@ -5,10 +6,12 @@ import { CallOverlay } from "@/components/CallOverlay";
 import { io, type Socket } from "socket.io-client";
 import { useAuth } from "@/context/AuthContext";
 import { useChat } from "@/context/ChatContext";
+import { useCallTones, type CallToneMode } from "@/hooks/useCallTones";
 import { mediaUnavailableReason, prepareLiveMedia, stopLiveMedia } from "@/services/liveMedia";
 import { API_BASE, api, getToken } from "@/utils/apiClient";
 
 type CallStatus = "RINGING" | "ACCEPTED" | "REJECTED" | "MISSED" | "ENDED" | "CANCELLED";
+export type CallService = "EVENTIS" | "FINDLOVE";
 export type ChatCall = {
   id: string;
   conversationId: string;
@@ -16,25 +19,63 @@ export type ChatCall = {
   type: "VOICE" | "VIDEO";
   status: CallStatus;
   startedAt: string;
+  service?: CallService;
 };
-type ActiveCall = ChatCall & { direction: "incoming" | "outgoing"; peerName: string; connectedAt?: number; error?: string; connectionState?: "connecting" | "connected" | "failed" };
+export type ActiveCall = ChatCall & {
+  direction: "incoming" | "outgoing";
+  peerName: string;
+  peerAvatar?: string;
+  /** True once the callee's device actually received the call and acknowledged ringing. */
+  peerRinging?: boolean;
+  connectedAt?: number;
+  error?: string;
+  connectionState?: "connecting" | "connected" | "failed";
+};
+export type StartCallOptions = {
+  avatarUrl?: string;
+  service?: CallService;
+};
 export type CallContextValue = {
   call: ActiveCall | null;
   localStream: any;
   remoteStream: any;
   muted: boolean;
   cameraEnabled: boolean;
-  startCall: (conversationId: string, type: "VOICE" | "VIDEO", peerName: string) => Promise<void>;
+  speakerEnabled: boolean;
+  startCall: (conversationId: string, type: "VOICE" | "VIDEO", peerName: string, options?: StartCallOptions) => Promise<void>;
   acceptCall: () => Promise<void>;
   rejectCall: () => Promise<void>;
   endCall: () => Promise<void>;
   toggleMute: () => void;
   toggleCamera: () => Promise<void>;
+  toggleSpeaker: () => Promise<void>;
+  flipCamera: () => Promise<void>;
 };
 
 const CallContext = createContext<CallContextValue | null>(null);
 const DEFAULT_ICE = [{ urls: "stun:stun.l.google.com:19302" }];
 const isSupportedCallService = (service?: string) => !service || service === "EVENTIS" || service === "FINDLOVE";
+
+async function applyAudioRoute(useSpeaker: boolean) {
+  if (Platform.OS === "web") return;
+  try {
+    await setAudioModeAsync({
+      allowsRecording: true,
+      playsInSilentMode: true,
+      shouldRouteThroughEarpiece: !useSpeaker,
+    });
+  } catch {
+    // Ignore audio mode error if native audio session manages routing.
+  }
+  try {
+    const sdk = require("@livekit/react-native") as any;
+    if (sdk?.AudioSession?.selectAudioOutput) {
+      await sdk.AudioSession.selectAudioOutput(useSpeaker ? "speaker" : "earpiece");
+    }
+  } catch {
+    // LiveKit AudioSession may not expose selectAudioOutput on all platforms.
+  }
+}
 
 export function CallProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
@@ -44,6 +85,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const [remoteStream, setRemoteStream] = useState<any>(null);
   const [muted, setMuted] = useState(false);
   const [cameraEnabled, setCameraEnabled] = useState(true);
+  const [speakerEnabled, setSpeakerEnabled] = useState(false);
   const socketRef = useRef<Socket | null>(null);
   const callRef = useRef<ActiveCall | null>(null);
   const peerRef = useRef<any>(null);
@@ -54,6 +96,29 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const updateCall = useCallback((next: ActiveCall | null) => {
     callRef.current = next;
     setCall(next);
+  }, []);
+
+  // Compute live tone mode for incoming ringtone vs outgoing calling/ringing ringback.
+  const toneMode: CallToneMode = useMemo(() => {
+    if (!call || call.status !== "RINGING") return "none";
+    if (call.direction === "incoming") return "incoming";
+    return call.peerRinging ? "ringing" : "calling";
+  }, [call]);
+
+  useCallTones(toneMode, speakerEnabled);
+
+  // Ensure Android has a high-priority incoming calls notification channel with default phone ring/alert sound.
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    void Notifications.setNotificationChannelAsync("incoming_calls", {
+      name: "Incoming Calls",
+      importance: Notifications.AndroidImportance.MAX,
+      sound: "default",
+      vibrationPattern: [0, 650, 850, 650],
+      enableVibrate: true,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      bypassDnd: true,
+    }).catch(() => {});
   }, []);
 
   const sendSignal = useCallback(async (callId: string, signal: Record<string, unknown>) => {
@@ -78,8 +143,18 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
   const handleSignal = useCallback(async (signal: Record<string, any>) => {
     const active = callRef.current;
+    if (!active) return;
+
+    // Peer's device confirmed receipt of the incoming call -> flip outgoing UI from "Calling…" to "Ringing…".
+    if (signal.type === "ringing" && active.direction === "outgoing" && active.status === "RINGING") {
+      if (!active.peerRinging) {
+        updateCall({ ...active, peerRinging: true });
+      }
+      return;
+    }
+
     const peer = peerRef.current;
-    if (!active || !peer) {
+    if (!peer) {
       pendingSignals.current.push(signal);
       return;
     }
@@ -100,7 +175,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       if (!peer.remoteDescription) pendingSignals.current.push(signal);
       else await peer.addIceCandidate(signal.candidate);
     }
-  }, [sendSignal]);
+  }, [sendSignal, updateCall]);
 
   const connectPeer = useCallback(async (active: ActiveCall, makeOffer: boolean) => {
     updateCall({ ...active, connectionState: "connecting" });
@@ -164,6 +239,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     setRemoteStream(null);
     setMuted(false);
     setCameraEnabled(true);
+    setSpeakerEnabled(false);
     await stopLiveMedia().catch(() => {});
   }, []);
 
@@ -184,7 +260,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     }
   }, [cleanup, transition, updateCall, chat]);
 
-  const startCall = useCallback(async (conversationId: string, type: "VOICE" | "VIDEO", peerName: string) => {
+  const startCall = useCallback(async (
+    conversationId: string,
+    type: "VOICE" | "VIDEO",
+    peerName: string,
+    options?: StartCallOptions,
+  ) => {
     if (!user || user.isDemo) throw new Error("Sign in to make an Eventis call.");
     if (callRef.current) throw new Error("Finish your current call first.");
     const unavailable = mediaUnavailableReason();
@@ -196,11 +277,22 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         throw new Error("No internet connection. Check your network and try again.");
       }
     }
+    const defaultSpeaker = type === "VIDEO";
+    setSpeakerEnabled(defaultSpeaker);
     try {
       const created = await api.post<ChatCall>("/api/v1/chat/calls", { conversationId, type });
-      const active: ActiveCall = { ...created, direction: "outgoing", peerName };
+      const active: ActiveCall = {
+        ...created,
+        direction: "outgoing",
+        peerName,
+        peerAvatar: options?.avatarUrl,
+        service: options?.service ?? created.service ?? "EVENTIS",
+        // Starts as "Calling…" until the callee's device acknowledges receipt via { type: "ringing" }.
+        peerRinging: false,
+      };
       updateCall(active);
       await connectPeer(active, true);
+      if (defaultSpeaker) void applyAudioRoute(true);
     } catch (error) {
       const active = callRef.current as ActiveCall | null;
       if (active?.direction === "outgoing") await api.patch(`/api/v1/chat/calls/${active.id}`, { status: "CANCELLED" }).catch(() => {});
@@ -213,11 +305,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const acceptCall = useCallback(async () => {
     const active = callRef.current;
     if (!active || active.direction !== "incoming") return;
+    const defaultSpeaker = active.type === "VIDEO";
+    setSpeakerEnabled(defaultSpeaker);
     try {
       await transition(active.id, "ACCEPTED");
       const accepted = { ...active, status: "ACCEPTED" as const };
       updateCall(accepted);
       await connectPeer(accepted, false);
+      void applyAudioRoute(defaultSpeaker);
       for (const item of pendingSignals.current.splice(0)) await handleSignal(item);
     } catch (error) {
       updateCall({ ...active, error: error instanceof Error ? error.message : "Could not answer the call." });
@@ -240,6 +335,24 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     setCameraEnabled(next);
   }, [cameraEnabled]);
 
+  const toggleSpeaker = useCallback(async () => {
+    const next = !speakerEnabled;
+    setSpeakerEnabled(next);
+    await applyAudioRoute(next);
+  }, [speakerEnabled]);
+
+  const flipCamera = useCallback(async () => {
+    const stream = localRef.current;
+    const track = stream?.getVideoTracks?.()[0];
+    if (track && typeof track._switchCamera === "function") {
+      try {
+        track._switchCamera();
+      } catch {
+        // Ignore camera flip errors on devices with a single camera.
+      }
+    }
+  }, []);
+
   useEffect(() => {
     if (!user || user.isDemo) return;
     let cancelled = false;
@@ -247,7 +360,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       if (cancelled || !token) return;
       const socket = io(API_BASE, { path: "/socket.io", transports: ["websocket"], auth: { token } });
       socketRef.current = socket;
-      socket.on("chat:call:incoming", (incoming: ChatCall & { service?: string }) => {
+      socket.on("chat:call:incoming", (incoming: ChatCall & { service?: CallService }) => {
         if (!isSupportedCallService(incoming.service)) return;
         const conversation = chat.getConversation(incoming.conversationId);
         const contact =
@@ -257,8 +370,18 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           void transition(incoming.id, "REJECTED").catch(() => {});
           return;
         }
-        const fallbackName = incoming.service === "FINDLOVE" ? "FindLove match" : "Eventis contact";
-        updateCall({ ...incoming, direction: "incoming", peerName: contact?.name || fallbackName });
+        const service: CallService = incoming.service === "FINDLOVE" ? "FINDLOVE" : "EVENTIS";
+        const fallbackName = service === "FINDLOVE" ? "FindLove match" : "Eventis contact";
+        updateCall({
+          ...incoming,
+          service,
+          direction: "incoming",
+          peerName: contact?.name || fallbackName,
+          peerAvatar: contact?.avatarUrl,
+          peerRinging: true,
+        });
+        // Acknowledge receipt to the caller so their screen transitions from "Calling…" to "Ringing…".
+        void sendSignal(incoming.id, { type: "ringing" }).catch(() => {});
       });
       socket.on("chat:call:signal", (payload: { callId: string; service?: string; signal: Record<string, any> }) => {
         if (!isSupportedCallService(payload.service)) return;
@@ -283,32 +406,38 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       socketRef.current?.disconnect();
       socketRef.current = null;
     };
-  }, [chat.getContact, chat.getConversation, cleanup, handleSignal, transition, updateCall, user?.id, user?.isDemo]);
+  }, [chat.getContact, chat.getConversation, cleanup, handleSignal, sendSignal, transition, updateCall, user?.id, user?.isDemo]);
 
   const presentIncomingCallFromPush = useCallback(async (callId: string) => {
     if (!user || user.isDemo || callRef.current) return;
     try {
-      const latest = await api.get<ChatCall & { service?: string }>(`/api/v1/chat/calls/${callId}`);
+      const latest = await api.get<ChatCall & { service?: CallService }>(`/api/v1/chat/calls/${callId}`);
       if (!isSupportedCallService(latest.service)) return;
       if (latest.status !== "RINGING") return;
       const conversation = chat.getConversation(latest.conversationId);
       const contact =
         (conversation ? chat.getContact(conversation.contactId) : undefined) ??
         chat.getContact(latest.callerId);
-      const fallbackName = latest.service === "FINDLOVE" ? "FindLove match" : "Eventis contact";
-      updateCall({ ...latest, direction: "incoming", peerName: contact?.name || fallbackName });
+      const service: CallService = latest.service === "FINDLOVE" ? "FINDLOVE" : "EVENTIS";
+      const fallbackName = service === "FINDLOVE" ? "FindLove match" : "Eventis contact";
+      updateCall({
+        ...latest,
+        service,
+        direction: "incoming",
+        peerName: contact?.name || fallbackName,
+        peerAvatar: contact?.avatarUrl,
+        peerRinging: true,
+      });
+      void sendSignal(latest.id, { type: "ringing" }).catch(() => {});
     } catch {
       // The call may already have ended by the time the notification was tapped.
     }
-  }, [chat, updateCall, user]);
+  }, [chat, sendSignal, updateCall, user]);
 
   useEffect(() => {
     // Push notifications (and this listener) aren't supported on web — calls
     // there rely entirely on the live socket above, same as before.
     if (Platform.OS === "web") return;
-    // Covers both a live tap (app backgrounded) and a cold start (app was fully
-    // killed, this launch is the result of tapping the call notification) —
-    // the handled-ids set guards against both firing for the same tap.
     const handledIds = new Set<string>();
     const handle = (response: Notifications.NotificationResponse | null | undefined) => {
       const id = response?.notification?.request?.identifier;
@@ -332,11 +461,22 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   }, [finish]);
 
   const value = useMemo<CallContextValue>(() => ({
-    call, localStream, remoteStream, muted, cameraEnabled, startCall, acceptCall,
+    call,
+    localStream,
+    remoteStream,
+    muted,
+    cameraEnabled,
+    speakerEnabled,
+    startCall,
+    acceptCall,
     rejectCall: () => finish("REJECTED"),
     endCall: () => finish(call?.direction === "outgoing" && call.status === "RINGING" ? "CANCELLED" : "ENDED"),
-    toggleMute, toggleCamera,
-  }), [acceptCall, call, cameraEnabled, finish, localStream, muted, remoteStream, startCall, toggleCamera, toggleMute]);
+    toggleMute,
+    toggleCamera,
+    toggleSpeaker,
+    flipCamera,
+  }), [acceptCall, call, cameraEnabled, finish, flipCamera, localStream, muted, remoteStream, speakerEnabled, startCall, toggleCamera, toggleMute, toggleSpeaker]);
+
   return <CallContext.Provider value={value}>{children}<CallOverlay {...value} /></CallContext.Provider>;
 }
 
