@@ -1,3 +1,4 @@
+import { validateLovePhotos } from "@/utils/findLovePhotos";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import {
@@ -183,6 +184,7 @@ export function normalizeLoveProfile(value: unknown): LoveProfile | null {
     relationshipGoal: normalizeLoveRelationshipGoal(source.relationshipGoal ?? source.relationship_goal),
     lookingFor: optionalString(source.lookingFor ?? source.looking_for),
     imageUrl: String(source.imageUrl ?? source.profileImage ?? source.avatarUrl ?? ""),
+    backgroundImageUrl: String(source.backgroundImageUrl ?? source.coverImageUrl ?? ""),
     postImageUrls: readPostImages(source.postImageUrls ?? source.posts),
     accountType: readAccountType(source),
     isOnline: Boolean(source.isOnline ?? source.online ?? false),
@@ -415,10 +417,8 @@ export function checkMyLoveProfileInput(input: MyLoveProfileInput, isNew: boolea
   }
   const countryError = validateLoveCountry(input.country);
   if (countryError) throw new LoveProfileInputError("country", countryError);
-  // Photos are optional; members can add them later from Edit profile.
-  if (input.photoUrls.length > FREE_LOVE_PHOTO_LIMIT) {
-    throw new LoveProfileInputError("photoUrls", `You can add up to ${FREE_LOVE_PHOTO_LIMIT} photos.`);
-  }
+  const photoError = validateLovePhotos(input.photoUrls);
+  if (photoError) throw new LoveProfileInputError("photoUrls", photoError);
   const bioError = validateLoveBio(input.bio);
   if (bioError) throw new LoveProfileInputError("bio", bioError);
   const interestsError = validateLoveInterests(input.interests ?? []);
@@ -469,7 +469,7 @@ export function normalizeMyLoveProfile(value: unknown): MyLoveProfile | null {
     interestedIn: normalizeInterestedIn(source.interestedIn ?? source.interested_in),
     dateOfBirth,
     membership: normalizeMembership(source.membership),
-    photoUrls: photos.map(String).filter(Boolean).slice(0, FREE_LOVE_PHOTO_LIMIT),
+    photoUrls: photos.map((photo) => typeof photo === "string" ? photo : "").slice(0, FREE_LOVE_PHOTO_LIMIT),
     country: optionalCountry(source.country ?? source.countryCode),
     bio: optionalString(source.bio),
     interests: Array.isArray(source.interests) ? source.interests.map(String).filter(Boolean) : [],

@@ -265,16 +265,17 @@ export async function apiSubmitAgeVerification(input: {
 
 type ApiPhoto = { key?: string; url?: string | null; position?: number; isPrimary?: boolean };
 
-function photoUrlsOf(row: Record<string, unknown>): string[] {
-  const photos = Array.isArray(row.photos) ? (row.photos as ApiPhoto[]) : [];
-  return [...photos]
-    .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || (a.position ?? 0) - (b.position ?? 0))
-    .map((photo) => {
-      const url = photo.url ?? photo.key ?? "";
-      if (url && photo.key) photoKeyByUrl.set(url, photo.key);
-      return url;
-    })
-    .filter(Boolean);
+function photoSlotsOf(row: Record<string, unknown>): string[] {
+  const photos = Array.isArray(row.photos) ? row.photos as ApiPhoto[] : [];
+  const slots: string[] = [];
+  photos.forEach((photo, index) => {
+    const position = photo.position ?? (photo.isPrimary ? 0 : index);
+    if (!Number.isInteger(position) || position < 0 || position >= 4) return;
+    const url = photo.url ?? photo.key ?? "";
+    if (url && photo.key) photoKeyByUrl.set(url, photo.key);
+    slots[position] = url;
+  });
+  return Array.from({ length: slots.length }, (_, index) => slots[index] ?? "");
 }
 
 /**
@@ -295,7 +296,7 @@ async function withLocalExtras(userId: string, row: Record<string, unknown>): Pr
   );
   return {
     ...row,
-    photoUrls: photoUrlsOf(row),
+    photoUrls: photoSlotsOf(row),
     relationshipGoal: GOAL_FROM_API[String(row.relationshipGoal)] ?? undefined,
     membership,
     ageRange: local.ageRange,
@@ -337,16 +338,18 @@ export async function apiSaveMyProfile(userId: string, input: MyLoveProfileInput
 // ---- Discover and connections ------------------------------------------------------
 
 function toLooseProfile(row: Record<string, unknown>): Record<string, unknown> {
-  const [imageUrl = "", ...postImageUrls] = photoUrlsOf(row);
+  const [imageUrl = "", backgroundImageUrl = "", ...extraPhotos] = photoSlotsOf(row);
+  const postImageUrls = extraPhotos.filter(Boolean).slice(0, 2);
   return {
     ...row,
     name: row.username,
     occupation: row.occupation ?? "",
     relationshipGoal: GOAL_FROM_API[String(row.relationshipGoal)] ?? undefined,
     imageUrl,
+    backgroundImageUrl,
     postImageUrls,
     neighborhood: row.neighborhood || undefined,
-    // Only verified members can create a profile.
+    // Discovery only includes profiles whose age verification is approved.
     verified: true,
     accountType: "public",
   };

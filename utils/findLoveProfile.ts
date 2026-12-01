@@ -23,8 +23,8 @@ export const LOVE_INTERESTED_IN = [
 ] as const;
 export type LoveInterestedIn = (typeof LOVE_INTERESTED_IN)[number]["value"];
 
-/** Free members get one profile photo and one extra photo. */
-export const FREE_LOVE_PHOTO_LIMIT = 2;
+/** A profile picture and background picture are required; two extra pictures are optional. */
+export const FREE_LOVE_PHOTO_LIMIT = 4;
 
 /** Optional extras, added from Edit profile after the profile exists. */
 export const LOVE_BIO_MAX = 160;

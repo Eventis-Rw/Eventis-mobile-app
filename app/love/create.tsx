@@ -4,6 +4,7 @@ import { Redirect, useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
+import { validateLovePhotos } from "@/utils/findLovePhotos";
 import { LoveScreenShell } from "@/components/love/LoveScreenShell";
 import { LoveProfileForm, type LoveProfileFormErrors, type LoveProfileFormValues } from "@/components/love/LoveProfileForm";
 import { InlineError, SectionState } from "@/components/profile/ProfileSection";
@@ -42,7 +43,7 @@ export default function CreateLoveProfileScreen() {
       interestedIn: shown("interestedIn") ? validateLoveInterestedIn(values.interestedIn) : undefined,
       country: serverErrors.country ?? (shown("country") ? validateLoveCountry(values.country) : undefined),
       accountType: shown("accountType") && !values.accountType ? "Choose Public or Private." : undefined,
-      photoUrls: serverErrors.photoUrls,
+      photoUrls: serverErrors.photoUrls ?? (shown("photoUrls") ? validateLovePhotos(values.photoUrls) : undefined),
     };
   }, [values, touched, submitAttempted, serverErrors]);
 
@@ -100,6 +101,7 @@ export default function CreateLoveProfileScreen() {
     setSubmitAttempted(true);
     setSaveError(null);
     const hasErrors =
+      !!validateLovePhotos(values.photoUrls) ||
       !!validateLoveUsername(values.username) ||
       !!validateLoveGender(values.gender) ||
       !!validateLoveInterestedIn(values.interestedIn) ||
