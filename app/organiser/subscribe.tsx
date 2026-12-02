@@ -10,7 +10,6 @@ import {
   Alert,
   BackHandler,
   Image,
-  KeyboardAvoidingView,
   Linking,
   Modal,
   Platform,
@@ -22,6 +21,7 @@ import {
 } from "react-native";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { OrganiserSurface } from "@/components/OrganiserSurface";
 import { OrganiserFlowHeader } from "@/components/OrganiserFlowHeader";
 import { OrganiserAtmosphere } from "@/components/OrganiserAtmosphere";
@@ -1203,7 +1203,8 @@ function DemoSubscribeCheckout() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: palette.canvas }]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior="padding"
+      automaticOffset={Platform.OS !== "web"}
     >
       <OrganiserAtmosphere />
       <OrganiserFlowHeader title="Choose packages" step={2} />

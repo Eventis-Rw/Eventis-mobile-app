@@ -6,7 +6,6 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Image,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -15,6 +14,7 @@ import {
   View,
 } from "react-native";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { OrganiserSurface } from "@/components/OrganiserSurface";
 import { FormField } from "@/components/OrganisationForm";
 import { OrganiserAtmosphere } from "@/components/OrganiserAtmosphere";
@@ -202,7 +202,8 @@ export default function BusinessVerificationScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: palette.canvas }]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior="padding"
+      automaticOffset={Platform.OS !== "web"}
     >
       <OrganiserAtmosphere />
       <PortalScreenHeader title="Verification" disabled={submitting} />

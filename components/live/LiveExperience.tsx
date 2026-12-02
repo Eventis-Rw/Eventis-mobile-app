@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
 import { useLiveDemo } from "@/hooks/useLiveDemo";
@@ -95,7 +96,7 @@ export default function LiveScreen() {
         transparent
         onRequestClose={() => setWalletOpen(false)}
       >
-        <View style={modalStyles.overlay}>
+        <KeyboardAvoidingView style={modalStyles.overlay} behavior="padding" automaticOffset={Platform.OS !== "web"}>
           <Pressable
             style={modalStyles.dismissArea}
             onPress={() => setWalletOpen(false)}
@@ -160,7 +161,7 @@ export default function LiveScreen() {
               onDone={() => setWalletOpen(false)}
             />
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </>
   );

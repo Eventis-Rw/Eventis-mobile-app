@@ -48,7 +48,6 @@ import {
   FlatList,
   Image,
   Keyboard,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -60,6 +59,7 @@ import {
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
 const NO_MESSAGES: LoveChatMessage[] = [];
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
@@ -900,8 +900,8 @@ export default function LoveChatScreen() {
 
       <KeyboardAvoidingView
         style={styles.keyboardView}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 56 : 0}
+        behavior="padding"
+        automaticOffset={Platform.OS !== "web"}
       >
         <View style={{ flex: 1 }}>
           <FlatList

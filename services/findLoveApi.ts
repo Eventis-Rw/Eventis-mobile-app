@@ -113,14 +113,17 @@ async function uploadImage(uri: string, purpose: UploadPurpose): Promise<{ key: 
 const photoKeyByUrl = new Map<string, string>();
 
 async function toPhotoKeys(photoUrls: string[]): Promise<string[]> {
-  const keys: string[] = [];
-  for (const url of photoUrls) {
-    const known = photoKeyByUrl.get(url);
-    if (known) keys.push(known);
-    else if (/^https?:\/\//.test(url)) keys.push(url); // Cloudinary keys are their URLs.
-    else keys.push((await uploadImage(url, "LOVE_PHOTO")).key);
-  }
-  return keys;
+  // Uploaded in parallel, not one at a time: on a slow connection, 2-4
+  // sequential uploads (each with its own timeout) could take minutes with
+  // no feedback. In parallel the wait is roughly one upload's worth, not N.
+  return Promise.all(
+    photoUrls.map(async (url) => {
+      const known = photoKeyByUrl.get(url);
+      if (known) return known;
+      if (/^https?:\/\//.test(url)) return url; // Cloudinary keys are their URLs.
+      return (await uploadImage(url, "LOVE_PHOTO")).key;
+    }),
+  );
 }
 
 // ---- Local mock: age-range preference (the backend doesn't store it yet) -------------

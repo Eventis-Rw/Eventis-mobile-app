@@ -5,7 +5,6 @@ import React, { type ComponentRef, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -16,6 +15,7 @@ import {
 } from "react-native";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import {
   OrganisationFields,
   organisationFormValues,
@@ -140,7 +140,8 @@ export default function OrganisationSetupScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: palette.canvas }]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior="padding"
+      automaticOffset={Platform.OS !== "web"}
     >
       <OrganiserAtmosphere />
       <OrganiserFlowHeader title="Organisation setup" step={3} canGoBack={!submitting} />
