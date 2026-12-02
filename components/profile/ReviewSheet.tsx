@@ -10,8 +10,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import { REVIEW_COMMENT_MAX, validateReview } from "@/services/profileService";

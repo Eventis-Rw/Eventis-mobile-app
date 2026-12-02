@@ -1,8 +1,8 @@
 import { useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { FormField } from "@/components/OrganisationForm";
 import { ProfileSubHeader } from "@/components/profile/ProfileSubHeader";
 import { InlineError, SectionState } from "@/components/profile/ProfileSection";

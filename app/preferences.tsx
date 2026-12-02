@@ -5,9 +5,9 @@ import * as Location from "expo-location";
 import { useNavigation, useRouter } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { FormField } from "@/components/OrganisationForm";
 import { ProfileSubHeader } from "@/components/profile/ProfileSubHeader";
 import { InlineError, SectionState } from "@/components/profile/ProfileSection";

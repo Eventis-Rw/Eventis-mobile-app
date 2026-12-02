@@ -126,7 +126,7 @@ test("event rankings prefer qualified detail views over feed exposure and ignore
 
 test("native shares count only successful handoffs, include an event link, and tolerate unavailable haptics", async () => {
   let action = "shared"; let failure = false; let payload;
-  const { shareEvent } = load("utils/shareEvent.ts", (name) => name === "react-native" ? { Share: {
+  const { shareEvent } = load("utils/shareEvent.ts", (name) => name === "@/constants/eventPresentation" ? load("constants/eventPresentation.ts") : name === "react-native" ? { Share: {
     sharedAction: "shared", share: async (value) => { payload = value; if (failure) throw Error("Cancelled"); return { action }; },
   } } : name === "expo-haptics" ? { ImpactFeedbackStyle: { Light: "light" }, impactAsync: async () => { throw Error("Unavailable"); } } : undefined);
   const item = { id: "test-event", title: "Test event", date: "2026-10-20", location: "Venue", city: "Kigali" };

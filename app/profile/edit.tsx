@@ -13,9 +13,9 @@ import {
   Text,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import {
   FormField,
   OrganisationFields,

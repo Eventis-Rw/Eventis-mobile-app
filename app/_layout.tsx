@@ -1,3 +1,5 @@
+import { AccountPromptProvider, useRequireAccount } from "@/context/AccountPromptContext";
+import { isGuestRoute } from "@/utils/guestAccess";
 import {
   Inter_400Regular,
   Inter_500Medium,
@@ -7,14 +9,14 @@ import {
   Inter_900Black,
   useFonts,
 } from "@expo-google-fonts/inter";
-import { Ionicons } from "@expo/vector-icons";
+import { Feather, Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Stack, useRouter, useSegments } from "expo-router";
 import { NavigationBar } from "expo-navigation-bar";
 import * as SplashScreen from "expo-splash-screen";
 import * as SystemUI from "expo-system-ui";
 import { StatusBar } from "expo-status-bar";
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -64,24 +66,24 @@ function RootLayoutNav() {
   const { user, isAuthenticated, isLoading } = useAuth();
   useDevicePush(isAuthenticated && !user?.isDemo ? user?.id : undefined);
   const segments = useSegments();
+  const requireAccount = useRequireAccount();
   const router = useRouter();
   const colors = useColors();
+  const wasAuthenticated = useRef(isAuthenticated);
 
   useEffect(() => {
     if (isLoading) return;
+    const signedOut = wasAuthenticated.current && !isAuthenticated;
+    wasAuthenticated.current = isAuthenticated;
     const inAuthGroup = segments[0] === "auth";
-    const inInvite = segments[0] === "invite";
-    const inSplash =
-      !segments[0] ||
-      (segments[0] as string) === "presentation-splash" ||
-      (segments[0] as string) === "onboarding";
 
     if (isAuthenticated && inAuthGroup) {
       router.replace("/(tabs)" as any);
-    } else if (!isAuthenticated && !inAuthGroup && !inSplash && !inInvite) {
-      router.replace("/auth/login" as any);
+    } else if (!isAuthenticated && !isGuestRoute(segments)) {
+      router.replace("/(tabs)" as any);
+      if (!signedOut) requireAccount("continue");
     }
-  }, [isAuthenticated, isLoading, segments, router]);
+  }, [isAuthenticated, isLoading, segments, router, requireAccount]);
 
   return (
     <Stack
@@ -129,6 +131,8 @@ function RootLayoutNav() {
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
     ...Ionicons.font,
+    ...Feather.font,
+    ...MaterialCommunityIcons.font,
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
@@ -186,28 +190,30 @@ function ThemedAppSurface() {
               preserveEdgeToEdge
             >
               <AuthProvider>
-                <NotificationsProvider>
-                  <ChatProvider>
-                    <View style={{ flex: 1 }}>
-                      <CallProvider>
-                        <EventsProvider>
-                          <AnalyticsProvider>
-                            <FindLoveProviders>
-                              <BookingsProvider>
-                                <StoriesProvider>
-                                  <View style={{ flex: 1 }}>
-                                    <RootLayoutNav />
-                                    <NotificationPopupHost />
-                                  </View>
-                                </StoriesProvider>
-                              </BookingsProvider>
-                            </FindLoveProviders>
-                          </AnalyticsProvider>
-                        </EventsProvider>
-                      </CallProvider>
-                    </View>
-                  </ChatProvider>
-                </NotificationsProvider>
+                <AccountPromptProvider>
+                  <NotificationsProvider>
+                    <ChatProvider>
+                      <View style={{ flex: 1 }}>
+                        <CallProvider>
+                          <EventsProvider>
+                            <AnalyticsProvider>
+                              <FindLoveProviders>
+                                <BookingsProvider>
+                                  <StoriesProvider>
+                                    <View style={{ flex: 1 }}>
+                                      <RootLayoutNav />
+                                      <NotificationPopupHost />
+                                    </View>
+                                  </StoriesProvider>
+                                </BookingsProvider>
+                              </FindLoveProviders>
+                            </AnalyticsProvider>
+                          </EventsProvider>
+                        </CallProvider>
+                      </View>
+                    </ChatProvider>
+                  </NotificationsProvider>
+                </AccountPromptProvider>
               </AuthProvider>
             </KeyboardProvider>
           </GestureHandlerRootView>

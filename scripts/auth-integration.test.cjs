@@ -237,3 +237,15 @@ for (const endpoint of ["/api/v1/auth/email/send-code", "/api/v1/auth/email/veri
     assert.equal(await client.getRefreshToken(), "old-refresh");
   });
 }
+
+
+test("guest event browsing and view recording send no authorization or refresh request", async () => {
+  const client = loadApiClient();
+  const requests = [];
+  global.fetch = async (url, options) => { requests.push({ url, options }); return response(200, { recorded: true }); };
+  await client.api.get("/api/v1/events?page=1&limit=12");
+  await client.api.post("/api/v1/events/11111111-1111-4111-8111-111111111111/analytics", { type: "VIEW", source: "home" });
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every((request) => !request.options.headers.Authorization));
+  assert.ok(requests.every((request) => !request.url.endsWith("/auth/refresh")));
+});

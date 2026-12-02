@@ -33,6 +33,8 @@ export type LovePeerActivityKind = "typing" | "recording";
 interface FindLoveChatContextValue {
   threads: LoveChatThreads;
   isLoading: boolean;
+  /** Set when the chat list failed to load after retrying; cleared on the next successful load. */
+  error: string | null;
   /** Unread messages across every FindLove chat, for the Inbox badge. */
   totalUnread: number;
   /** Sends a message (text, photo, video, voice note, document) with optional reply quote. */
@@ -53,7 +55,7 @@ interface FindLoveChatContextValue {
    */
   watchChat: (profileId: string) => () => void;
   /** Reloads the chat list now (for pull to refresh). */
-  refreshChats: () => Promise<void>;
+  refreshChats: () => Promise<boolean>;
   /** Emit live typing or voice-recording activity to the peer over Socket.IO. */
   emitActivity: (profileId: string, kind: LovePeerActivityKind, active: boolean, peerUserId?: string) => void;
   /** Returns active live typing/recording status for a FindLove peer userId. */
@@ -88,6 +90,7 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
   activeUserId.current = userId;
   const [threads, setThreads] = useState<LoveChatThreads>({});
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   /** The chat the member has open; the Inbox poll leaves its full history alone. */
   const openChatId = useRef<string | null>(null);
   /** Chats behind a waiting request: shown under Received/Sent, so not counted in the badge. */
@@ -111,39 +114,50 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
   // ---- Loading ------------------------------------------------------------------
 
   const listRevision = useRef(0);
-  const refreshChats = useCallback(async () => {
+  /** Returns whether the load succeeded, so the initial mount effect below can
+   * retry automatically on a flaky connection instead of silently leaving the
+   * chat list empty with no error and nothing to retry. */
+  const refreshChats = useCallback(async (): Promise<boolean> => {
     const revision = ++listRevision.current;
-    if (!USE_FINDLOVE_API || !userId) return;
-    const summaries = await apiListChats();
-    const pending = summaries.filter(summary => summary.connectionStatus !== "ACCEPTED");
-    const pendingMessages = new Map(
-      await Promise.all(
-        pending.map(async ({ profileId, pendingMessages }) => [profileId, pendingMessages ?? (await apiChatMessages(profileId, { limit: 10 })).items] as const),
-      ),
-    );
-    if (revision !== listRevision.current) return;
-    setPendingChatIds(new Set(pendingMessages.keys()));
-    setThreads((current) => {
-      const next: LoveChatThreads = {};
-      for (const summary of summaries) {
-        const existing = current[summary.profileId];
-        if (summary.profileId === openChatId.current && existing) {
-          next[summary.profileId] = existing;
-          continue;
+    if (!USE_FINDLOVE_API || !userId) return true;
+    try {
+      const summaries = await apiListChats();
+      const pending = summaries.filter(summary => summary.connectionStatus !== "ACCEPTED");
+      const pendingMessages = new Map(
+        await Promise.all(
+          pending.map(async ({ profileId, pendingMessages }) => [profileId, pendingMessages ?? (await apiChatMessages(profileId, { limit: 10 })).items] as const),
+        ),
+      );
+      if (revision !== listRevision.current) return true;
+      setError(null);
+      setPendingChatIds(new Set(pendingMessages.keys()));
+      setThreads((current) => {
+        const next: LoveChatThreads = {};
+        for (const summary of summaries) {
+          const existing = current[summary.profileId];
+          if (summary.profileId === openChatId.current && existing) {
+            next[summary.profileId] = existing;
+            continue;
+          }
+          const full = pendingMessages.get(summary.profileId);
+          next[summary.profileId] = full
+            ? { messages: full.map(toChatMessage), readAt: summary.readAt ?? undefined }
+            : {
+                messages: summary.lastMessage ? [toChatMessage(summary.lastMessage)] : [],
+                readAt: summary.readAt ?? undefined,
+                unreadCount: summary.unreadCount,
+              };
         }
-        const full = pendingMessages.get(summary.profileId);
-        next[summary.profileId] = full
-          ? { messages: full.map(toChatMessage), readAt: summary.readAt ?? undefined }
-          : {
-              messages: summary.lastMessage ? [toChatMessage(summary.lastMessage)] : [],
-              readAt: summary.readAt ?? undefined,
-              unreadCount: summary.unreadCount,
-            };
-      }
-      const open = openChatId.current;
-      if (open && current[open] && !next[open]) next[open] = current[open];
-      return next;
-    });
+        const open = openChatId.current;
+        if (open && current[open] && !next[open]) next[open] = current[open];
+        return next;
+      });
+      return true;
+    } catch (cause) {
+      if (revision !== listRevision.current) return true;
+      setError(cause instanceof Error ? cause.message : "Your chats could not be loaded.");
+      return false;
+    }
   }, [userId]);
 
   useEffect(() => {
@@ -159,16 +173,35 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
     }
     let cancelled = false;
     setIsLoading(true);
-    const load = USE_FINDLOVE_API
-      ? refreshChats()
-      : loadLoveChats(userId).then((loaded) => {
+    if (!USE_FINDLOVE_API) {
+      loadLoveChats(userId)
+        .then((loaded) => {
           if (!cancelled) setThreads(loaded);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setIsLoading(false);
         });
-    load
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setIsLoading(false);
-      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    // A flaky connection can fail the first attempt; retry once more after a
+    // short pause before settling into the error state (which the Inbox lets
+    // the member retry manually). Kept to just one extra round: apiClient.ts
+    // already retries each individual request once, so stacking more here
+    // would turn a genuine outage into a long stuck-loading wait instead of
+    // a quick, clear error.
+    void (async () => {
+      for (const delayMs of [0, 2000]) {
+        if (cancelled) return;
+        if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (cancelled) return;
+        setIsLoading(true);
+        if (await refreshChats()) break;
+      }
+      if (!cancelled) setIsLoading(false);
+    })();
     return () => {
       cancelled = true;
     };
@@ -728,6 +761,7 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
     () => ({
       threads,
       isLoading,
+      error,
       totalUnread,
       reactToMessage,
       sendMessage,
@@ -743,6 +777,7 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
     [
       threads,
       isLoading,
+      error,
       totalUnread,
       reactToMessage,
       sendMessage,

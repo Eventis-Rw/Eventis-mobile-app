@@ -2,6 +2,7 @@ import type { MessageReaction } from "@/utils/messageReactions";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import type { LoveConnectionStatus, LoveMembership, MyLoveProfileInput } from "@/constants/loveProfiles";
+import { FINDLOVE_LEGAL_VERSION } from "@/constants/findLoveLegal";
 import { api } from "@/utils/apiClient";
 import { isAnyAgeRange, LOVE_AGE_RANGE_MAX, LOVE_AGE_RANGE_MIN, type LoveAgeRange } from "@/utils/findLoveAgeRange";
 import {
@@ -112,14 +113,17 @@ async function uploadImage(uri: string, purpose: UploadPurpose): Promise<{ key: 
 const photoKeyByUrl = new Map<string, string>();
 
 async function toPhotoKeys(photoUrls: string[]): Promise<string[]> {
-  const keys: string[] = [];
-  for (const url of photoUrls) {
-    const known = photoKeyByUrl.get(url);
-    if (known) keys.push(known);
-    else if (/^https?:\/\//.test(url)) keys.push(url); // Cloudinary keys are their URLs.
-    else keys.push((await uploadImage(url, "LOVE_PHOTO")).key);
-  }
-  return keys;
+  // Uploaded in parallel, not one at a time: on a slow connection, 2-4
+  // sequential uploads (each with its own timeout) could take minutes with
+  // no feedback. In parallel the wait is roughly one upload's worth, not N.
+  return Promise.all(
+    photoUrls.map(async (url) => {
+      const known = photoKeyByUrl.get(url);
+      if (known) return known;
+      if (/^https?:\/\//.test(url)) return url; // Cloudinary keys are their URLs.
+      return (await uploadImage(url, "LOVE_PHOTO")).key;
+    }),
+  );
 }
 
 // ---- Local mock: age-range preference (the backend doesn't store it yet) -------------
@@ -257,6 +261,8 @@ export async function apiSubmitAgeVerification(input: {
     backKey: back?.key ?? null,
     dateOfBirth: input.dateOfBirth,
     adultConfirmed: true,
+    // The age-check checkbox also accepts the FindLove Terms, Guidelines and Privacy Notice.
+    termsVersion: FINDLOVE_LEGAL_VERSION,
   });
   return readVerification(row);
 }

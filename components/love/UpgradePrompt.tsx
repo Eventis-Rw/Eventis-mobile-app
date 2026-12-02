@@ -3,8 +3,8 @@ import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
 import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import type { LoveProfile } from "@/constants/loveProfiles";
 import { useLoveProfilesState } from "@/context/LoveProfilesContext";

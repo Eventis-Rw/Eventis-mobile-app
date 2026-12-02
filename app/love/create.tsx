@@ -3,8 +3,8 @@ import * as Haptics from "expo-haptics";
 import { Redirect, useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { validateLovePhotos } from "@/utils/findLovePhotos";
 import { LovePhoneVerification } from "@/components/love/LovePhoneVerification";
 import { LoveScreenShell } from "@/components/love/LoveScreenShell";
@@ -195,7 +195,7 @@ export default function CreateLoveProfileScreen() {
           disabled={saving}
           style={({ pressed }) => [
             styles.primaryBtn,
-            { backgroundColor: colors.primary, opacity: saving || pressed ? 0.85 : 1, marginBottom: insets.bottom + 24 },
+            { backgroundColor: colors.primary, opacity: saving || pressed ? 0.85 : 1 },
           ]}
           accessibilityRole="button"
           accessibilityState={{ busy: saving }}
@@ -206,6 +206,13 @@ export default function CreateLoveProfileScreen() {
             <Text style={styles.primaryText}>{values.accountType === "private" ? "Continue to payment" : "Create profile and explore"}</Text>
           )}
         </Pressable>
+        {saving ? (
+          <Text style={[styles.savingHint, { color: colors.mutedForeground, marginBottom: insets.bottom + 24 }]}>
+            Uploading your photos — this can take a moment on a slow connection…
+          </Text>
+        ) : (
+          <View style={{ marginBottom: insets.bottom + 24 }} />
+        )}
       </LoveScreenShell>
     </KeyboardAvoidingView>
   );
@@ -215,6 +222,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   primaryBtn: { minHeight: 52, borderRadius: 14, alignItems: "center", justifyContent: "center", paddingHorizontal: 20 },
   primaryText: { color: "#FFFFFF", fontSize: 16, fontFamily: "Inter_600SemiBold" },
+  savingHint: { fontSize: 13, lineHeight: 18, fontFamily: "Inter_400Regular", textAlign: "center", marginTop: 10 },
   blocked: { alignItems: "center", paddingVertical: 40, gap: 14 },
   blockedIcon: { width: 72, height: 72, borderRadius: 24, alignItems: "center", justifyContent: "center" },
   blockedTitle: { fontSize: 22, fontFamily: "Inter_700Bold", textAlign: "center" },

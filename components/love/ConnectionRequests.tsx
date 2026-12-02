@@ -14,9 +14,9 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import type { LoveProfile } from "@/constants/loveProfiles";
 import { useFindLoveChat } from "@/context/FindLoveChatContext";

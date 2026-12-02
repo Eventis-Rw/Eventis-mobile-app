@@ -31,12 +31,26 @@ function setup({ username = null, downloadFailure = false, initialSize, unauthor
       ? { items: [{ id: "u1", username, displayName: "Eden", firstName: null, lastName: null, avatarUrl: null }], page: 1, hasMore: false }
       : { items: [message] },
   };
+  const loadTsUtil = (relPath) => {
+    const src = fs.readFileSync(path.join(__dirname, relPath), "utf8");
+    const out = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const mod = {};
+    new Function("require", "exports", out)(() => ({}), mod);
+    return mod;
+  };
+  const richExports = loadTsUtil("../utils/chatRichMessages.ts");
+  const inviteExports = loadTsUtil("../utils/groupCallInvite.ts");
+  const shareEventExports = loadTsUtil("../utils/shareEvent.ts");
+
   const source = fs.readFileSync(path.join(__dirname, "../services/apiChatService.ts"), "utf8");
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exportsObject = {};
   new Function("require", "exports", compiled)((name) => {
     if (name === "expo-file-system") return { File, Paths: { cache: "cache" } };
     if (name === "react-native") return { Platform: { OS: "android" } };
+    if (name === "@/utils/chatRichMessages") return richExports;
+    if (name === "@/utils/groupCallInvite") return inviteExports;
+    if (name === "@/utils/shareEvent") return shareEventExports;
     if (name === "@/utils/apiClient") return {
       api, API_BASE: "https://api.example.test",
       getToken: async () => token,
@@ -179,4 +193,27 @@ test("a server without reactions gives a clear availability message", async () =
   await assert.rejects(service.reactToMessage("conversation", "message-id", "👍"), /temporarily unavailable/);
   api.put = async () => { throw new Error("Message not found"); };
   await assert.rejects(service.reactToMessage("conversation", "message-id", "👍"), /Message not found/);
+});
+
+test("story replies retain their body and story card after acknowledgement and a fresh recipient history load", async () => {
+  const sender = setup();
+  const storyReply = { storyId: "story-1", ownerName: "Kigali Universe", mediaUrl: "https://cdn.example/story.jpg", mediaType: "image" };
+  let stored;
+  sender.api.post = async (url, body) => {
+    assert.match(url, /conversations\/c1\/messages$/);
+    assert.deepEqual(body.storyReply, storyReply);
+    stored = { id: "reply-1", conversationId: "c1", senderId: "sender", type: "TEXT", content: body.content, storyReply: body.storyReply, replyToId: null, createdAt: "2026-12-02T12:00:00Z", attachments: [], receipts: [] };
+    return stored;
+  };
+  const sent = await sender.service.sendMessage("c1", "Nice event!", { storyReply });
+  assert.equal(sent.text, "Nice event!");
+  assert.deepEqual(sent.storyReply, storyReply);
+  const recipient = setup(); // New service, no sender cache or optimistic bubble.
+  recipient.api.get = async () => ({ items: [stored] });
+  const [received] = await recipient.service.getMessages("c1");
+  assert.equal(received.direction, "incoming");
+  assert.equal(received.text, "Nice event!");
+  assert.deepEqual(received.storyReply, storyReply);
+  stored.deletedAt = "2026-12-02T13:00:00Z";
+  assert.deepEqual(await recipient.service.getMessages("c1", true), []);
 });

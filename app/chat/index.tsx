@@ -27,17 +27,6 @@ import { useChat } from "@/context/ChatContext";
 import { useChatColors } from "@/hooks/useChatColors";
 import type { ChatContact, ChatConversation, ChatGroupSummary } from "@/services/chatService";
 
-const QUICK_CATEGORIES = [
-  { label: "Nightlife", emoji: "🌙" },
-  { label: "Music & Festivals", emoji: "🎵" },
-  { label: "Tech & AI", emoji: "💻" },
-  { label: "Sports & Fitness", emoji: "⚽" },
-  { label: "Social & Hangouts", emoji: "🥂" },
-  { label: "Business & Career", emoji: "💼" },
-  { label: "Arts & Culture", emoji: "🎨" },
-  { label: "Community", emoji: "🤝" },
-];
-
 export default function ChatScreen() {
   const colors = useChatColors();
   const insets = useAppSafeAreaInsets();
@@ -60,12 +49,8 @@ export default function ChatScreen() {
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [joinGroupOpen, setJoinGroupOpen] = useState(false);
   const [groupTitle, setGroupTitle] = useState("");
-  const [groupDescription, setGroupDescription] = useState("");
-  const [groupCategory, setGroupCategory] = useState("");
   const [groupIsPublic, setGroupIsPublic] = useState(true);
-  const [groupRequiresApproval, setGroupRequiresApproval] = useState(false);
   const [groupAvatarUri, setGroupAvatarUri] = useState<string | null>(null);
-  const [groupSheetTab, setGroupSheetTab] = useState<"details" | "members">("details");
   const [titleFocused, setTitleFocused] = useState(false);
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
   const [searchGroupQuery, setSearchGroupQuery] = useState("");
@@ -188,12 +173,8 @@ export default function ChatScreen() {
     setMemberSearchResults([]);
     setMemberSearchError(null);
     setGroupTitle("");
-    setGroupDescription("");
-    setGroupCategory("");
     setGroupIsPublic(true);
-    setGroupRequiresApproval(false);
     setGroupAvatarUri(null);
-    setGroupSheetTab("details");
     setTitleFocused(false);
     setSelectedMembers([]);
     setSelectedMemberProfiles(new Map());
@@ -204,32 +185,26 @@ export default function ChatScreen() {
     const trimmedTitle = groupTitle.trim();
     if (!trimmedTitle) {
       setGroupModalError("Please enter a group name.");
-      setGroupSheetTab("details");
       return;
     }
     if (trimmedTitle.length < 3) {
       setGroupModalError("Group name must be at least 3 characters.");
-      setGroupSheetTab("details");
       return;
     }
     if (trimmedTitle.length > 50) {
       setGroupModalError("Group name cannot exceed 50 characters.");
-      setGroupSheetTab("details");
       return;
     }
     if (selectedMembers.length === 0) {
       setGroupModalError("Please select at least 1 member to add to the group.");
-      setGroupSheetTab("members");
       return;
     }
     setGroupBusy(true);
     setGroupModalError(null);
     try {
       const convo = await chat.createGroup(trimmedTitle, selectedMembers, {
-        description: groupDescription.trim() || undefined,
-        category: groupCategory.trim() || undefined,
         isPublic: groupIsPublic,
-        requiresApproval: groupIsPublic ? groupRequiresApproval : false,
+        requiresApproval: false,
       });
       if (groupAvatarUri) {
         try {
@@ -1062,263 +1037,65 @@ export default function ChatScreen() {
               </View>
             </View>
 
-            {/* Segmented Switcher */}
+            {/* Privacy: Public or Private */}
             <View
               style={[
-                styles.tabSwitcher,
-                { backgroundColor: colors.isDark ? "#181920" : "#F1F5F9" },
+                styles.privacyCard,
+                {
+                  backgroundColor: colors.isDark ? "#181920" : "#F8FAFC",
+                  borderColor: colors.isDark ? "#282935" : "#E2E8F0",
+                  marginTop: 14,
+                },
               ]}
             >
               <Pressable
-                onPress={() => setGroupSheetTab("details")}
-                style={[
-                  styles.tabSwitchBtn,
-                  groupSheetTab === "details" && [
-                    styles.tabSwitchBtnActive,
-                    { backgroundColor: colors.isDark ? "#262732" : "#FFFFFF" },
-                  ],
-                ]}
+                onPress={() => setGroupIsPublic((v) => !v)}
+                style={styles.privacyRow}
               >
-                <Ionicons
-                  name="options-outline"
-                  size={15}
-                  color={groupSheetTab === "details" ? colors.primary : colors.mutedForeground}
-                />
-                <Text
+                <View
                   style={[
-                    styles.tabSwitchText,
+                    styles.privacyIconWrap,
                     {
-                      color: groupSheetTab === "details" ? colors.foreground : colors.mutedForeground,
-                      fontFamily: groupSheetTab === "details" ? "Inter_700Bold" : "Inter_500Medium",
+                      backgroundColor: groupIsPublic
+                        ? "rgba(2,132,199,0.12)"
+                        : colors.isDark
+                          ? "#262732"
+                          : "#E2E8F0",
                     },
                   ]}
                 >
-                  Settings & Details
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => setGroupSheetTab("members")}
-                style={[
-                  styles.tabSwitchBtn,
-                  groupSheetTab === "members" && [
-                    styles.tabSwitchBtnActive,
-                    { backgroundColor: colors.isDark ? "#262732" : "#FFFFFF" },
-                  ],
-                ]}
-              >
-                <Ionicons
-                  name="people-outline"
-                  size={15}
-                  color={groupSheetTab === "members" ? colors.primary : colors.mutedForeground}
-                />
-                <Text
+                  <Ionicons
+                    name={groupIsPublic ? "globe" : "lock-closed"}
+                    size={18}
+                    color={groupIsPublic ? colors.primary : colors.mutedForeground}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.privacyTitle, { color: colors.foreground }]}>
+                    {groupIsPublic ? "Public Group" : "Private Group"}
+                  </Text>
+                  <Text style={[styles.privacySubtitle, { color: colors.mutedForeground }]}>
+                    {groupIsPublic
+                      ? "Anyone can discover & join via search"
+                      : "Invite-only, hidden from search results"}
+                  </Text>
+                </View>
+                <View
                   style={[
-                    styles.tabSwitchText,
+                    styles.checkbox,
                     {
-                      color: groupSheetTab === "members" ? colors.foreground : colors.mutedForeground,
-                      fontFamily: groupSheetTab === "members" ? "Inter_700Bold" : "Inter_500Medium",
+                      borderColor: groupIsPublic ? colors.primary : colors.mutedForeground,
+                      backgroundColor: groupIsPublic ? colors.primary : "transparent",
                     },
                   ]}
                 >
-                  Members {selectedMembers.length > 0 ? `(${selectedMembers.length})` : "(Min 1)"}
-                </Text>
+                  {groupIsPublic ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
+                </View>
               </Pressable>
             </View>
 
-            {/* Tab 1: Details & Settings */}
-            {groupSheetTab === "details" ? (
-              <ScrollView
-                style={styles.createGroupScroll}
-                contentContainerStyle={{ paddingBottom: 16 }}
-                keyboardShouldPersistTaps="handled"
-                keyboardDismissMode="on-drag"
-                showsVerticalScrollIndicator={false}
-              >
-                {/* Description */}
-                <Text style={[styles.customSectionLabel, { color: colors.foreground }]}>
-                  Description <Text style={{ color: colors.mutedForeground, fontSize: 11, fontFamily: "Inter_400Regular" }}>(optional)</Text>
-                </Text>
-                <TextInput
-                  value={groupDescription}
-                  onChangeText={setGroupDescription}
-                  placeholder="What is this group about? (rules, vibes, topics)"
-                  placeholderTextColor={colors.isDark ? "#71717A" : "#94A3B8"}
-                  multiline
-                  maxLength={240}
-                  style={[
-                    styles.customTextarea,
-                    {
-                      backgroundColor: colors.isDark ? "#181920" : "#F8FAFC",
-                      borderColor: colors.isDark ? "#282935" : "#E2E8F0",
-                      color: colors.foreground,
-                    },
-                  ]}
-                />
-
-                {/* Category suggestions */}
-                <Text style={[styles.customSectionLabel, { color: colors.foreground, marginTop: 14 }]}>
-                  Category
-                </Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.categoryPillsScroll}
-                >
-                  {QUICK_CATEGORIES.map((cat) => {
-                    const isSelected = groupCategory.toLowerCase() === cat.label.toLowerCase();
-                    return (
-                      <Pressable
-                        key={cat.label}
-                        onPress={() => setGroupCategory(isSelected ? "" : cat.label)}
-                        style={[
-                          styles.categoryPill,
-                          {
-                            backgroundColor: isSelected
-                              ? colors.primary
-                              : colors.isDark
-                                ? "#181920"
-                                : "#F8FAFC",
-                            borderColor: isSelected
-                              ? colors.primary
-                              : colors.isDark
-                                ? "#282935"
-                                : "#E2E8F0",
-                          },
-                        ]}
-                      >
-                        <Text style={{ fontSize: 13, marginRight: 4 }}>{cat.emoji}</Text>
-                        <Text
-                          style={[
-                            styles.categoryPillText,
-                            {
-                              color: isSelected ? "#FFFFFF" : colors.foreground,
-                              fontFamily: isSelected ? "Inter_700Bold" : "Inter_500Medium",
-                            },
-                          ]}
-                        >
-                          {cat.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-
-                {/* Privacy Card */}
-                <Text style={[styles.customSectionLabel, { color: colors.foreground, marginTop: 14 }]}>
-                  Privacy & Access
-                </Text>
-                <View
-                  style={[
-                    styles.privacyCard,
-                    {
-                      backgroundColor: colors.isDark ? "#181920" : "#F8FAFC",
-                      borderColor: colors.isDark ? "#282935" : "#E2E8F0",
-                    },
-                  ]}
-                >
-                  <Pressable
-                    onPress={() => setGroupIsPublic((v) => !v)}
-                    style={styles.privacyRow}
-                  >
-                    <View
-                      style={[
-                        styles.privacyIconWrap,
-                        {
-                          backgroundColor: groupIsPublic
-                            ? "rgba(2,132,199,0.12)"
-                            : colors.isDark
-                              ? "#262732"
-                              : "#E2E8F0",
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name={groupIsPublic ? "globe" : "lock-closed"}
-                        size={18}
-                        color={groupIsPublic ? colors.primary : colors.mutedForeground}
-                      />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.privacyTitle, { color: colors.foreground }]}>
-                        {groupIsPublic ? "Public Group" : "Private Group"}
-                      </Text>
-                      <Text style={[styles.privacySubtitle, { color: colors.mutedForeground }]}>
-                        {groupIsPublic
-                          ? "Anyone can discover & join via search"
-                          : "Invite-only, hidden from search results"}
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.checkbox,
-                        {
-                          borderColor: groupIsPublic ? colors.primary : colors.mutedForeground,
-                          backgroundColor: groupIsPublic ? colors.primary : "transparent",
-                        },
-                      ]}
-                    >
-                      {groupIsPublic ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
-                    </View>
-                  </Pressable>
-
-                  {groupIsPublic ? (
-                    <Pressable
-                      onPress={() => setGroupRequiresApproval((v) => !v)}
-                      style={[
-                        styles.privacyRow,
-                        {
-                          borderTopWidth: StyleSheet.hairlineWidth,
-                          borderTopColor: colors.isDark ? "#282935" : "#E2E8F0",
-                          marginTop: 8,
-                          paddingTop: 12,
-                        },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.privacyIconWrap,
-                          {
-                            backgroundColor: groupRequiresApproval
-                              ? "rgba(245,158,11,0.15)"
-                              : colors.isDark
-                                ? "#262732"
-                                : "#E2E8F0",
-                          },
-                        ]}
-                      >
-                        <Ionicons
-                          name="shield-checkmark"
-                          size={18}
-                          color={groupRequiresApproval ? "#F59E0B" : colors.mutedForeground}
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.privacyTitle, { color: colors.foreground }]}>
-                          Require Admin Approval
-                        </Text>
-                        <Text style={[styles.privacySubtitle, { color: colors.mutedForeground }]}>
-                          Admins review requests before new members can enter
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.checkbox,
-                          {
-                            borderColor: groupRequiresApproval ? "#F59E0B" : colors.mutedForeground,
-                            backgroundColor: groupRequiresApproval ? "#F59E0B" : "transparent",
-                          },
-                        ]}
-                      >
-                        {groupRequiresApproval ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
-                      </View>
-                    </Pressable>
-                  ) : null}
-                </View>
-              </ScrollView>
-            ) : (
-              /* Tab 2: Members Selection */
-              <View style={{ flex: 1 }}>
+            {/* Members Selection */}
+            <View style={{ flex: 1 }}>
                 {/* Notice when no members are selected yet */}
                 {selectedMembers.length === 0 ? (
                   <View
@@ -1526,7 +1303,6 @@ export default function ChatScreen() {
                   }}
                 />
               </View>
-            )}
 
             {/* Error Banner */}
             {groupModalError ? (
@@ -1545,17 +1321,14 @@ export default function ChatScreen() {
                   const trimmed = groupTitle.trim();
                   if (!trimmed) {
                     setGroupModalError("Please enter a group name.");
-                    setGroupSheetTab("details");
                     return;
                   }
                   if (trimmed.length < 3) {
                     setGroupModalError("Group name must be at least 3 characters.");
-                    setGroupSheetTab("details");
                     return;
                   }
                   if (selectedMembers.length === 0) {
                     setGroupModalError("Please select at least 1 member to add to the group.");
-                    setGroupSheetTab("members");
                     return;
                   }
                   void handleCreateGroup();
@@ -2156,47 +1929,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontFamily: "Inter_600SemiBold",
   },
-  tabSwitcher: {
-    flexDirection: "row",
-    borderRadius: 12,
-    padding: 3,
-    marginBottom: 12,
-  },
-  tabSwitchBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    paddingVertical: 8,
-    borderRadius: 10,
-  },
-  tabSwitchBtnActive: {
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.12,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  tabSwitchText: {
-    fontSize: 13,
-  },
-  customSectionLabel: {
-    fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
-    marginBottom: 6,
-  },
-  customTextarea: {
-    minHeight: 64,
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 10,
-    fontSize: 14,
-    fontFamily: "Inter_400Regular",
-    textAlignVertical: "top",
-  },
   privacyCard: {
     borderRadius: 14,
     borderWidth: 1,
@@ -2293,19 +2025,6 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     textAlignVertical: "top",
   },
-  categoryPillsScroll: {
-    gap: 8,
-    paddingBottom: 10,
-  },
-  categoryPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    borderWidth: 1,
-  },
-  categoryPillText: {
-    fontSize: 12,
-  },
   selectedMembersContainer: {
     marginBottom: 10,
   },
@@ -2348,10 +2067,6 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     marginTop: 6,
     marginBottom: 2,
-  },
-  createGroupScroll: {
-    flex: 1,
-    marginVertical: 6,
   },
   memberRequirementCard: {
     flexDirection: "row",

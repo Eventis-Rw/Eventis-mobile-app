@@ -27,8 +27,12 @@ function getApiBase(): string {
 
 export const API_BASE = getApiBase();
 
-/** How long any single HTTP request may take before the client gives up. */
-const REQUEST_TIMEOUT_MS = 15_000;
+/** How long any single HTTP request may take before the client gives up. A read
+ * against our own backend normally completes in well under a second; keeping
+ * this short means a genuinely unreachable server (e.g. mid-restart) is
+ * detected and retried quickly instead of silently sitting on a loading
+ * screen for a long time before the first retry even has a chance to run. */
+const REQUEST_TIMEOUT_MS = 8_000;
 /** Uploads can be several MiB, so give media transfers more time. */
 const UPLOAD_TIMEOUT_MS = 90_000;
 /** Sending an OTP/code involves a synchronous, retried email-provider call server-side; give it room. */
@@ -148,6 +152,57 @@ function isAuthEndpoint(path: string): boolean {
   ].some((endpoint) => path === endpoint);
 }
 
+/**
+ * POST endpoints that are safe to retry automatically, for one of two
+ * reasons:
+ *  - The OTP/SMS/email dispatch endpoints: the server enforces its own
+ *    resend cooldown and a per-request advisory lock, so a retry can never
+ *    trigger a second send — at worst it lands on the existing cooldown and
+ *    gets a 429.
+ *  - The upload endpoint: at worst a retry leaves one extra, unreferenced
+ *    file in storage (nothing user-visible is duplicated — the resulting
+ *    upload id is only wired into a profile/payment by a later, separate,
+ *    non-retried call), which is a fine trade for not leaving someone stuck
+ *    re-uploading a photo on a slow connection.
+ * Both cases are safe to retry after a network/timeout failure (an
+ * ambiguous case — the server may or may not have gone through) and after a
+ * clean 502 (an unambiguous case — the server already exhausted its own
+ * internal attempts and is confirming nothing went through). Anything that
+ * isn't idempotent this way (verify-code, posting content, etc.) is
+ * deliberately left out: a lost response there must surface as an error
+ * rather than risk a silent duplicate or a false "invalid code" on retry.
+ */
+const NETWORK_RETRY_POST_ENDPOINTS = new Set([
+  "/api/v1/auth/email/send-code",
+  "/api/v1/auth/request-otp",
+  "/api/v1/auth/request-pin-reset",
+  "/api/v1/auth/signup/send-otp",
+  "/api/v1/uploads",
+]);
+
+const NETWORK_RETRY_DELAY_MS = 600;
+
+function isNetworkFailure(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === "AbortError" || /network|failed to fetch/i.test(error.message))
+  );
+}
+
+function retriesFor(method: string, path: string): number {
+  // Reads are always safe to retry. Kept to 1 extra attempt here (not more):
+  // some screens (chat) add their own extra retry round on top of this one,
+  // and stacking too many retry layers turns a genuine outage into minutes
+  // of a stuck loading screen instead of a quick, clear failure.
+  if (method === "GET") return 1;
+  if (method === "POST" && NETWORK_RETRY_POST_ENDPOINTS.has(path)) return 1;
+  return 0;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function humanizeValidationText(raw: string, fieldHint?: string): string {
   const text = String(raw || "").trim();
   const lower = text.toLowerCase();
@@ -251,6 +306,7 @@ async function fetchWithToken(
   options: RequestInit,
   token: string | null,
   timeoutMs = REQUEST_TIMEOUT_MS,
+  retries = 0,
 ): Promise<Response> {
   const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
   const hasJsonBody = options.body !== undefined && options.body !== null && !isFormData;
@@ -273,6 +329,10 @@ async function fetchWithToken(
       // Dev only: shows in the Metro terminal which call failed and why.
       console.warn(`[api] ${options.method ?? "GET"} ${API_BASE}${path} failed:`, error instanceof Error ? `${error.name}: ${error.message}` : error);
     }
+    if (retries > 0 && isNetworkFailure(error)) {
+      await delay(NETWORK_RETRY_DELAY_MS);
+      return fetchWithToken(path, options, token, timeoutMs, retries - 1);
+    }
     if (error instanceof Error && error.name === "AbortError") {
       throw new Error("The server took too long to respond. Please try again.");
     }
@@ -287,12 +347,21 @@ async function request<T>(
   options: RequestInit = {},
   timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
+  const retries = retriesFor(options.method ?? "GET", path);
   let token = await getToken();
-  let response = await fetchWithToken(path, options, token, timeoutMs);
+  let response = await fetchWithToken(path, options, token, timeoutMs, retries);
 
   if (response.status === 401 && token && !isAuthEndpoint(path)) {
     token = await refreshOnce();
-    if (token) response = await fetchWithToken(path, options, token, timeoutMs);
+    if (token) response = await fetchWithToken(path, options, token, timeoutMs, retries);
+  }
+
+  // A clean 502 on one of the retry-safe endpoints means the server already
+  // exhausted its own internal attempts and is confirming nothing was sent —
+  // not an ambiguous failure, so one more full attempt is safe here too.
+  if (response.status === 502 && retries > 0) {
+    await delay(NETWORK_RETRY_DELAY_MS);
+    response = await fetchWithToken(path, options, token, timeoutMs, retries);
   }
 
   if (!response.ok) throw await toApiError(response);
@@ -303,10 +372,10 @@ async function request<T>(
 
 async function getBlob(path: string): Promise<Blob> {
   let token = await getToken();
-  let response = await fetchWithToken(path, {}, token, UPLOAD_TIMEOUT_MS);
+  let response = await fetchWithToken(path, {}, token, UPLOAD_TIMEOUT_MS, 1);
   if (response.status === 401 && token) {
     token = await refreshOnce();
-    if (token) response = await fetchWithToken(path, {}, token, UPLOAD_TIMEOUT_MS);
+    if (token) response = await fetchWithToken(path, {}, token, UPLOAD_TIMEOUT_MS, 1);
   }
   if (!response.ok) throw await toApiError(response);
   return response.blob();

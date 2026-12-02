@@ -14,9 +14,9 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import * as Haptics from "expo-haptics";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import {
   organisationFormValues,
   toOrganisationInput,

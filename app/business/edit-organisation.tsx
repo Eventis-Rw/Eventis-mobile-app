@@ -12,8 +12,8 @@ import {
   Text,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import {
   OrganisationFields,
   organisationFormValues,

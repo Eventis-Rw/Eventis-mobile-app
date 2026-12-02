@@ -1,3 +1,4 @@
+import { useRequireAccount } from "@/context/AccountPromptContext";
 import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
 import type { fetchHomeEventPage } from "@/services/eventApi";
 import { Ionicons } from "@expo/vector-icons";
@@ -76,6 +77,7 @@ export function EventInteractions({
 }) {
   const { id: eventId, ownerId } = event;
   const userId = viewer?.id;
+  const requireAccount = useRequireAccount();
   const queryClient = useQueryClient();
 
   function updateFeedCounts(changes: Partial<NonNullable<Event["interactions"]>>) {
@@ -102,6 +104,7 @@ export function EventInteractions({
   const [likes, setLikes] = useState(event.interactions?.likeCount ?? 0);
   const [commentsCount, setCommentsCount] = useState(event.interactions?.commentCount ?? 0);
   const [open, setOpen] = useState(false);
+  useEffect(() => { setOpen(false); }, [userId]);
   const [comments, setComments] = useState<EventComment[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -158,6 +161,7 @@ export function EventInteractions({
 
   const onLike = async (pressEvent: GestureResponderEvent) => {
     pressEvent.stopPropagation();
+    if (!requireAccount("like")) return;
     if (busy) return;
     likeRevision.current += 1;
     const wasLiked = liked;
@@ -206,6 +210,7 @@ export function EventInteractions({
 
   const showComments = (pressEvent: GestureResponderEvent) => {
     pressEvent.stopPropagation();
+    if (!requireAccount("comment")) return;
     setOpen(true);
     setComments([]);
     setCommentPage(0);
@@ -227,6 +232,7 @@ export function EventInteractions({
   };
 
   const handleCommentLike = async (commentId: string) => {
+    if (!requireAccount("like")) return;
     const isCurrentlyLiked = !!likedCommentIds[commentId];
     const newLikedState = !isCurrentlyLiked;
     const updatedLikes = { ...likedCommentIds, [commentId]: newLikedState };
@@ -253,6 +259,7 @@ export function EventInteractions({
   };
 
   const submit = async () => {
+    if (!requireAccount("comment")) return;
     const body = text.trim();
     if (!body || busy || loadingComments || commentPage === 0) return;
     commentRevision.current += 1;

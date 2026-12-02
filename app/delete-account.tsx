@@ -13,8 +13,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { OTPInput } from "@/components/OTPInput";
 import { ProfileSubHeader } from "@/components/profile/ProfileSubHeader";
 import { InlineError, SectionState } from "@/components/profile/ProfileSection";

@@ -1,4 +1,3 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import React, { useCallback, useEffect, useRef } from "react";
@@ -13,8 +12,6 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
-import { ONBOARDING_COMPLETE_KEY } from "@/constants/onboarding";
-
 export default function AppEntryScreen() {
   const router = useRouter();
   const hasNavigated = useRef(false);
@@ -27,22 +24,7 @@ export default function AppEntryScreen() {
     if (hasNavigated.current) return;
     hasNavigated.current = true;
 
-    try {
-      const [userCache, onboardingComplete, legacyOnboardingComplete] = await Promise.all([
-        AsyncStorage.getItem("@eventis_user_cache"),
-        AsyncStorage.getItem(ONBOARDING_COMPLETE_KEY),
-        AsyncStorage.getItem("@eventis_onboarding_complete"),
-      ]);
-      if (userCache) {
-        router.replace("/(tabs)");
-      } else if (onboardingComplete === "true" || legacyOnboardingComplete === "true") {
-        router.replace("/auth/login");
-      } else {
-        router.replace("/onboarding" as any);
-      }
-    } catch {
-      router.replace("/onboarding" as any);
-    }
+    router.replace("/(tabs)");
   }, [router]);
 
   useEffect(() => {

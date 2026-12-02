@@ -1,3 +1,6 @@
+import { useAuth } from "@/context/AuthContext";
+import { useRequireAccount } from "@/context/AccountPromptContext";
+import type { AccountAction } from "@/utils/guestAccess";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
@@ -81,6 +84,15 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
   const { width, height } = useWindowDimensions();
   const router = useRouter();
   const chat = useChatOptional();
+  const { user } = useAuth();
+  const requireAccount = useRequireAccount();
+  const allowStoryAction = useCallback((action: AccountAction) => {
+    if (user) return true;
+    // Close the native story viewer before presenting the account sheet.
+    onClose();
+    setTimeout(() => requireAccount(action), 300);
+    return false;
+  }, [user, onClose, requireAccount]);
   const { track } = useAnalytics();
   const trackStory = useCallback((type: AnalyticsType) => {
     track({ type, entityType: "story", entityId: story.id, ownerId: story.ownerId, organisationId: story.organisationId, source: "stories" });
@@ -165,40 +177,54 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     });
   }, [reactionFloat, reactionOpacity, reactionScale]);
 
-  const toggleLike = useCallback(() => {
-    if (Platform.OS !== "web") {
-      void Haptics.selectionAsync().catch(() => {});
+  const storyPreviewText =
+    story.caption?.trim() ||
+    story.overlays?.find((o) => typeof o?.text === "string" && o.text.trim())?.text?.trim() ||
+    story.eventTitle?.trim() ||
+    undefined;
+  const storyPreviewUrl =
+    story.mediaUrl ||
+    (story.storyImage && typeof story.storyImage === "object" && "uri" in story.storyImage
+      ? (story.storyImage as { uri?: string }).uri
+      : undefined);
+
+  const likingStory = useRef(false);
+  const sendLike = useCallback(async () => {
+    if (likingStory.current) return;
+    likingStory.current = true;
+    setIsLiked(true);
+    triggerFloatingReaction("❤️");
+    try {
+      if (!chat) throw new Error("Chat is unavailable. Please try again.");
+      const convo = await chat.startConversation(story.ownerId);
+      await chat.sendMessage(convo.id, "Liked your story ❤️", {
+        storyReply: {
+          storyId: story.id,
+          mediaUrl: storyPreviewUrl,
+          mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
+          ownerName: story.organizerName,
+          storyText: storyPreviewText,
+          reaction: "❤️",
+        },
+      });
+      showToast("Liked story");
+    } catch (error) {
+      setIsLiked(false);
+      showToast(error instanceof Error ? error.message : "Couldn't send story like. Please try again.");
+    } finally {
+      likingStory.current = false;
     }
-    setIsLiked((prev) => {
-      const nextLiked = !prev;
-      if (nextLiked) {
-        triggerFloatingReaction("❤️");
-        showToast("Liked story");
-        trackStory("story_view");
-        if (chat) {
-          void chat.startConversation(story.ownerId).then((convo) => {
-            void chat.sendMessage(convo.id, `Liked your story ❤️`, {
-              storyReply: {
-                storyId: story.id,
-                mediaUrl: story.mediaUrl || (story.storyImage ? (story.storyImage as any).uri : undefined),
-                mediaType: story.mediaType ?? "image",
-                ownerName: story.organizerName,
-                storyText:
-                  story.caption?.trim() ||
-                  story.overlays?.find((o) => typeof o?.text === "string" && o.text.trim())?.text?.trim() ||
-                  story.eventTitle?.trim() ||
-                  undefined,
-                reaction: "❤️",
-              },
-            });
-          }).catch(() => {});
-        }
-      }
-      return nextLiked;
-    });
-  }, [triggerFloatingReaction, showToast, trackStory, chat, story.ownerId]);
+  }, [chat, story, storyPreviewUrl, storyPreviewText, triggerFloatingReaction, showToast]);
+
+  const toggleLike = useCallback(() => {
+    if (!allowStoryAction("like") || likingStory.current) return;
+    if (Platform.OS !== "web") void Haptics.selectionAsync().catch(() => {});
+    if (isLiked) setIsLiked(false);
+    else void sendLike();
+  }, [allowStoryAction, isLiked, sendLike]);
 
   const triggerHeartBurst = useCallback(() => {
+    if (!allowStoryAction("like")) return;
     setShowHeartBurst(true);
     heartBurstScale.setValue(0);
     heartBurstOpacity.setValue(1);
@@ -207,31 +233,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
     }
 
-    setIsLiked((prev) => {
-      if (!prev) {
-        showToast("Liked story");
-        trackStory("story_view");
-        if (chat) {
-          void chat.startConversation(story.ownerId).then((convo) => {
-            void chat.sendMessage(convo.id, `Liked your story ❤️`, {
-              storyReply: {
-                storyId: story.id,
-                mediaUrl: story.mediaUrl || (story.storyImage ? (story.storyImage as any).uri : undefined),
-                mediaType: story.mediaType ?? "image",
-                ownerName: story.organizerName,
-                storyText:
-                  story.caption?.trim() ||
-                  story.overlays?.find((o) => typeof o?.text === "string" && o.text.trim())?.text?.trim() ||
-                  story.eventTitle?.trim() ||
-                  undefined,
-                reaction: "❤️",
-              },
-            });
-          }).catch(() => {});
-        }
-      }
-      return true;
-    });
+    if (!isLiked) void sendLike();
 
     Animated.sequence([
       Animated.spring(heartBurstScale, {
@@ -256,7 +258,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     ]).start(() => {
       setShowHeartBurst(false);
     });
-  }, [heartBurstScale, heartBurstOpacity, showToast, trackStory, chat, story.ownerId]);
+  }, [allowStoryAction, heartBurstScale, heartBurstOpacity, isLiked, sendLike]);
 
   const handleZonePress = useCallback((direction: "previous" | "next") => {
     if (longPress.current || swiping.current || advanced.current) return;
@@ -287,11 +289,12 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
   }, []);
 
   const startReplying = useCallback(() => {
+    if (!allowStoryAction("chat")) return;
     setIsReplying(true);
     setTimeout(() => {
       replyInputRef.current?.focus();
     }, 60);
-  }, []);
+  }, [allowStoryAction]);
 
   const cancelReplying = useCallback(() => {
     Keyboard.dismiss();
@@ -299,76 +302,66 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     setReplyText("");
   }, []);
 
-  const storyPreviewText =
-    story.caption?.trim() ||
-    story.overlays?.find((o) => typeof o?.text === "string" && o.text.trim())?.text?.trim() ||
-    story.eventTitle?.trim() ||
-    undefined;
-  const storyPreviewUrl =
-    story.mediaUrl ||
-    (story.storyImage && typeof story.storyImage === "object" && "uri" in story.storyImage
-      ? (story.storyImage as { uri?: string }).uri
-      : undefined);
-
   const handleSendReply = useCallback(async () => {
+    if (!allowStoryAction("chat")) return;
     const text = replyText.trim();
     if (!text || sendingReply) return;
     setSendingReply(true);
     Keyboard.dismiss();
 
-    if (Platform.OS !== "web") {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    }
-
-    if (chat) {
-      try {
-        const convo = await chat.startConversation(story.ownerId);
-        await chat.sendMessage(convo.id, text, {
-          storyReply: {
-            storyId: story.id,
-            mediaUrl: storyPreviewUrl,
-            mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
-            ownerName: story.organizerName,
-            storyText: storyPreviewText,
-          },
-        });
-      } catch (err) {
-        console.warn("Failed to send reply to story:", err);
+    try {
+      if (!chat) throw new Error("Chat is unavailable. Please try again.");
+      const convo = await chat.startConversation(story.ownerId);
+      await chat.sendMessage(convo.id, text, {
+        storyReply: {
+          storyId: story.id,
+          mediaUrl: storyPreviewUrl,
+          mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
+          ownerName: story.organizerName,
+          storyText: storyPreviewText,
+        },
+      });
+      if (Platform.OS !== "web") {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
+      showToast(`Reply sent to ${story.organizerName}`);
+      setReplyText("");
+      setIsReplying(false);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Couldn't send reply. Please try again.");
+    } finally {
+      setSendingReply(false);
     }
+  }, [allowStoryAction, replyText, sendingReply, chat, story, storyPreviewUrl, storyPreviewText, showToast]);
 
-    showToast(`Reply sent to ${story.organizerName}`);
-    setSendingReply(false);
-    setReplyText("");
-    setIsReplying(false);
-  }, [replyText, sendingReply, chat, story.ownerId, story.organizerName, story.id, storyPreviewUrl, storyPreviewText, story.mediaType, showToast]);
-
-  const handleSendReaction = useCallback((emoji: string) => {
-    if (Platform.OS !== "web") {
-      void Haptics.selectionAsync().catch(() => {});
-    }
-    triggerFloatingReaction(emoji);
-    showToast(`Sent ${emoji} to ${story.organizerName}`);
-    if (chat) {
-      void chat.startConversation(story.ownerId).then((convo) => {
-        void chat.sendMessage(convo.id, emoji, {
-          storyReply: {
-            storyId: story.id,
-            mediaUrl: storyPreviewUrl,
-            mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
-            ownerName: story.organizerName,
-            storyText: storyPreviewText,
-            reaction: emoji,
-          },
-        });
-      }).catch(() => {});
-    }
-    setTimeout(() => {
+  const handleSendReaction = useCallback(async (emoji: string) => {
+    if (!allowStoryAction("chat") || sendingReply) return;
+    setSendingReply(true);
+    try {
+      if (!chat) throw new Error("Chat is unavailable. Please try again.");
+      const convo = await chat.startConversation(story.ownerId);
+      await chat.sendMessage(convo.id, emoji, {
+        storyReply: {
+          storyId: story.id,
+          mediaUrl: storyPreviewUrl,
+          mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
+          ownerName: story.organizerName,
+          storyText: storyPreviewText,
+          reaction: emoji,
+        },
+      });
+      triggerFloatingReaction(emoji);
+      showToast(`Sent ${emoji} to ${story.organizerName}`);
       cancelReplying();
-    }, 500);
-  }, [triggerFloatingReaction, showToast, chat, story.ownerId, story.organizerName, story.id, storyPreviewUrl, storyPreviewText, story.mediaType, cancelReplying]);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Couldn't send reaction. Please try again.");
+    } finally {
+      setSendingReply(false);
+    }
+  }, [allowStoryAction, sendingReply, triggerFloatingReaction, showToast, chat, story, storyPreviewUrl, storyPreviewText, cancelReplying]);
 
   const handleShareStory = useCallback(async () => {
+    if (!allowStoryAction("share")) return;
     try {
       await Share.share({
         title: `${story.organizerName}'s Story`,
@@ -377,7 +370,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     } catch {
       showToast("Story shared");
     }
-  }, [story.organizerName, showToast]);
+  }, [allowStoryAction, story.organizerName, showToast]);
 
   // Handle hardware back on Android and Escape key on physical keyboard
   useEffect(() => {
@@ -662,7 +655,6 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
                 <KeyboardAvoidingView
                   behavior="padding"
                   automaticOffset={Platform.OS !== "web"}
-                  keyboardVerticalOffset={Platform.OS === "ios" ? insets.bottom + 8 : 0}
                   style={styles.replyComposer}
                 >
                   {/* Quick Reaction Emojis */}

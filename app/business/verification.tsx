@@ -13,8 +13,8 @@ import {
   Text,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { OrganiserSurface } from "@/components/OrganiserSurface";
 import { FormField } from "@/components/OrganisationForm";
 import { OrganiserAtmosphere } from "@/components/OrganiserAtmosphere";

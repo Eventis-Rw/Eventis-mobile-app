@@ -4,8 +4,8 @@ import * as Haptics from "expo-haptics";
 import { useNavigation, useRouter } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { validateLovePhotos } from "@/utils/findLovePhotos";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { AgeRangePicker } from "@/components/love/AgeRangePicker";

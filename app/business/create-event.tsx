@@ -14,8 +14,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import Animated, { FadeInDown } from "react-native-reanimated";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
 import { EventScheduleFields } from "@/components/EventScheduleFields";

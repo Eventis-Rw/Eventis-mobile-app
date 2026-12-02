@@ -13,9 +13,9 @@ import {
   Text,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import {
   OrganisationFields,
   organisationFormValues,

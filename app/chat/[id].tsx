@@ -2073,7 +2073,7 @@ export default function ConversationScreen() {
                     ]}
                   >
                     <Ionicons
-                      name="lock-closed"
+                      name="shield-checkmark-outline"
                       size={12}
                       color={colors.encryptionIcon}
                       style={{ marginTop: 2 }}
@@ -2084,7 +2084,7 @@ export default function ConversationScreen() {
                         { color: colors.encryptionText },
                       ]}
                     >
-                      Messages and calls are end-to-end encrypted. No one outside of this chat, not even Eventis, can read or listen to them.
+                      Messages are private between you and this chat. Eventis may review them if they are reported.
                     </Text>
                   </View>
                 </View>

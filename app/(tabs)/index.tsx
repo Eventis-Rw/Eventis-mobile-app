@@ -1,3 +1,4 @@
+import { useRequireAccount } from "@/context/AccountPromptContext";
 import { type InfiniteData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchHomeEventPage, USE_EVENTS_API } from "@/services/eventApi";
 import { Ionicons } from "@expo/vector-icons";
@@ -44,6 +45,7 @@ export default function HomeScreen() {
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const { user, isRestoringOrganiser } = useAuth();
+  const requireAccount = useRequireAccount();
   const { step: organiserStep, openOrganiserFlow } = useOrganiserAccess();
   const application = user?.organiserApplication;
   const organiserLabel = isRestoringOrganiser ? "Checking access…" : application?.status === "IN_REVIEW" ? "In Review"
@@ -107,8 +109,8 @@ export default function HomeScreen() {
   }, [application?.status, organiserStep, colors.primary, colors.foreground, isRestoringOrganiser]);
 
   const handleOrganizerPress = useCallback(() => {
-    openOrganiserFlow();
-  }, [openOrganiserFlow]);
+    if (requireAccount("create")) openOrganiserFlow();
+  }, [openOrganiserFlow, requireAccount]);
 
   const flatListRef = useRef<FlatList<any>>(null);
   const notifications = useNotificationsOptional();
@@ -128,11 +130,11 @@ export default function HomeScreen() {
   // date has passed. Kept truthy so the API still applies excludeCategories
   // and includes like/comment counts, which only run when activeSince is set.
   const since = ALL_EVENTS_SINCE;
-  const queryKey = useMemo(() => ["home-events", user?.id, selectedCategory, since], [user?.id, selectedCategory, since]);
+  const queryKey = useMemo(() => ["home-events", user?.id ?? "guest", selectedCategory, since], [user?.id, selectedCategory, since]);
   const queryClient = useQueryClient();
   const { data, isPending, error: pageError, isFetching, hasNextPage, fetchNextPage, refetch } = useInfiniteQuery({
     queryKey,
-    enabled: USE_EVENTS_API && !!user,
+    enabled: USE_EVENTS_API,
     initialPageParam: 1,
     queryFn: ({ pageParam }) => fetchHomeEventPage(pageParam, selectedCategory, since),
     getNextPageParam: last => last.nextPage,
@@ -149,7 +151,6 @@ export default function HomeScreen() {
   const refreshCatalogue = catalogue.refreshEvents;
   const refreshEvents = useCallback(async () => {
     if (!USE_EVENTS_API) return refreshCatalogue();
-    if (!user?.id) return;
     queryClient.setQueryData<InfiniteData<Awaited<ReturnType<typeof fetchHomeEventPage>>>>(queryKey, old =>
       old && old.pages.length > 1 ? { pages: old.pages.slice(0, 1), pageParams: old.pageParams.slice(0, 1) } : old);
     await refetch();
@@ -280,7 +281,7 @@ export default function HomeScreen() {
 
     return (
       <>
-        {location.status === "undetermined" && (
+        {user && location.status === "undetermined" && (
           <LocationPrompt onAllow={location.request} onDismiss={location.decline} />
         )}
 
@@ -351,7 +352,13 @@ export default function HomeScreen() {
                 },
               ]}
             >
-              <View style={styles.headerRow}>
+              {!user ? <View style={styles.headerRow}>
+                <Text style={[styles.guestBrand, { color: colors.foreground }]}>eventis<Text style={{ color: colors.primary }}>.</Text></Text>
+                <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+                  <Pressable onPress={() => router.push("/auth/login")} accessibilityRole="button" style={styles.guestLogin}><Text style={[styles.guestLoginText, { color: colors.foreground }]}>Log in</Text></Pressable>
+                  <Pressable onPress={() => router.push("/auth/register")} style={[styles.guestJoin, { backgroundColor: colors.primary }]} accessibilityRole="button"><Text style={styles.guestJoinText}>Join free</Text></Pressable>
+                </View>
+              </View> : <View style={styles.headerRow}>
                 <View style={styles.leftActions}>
                   {/* Dedicated Profile Avatar Button -> goes to Profile & Settings */}
                   <Pressable
@@ -424,7 +431,7 @@ export default function HomeScreen() {
                     ) : null}
                   </Pressable>
                 </View>
-              </View>
+              </View>}
             </View>
 
             {application && application.status === "REJECTED" ? (
@@ -440,7 +447,7 @@ export default function HomeScreen() {
                 </Pressable>
               </View>
             ) : null}
-            <StoriesBar user={user} onOpenBecomeOrganizer={openOrganiserFlow} />
+            <StoriesBar user={user} onOpenBecomeOrganizer={handleOrganizerPress} />
             {renderBody()}
           </>
         }
@@ -633,6 +640,11 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
+  guestBrand: { fontSize: 29, fontFamily: "Inter_700Bold", letterSpacing: -1 },
+  guestLogin: { paddingHorizontal: 10, paddingVertical: 10 },
+  guestLoginText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  guestJoin: { paddingHorizontal: 14, paddingVertical: 11, borderRadius: 12 },
+  guestJoinText: { color: "#FFFFFF", fontSize: 12, fontFamily: "Inter_600SemiBold" },
   topHeader: {
     paddingHorizontal: 16,
     paddingBottom: 8,
