@@ -3,7 +3,6 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -13,6 +12,7 @@ import {
   View,
 } from "react-native";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useChat } from "@/context/ChatContext";
 import { useChatColors } from "@/hooks/useChatColors";
@@ -85,7 +85,8 @@ export default function CreatePollScreen() {
   return (
     <KeyboardAvoidingView
       style={{ flex: 1 }}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior="padding"
+      automaticOffset={Platform.OS !== "web"}
     >
       <View style={[styles.root, { backgroundColor: colors.background }]}>
         <View style={[styles.workspace, { paddingTop: insets.top + 4 }]}>

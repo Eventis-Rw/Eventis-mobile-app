@@ -4,7 +4,6 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { type ComponentRef, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -14,6 +13,7 @@ import {
   View,
 } from "react-native";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import {
   OrganisationFields,
   organisationFormValues,
@@ -83,7 +83,8 @@ export default function EditOrganisationScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: palette.canvas }]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior="padding"
+      automaticOffset={Platform.OS !== "web"}
     >
       <OrganiserAtmosphere />
       <PortalScreenHeader title={creating ? "New organisation" : "Edit organisation"} disabled={saving} />

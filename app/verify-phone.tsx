@@ -2,8 +2,9 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { FormField } from "@/components/OrganisationForm";
 import { OTPInput } from "@/components/OTPInput";
 import { ProfileSubHeader } from "@/components/profile/ProfileSubHeader";
@@ -138,7 +139,8 @@ export default function VerifyPhoneScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: colors.background }]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior="padding"
+      automaticOffset={Platform.OS !== "web"}
     >
       <ProfileSubHeader title="Verify phone" />
       <ScrollView

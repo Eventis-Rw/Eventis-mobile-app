@@ -5,7 +5,6 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -15,6 +14,7 @@ import {
   View,
 } from "react-native";
 
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { OTPInput } from "@/components/OTPInput";
 import { ProfileSubHeader } from "@/components/profile/ProfileSubHeader";
 import { InlineError, SectionState } from "@/components/profile/ProfileSection";
@@ -154,7 +154,8 @@ export default function DeleteAccountScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: colors.background }]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior="padding"
+      automaticOffset={Platform.OS !== "web"}
     >
       <ProfileSubHeader title="Delete account" />
       <ScrollView

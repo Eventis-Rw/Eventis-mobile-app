@@ -31,7 +31,7 @@ export default function LoveInboxScreen() {
   const [activeTab, setActiveTab] = useState<InboxTab>(tabFromParam(tab));
   const { connections, sentRequests, receivedRequests } = useFindLoveDemo();
   const { refreshProfiles } = useLoveProfilesState();
-  const { threads, totalUnread, refreshChats } = useFindLoveChat();
+  const { threads, totalUnread, refreshChats, error: chatError } = useFindLoveChat();
 
   // Newest chat first; connections with no messages yet go last.
   const conversations = useMemo(() => {
@@ -83,21 +83,37 @@ export default function LoveInboxScreen() {
 
       <ScrollView contentContainerStyle={[styles.content, { paddingBottom: 30 }]} showsVerticalScrollIndicator={false}>
         {activeTab === "connections" ? (
-          conversations.length ? (
-            <View style={styles.chatList}>
-              {conversations.map(({ profile, lastMessage, unreadCount }, index) => (
-                <ConversationRow
-                  key={profile.id}
-                  profile={profile}
-                  lastMessage={lastMessage}
-                  unreadCount={unreadCount}
-                  last={index === conversations.length - 1}
-                  onOpen={() => router.push({ pathname: "/love/chat/[id]", params: { id: profile.id } } as any)}
-                  onOpenProfile={() => router.push({ pathname: "/love/[id]", params: { id: profile.id } } as any)}
-                />
-              ))}
-            </View>
-          ) : <EmptyState icon="people-outline" title="No chats yet" body="When you connect with someone, your chat with them appears here." colors={colors} />
+          <>
+            {chatError ? (
+              <Pressable
+                onPress={() => void refreshChats()}
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading chats"
+                style={[styles.chatErrorBanner, { backgroundColor: colors.secondary }]}
+              >
+                <Text accessibilityLiveRegion="polite" style={{ color: colors.destructive }}>
+                  {chatError} Tap to retry.
+                </Text>
+              </Pressable>
+            ) : null}
+            {conversations.length ? (
+              <View style={styles.chatList}>
+                {conversations.map(({ profile, lastMessage, unreadCount }, index) => (
+                  <ConversationRow
+                    key={profile.id}
+                    profile={profile}
+                    lastMessage={lastMessage}
+                    unreadCount={unreadCount}
+                    last={index === conversations.length - 1}
+                    onOpen={() => router.push({ pathname: "/love/chat/[id]", params: { id: profile.id } } as any)}
+                    onOpenProfile={() => router.push({ pathname: "/love/[id]", params: { id: profile.id } } as any)}
+                  />
+                ))}
+              </View>
+            ) : chatError ? null : (
+              <EmptyState icon="people-outline" title="No chats yet" body="When you connect with someone, your chat with them appears here." colors={colors} />
+            )}
+          </>
         ) : null}
 
         {activeTab === "received" ? (
@@ -205,6 +221,7 @@ const styles = StyleSheet.create({
   countBadge: { minWidth: 21, height: 21, borderRadius: 11, alignItems: "center", justifyContent: "center", paddingHorizontal: 5 },
   countText: { fontSize: 10, fontFamily: "Inter_700Bold" },
   content: { width: "100%", maxWidth: 760, alignSelf: "center", paddingVertical: 4 },
+  chatErrorBanner: { marginHorizontal: 16, marginBottom: 8, padding: 12, borderRadius: 10 },
   chatList: { width: "100%" },
   chatRow: { flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 16, paddingVertical: 10, minHeight: 74 },
   chatAvatar: { width: 54, height: 54, borderRadius: 27, backgroundColor: "#E5E7EB" },

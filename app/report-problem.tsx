@@ -7,7 +7,6 @@ import React, { type ComponentRef, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -18,6 +17,7 @@ import {
 } from "react-native";
 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { FormField } from "@/components/OrganisationForm";
 import { ProfileSubHeader } from "@/components/profile/ProfileSubHeader";
 import { InlineError } from "@/components/profile/ProfileSection";
@@ -144,7 +144,8 @@ export default function ReportProblemScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: colors.background }]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior="padding"
+      automaticOffset={Platform.OS !== "web"}
     >
       <ProfileSubHeader title="Report a problem" />
       <ScrollView

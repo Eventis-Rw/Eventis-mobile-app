@@ -78,7 +78,7 @@ interface ChatContextValue {
   isLoading: boolean;
   error: string | null;
   isDemoMode: boolean;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<boolean>;
   getContact: (contactId: string) => ChatContact | undefined;
   getConversation: (conversationId: string) => ChatConversation | undefined;
   loadAttachment: (messageId: string) => Promise<Partial<ChatMessage>>;
@@ -243,12 +243,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     setNotification(current => !expected || current === expected ? null : current);
   }, []);
 
-  const refresh = useCallback(async (reuseDirectory = false) => {
+  /** Returns whether the load succeeded, so the initial mount effect below can
+   * retry automatically on a flaky connection instead of leaving the chat
+   * list empty until the user notices and taps the "tap to retry" banner. */
+  const refresh = useCallback(async (reuseDirectory = false): Promise<boolean> => {
     const source = serviceRef.current;
     setError(null);
     try {
       const snapshot = await source.load(reuseDirectory);
-      if (source !== serviceRef.current) return;
+      if (source !== serviceRef.current) return true;
       setContacts(snapshot.contacts);
       setConversations(current => {
         const pending = new Map(current.filter(item => item.lastMessageStatus === "pending").map(item => [item.id, item]));
@@ -259,13 +262,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         }));
       });
       setAllMessages(snapshot.messages);
+      return true;
     } catch (cause) {
-      if (source !== serviceRef.current) return;
+      if (source !== serviceRef.current) return true;
       setError(
         cause instanceof Error
           ? cause.message
           : "Your conversations could not be loaded.",
       );
+      return false;
     } finally {
       if (source === serviceRef.current) setIsLoading(false);
     }
@@ -278,7 +283,24 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     setConversations([]);
     setMessagesByConversation({});
     setAllMessages([]);
-    void refresh();
+    let cancelled = false;
+    // A flaky connection can fail the first attempt; retry once more after a
+    // short pause before falling back to the manual "tap to retry" banner.
+    // Kept to just one extra round: apiClient.ts already retries each
+    // individual request once, so stacking more here would turn a genuine
+    // outage into a long stuck-loading wait instead of a quick, clear error.
+    void (async () => {
+      for (const delayMs of [0, 2000]) {
+        if (cancelled) return;
+        if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (cancelled) return;
+        setIsLoading(true);
+        if (await refresh()) return;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [service, refresh]);
 
   const contactsById = useMemo(() => new Map(contacts.map(contact => [contact.id, contact])), [contacts]);
