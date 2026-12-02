@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'today.eventis'
+version = '1.0.0'
+
+android {
+  namespace "today.eventis.nativecallring"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}

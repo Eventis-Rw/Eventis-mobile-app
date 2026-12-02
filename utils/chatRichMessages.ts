@@ -1,0 +1,191 @@
+import type { ChatMessage } from "@/services/chatService";
+
+export type RichCallStatus = "MISSED" | "ENDED" | "REJECTED" | "CANCELLED";
+
+export type RichCallInfo = {
+  type: "VOICE" | "VIDEO";
+  status: RichCallStatus;
+  durationSec?: number;
+};
+
+export type RichStoryReply = NonNullable<ChatMessage["storyReply"]> & {
+  storyText?: string;
+};
+
+const STORY_TAG_REGEX = /\n?\[\[EVENTIS_STORY:([^\]]+)\]\]\s*$/;
+const CALL_TAG_REGEX = /\n?\[\[EVENTIS_CALL:(VOICE|VIDEO):(MISSED|ENDED|REJECTED|CANCELLED)(?::(\d+))?\]\]\s*$/;
+
+const B64_CHARS =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+function encodeUtf8Base64Url(input: string): string {
+  const bytes = encodeURIComponent(input).replace(/%([0-9A-F]{2})/g, (_, p1) =>
+    String.fromCharCode(parseInt(p1, 16)),
+  );
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes.charCodeAt(i);
+    const has1 = i + 1 < bytes.length;
+    const has2 = i + 2 < bytes.length;
+    const b1 = has1 ? bytes.charCodeAt(i + 1) : 0;
+    const b2 = has2 ? bytes.charCodeAt(i + 2) : 0;
+    out += B64_CHARS[b0 >> 2];
+    out += B64_CHARS[((b0 & 3) << 4) | (b1 >> 4)];
+    if (has1) out += B64_CHARS[((b1 & 15) << 2) | (b2 >> 6)];
+    if (has2) out += B64_CHARS[b2 & 63];
+  }
+  return out;
+}
+
+function decodeUtf8Base64Url(encoded: string): string | null {
+  try {
+    const clean = encoded.replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+    let binary = "";
+    for (let i = 0; i < clean.length; i += 4) {
+      const c0 = B64_CHARS.indexOf(clean[i]);
+      const c1 = B64_CHARS.indexOf(clean[i + 1]);
+      if (c0 < 0 || c1 < 0) return null;
+      const c2 = i + 2 < clean.length ? B64_CHARS.indexOf(clean[i + 2]) : -1;
+      const c3 = i + 3 < clean.length ? B64_CHARS.indexOf(clean[i + 3]) : -1;
+      binary += String.fromCharCode((c0 << 2) | (c1 >> 4));
+      if (c2 >= 0) binary += String.fromCharCode(((c1 & 15) << 4) | (c2 >> 2));
+      if (c3 >= 0) binary += String.fromCharCode(((c2 & 3) << 6) | c3);
+    }
+    const percentEncoded = Array.from(binary)
+      .map((ch) => `%${ch.charCodeAt(0).toString(16).padStart(2, "0")}`)
+      .join("");
+    return decodeURIComponent(percentEncoded);
+  } catch {
+    return null;
+  }
+}
+
+export function formatCallDurationLabel(durationSec?: number): string {
+  if (!durationSec || durationSec <= 0) return "";
+  const mins = Math.floor(durationSec / 60);
+  const secs = durationSec % 60;
+  if (mins === 0) return `${secs} sec`;
+  if (secs === 0) return `${mins} min`;
+  return `${mins} min ${secs} sec`;
+}
+
+/** Encodes a story reply into message content so both sender and story owner render the full story card. */
+export function encodeStoryReplyContent(
+  text: string,
+  storyReply: RichStoryReply,
+): string {
+  const cleanText = text.trim() || storyReply.reaction || "Replied to story";
+  const compact: Record<string, string> = {
+    i: storyReply.storyId || "story",
+    t: storyReply.mediaType || "image",
+    o: storyReply.ownerName || "Story",
+  };
+  if (storyReply.mediaUrl) compact.u = storyReply.mediaUrl;
+  if (storyReply.reaction) compact.r = storyReply.reaction;
+  if (storyReply.storyText) compact.s = storyReply.storyText.slice(0, 140);
+  const encoded = encodeUtf8Base64Url(JSON.stringify(compact));
+  return `${cleanText}\n[[EVENTIS_STORY:${encoded}]]`;
+}
+
+/** Encodes a voice/video call record into message content so missed, declined, and answered calls render like WhatsApp. */
+export function encodeCallLogContent(callInfo: RichCallInfo): string {
+  const typeLabel = callInfo.type === "VIDEO" ? "Video call" : "Voice call";
+  const humanText =
+    callInfo.status === "MISSED"
+      ? callInfo.type === "VIDEO"
+        ? "Missed video call"
+        : "Missed voice call"
+      : callInfo.status === "ENDED" && callInfo.durationSec
+        ? `${typeLabel} · ${formatCallDurationLabel(callInfo.durationSec)}`
+        : callInfo.status === "CANCELLED"
+          ? `${typeLabel} · No answer`
+          : callInfo.status === "REJECTED"
+            ? `${typeLabel} · Declined`
+            : typeLabel;
+  const dur =
+    callInfo.durationSec && callInfo.durationSec > 0
+      ? `:${Math.round(callInfo.durationSec)}`
+      : "";
+  return `${humanText}\n[[EVENTIS_CALL:${callInfo.type}:${callInfo.status}${dur}]]`;
+}
+
+/** Extracts structured storyReply or callInfo metadata from raw server message content and returns clean display text. */
+export function parseRichMessageContent(raw: string | null | undefined): {
+  text: string;
+  storyReply?: RichStoryReply;
+  callInfo?: RichCallInfo;
+} {
+  if (!raw) return { text: "" };
+
+  const storyMatch = STORY_TAG_REGEX.exec(raw);
+  if (storyMatch) {
+    const cleanText = raw.replace(STORY_TAG_REGEX, "").trim();
+    const decoded = decodeUtf8Base64Url(storyMatch[1]);
+    if (decoded) {
+      try {
+        const parsed = JSON.parse(decoded) as Record<string, string>;
+        if (parsed && typeof parsed.i === "string") {
+          const mediaType =
+            parsed.t === "video" || parsed.t === "text" ? parsed.t : "image";
+          return {
+            text: cleanText,
+            storyReply: {
+              storyId: parsed.i,
+              mediaType,
+              ownerName: parsed.o || "Story",
+              ...(parsed.u ? { mediaUrl: parsed.u } : {}),
+              ...(parsed.r ? { reaction: parsed.r } : {}),
+              ...(parsed.s ? { storyText: parsed.s } : {}),
+            },
+          };
+        }
+      } catch {
+        // Ignore malformed tag.
+      }
+    }
+    return { text: cleanText };
+  }
+
+  const callMatch = CALL_TAG_REGEX.exec(raw);
+  if (callMatch) {
+    const type = callMatch[1] as "VOICE" | "VIDEO";
+    const status = callMatch[2] as RichCallStatus;
+    const durationSec = callMatch[3] ? parseInt(callMatch[3], 10) : undefined;
+    return {
+      text: "",
+      callInfo: {
+        type,
+        status,
+        ...(durationSec && Number.isFinite(durationSec) ? { durationSec } : {}),
+      },
+    };
+  }
+
+  return { text: raw };
+}
+
+/** Strips any hidden Eventis rich-message tags for clean notification and chat-list previews. */
+export function stripRichMessageTags(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const parsed = parseRichMessageContent(raw);
+  if (parsed.storyReply) {
+    if (parsed.storyReply.reaction && parsed.text === parsed.storyReply.reaction) {
+      return `Reacted ${parsed.storyReply.reaction} to story`;
+    }
+    return parsed.text ? `Replied to story: ${parsed.text}` : "Replied to story";
+  }
+  if (parsed.callInfo) {
+    const c = parsed.callInfo;
+    if (c.status === "MISSED") {
+      return c.type === "VIDEO" ? "Missed video call" : "Missed voice call";
+    }
+    const base = c.type === "VIDEO" ? "Video call" : "Voice call";
+    if (c.status === "ENDED" && c.durationSec) {
+      return `${base} · ${formatCallDurationLabel(c.durationSec)}`;
+    }
+    if (c.status === "CANCELLED") return `${base} · No answer`;
+    if (c.status === "REJECTED") return `${base} · Declined`;
+    return base;
+  }
+  return raw;
+}

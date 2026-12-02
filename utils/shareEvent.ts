@@ -11,6 +11,26 @@ export function extractSharedEventId(text: string): string | null {
   return EVENT_SHARE_LINK_REGEX.exec(text)?.[1] ?? null;
 }
 
+/**
+ * Strips the auto-generated boilerplate lines & raw URL from an event-share message
+ * so the bubble renders only the rich ChatEventCard (plus any custom note the user typed).
+ */
+export function stripSharedEventBoilerplate(text: string): string {
+  if (!extractSharedEventId(text)) return text;
+  const cleanedLines = text
+    .split(/\r?\n/)
+    .map((line) => line.replace(EVENT_SHARE_LINK_REGEX, "").trim())
+    .filter((line) => {
+      if (!line) return false;
+      if (/^Check out this event:/i.test(line)) return false;
+      if (/^Check out ".+" on /i.test(line)) return false;
+      if (/^📍\s*/.test(line)) return false;
+      if (/^📅\s*/.test(line)) return false;
+      return true;
+    });
+  return cleanedLines.join("\n").trim();
+}
+
 /** The message text sent when sharing an event into an Eventis chat (as opposed to the OS share sheet). */
 export function eventShareText(event: Event): string {
   const date = new Date(event.date).toLocaleDateString("en-GB", {

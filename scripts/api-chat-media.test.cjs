@@ -31,12 +31,26 @@ function setup({ username = null, downloadFailure = false, initialSize, unauthor
       ? { items: [{ id: "u1", username, displayName: "Eden", firstName: null, lastName: null, avatarUrl: null }], page: 1, hasMore: false }
       : { items: [message] },
   };
+  const loadTsUtil = (relPath) => {
+    const src = fs.readFileSync(path.join(__dirname, relPath), "utf8");
+    const out = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const mod = {};
+    new Function("require", "exports", out)(() => ({}), mod);
+    return mod;
+  };
+  const richExports = loadTsUtil("../utils/chatRichMessages.ts");
+  const inviteExports = loadTsUtil("../utils/groupCallInvite.ts");
+  const shareEventExports = loadTsUtil("../utils/shareEvent.ts");
+
   const source = fs.readFileSync(path.join(__dirname, "../services/apiChatService.ts"), "utf8");
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exportsObject = {};
   new Function("require", "exports", compiled)((name) => {
     if (name === "expo-file-system") return { File, Paths: { cache: "cache" } };
     if (name === "react-native") return { Platform: { OS: "android" } };
+    if (name === "@/utils/chatRichMessages") return richExports;
+    if (name === "@/utils/groupCallInvite") return inviteExports;
+    if (name === "@/utils/shareEvent") return shareEventExports;
     if (name === "@/utils/apiClient") return {
       api, API_BASE: "https://api.example.test",
       getToken: async () => token,

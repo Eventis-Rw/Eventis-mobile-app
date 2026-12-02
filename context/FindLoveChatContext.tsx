@@ -28,6 +28,8 @@ export interface SendLoveMessageOptions {
   peerUserId?: string;
 }
 
+export type LovePeerActivityKind = "typing" | "recording";
+
 interface FindLoveChatContextValue {
   threads: LoveChatThreads;
   isLoading: boolean;
@@ -54,6 +56,10 @@ interface FindLoveChatContextValue {
   watchChat: (profileId: string) => () => void;
   /** Reloads the chat list now (for pull to refresh). */
   refreshChats: () => Promise<boolean>;
+  /** Emit live typing or voice-recording activity to the peer over Socket.IO. */
+  emitActivity: (profileId: string, kind: LovePeerActivityKind, active: boolean, peerUserId?: string) => void;
+  /** Returns active live typing/recording status for a FindLove peer userId. */
+  getPeerActivity: (peerUserId?: string) => LovePeerActivityKind | null;
 }
 
 const FindLoveChatContext = createContext<FindLoveChatContextValue | null>(null);
@@ -97,6 +103,13 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
   const localExtrasByMsgId = useRef<Map<string, { replyTo?: LoveChatReplyRef; editedAt?: string }>>(new Map());
   /** Media messages sent in this session keyed by profileId so polling doesn't drop them if FindLove text endpoint omits attachments. */
   const mediaMessagesByProfile = useRef<Map<string, LoveChatMessage[]>>(new Map());
+  /** Active Socket.IO client for real-time FindLove messages & typing/recording events. */
+  const socketRef = useRef<Socket | null>(null);
+  /** Live peer typing/recording status keyed by peer userId. */
+  const [peerActivities, setPeerActivities] = useState<
+    Record<string, { kind: LovePeerActivityKind; expiresAt: number }>
+  >({});
+  const lastEmitRef = useRef<Map<string, number>>(new Map());
 
   // ---- Loading ------------------------------------------------------------------
 
@@ -248,7 +261,7 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
     });
   }, []);
 
-  // Real-time Socket.IO sync so FindLove messages, edits, and deletions arrive instantly like Eventis chat.
+  // Real-time Socket.IO sync so FindLove messages, edits, deletions, and typing/recording arrive instantly.
   useEffect(() => {
     if (!USE_FINDLOVE_API || !userId) return;
     let cancelled = false;
@@ -256,18 +269,93 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
     void getToken().then((token) => {
       if (cancelled || !token) return;
       socket = io(API_BASE, { path: "/socket.io", transports: ["websocket"], auth: { token } });
+      socketRef.current = socket;
       const syncOpen = () => {
         const active = openChatId.current;
         if (active) void loadChat(active).catch(() => {});
         else void refreshChats().catch(() => {});
       };
-      socket.on("chat:message:new", syncOpen);
+      const handlePeerActivity = (
+        payload: {
+          userId?: string;
+          senderId?: string;
+          activity?: string;
+          kind?: string;
+          active?: boolean;
+          isTyping?: boolean;
+          isRecording?: boolean;
+        } | null | undefined,
+        fallbackKind?: LovePeerActivityKind,
+      ) => {
+        const actorId = payload?.userId ?? payload?.senderId;
+        if (!actorId || actorId === userId) return;
+        const rawKind = (payload?.activity ?? payload?.kind ?? fallbackKind ?? "").toLowerCase();
+        const kind: LovePeerActivityKind | null =
+          rawKind === "recording" || rawKind === "recording_audio" || rawKind === "audio"
+            ? "recording"
+            : rawKind === "typing"
+              ? "typing"
+              : payload?.isRecording
+                ? "recording"
+                : payload?.isTyping
+                  ? "typing"
+                  : fallbackKind ?? null;
+        const isActive =
+          payload?.active !== undefined
+            ? Boolean(payload.active)
+            : payload?.isRecording !== undefined
+              ? Boolean(payload.isRecording)
+              : payload?.isTyping !== undefined
+                ? Boolean(payload.isTyping)
+                : Boolean(kind);
+        setPeerActivities((current) => {
+          if (!isActive || !kind) {
+            if (!current[actorId]) return current;
+            const next = { ...current };
+            delete next[actorId];
+            return next;
+          }
+          return {
+            ...current,
+            [actorId]: { kind, expiresAt: Date.now() + 6500 },
+          };
+        });
+      };
+      socket.on("chat:message:new", (payload?: { senderId?: string; userId?: string }) => {
+        const actorId = payload?.senderId ?? payload?.userId;
+        if (actorId) {
+          setPeerActivities((current) => {
+            if (!current[actorId]) return current;
+            const next = { ...current };
+            delete next[actorId];
+            return next;
+          });
+        }
+        syncOpen();
+      });
       socket.on("chat:message:updated", syncOpen);
       socket.on("chat:message:deleted", syncOpen);
       socket.on("chat:conversation:read", syncOpen);
+      socket.on("chat:activity", (p) => handlePeerActivity(p));
+      socket.on("chat:typing", (p) => handlePeerActivity(p, "typing"));
+      socket.on("chat:recording", (p) => handlePeerActivity(p, "recording"));
     });
+    const pruneTimer = setInterval(() => {
+      const now = Date.now();
+      setPeerActivities((current) => {
+        let changed = false;
+        const next: Record<string, { kind: LovePeerActivityKind; expiresAt: number }> = {};
+        for (const [key, entry] of Object.entries(current)) {
+          if (entry.expiresAt > now) next[key] = entry;
+          else changed = true;
+        }
+        return changed ? next : current;
+      });
+    }, 2000);
     return () => {
       cancelled = true;
+      clearInterval(pruneTimer);
+      socketRef.current = null;
       socket?.disconnect();
     };
   }, [userId, loadChat, refreshChats]);
@@ -610,6 +698,56 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
     [update],
   );
 
+  const emitActivity = useCallback(
+    (profileId: string, kind: LovePeerActivityKind, active: boolean, peerUserId?: string) => {
+      if (!USE_FINDLOVE_API || !userId) return;
+      const socket = socketRef.current;
+      if (!socket?.connected) return;
+      const throttleKey = `${profileId}:${kind}:${active ? "1" : "0"}`;
+      const now = Date.now();
+      if (active && now - (lastEmitRef.current.get(throttleKey) ?? 0) < 2200) {
+        return;
+      }
+      lastEmitRef.current.set(throttleKey, now);
+
+      const sendWithConversation = (conversationId: string) => {
+        const payload = {
+          conversationId,
+          userId,
+          activity: kind,
+          kind,
+          active,
+          isTyping: kind === "typing" ? active : false,
+          isRecording: kind === "recording" ? active : false,
+        };
+        socket.emit("chat:activity", payload);
+        socket.emit(kind === "recording" ? "chat:recording" : "chat:typing", payload);
+      };
+
+      const cached = conversationIdByProfile.current.get(profileId);
+      if (cached) {
+        sendWithConversation(cached);
+        return;
+      }
+      if (peerUserId) {
+        void ensureFindLoveConversationId(profileId, peerUserId)
+          .then(sendWithConversation)
+          .catch(() => {});
+      }
+    },
+    [ensureFindLoveConversationId, userId],
+  );
+
+  const getPeerActivity = useCallback(
+    (peerUserId?: string): LovePeerActivityKind | null => {
+      if (!peerUserId) return null;
+      const entry = peerActivities[peerUserId];
+      if (!entry || entry.expiresAt <= Date.now()) return null;
+      return entry.kind;
+    },
+    [peerActivities],
+  );
+
   const totalUnread = useMemo(
     () =>
       Object.entries(threads).reduce(
@@ -633,8 +771,25 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
       markRead,
       watchChat,
       refreshChats,
+      emitActivity,
+      getPeerActivity,
     }),
-    [threads, isLoading, error, totalUnread, reactToMessage, sendMessage, editMessage, deleteMessage, keepRequestMessage, markRead, watchChat, refreshChats],
+    [
+      threads,
+      isLoading,
+      error,
+      totalUnread,
+      reactToMessage,
+      sendMessage,
+      editMessage,
+      deleteMessage,
+      keepRequestMessage,
+      markRead,
+      watchChat,
+      refreshChats,
+      emitActivity,
+      getPeerActivity,
+    ],
   );
 
   return <FindLoveChatContext.Provider value={value}>{children}</FindLoveChatContext.Provider>;

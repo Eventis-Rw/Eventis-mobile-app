@@ -16,8 +16,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import * as Linking from "expo-linking";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import {
   liveDirectoryApi,
   liveRequestId,

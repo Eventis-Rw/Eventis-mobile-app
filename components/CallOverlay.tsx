@@ -1,18 +1,50 @@
-import React, { useEffect, useRef, useState } from "react";
-import {
-  Image,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import type { CallContextValue } from "@/context/CallContext";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  FlatList,
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  PanResponder,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
+
+import { BroadcastVideo } from "@/components/live/BroadcastVideo";
+import { useAuth } from "@/context/AuthContext";
+import { useTheme } from "@/context/ThemeContext";
+import type {
+  AddCallContact,
+  CallContextValue,
+  CameraFacingMode,
+  GroupCallParticipant,
+} from "@/context/CallContext";
 import { useChat } from "@/context/ChatContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
+import { useColors } from "@/hooks/useColors";
+import type { ChatContact } from "@/services/chatService";
+
+function initialsOf(name: string) {
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part.charAt(0))
+      .join("")
+      .toUpperCase() || "?"
+  );
+}
 
 export function CallOverlay({
   call,
@@ -20,352 +52,2781 @@ export function CallOverlay({
   remoteStream,
   muted,
   cameraEnabled,
+  speakerEnabled,
+  facingMode,
+  groupRoom,
+  groupParticipants,
+  groupRevision,
+  invitedNames,
+  invitedContacts,
+  addParticipantToCall,
   acceptCall,
   rejectCall,
   endCall,
   toggleMute,
   toggleCamera,
+  toggleSpeaker,
+  flipCamera,
+  setPreviewStage,
 }: CallContextValue) {
   const insets = useAppSafeAreaInsets();
-  const { getConversation, getContact } = useChat();
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const isCompact = winHeight < 720 || winWidth < 375;
+  const stageHeight = Math.max(
+    220,
+    winHeight - insets.top - Math.max(insets.bottom, 16) - (call?.isPreview ? 320 : 275),
+  );
+  const gridMaxWidth = Math.min(winWidth - 36, 380);
+  const dockMaxWidth = Math.min(winWidth - 28, 396);
+  const tileHeights = useMemo(
+    () => ({
+      solo: Math.round(Math.min(230, Math.max(170, stageHeight * 0.56))),
+      duo: Math.round(Math.min(196, Math.max(148, stageHeight * 0.48))),
+      grid: Math.round(Math.min(158, Math.max(122, stageHeight * 0.38))),
+      trioBottom: Math.round(Math.min(126, Math.max(100, stageHeight * 0.30))),
+      compact: Math.round(Math.min(126, Math.max(104, stageHeight * 0.30))),
+    }),
+    [stageHeight],
+  );
+  const colors = useColors();
+  const { scheme } = useTheme();
+  const isDark = scheme === "dark";
+  const { user } = useAuth();
+  const chat = useChat();
+  const { getConversation, getContact, searchUsers } = chat;
+
+  const [addSheetOpen, setAddSheetOpen] = useState(false);
+  const [minimized, setMinimized] = useState(false);
+  const [addSearch, setAddSearch] = useState("");
+  const [addBusyId, setAddBusyId] = useState<string | null>(null);
+  const [addNotice, setAddNotice] = useState<string | null>(null);
+  const [addedThisSession, setAddedThisSession] = useState(0);
+  const [directoryResults, setDirectoryResults] = useState<ChatContact[]>([]);
+  const [searchingDirectory, setSearchingDirectory] = useState(false);
+
+  const acceptPulse = useRef(new Animated.Value(1)).current;
+  const ringPulse = useRef(new Animated.Value(0)).current;
+  const miniOffsetY = useRef(new Animated.Value(0)).current;
+  const miniBaseY = useRef(0);
+  const miniDragBoundsRef = useRef({ min: -48, max: 360 });
+  miniDragBoundsRef.current = {
+    min: -50,
+    max: Math.max(120, winHeight - insets.top - Math.max(insets.bottom, 16) - 180),
+  };
+
+  const miniPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dy) > 8,
+        onPanResponderGrant: () => {
+          miniOffsetY.stopAnimation((val) => {
+            miniBaseY.current = val;
+          });
+        },
+        onPanResponderMove: (_, gesture) => {
+          const { min, max } = miniDragBoundsRef.current;
+          const next = Math.max(min, Math.min(max, miniBaseY.current + gesture.dy));
+          miniOffsetY.setValue(next);
+        },
+        onPanResponderRelease: (_, gesture) => {
+          const { min, max } = miniDragBoundsRef.current;
+          const next = Math.max(min, Math.min(max, miniBaseY.current + gesture.dy));
+          miniBaseY.current = next;
+          miniOffsetY.setValue(next);
+        },
+      }),
+    [miniOffsetY],
+  );
+
+  const isIncoming = Boolean(
+    call && call.status === "RINGING" && call.direction === "incoming",
+  );
+  const isRingingPhase = Boolean(call && call.status === "RINGING");
+
+  // Reset UI states automatically when call ends or a new call begins.
+  useEffect(() => {
+    if (!call) {
+      setMinimized(false);
+      miniBaseY.current = 0;
+      miniOffsetY.setValue(0);
+      setAddSheetOpen(false);
+      setAddSearch("");
+      setAddNotice(null);
+      setAddedThisSession(0);
+      setDirectoryResults([]);
+    }
+  }, [call, miniOffsetY]);
+
+  useEffect(() => {
+    setMinimized(false);
+    miniBaseY.current = 0;
+    miniOffsetY.setValue(0);
+  }, [call?.id, miniOffsetY]);
+
+  useEffect(() => {
+    if (isIncoming) setMinimized(false);
+  }, [isIncoming]);
+
+  // Subtle breathing halo on the caller avatar while Calling / Ringing / Incoming.
+  useEffect(() => {
+    if (!isRingingPhase) {
+      ringPulse.setValue(0);
+      return;
+    }
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(ringPulse, {
+          toValue: 1,
+          duration: 1350,
+          easing: Easing.out(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(ringPulse, {
+          toValue: 0,
+          duration: 100,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [isRingingPhase, ringPulse]);
+
+  // Search Eventis directory when typing in the Add Participant sheet.
+  useEffect(() => {
+    if (!addSheetOpen) return;
+    const q = addSearch.trim();
+    if (q.length < 2) {
+      setDirectoryResults([]);
+      setSearchingDirectory(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchingDirectory(true);
+    const timer = setTimeout(() => {
+      void searchUsers(q, 1)
+        .then((page) => {
+          if (!cancelled) setDirectoryResults(page.items);
+        })
+        .catch(() => {
+          if (!cancelled) setDirectoryResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingDirectory(false);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [addSearch, addSheetOpen, searchUsers]);
+
+  // Subtle breathing scale on the incoming Answer button.
+  useEffect(() => {
+    if (!isIncoming) {
+      acceptPulse.setValue(1);
+      return;
+    }
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(acceptPulse, {
+          toValue: 1.07,
+          duration: 720,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(acceptPulse, {
+          toValue: 1,
+          duration: 720,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [isIncoming, acceptPulse]);
+
+  const activeParticipantIds = useMemo(
+    () => new Set(groupParticipants.map((p) => p.id)),
+    [groupParticipants],
+  );
+
+  // Merge live room participants with pending invited contacts so newly added people appear immediately with a "Ringing…" tile.
+  const displayedParticipants = useMemo<GroupCallParticipant[]>(() => {
+    const existingIds = new Set(groupParticipants.map((p) => p.id));
+    const pendingTiles: GroupCallParticipant[] = invitedContacts
+      .filter((c) => !existingIds.has(c.id))
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        avatarUrl: c.avatarUrl,
+        isLocal: false,
+        isSpeaking: false,
+        isMuted: false,
+        hasVideo: false,
+        isRinging: true,
+      }));
+    const merged = [...groupParticipants, ...pendingTiles];
+    // For a 3-person call, place the 2 remote people side-by-side on top and "You" full-width below.
+    if (merged.length === 3) {
+      const local = merged.find((p) => p.isLocal);
+      const remotes = merged.filter((p) => !p.isLocal);
+      if (local && remotes.length === 2) {
+        return [...remotes, local];
+      }
+    }
+    return merged;
+  }, [groupParticipants, invitedContacts]);
+
+  const currentPeerContactId = useMemo(() => {
+    if (!call || call.isGroup) return null;
+    const conv = getConversation(call.conversationId);
+    return conv?.contactId ?? null;
+  }, [call, getConversation]);
+
+  const addableContacts = useMemo(() => {
+    const q = addSearch.trim().toLowerCase();
+    const byId = new Map<string, ChatContact>();
+    for (const c of chat.contacts) {
+      if (
+        !c.isEventisUser ||
+        c.isGroup ||
+        c.blocked ||
+        c.id.startsWith("group:") ||
+        (currentPeerContactId && c.id === currentPeerContactId)
+      )
+        continue;
+      if (q && !c.name.toLowerCase().includes(q) && !c.phone.toLowerCase().includes(q))
+        continue;
+      byId.set(c.id, c);
+    }
+    for (const c of directoryResults) {
+      if (
+        !c.isEventisUser ||
+        c.isGroup ||
+        c.blocked ||
+        (currentPeerContactId && c.id === currentPeerContactId) ||
+        byId.has(c.id)
+      )
+        continue;
+      byId.set(c.id, c);
+    }
+    // In Expo Go preview mode, provide sample contacts when the account has fewer than 3 contacts so the user can preview adding people immediately.
+    if (call?.isPreview && byId.size < 3) {
+      const sampleContacts: ChatContact[] = [
+        {
+          id: "preview-add-aline",
+          name: "Aline Uwase",
+          phone: "+250 788 412 090",
+          avatarUrl: "",
+          headline: "Eventis member",
+          isEventisUser: true,
+        },
+        {
+          id: "preview-add-kevin",
+          name: "Kevin Mugisha",
+          phone: "+250 783 904 211",
+          avatarUrl: "",
+          headline: "Eventis member",
+          isEventisUser: true,
+        },
+        {
+          id: "preview-add-diane",
+          name: "Diane Ingabire",
+          phone: "+250 789 221 540",
+          avatarUrl: "",
+          headline: "Eventis member",
+          isEventisUser: true,
+        },
+      ];
+      for (const sample of sampleContacts) {
+        if (byId.has(sample.id)) continue;
+        if (
+          q &&
+          !sample.name.toLowerCase().includes(q) &&
+          !sample.phone.toLowerCase().includes(q)
+        )
+          continue;
+        byId.set(sample.id, sample);
+      }
+    }
+    return [...byId.values()];
+  }, [addSearch, call?.isPreview, chat.contacts, currentPeerContactId, directoryResults]);
+
   if (!call) return null;
+
   const conversation = getConversation(call.conversationId);
-  const avatar = conversation && getContact(conversation.contactId)?.avatarUrl;
-  const initials = call.peerName
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((name) => name.charAt(0))
-    .join("")
-    .toUpperCase();
+  const avatar =
+    call.peerAvatar ||
+    (conversation ? getContact(conversation.contactId)?.avatarUrl : undefined);
+  const initials = initialsOf(call.peerName);
+
+  const isFindLove = call.service === "FINDLOVE";
+  const isGroup = Boolean(call.isGroup);
+  const brandAccent = isFindLove
+    ? isDark
+      ? "#F0599A"
+      : "#DB2777"
+    : colors.primary;
+  const gradientColors: readonly [string, string, string] = isDark
+    ? [colors.background, colors.card, colors.background]
+    : [colors.background, colors.secondary, colors.background];
+
   const video = call.type === "VIDEO";
   const ringing = call.status === "RINGING";
   const incoming = ringing && call.direction === "incoming";
+  const peerRinging = Boolean(call.peerRinging);
   const connected = !ringing && call.connectionState === "connected";
-  const showVideo =
-    video && connected && remoteStream?.getVideoTracks?.().length > 0;
-  const status =
-    call.error ||
-    (incoming
-      ? "Incoming call"
+
+  const showDirectVideo =
+    !isGroup &&
+    video &&
+    connected &&
+    remoteStream?.getVideoTracks?.().length > 0;
+  const showGroupStage = isGroup && !incoming && displayedParticipants.length > 0;
+  const showAmbientPhoto = Boolean(avatar && !showDirectVideo && !showGroupStage);
+
+  const onMedia = showDirectVideo;
+  const heroFg = onMedia || isDark ? "#FFFFFF" : colors.foreground;
+  const heroMuted = onMedia
+    ? "rgba(255,255,255,0.85)"
+    : isDark
+      ? "rgba(255,255,255,0.72)"
+      : colors.mutedForeground;
+  const pillBg = onMedia
+    ? "rgba(0,0,0,0.52)"
+    : isDark
+      ? "rgba(255,255,255,0.1)"
+      : colors.card;
+  const pillBorder = onMedia
+    ? "rgba(255,255,255,0.22)"
+    : isDark
+      ? "rgba(255,255,255,0.14)"
+      : colors.border;
+  const headerBtnBg = onMedia
+    ? "rgba(0,0,0,0.48)"
+    : isDark
+      ? "rgba(255,255,255,0.12)"
+      : colors.secondary;
+  const headerBtnBorder = onMedia
+    ? "rgba(255,255,255,0.18)"
+    : isDark
+      ? "rgba(255,255,255,0.14)"
+      : colors.border;
+  const headerBtnIcon = onMedia || isDark ? "#FFFFFF" : colors.foreground;
+  const dockBg = isDark
+    ? "rgba(20, 20, 22, 0.88)"
+    : "rgba(255, 255, 255, 0.94)";
+  const dockBorder = isDark ? "rgba(255,255,255,0.12)" : colors.border;
+  const dockFg = isDark ? "rgba(255,255,255,0.9)" : colors.foreground;
+  const utilIdleBg = isDark ? "rgba(255,255,255,0.12)" : colors.secondary;
+  const utilIdleBorder = isDark ? "rgba(255,255,255,0.14)" : colors.border;
+  const utilIdleIcon = isDark ? "#FFFFFF" : colors.foreground;
+  const utilActiveBg = isDark ? "#FFFFFF" : colors.foreground;
+  const utilActiveIcon = isDark ? "#111113" : colors.background;
+
+  const statusText = call.error
+    ? call.error
+    : incoming
+      ? isGroup
+        ? video
+          ? "Incoming group video call"
+          : "Incoming group voice call"
+        : video
+          ? "Incoming video call"
+          : "Incoming voice call"
       : ringing
-        ? "Ringing…"
+        ? peerRinging
+          ? "Ringing…"
+          : "Calling…"
         : connected
-          ? "Connected"
-          : "Connecting…");
+          ? isGroup
+            ? `${groupParticipants.length} in call`
+            : "Connected"
+          : "Connecting…";
+
+  const statusDotColor = call.error
+    ? "#EF4444"
+    : connected || incoming || peerRinging
+      ? "#22C55E"
+      : brandAccent;
+
+  const canFlipCamera =
+    video &&
+    cameraEnabled &&
+    (Boolean(localStream) || Boolean(groupRoom) || Boolean(call.isPreview));
+  const canAddPeople =
+    !incoming && !isFindLove && (!chat.isDemoMode || Boolean(call.isPreview));
+
+  const handleInvitePerson = async (contact: ChatContact) => {
+    if (addBusyId) return;
+    setAddBusyId(contact.id);
+    setAddNotice(null);
+    try {
+      const target: AddCallContact = {
+        id: contact.id,
+        name: contact.name,
+        avatarUrl: contact.avatarUrl,
+      };
+      await addParticipantToCall(target);
+      setAddedThisSession((n) => n + 1);
+      setAddNotice(`Calling ${contact.name}…`);
+    } catch (err) {
+      setAddNotice(
+        err instanceof Error ? err.message : "Could not add this person.",
+      );
+    } finally {
+      setAddBusyId(null);
+    }
+  };
+
+  const avatarSize = isCompact ? 122 : 148;
+  const ringPulseScale = ringPulse.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.38],
+  });
+  const ringPulseOpacity = ringPulse.interpolate({
+    inputRange: [0, 0.25, 1],
+    outputRange: [0.42, 0.28, 0],
+  });
+
+  // Minimized non-blocking floating call bar so the user can chat & scroll freely while on a call.
+  if (minimized && !incoming) {
+    return (
+      <View pointerEvents="box-none" style={callStyles.minimizedHost}>
+        {/* Keep hidden web audio alive while minimized on web */}
+        {Platform.OS === "web" && !isGroup && remoteStream && !showDirectVideo ? (
+          <WebCallVideo
+            stream={remoteStream}
+            local={false}
+            facingMode={facingMode}
+            style={{ display: "none" }}
+          />
+        ) : null}
+
+        <Animated.View
+          style={[
+            callStyles.minimizedPillWrap,
+            {
+              top: insets.top + 58,
+              transform: [{ translateY: miniOffsetY }],
+            },
+          ]}
+          {...miniPanResponder.panHandlers}
+        >
+          <View
+            style={[
+              callStyles.minimizedPill,
+              {
+                backgroundColor: isDark
+                  ? "rgba(18, 24, 34, 0.96)"
+                  : "rgba(15, 23, 42, 0.94)",
+                borderColor: connected
+                  ? "rgba(34, 197, 94, 0.45)"
+                  : `${brandAccent}66`,
+              },
+            ]}
+          >
+            <Pressable
+              onPress={() => setMinimized(false)}
+              accessibilityRole="button"
+              accessibilityLabel={`Return to call with ${call.peerName}`}
+              style={({ pressed }) => [
+                callStyles.minimizedMainPress,
+                { opacity: pressed ? 0.82 : 1 },
+              ]}
+            >
+              {showDirectVideo ? (
+                <View style={callStyles.minimizedVideoThumb}>
+                  <CallMediaView
+                    stream={remoteStream}
+                    facingMode={facingMode}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </View>
+              ) : (
+                <View style={callStyles.minimizedAvatarWrap}>
+                  {avatar ? (
+                    <Image
+                      source={{ uri: avatar }}
+                      style={callStyles.minimizedAvatar}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View
+                      style={[
+                        callStyles.minimizedAvatar,
+                        { backgroundColor: brandAccent },
+                      ]}
+                    >
+                      <Text style={callStyles.minimizedInitials}>
+                        {initials}
+                      </Text>
+                    </View>
+                  )}
+                  <View
+                    style={[
+                      callStyles.minimizedDot,
+                      { backgroundColor: statusDotColor },
+                    ]}
+                  />
+                </View>
+              )}
+
+              <View style={callStyles.minimizedCopy}>
+                <Text numberOfLines={1} style={callStyles.minimizedName}>
+                  {call.peerName}
+                </Text>
+                <View style={callStyles.minimizedMetaRow}>
+                  {connected && !call.error && call.connectedAt ? (
+                    <CallDuration
+                      start={call.connectedAt}
+                      compact
+                      color="#86EFAC"
+                    />
+                  ) : (
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        callStyles.minimizedStatus,
+                        { color: call.error ? "#FCA5A5" : "#BAE6FD" },
+                      ]}
+                    >
+                      {statusText}
+                    </Text>
+                  )}
+                  <Text style={callStyles.minimizedHint}>· Tap to expand</Text>
+                </View>
+              </View>
+            </Pressable>
+
+            <View style={callStyles.minimizedActions}>
+              <Pressable
+                onPress={toggleMute}
+                disabled={ringing && !localStream && !groupRoom && !call.isPreview}
+                accessibilityRole="button"
+                accessibilityLabel={muted ? "Unmute microphone" : "Mute microphone"}
+                style={({ pressed }) => [
+                  callStyles.minimizedActionBtn,
+                  {
+                    backgroundColor: muted
+                      ? "#FFFFFF"
+                      : "rgba(255,255,255,0.14)",
+                    opacity:
+                      ringing && !localStream && !groupRoom && !call.isPreview
+                        ? 0.4
+                        : pressed
+                          ? 0.72
+                          : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={muted ? "mic-off" : "mic"}
+                  size={16}
+                  color={muted ? "#0F172A" : "#FFFFFF"}
+                />
+              </Pressable>
+
+              <Pressable
+                onPress={() => void endCall()}
+                accessibilityRole="button"
+                accessibilityLabel="End call"
+                style={({ pressed }) => [
+                  callStyles.minimizedActionBtn,
+                  {
+                    backgroundColor: "#EF4444",
+                    opacity: pressed ? 0.78 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="call"
+                  size={16}
+                  color="#FFFFFF"
+                  style={{ transform: [{ rotate: "135deg" }] }}
+                />
+              </Pressable>
+            </View>
+          </View>
+        </Animated.View>
+      </View>
+    );
+  }
 
   return (
     <Modal
       visible
       animationType="fade"
+      presentationStyle="overFullScreen"
       statusBarTranslucent
       navigationBarTranslucent
-      onRequestClose={() => {}}
+      onRequestClose={() => {
+        if (!incoming) setMinimized(true);
+      }}
     >
-      <View style={callStyles.screen}>
-        <LinearGradient
-          colors={["#203C53", "#152B40", "#0D1727"]}
-          style={StyleSheet.absoluteFill}
-        />
-        {Platform.OS === "web" && remoteStream && !showVideo && (
+      <View style={[callStyles.screen, { backgroundColor: colors.background }]}>
+        {/* Brand-themed gradient base */}
+        <LinearGradient colors={gradientColors} style={StyleSheet.absoluteFill} />
+
+        {/* Subtle blurred ambient backdrop when peer has a photo (keeps header & avatar crisp) */}
+        {showAmbientPhoto && avatar ? (
+          <>
+            <Image
+              source={{ uri: avatar }}
+              blurRadius={28}
+              style={[StyleSheet.absoluteFill, { opacity: isDark ? 0.32 : 0.16 }]}
+              resizeMode="cover"
+            />
+            <LinearGradient
+              colors={
+                isDark
+                  ? ["rgba(0,0,0,0.68)", "rgba(0,0,0,0.48)", "rgba(0,0,0,0.82)"]
+                  : ["rgba(240,244,250,0.84)", "rgba(240,244,250,0.72)", "rgba(240,244,250,0.92)"]
+              }
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
+          </>
+        ) : null}
+
+        {/* Hidden Web audio element for 1-on-1 voice-only WebRTC streams on web */}
+        {Platform.OS === "web" && !isGroup && remoteStream && !showDirectVideo && (
           <WebCallVideo
             stream={remoteStream}
             local={false}
+            facingMode={facingMode}
             style={{ display: "none" }}
           />
         )}
-        {showVideo && (
+
+        {/* Full-screen remote video for 1-on-1 video calls */}
+        {showDirectVideo && (
           <CallMediaView
             stream={remoteStream}
+            facingMode={facingMode}
             style={StyleSheet.absoluteFill}
           />
         )}
+
+        {/* Top & bottom readability scrims when video is live */}
+        {showDirectVideo ? (
+          <>
+            <LinearGradient
+              colors={["rgba(0,0,0,0.72)", "transparent"]}
+              style={callStyles.videoTopScrim}
+              pointerEvents="none"
+            />
+            <LinearGradient
+              colors={["transparent", "rgba(0,0,0,0.78)"]}
+              style={callStyles.videoBottomScrim}
+              pointerEvents="none"
+            />
+          </>
+        ) : null}
+
         <View
           style={[
             callStyles.layout,
             {
-              paddingTop: insets.top + 16,
-              paddingBottom: Math.max(insets.bottom, 14) + 18,
+              paddingTop: insets.top + 6,
+              paddingBottom: Math.max(insets.bottom, 16) + 16,
             },
           ]}
         >
-          <View style={callStyles.header}>
-            <View style={callStyles.kind}>
-              <Ionicons
-                name={video ? "videocam-outline" : "call-outline"}
-                size={17}
-                color="#DCF1F0"
-              />
-              <Text style={callStyles.kindLabel}>
-                {video ? "Video call" : "Voice call"}
-              </Text>
-            </View>
-            {showVideo && (
-              <View style={callStyles.caption}>
-                <Text numberOfLines={1} style={callStyles.videoName}>
-                  {call.peerName}
-                </Text>
-                {call.error ? (
-                  <Text style={callStyles.status}>{call.error}</Text>
-                ) : (
-                  <CallDuration start={call.connectedAt!} />
-                )}
-              </View>
+          {/* Unified WhatsApp-Style Top Header: Minimize | Name & Live Status | Add */}
+          <View style={callStyles.unifiedHeaderRow}>
+            {!incoming ? (
+              <Pressable
+                onPress={() => {
+                  setAddSheetOpen(false);
+                  setMinimized(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Minimize call to keep chatting"
+                style={({ pressed }) => [
+                  callStyles.topCircleBtn,
+                  {
+                    backgroundColor: headerBtnBg,
+                    borderColor: headerBtnBorder,
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="chevron-down"
+                  size={21}
+                  color={headerBtnIcon}
+                />
+              </Pressable>
+            ) : (
+              <View style={callStyles.topHeaderSpacer} />
             )}
-          </View>
-          {video && localStream && cameraEnabled && (
-            <View style={[callStyles.preview, { top: insets.top + 64 }]}>
-              <CallMediaView stream={localStream} local style={{ flex: 1 }} />
-            </View>
-          )}
-          {!showVideo && (
-            <View style={callStyles.identity}>
-              <View style={callStyles.halo}>
-                <View style={callStyles.avatar}>
-                  {avatar ? (
-                    <Image
-                      source={{ uri: avatar }}
-                      style={StyleSheet.absoluteFill}
-                    />
-                  ) : (
-                    <Text style={callStyles.initials}>{initials}</Text>
-                  )}
-                </View>
+
+            <View style={callStyles.headerIdentityCenter}>
+              <View style={callStyles.encryptedRow}>
+                <Ionicons
+                  name="lock-closed"
+                  size={10}
+                  color={heroMuted}
+                />
+                <Text style={[callStyles.encryptedText, { color: heroMuted }]}>
+                  End-to-end encrypted
+                </Text>
               </View>
-              <Text numberOfLines={2} style={callStyles.name}>
+
+              <Text
+                numberOfLines={1}
+                style={[
+                  callStyles.headerCallerName,
+                  { color: heroFg },
+                  (showGroupStage || showDirectVideo) &&
+                    callStyles.headerCallerNameCompact,
+                ]}
+              >
                 {call.peerName}
               </Text>
-              {connected && !call.error ? (
-                <CallDuration start={call.connectedAt!} />
-              ) : (
-                <Text style={callStyles.status}>{status}</Text>
-              )}
+
+              <View
+                style={[
+                  callStyles.headerStatusRow,
+                  call.error
+                    ? [
+                        callStyles.statusErrorPill,
+                        {
+                          backgroundColor: "rgba(239,68,68,0.18)",
+                          borderColor: "rgba(239,68,68,0.45)",
+                        },
+                      ]
+                    : undefined,
+                ]}
+              >
+                <View
+                  style={[
+                    callStyles.serviceBadgeDot,
+                    { backgroundColor: statusDotColor },
+                  ]}
+                />
+                {call.error ? (
+                  <Text
+                    style={[
+                      callStyles.headerStatusText,
+                      { color: isDark || onMedia ? "#FCA5A5" : "#DC2626" },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {call.error}
+                  </Text>
+                ) : connected && call.connectedAt ? (
+                  <>
+                    <CallDuration
+                      start={call.connectedAt}
+                      compact
+                      color={heroMuted}
+                    />
+                    {showGroupStage ? (
+                      <Text
+                        style={[
+                          callStyles.headerStatusText,
+                          { color: heroMuted },
+                        ]}
+                      >
+                        · {displayedParticipants.length} in call
+                      </Text>
+                    ) : null}
+                  </>
+                ) : (
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      callStyles.headerStatusText,
+                      { color: heroMuted },
+                    ]}
+                  >
+                    {statusText}
+                  </Text>
+                )}
+              </View>
             </View>
-          )}
-          <View style={callStyles.controls}>
-            {incoming ? (
-              <>
-                <CallAction
-                  label="Decline"
-                  icon="call"
-                  hangUp
-                  color="#DC4057"
-                  onPress={() => void rejectCall()}
+
+            {canAddPeople ? (
+              <Pressable
+                onPress={() => {
+                  setAddNotice(null);
+                  setAddedThisSession(0);
+                  setAddSheetOpen(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Add people to call"
+                style={({ pressed }) => [
+                  callStyles.topCircleBtn,
+                  {
+                    backgroundColor: headerBtnBg,
+                    borderColor: headerBtnBorder,
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="person-add-outline"
+                  size={18}
+                  color={headerBtnIcon}
                 />
-                <CallAction
-                  label="Answer"
-                  icon={video ? "videocam" : "call"}
-                  color="#15876C"
-                  onPress={() => void acceptCall()}
-                />
-              </>
+              </Pressable>
             ) : (
-              <>
-                {!ringing && (
-                  <CallAction
+              <View style={callStyles.topHeaderSpacer} />
+            )}
+          </View>
+
+          {/* Expo Go UI Preview state switcher (never shown in real APK / TestFlight builds) */}
+          {call.isPreview && setPreviewStage ? (
+            <View style={callStyles.previewSwitcher}>
+              {(
+                [
+                  { id: "calling", label: "Calling" },
+                  { id: "ringing", label: "Ringing" },
+                  { id: "incoming", label: "Incoming" },
+                  { id: "connected", label: "Active" },
+                  { id: "group", label: "Group" },
+                ] as const
+              ).map((tab) => {
+                const activeTab =
+                  (tab.id === "group" && isGroup) ||
+                  (tab.id === "incoming" && !isGroup && incoming) ||
+                  (tab.id === "calling" && !isGroup && ringing && !incoming && !peerRinging) ||
+                  (tab.id === "ringing" && !isGroup && ringing && !incoming && peerRinging) ||
+                  (tab.id === "connected" && !isGroup && connected);
+                return (
+                  <Pressable
+                    key={tab.id}
+                    onPress={() => setPreviewStage(tab.id)}
+                    style={[
+                      callStyles.previewChip,
+                      {
+                        backgroundColor: activeTab ? brandAccent : pillBg,
+                        borderColor: activeTab ? brandAccent : pillBorder,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        callStyles.previewChipText,
+                        { color: activeTab ? "#FFFFFF" : heroFg },
+                      ]}
+                    >
+                      {tab.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {/* Floating Local Camera PiP on 1-on-1 Video Calls */}
+          {!isGroup && video && cameraEnabled && (localStream || call.isPreview) ? (
+            <Pressable
+              onPress={() => void flipCamera()}
+              accessibilityRole="button"
+              accessibilityLabel="Flip camera"
+              style={[
+                callStyles.pipContainer,
+                {
+                  top: insets.top + (call.isPreview ? 126 : 92),
+                  width: isCompact ? 86 : 100,
+                  height: isCompact ? 122 : 142,
+                  borderColor: `${brandAccent}88`,
+                },
+              ]}
+            >
+              {localStream ? (
+                <CallMediaView
+                  stream={localStream}
+                  local
+                  facingMode={facingMode}
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : (
+                <LinearGradient
+                  colors={
+                    facingMode === "user"
+                      ? ["#27272A", "#18181B"]
+                      : ["#14532D", "#18181B"]
+                  }
+                  style={callStyles.pipPreviewPlaceholder}
+                >
+                  <Ionicons
+                    name={facingMode === "user" ? "person" : "image-outline"}
+                    size={26}
+                    color="rgba(255,255,255,0.85)"
+                  />
+                  <Text style={callStyles.pipPreviewLabel}>
+                    {facingMode === "user" ? "Front cam" : "Back cam"}
+                  </Text>
+                </LinearGradient>
+              )}
+              <View style={callStyles.pipFlipBadge}>
+                <Ionicons
+                  name="camera-reverse-outline"
+                  size={14}
+                  color="#FFFFFF"
+                />
+              </View>
+            </Pressable>
+          ) : null}
+
+          {/* Center Stage: Group Grid OR Centered Circular Caller Avatar */}
+          {showGroupStage ? (
+            <ScrollView
+              style={callStyles.groupScroll}
+              contentContainerStyle={callStyles.groupGridContent}
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={[callStyles.groupGrid, { maxWidth: gridMaxWidth }]}>
+                {displayedParticipants.map((member, index) => {
+                  const total = displayedParticipants.length;
+                  const layoutMode:
+                    | "solo"
+                    | "duo"
+                    | "trioBottom"
+                    | "grid"
+                    | "compact" =
+                    total === 1
+                      ? "solo"
+                      : total === 2
+                        ? "duo"
+                        : total === 3 && index === 2
+                          ? "trioBottom"
+                          : total >= 5
+                            ? "compact"
+                            : "grid";
+                  const tileHeight =
+                    layoutMode === "solo"
+                      ? tileHeights.solo
+                      : layoutMode === "duo"
+                        ? tileHeights.duo
+                        : layoutMode === "trioBottom"
+                          ? tileHeights.trioBottom
+                          : layoutMode === "compact"
+                            ? tileHeights.compact
+                            : tileHeights.grid;
+                  return (
+                    <GroupParticipantTile
+                      key={member.id}
+                      member={member}
+                      video={video}
+                      revision={groupRevision}
+                      accent={brandAccent}
+                      isDark={isDark}
+                      tileBg={colors.card}
+                      tileBorder={colors.border}
+                      layoutMode={layoutMode}
+                      tileHeight={tileHeight}
+                      avatarUrl={
+                        member.avatarUrl ||
+                        (member.isLocal
+                          ? user?.avatarUrl || undefined
+                          : getContact(member.id)?.avatarUrl)
+                      }
+                    />
+                  );
+                })}
+              </View>
+
+              {displayedParticipants.length === 1 ? (
+                <View style={callStyles.waitingRow}>
+                  <Ionicons
+                    name="radio-outline"
+                    size={15}
+                    color={colors.mutedForeground}
+                  />
+                  <Text
+                    style={[
+                      callStyles.waitingBannerText,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    {invitedNames.length
+                      ? `Waiting for ${invitedNames.join(", ")} to join…`
+                      : "Waiting for others to join…"}
+                  </Text>
+                </View>
+              ) : null}
+            </ScrollView>
+          ) : !showDirectVideo ? (
+            <View style={callStyles.hero}>
+              <View
+                style={[
+                  callStyles.avatarStage,
+                  { width: avatarSize + 64, height: avatarSize + 64 },
+                ]}
+              >
+                {ringing ? (
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      callStyles.avatarPulseRing,
+                      {
+                        width: avatarSize + 18,
+                        height: avatarSize + 18,
+                        borderRadius: (avatarSize + 18) / 2,
+                        borderColor: statusDotColor,
+                        opacity: ringPulseOpacity,
+                        transform: [{ scale: ringPulseScale }],
+                      },
+                    ]}
+                  />
+                ) : null}
+
+                <View
+                  style={[
+                    callStyles.avatarOuterRing,
+                    {
+                      borderColor: connected
+                        ? "rgba(34, 197, 94, 0.52)"
+                        : `${brandAccent}55`,
+                      backgroundColor: connected
+                        ? "rgba(34, 197, 94, 0.1)"
+                        : `${brandAccent}14`,
+                      borderRadius: (avatarSize + 18) / 2,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      callStyles.avatarCircle,
+                      {
+                        backgroundColor: brandAccent,
+                        width: avatarSize,
+                        height: avatarSize,
+                        borderRadius: avatarSize / 2,
+                      },
+                    ]}
+                  >
+                    {avatar ? (
+                      <Image
+                        source={{ uri: avatar }}
+                        style={StyleSheet.absoluteFill}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <Text
+                        style={[
+                          callStyles.initials,
+                          isCompact && { fontSize: 38 },
+                        ]}
+                      >
+                        {initials}
+                      </Text>
+                    )}
+                  </View>
+                </View>
+              </View>
+            </View>
+          ) : (
+            <View style={{ flex: 1 }} />
+          )}
+
+          {/* Bottom Control Dock */}
+          <View style={callStyles.dockWrap}>
+            {incoming ? (
+              <View style={callStyles.incomingDock}>
+                <View style={callStyles.incomingSlot}>
+                  <Pressable
+                    onPress={() => void rejectCall()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Decline call"
+                    style={({ pressed }) => [
+                      callStyles.heroCircleBtn,
+                      callStyles.declineBtn,
+                      { opacity: pressed ? 0.8 : 1 },
+                    ]}
+                  >
+                    <Ionicons
+                      name="call"
+                      size={30}
+                      color="#FFFFFF"
+                      style={{ transform: [{ rotate: "135deg" }] }}
+                    />
+                  </Pressable>
+                  <Text style={[callStyles.incomingLabel, { color: heroFg }]}>
+                    Decline
+                  </Text>
+                </View>
+
+                <View style={callStyles.incomingSlot}>
+                  <Animated.View style={{ transform: [{ scale: acceptPulse }] }}>
+                    <Pressable
+                      onPress={() => void acceptCall()}
+                      accessibilityRole="button"
+                      accessibilityLabel="Accept call"
+                      style={({ pressed }) => [
+                        callStyles.heroCircleBtn,
+                        callStyles.acceptBtn,
+                        { opacity: pressed ? 0.82 : 1 },
+                      ]}
+                    >
+                      <Ionicons
+                        name={video ? "videocam" : "call"}
+                        size={30}
+                        color="#FFFFFF"
+                      />
+                    </Pressable>
+                  </Animated.View>
+                  <Text style={[callStyles.incomingLabel, { color: heroFg }]}>
+                    {isGroup ? "Join" : "Accept"}
+                  </Text>
+                </View>
+              </View>
+            ) : (
+              <View
+                style={[
+                  callStyles.activeDockCard,
+                  {
+                    maxWidth: dockMaxWidth,
+                    backgroundColor: dockBg,
+                    borderColor: dockBorder,
+                    paddingTop: isCompact ? 12 : 15,
+                    paddingBottom: isCompact ? 11 : 13,
+                    gap: isCompact ? 12 : 15,
+                  },
+                ]}
+              >
+                {/* Symmetrical utility actions row */}
+                <View style={callStyles.utilityRow}>
+                  <CallUtilityButton
+                    label={speakerEnabled ? "Speaker on" : "Speaker"}
+                    icon={
+                      speakerEnabled ? "volume-high" : "volume-medium-outline"
+                    }
+                    active={speakerEnabled}
+                    idleBg={utilIdleBg}
+                    idleBorder={utilIdleBorder}
+                    idleIcon={utilIdleIcon}
+                    activeBg={utilActiveBg}
+                    activeIcon={utilActiveIcon}
+                    labelColor={dockFg}
+                    onPress={() => void toggleSpeaker()}
+                  />
+
+                  <CallUtilityButton
                     label={muted ? "Unmute" : "Mute"}
                     icon={muted ? "mic-off" : "mic"}
                     active={muted}
+                    idleBg={utilIdleBg}
+                    idleBorder={utilIdleBorder}
+                    idleIcon={utilIdleIcon}
+                    activeBg={utilActiveBg}
+                    activeIcon={utilActiveIcon}
+                    labelColor={dockFg}
+                    disabled={ringing && !localStream && !groupRoom && !call.isPreview}
                     onPress={toggleMute}
                   />
-                )}
-                {!ringing && video && (
-                  <CallAction
-                    label={cameraEnabled ? "Camera off" : "Camera on"}
-                    icon={cameraEnabled ? "videocam" : "videocam-off"}
-                    active={!cameraEnabled}
-                    onPress={() => void toggleCamera()}
-                  />
-                )}
-                <CallAction
-                  label={ringing ? "Cancel" : "End call"}
-                  icon="call"
-                  hangUp
-                  color="#DC4057"
-                  onPress={() => void endCall()}
-                />
-              </>
+
+                  {video ? (
+                    <CallUtilityButton
+                      label={cameraEnabled ? "Camera" : "Cam off"}
+                      icon={cameraEnabled ? "videocam" : "videocam-off"}
+                      active={!cameraEnabled}
+                      idleBg={utilIdleBg}
+                      idleBorder={utilIdleBorder}
+                      idleIcon={utilIdleIcon}
+                      activeBg={utilActiveBg}
+                      activeIcon={utilActiveIcon}
+                      labelColor={dockFg}
+                      disabled={ringing && !localStream && !groupRoom && !call.isPreview}
+                      onPress={() => void toggleCamera()}
+                    />
+                  ) : null}
+
+                  {video ? (
+                    <CallUtilityButton
+                      label="Flip"
+                      icon="camera-reverse-outline"
+                      idleBg={utilIdleBg}
+                      idleBorder={utilIdleBorder}
+                      idleIcon={utilIdleIcon}
+                      activeBg={utilActiveBg}
+                      activeIcon={utilActiveIcon}
+                      labelColor={dockFg}
+                      disabled={!canFlipCamera}
+                      onPress={() => void flipCamera()}
+                    />
+                  ) : null}
+
+                  {canAddPeople ? (
+                    <CallUtilityButton
+                      label="Add"
+                      icon="person-add-outline"
+                      idleBg={utilIdleBg}
+                      idleBorder={utilIdleBorder}
+                      idleIcon={utilIdleIcon}
+                      activeBg={utilActiveBg}
+                      activeIcon={utilActiveIcon}
+                      labelColor={dockFg}
+                      onPress={() => {
+                        setAddNotice(null);
+                        setAddedThisSession(0);
+                        setAddSheetOpen(true);
+                      }}
+                    />
+                  ) : null}
+                </View>
+
+                {/* Prominent centered End / Leave / Cancel button */}
+                <View style={callStyles.endRow}>
+                  <Pressable
+                    onPress={() => void endCall()}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isGroup
+                        ? "Leave call"
+                        : ringing
+                          ? "Cancel call"
+                          : "End call"
+                    }
+                    style={({ pressed }) => [
+                      callStyles.endCallPill,
+                      { opacity: pressed ? 0.82 : 1 },
+                    ]}
+                  >
+                    <Ionicons
+                      name="call"
+                      size={26}
+                      color="#FFFFFF"
+                      style={{ transform: [{ rotate: "135deg" }] }}
+                    />
+                    <Text style={callStyles.endCallText}>
+                      {isGroup
+                        ? "Leave call"
+                        : ringing
+                          ? "Cancel"
+                          : "End call"}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
             )}
           </View>
         </View>
+
+        {/* Sleek Add Participant Bottom Sheet */}
+        {addSheetOpen ? (
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : undefined}
+            style={callStyles.addSheetOverlay}
+          >
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setAddSheetOpen(false)}
+              accessibilityLabel="Close add participant sheet"
+            />
+            <View
+              style={[
+                callStyles.addSheetCard,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  maxHeight: Math.min(winHeight * 0.78, 560),
+                  paddingBottom: Math.max(insets.bottom, 14) + 10,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  callStyles.addSheetHandle,
+                  { backgroundColor: colors.border },
+                ]}
+              />
+
+              <View style={callStyles.addSheetHeader}>
+                <View style={callStyles.addSheetHeaderCopy}>
+                  <Text
+                    style={[callStyles.addSheetTitle, { color: colors.foreground }]}
+                  >
+                    Add to call
+                  </Text>
+                  <Text
+                    style={[
+                      callStyles.addSheetSubtitle,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    Invite someone to join this {video ? "video" : "voice"} call
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => setAddSheetOpen(false)}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close"
+                  style={({ pressed }) => [
+                    callStyles.addSheetCloseBtn,
+                    {
+                      backgroundColor: colors.secondary,
+                      opacity: pressed ? 0.72 : 1,
+                    },
+                  ]}
+                >
+                  <Ionicons name="close" size={18} color={colors.foreground} />
+                </Pressable>
+              </View>
+
+              {/* Compact "In this call" pill strip */}
+              <View style={callStyles.inCallStripWrap}>
+                <Text
+                  style={[
+                    callStyles.inCallStripLabel,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  In this call
+                </Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={callStyles.inCallStripList}
+                >
+                  {(displayedParticipants.length > 0
+                    ? displayedParticipants
+                    : [
+                        {
+                          id: user?.id ?? "me",
+                          name: "You",
+                          avatarUrl: user?.avatarUrl || undefined,
+                          isLocal: true,
+                          isSpeaking: false,
+                          isMuted: muted,
+                          hasVideo: false,
+                          isRinging: false,
+                        },
+                        {
+                          id: currentPeerContactId ?? "peer",
+                          name: call.peerName,
+                          avatarUrl: avatar,
+                          isLocal: false,
+                          isSpeaking: false,
+                          isMuted: false,
+                          hasVideo: false,
+                          isRinging: ringing,
+                        },
+                      ]
+                  ).map((member) => {
+                    const chipAvatar =
+                      member.avatarUrl ||
+                      (member.isLocal
+                        ? user?.avatarUrl || undefined
+                        : getContact(member.id)?.avatarUrl);
+                    return (
+                      <View
+                        key={member.id}
+                        style={[
+                          callStyles.inCallChip,
+                          {
+                            backgroundColor: colors.secondary,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            callStyles.inCallChipAvatar,
+                            {
+                              backgroundColor: member.isLocal
+                                ? brandAccent
+                                : isDark
+                                  ? "#27272A"
+                                  : "#D4D4D8",
+                            },
+                          ]}
+                        >
+                          {chipAvatar ? (
+                            <Image
+                              source={{ uri: chipAvatar }}
+                              style={StyleSheet.absoluteFill}
+                            />
+                          ) : (
+                            <Text
+                              style={[
+                                callStyles.inCallChipInitials,
+                                {
+                                  color:
+                                    member.isLocal || isDark
+                                      ? "#FFFFFF"
+                                      : "#18181B",
+                                },
+                              ]}
+                            >
+                              {initialsOf(member.name)}
+                            </Text>
+                          )}
+                        </View>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            callStyles.inCallChipName,
+                            { color: colors.foreground },
+                          ]}
+                        >
+                          {member.name.split(" ")[0]}
+                        </Text>
+                        <View
+                          style={[
+                            callStyles.inCallChipDot,
+                            {
+                              backgroundColor: member.isRinging
+                                ? "#F59E0B"
+                                : "#22C55E",
+                            },
+                          ]}
+                        />
+                      </View>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
+              <View
+                style={[
+                  callStyles.addSearchBox,
+                  { backgroundColor: colors.input, borderColor: colors.border },
+                ]}
+              >
+                <Ionicons
+                  name="search-outline"
+                  size={18}
+                  color={colors.mutedForeground}
+                />
+                <TextInput
+                  value={addSearch}
+                  onChangeText={setAddSearch}
+                  placeholder="Search contacts or Eventis users..."
+                  placeholderTextColor={colors.mutedForeground}
+                  style={[
+                    callStyles.addSearchInput,
+                    { color: colors.foreground },
+                  ]}
+                  autoCorrect={false}
+                />
+                {searchingDirectory ? (
+                  <ActivityIndicator size="small" color={brandAccent} />
+                ) : addSearch ? (
+                  <Pressable onPress={() => setAddSearch("")} hitSlop={8}>
+                    <Ionicons
+                      name="close-circle"
+                      size={18}
+                      color={colors.mutedForeground}
+                    />
+                  </Pressable>
+                ) : null}
+              </View>
+
+              {addNotice ? (
+                <View
+                  style={[
+                    callStyles.addNoticeRow,
+                    { backgroundColor: `${brandAccent}16` },
+                  ]}
+                >
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={16}
+                    color={brandAccent}
+                  />
+                  <Text
+                    style={[callStyles.addNoticeText, { color: colors.foreground }]}
+                  >
+                    {addNotice}
+                  </Text>
+                </View>
+              ) : null}
+
+              <FlatList
+                data={addableContacts}
+                keyExtractor={(item) => item.id}
+                keyboardShouldPersistTaps="handled"
+                style={callStyles.addList}
+                showsVerticalScrollIndicator={false}
+                ListEmptyComponent={
+                  <Text
+                    style={[
+                      callStyles.addEmptyText,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    {addSearch.trim()
+                      ? "No Eventis users found."
+                      : "Type a name or phone to find Eventis users."}
+                  </Text>
+                }
+                renderItem={({ item }) => {
+                  const activeMember = displayedParticipants.find(
+                    (p) => p.id === item.id,
+                  );
+                  const alreadyIn = Boolean(
+                    activeParticipantIds.has(item.id) && !activeMember?.isRinging,
+                  );
+                  const isRingingInvite = Boolean(
+                    activeMember?.isRinging ||
+                      (!alreadyIn && invitedNames.includes(item.name)),
+                  );
+                  const busy = addBusyId === item.id;
+                  return (
+                    <View
+                      style={[
+                        callStyles.addRow,
+                        { borderBottomColor: colors.border },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          callStyles.addAvatar,
+                          { backgroundColor: colors.secondary },
+                        ]}
+                      >
+                        {item.avatarUrl ? (
+                          <Image
+                            source={{ uri: item.avatarUrl }}
+                            style={StyleSheet.absoluteFill}
+                          />
+                        ) : (
+                          <Text
+                            style={[
+                              callStyles.addAvatarText,
+                              { color: colors.foreground },
+                            ]}
+                          >
+                            {initialsOf(item.name)}
+                          </Text>
+                        )}
+                      </View>
+                      <View style={callStyles.addRowCopy}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            callStyles.addRowName,
+                            { color: colors.foreground },
+                          ]}
+                        >
+                          {item.name}
+                        </Text>
+                        {item.phone ? (
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              callStyles.addRowSub,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            {item.phone}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <Pressable
+                        disabled={alreadyIn || isRingingInvite || Boolean(addBusyId)}
+                        onPress={() => void handleInvitePerson(item)}
+                        style={({ pressed }) => [
+                          callStyles.addActionBtn,
+                          {
+                            backgroundColor:
+                              alreadyIn || isRingingInvite
+                                ? colors.secondary
+                                : brandAccent,
+                            opacity: pressed ? 0.78 : 1,
+                          },
+                        ]}
+                      >
+                        {busy ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : alreadyIn ? (
+                          <View style={callStyles.addActionInner}>
+                            <Ionicons
+                              name="checkmark"
+                              size={14}
+                              color="#22C55E"
+                            />
+                            <Text
+                              style={[
+                                callStyles.addActionBtnText,
+                                { color: colors.mutedForeground },
+                              ]}
+                            >
+                              In call
+                            </Text>
+                          </View>
+                        ) : isRingingInvite ? (
+                          <View style={callStyles.addActionInner}>
+                            <View style={callStyles.ringingSmallDot} />
+                            <Text
+                              style={[
+                                callStyles.addActionBtnText,
+                                { color: colors.foreground },
+                              ]}
+                            >
+                              Ringing
+                            </Text>
+                          </View>
+                        ) : (
+                          <View style={callStyles.addActionInner}>
+                            <Ionicons name="add" size={16} color="#FFFFFF" />
+                            <Text style={callStyles.addActionBtnText}>Add</Text>
+                          </View>
+                        )}
+                      </Pressable>
+                    </View>
+                  );
+                }}
+              />
+
+              {addedThisSession > 0 ? (
+                <Pressable
+                  onPress={() => setAddSheetOpen(false)}
+                  style={({ pressed }) => [
+                    callStyles.addDoneBtn,
+                    {
+                      backgroundColor: colors.foreground,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      callStyles.addDoneBtnText,
+                      { color: colors.background },
+                    ]}
+                  >
+                    Back to call ({Math.max(displayedParticipants.length, 2)})
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </KeyboardAvoidingView>
+        ) : null}
       </View>
     </Modal>
   );
 }
 
-function CallDuration({ start }: { start: number }) {
+function GroupParticipantTile({
+  member,
+  video,
+  revision,
+  accent,
+  isDark,
+  tileBg,
+  tileBorder,
+  layoutMode,
+  tileHeight,
+  avatarUrl,
+}: {
+  member: GroupCallParticipant;
+  video: boolean;
+  revision: number;
+  accent: string;
+  isDark: boolean;
+  tileBg: string;
+  tileBorder: string;
+  layoutMode: "solo" | "duo" | "trioBottom" | "grid" | "compact";
+  tileHeight: number;
+  avatarUrl?: string;
+}) {
+  const hasVisualMedia = Boolean(
+    (video && member.hasVideo && member.participant) || avatarUrl,
+  );
+  const isCompactAvatar =
+    layoutMode === "trioBottom" || layoutMode === "compact" || tileHeight <= 132;
+  const tileSizeStyle =
+    layoutMode === "solo"
+      ? callStyles.groupTileSolo
+      : layoutMode === "duo"
+        ? callStyles.groupTileDuo
+        : layoutMode === "trioBottom"
+          ? callStyles.groupTileTrioBottom
+          : layoutMode === "compact"
+            ? callStyles.groupTileCompact
+            : callStyles.groupTilePair;
+
+  return (
+    <View
+      style={[
+        callStyles.groupTile,
+        tileSizeStyle,
+        { height: tileHeight },
+        !isDark && callStyles.groupTileLightShadow,
+        {
+          backgroundColor: tileBg,
+          borderColor: member.isSpeaking
+            ? "#22C55E"
+            : member.isRinging
+              ? `${accent}66`
+              : tileBorder,
+          borderWidth: member.isSpeaking ? 1.75 : StyleSheet.hairlineWidth,
+          opacity: member.isRinging ? 0.92 : 1,
+        },
+      ]}
+    >
+      {video && member.hasVideo && member.participant ? (
+        <BroadcastVideo participant={member.participant} revision={revision} />
+      ) : avatarUrl ? (
+        <>
+          <Image
+            source={{ uri: avatarUrl }}
+            style={StyleSheet.absoluteFill}
+            resizeMode="cover"
+          />
+          <LinearGradient
+            colors={["transparent", "rgba(0,0,0,0.68)"]}
+            style={callStyles.groupTileScrim}
+            pointerEvents="none"
+          />
+        </>
+      ) : (
+        <View style={callStyles.groupAvatarWrap}>
+          <View
+            style={[
+              callStyles.groupAvatarCircle,
+              isCompactAvatar && callStyles.groupAvatarCircleCompact,
+              {
+                backgroundColor: member.isLocal
+                  ? accent
+                  : isDark
+                    ? "#27272A"
+                    : "#71717A",
+              },
+            ]}
+          >
+            <Text
+              style={[
+                callStyles.groupAvatarInitials,
+                isCompactAvatar && callStyles.groupAvatarInitialsCompact,
+              ]}
+            >
+              {initialsOf(member.name)}
+            </Text>
+          </View>
+        </View>
+      )}
+
+      {member.isRinging ? (
+        <View style={callStyles.groupRingingTopBadge}>
+          <View style={callStyles.ringingSmallDot} />
+          <Text style={callStyles.groupRingingTopText}>Ringing…</Text>
+        </View>
+      ) : null}
+
+      <View style={callStyles.groupTileFooter}>
+        <Text
+          numberOfLines={1}
+          style={[
+            callStyles.groupTileName,
+            {
+              backgroundColor: hasVisualMedia
+                ? "rgba(0,0,0,0.56)"
+                : isDark
+                  ? "rgba(255,255,255,0.09)"
+                  : "rgba(0,0,0,0.06)",
+              color: hasVisualMedia || isDark ? "#FFFFFF" : "#18181B",
+            },
+          ]}
+        >
+          {member.name}
+        </Text>
+        {!member.isRinging ? (
+          <View
+            style={[
+              callStyles.groupMicBadge,
+              {
+                backgroundColor: member.isMuted
+                  ? "rgba(239,68,68,0.88)"
+                  : member.isSpeaking
+                    ? "rgba(34,197,94,0.92)"
+                    : hasVisualMedia
+                      ? "rgba(0,0,0,0.54)"
+                      : isDark
+                        ? "rgba(255,255,255,0.14)"
+                        : "rgba(0,0,0,0.12)",
+              },
+            ]}
+          >
+            <Ionicons
+              name={member.isMuted ? "mic-off" : "mic"}
+              size={11}
+              color={
+                member.isMuted || member.isSpeaking || hasVisualMedia || isDark
+                  ? "#FFFFFF"
+                  : "#18181B"
+              }
+            />
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function CallDuration({
+  start,
+  compact = false,
+  color,
+  onPhoto = false,
+}: {
+  start: number;
+  compact?: boolean;
+  color?: string;
+  onPhoto?: boolean;
+}) {
   const [seconds, setSeconds] = useState(() =>
-    Math.floor((Date.now() - start) / 1000),
+    Math.max(0, Math.floor((Date.now() - start) / 1000)),
   );
   useEffect(() => {
     const timer = setInterval(
-      () => setSeconds(Math.floor((Date.now() - start) / 1000)),
+      () => setSeconds(Math.max(0, Math.floor((Date.now() - start) / 1000))),
       1000,
     );
     return () => clearInterval(timer);
   }, [start]);
+  const mins = Math.floor(seconds / 60);
+  const secs = String(seconds % 60).padStart(2, "0");
   return (
-    <Text style={callStyles.status}>
-      {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+    <Text
+      style={[
+        compact ? callStyles.videoTimer : callStyles.statusText,
+        color ? { color } : undefined,
+        onPhoto ? callStyles.statusTextOnPhoto : undefined,
+      ]}
+    >
+      {String(mins).padStart(2, "0")}:{secs}
     </Text>
   );
 }
 
-function CallAction({
+function CallUtilityButton({
   label,
   icon,
-  color,
   active,
-  hangUp,
+  disabled,
+  idleBg,
+  idleBorder,
+  idleIcon,
+  activeBg,
+  activeIcon,
+  labelColor,
   onPress,
 }: {
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
-  color?: string;
   active?: boolean;
-  hangUp?: boolean;
+  disabled?: boolean;
+  idleBg: string;
+  idleBorder: string;
+  idleIcon: string;
+  activeBg: string;
+  activeIcon: string;
+  labelColor: string;
   onPress: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{
+        selected: Boolean(active),
+        disabled: Boolean(disabled),
+      }}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
-        callStyles.action,
-        { opacity: pressed ? 0.7 : 1 },
+        callStyles.utilitySlot,
+        { opacity: disabled ? 0.4 : pressed ? 0.72 : 1 },
       ]}
     >
       <View
         style={[
-          callStyles.button,
-          { backgroundColor: color ?? (active ? "#E2F0EF" : "#32465A") },
+          callStyles.utilityCircle,
+          active
+            ? { backgroundColor: activeBg }
+            : { backgroundColor: idleBg, borderWidth: 1, borderColor: idleBorder },
         ]}
       >
         <Ionicons
           name={icon}
-          size={26}
-          color={active ? "#192E40" : "#FFFFFF"}
-          style={hangUp && { transform: [{ rotate: "135deg" }] }}
+          size={22}
+          color={active ? activeIcon : idleIcon}
         />
       </View>
-      <Text style={callStyles.buttonLabel}>{label}</Text>
+      <Text numberOfLines={1} style={[callStyles.utilityLabel, { color: labelColor }]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
 
 const callStyles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#101D2C" },
-  layout: { flex: 1, paddingHorizontal: 20, justifyContent: "space-between" },
-  header: { alignItems: "flex-start" },
-  kind: {
-    flexDirection: "row",
-    gap: 8,
+  minimizedHost: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 9999,
+  },
+  minimizedPillWrap: {
+    position: "absolute",
+    left: 12,
+    right: 12,
     alignItems: "center",
-    backgroundColor: "#192B3DDD",
-    paddingHorizontal: 14,
+  },
+  minimizedPill: {
+    width: "100%",
+    maxWidth: 440,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingLeft: 8,
+    paddingRight: 10,
     paddingVertical: 8,
-    borderRadius: 24,
-  },
-  kindLabel: {
-    color: "#DCF1F0",
-    fontFamily: "Inter_600SemiBold",
-    fontSize: 14,
-  },
-  identity: { alignItems: "center", paddingHorizontal: 12 },
-  halo: {
-    padding: 9,
-    borderRadius: 80,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#6C8C9860",
-    backgroundColor: "#749A9A19",
+    shadowColor: "#000",
+    shadowOpacity: 0.28,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 10,
   },
-  avatar: {
-    height: 106,
-    width: 106,
-    borderRadius: 53,
+  minimizedMainPress: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minWidth: 0,
+  },
+  minimizedVideoThumb: {
+    width: 38,
+    height: 46,
+    borderRadius: 10,
     overflow: "hidden",
-    backgroundColor: "#416C70",
+    backgroundColor: "#18181B",
+  },
+  minimizedAvatarWrap: {
+    position: "relative",
+    width: 38,
+    height: 38,
+  },
+  minimizedAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: "center",
     justifyContent: "center",
+    overflow: "hidden",
   },
-  initials: { color: "#F1FAF8", fontSize: 38, fontFamily: "Inter_600SemiBold" },
-  name: {
-    marginTop: 24,
-    color: "white",
-    textAlign: "center",
-    fontSize: 32,
+  minimizedInitials: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
     fontFamily: "Inter_700Bold",
   },
-  status: {
-    marginTop: 7,
-    color: "#CCDAE2",
-    textAlign: "center",
-    fontSize: 16,
-    fontVariant: ["tabular-nums"],
-  },
-  caption: {
-    marginTop: 8,
-    maxWidth: "66%",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    backgroundColor: "#101D2CCE",
-    borderRadius: 12,
-    alignItems: "flex-start",
-  },
-  videoName: { fontSize: 18, fontFamily: "Inter_700Bold", color: "white" },
-  preview: {
+  minimizedDot: {
     position: "absolute",
-    right: 18,
-    height: 112,
-    width: 80,
-    borderRadius: 16,
-    backgroundColor: "#24354A",
-    borderWidth: 1,
-    borderColor: "#A4BAC1",
-    overflow: "hidden",
+    right: -1,
+    bottom: -1,
+    width: 11,
+    height: 11,
+    borderRadius: 5.5,
+    borderWidth: 2,
+    borderColor: "#0F172A",
   },
-  controls: {
-    alignSelf: "center",
+  minimizedCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  minimizedName: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+  },
+  minimizedMetaRow: {
     flexDirection: "row",
-    gap: 16,
-    backgroundColor: "#112132EB",
-    borderRadius: 30,
-    paddingHorizontal: 18,
-    paddingVertical: 15,
+    alignItems: "center",
+    gap: 5,
   },
-  action: { alignItems: "center", gap: 7, minWidth: 58 },
-  button: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+  minimizedStatus: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    flexShrink: 1,
+  },
+  minimizedHint: {
+    color: "rgba(255,255,255,0.58)",
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+  },
+  minimizedActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  minimizedActionBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
   },
-  buttonLabel: {
-    color: "white",
-    fontSize: 12,
+
+  screen: { flex: 1, backgroundColor: "#111113" },
+  layout: { flex: 1, paddingHorizontal: 18, justifyContent: "space-between" },
+  unifiedHeaderRow: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingTop: 2,
+  },
+  topCircleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  topHeaderSpacer: {
+    width: 40,
+    height: 40,
+  },
+  headerIdentityCenter: {
+    flex: 1,
+    alignItems: "center",
+    paddingHorizontal: 4,
+    gap: 3,
+  },
+  encryptedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    opacity: 0.78,
+  },
+  encryptedText: {
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+  },
+  headerCallerName: {
+    fontSize: 23,
+    lineHeight: 28,
+    letterSpacing: -0.4,
+    fontFamily: "Inter_700Bold",
+    textAlign: "center",
+    marginTop: 1,
+  },
+  headerCallerNameCompact: {
+    fontSize: 19,
+    lineHeight: 24,
+  },
+  headerStatusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    marginTop: 1,
+  },
+  headerStatusText: {
+    fontSize: 14,
+    fontFamily: "Inter_500Medium",
+    fontVariant: ["tabular-nums"],
+  },
+  videoTopScrim: { position: "absolute", top: 0, left: 0, right: 0, height: 150 },
+  videoBottomScrim: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 220,
+  },
+  photoTopScrim: { position: "absolute", top: 0, left: 0, right: 0, height: 290 },
+  photoBottomScrim: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 310,
+  },
+  groupTileScrim: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 88,
+  },
+
+  topBar: { alignItems: "center", width: "100%" },
+  videoHeaderRow: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  videoHeaderCard: {
+    flexShrink: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    maxWidth: "74%",
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 18,
+    backgroundColor: "rgba(0,0,0,0.58)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+  },
+  groupHeaderRow: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingTop: 2,
+  },
+  groupHeaderSpacer: {
+    width: 40,
+    height: 40,
+  },
+  groupHeaderCenter: {
+    flex: 1,
+    alignItems: "center",
+  },
+  groupHeaderTitle: {
+    fontSize: 18,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
+    textAlign: "center",
+  },
+  groupHeaderMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    marginTop: 3,
+  },
+  topAddBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  serviceBadgeDot: { width: 7, height: 7, borderRadius: 3.5 },
+  videoHeaderCopy: { flexShrink: 1 },
+  videoName: { color: "#FFFFFF", fontSize: 16, fontFamily: "Inter_700Bold" },
+  videoMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 2,
+  },
+  videoTimer: {
+    color: "rgba(255,255,255,0.85)",
+    fontSize: 12.5,
     fontFamily: "Inter_600SemiBold",
+    fontVariant: ["tabular-nums"],
+  },
+  videoSubError: {
+    color: "#FCA5A5",
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+  },
+
+  pipContainer: {
+    position: "absolute",
+    right: 18,
+    width: 102,
+    height: 146,
+    borderRadius: 20,
+    backgroundColor: "#18181B",
+    borderWidth: 1.5,
+    overflow: "hidden",
+    shadowColor: "#000",
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
+  },
+  pipFlipBadge: {
+    position: "absolute",
+    right: 8,
+    bottom: 8,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: "rgba(0,0,0,0.55)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pipPreviewPlaceholder: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  pipPreviewLabel: {
+    color: "rgba(255,255,255,0.88)",
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+  },
+  previewSwitcher: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 6,
+    marginTop: 8,
+  },
+  previewChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  previewChipText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+  },
+
+  groupScroll: { flex: 1, marginVertical: 10 },
+  groupGridContent: {
+    flexGrow: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 4,
+  },
+  groupGrid: {
+    width: "100%",
+    maxWidth: 356,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    justifyContent: "space-between",
+  },
+  groupTile: {
+    borderRadius: 18,
+    overflow: "hidden",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  groupTileLightShadow: {
+    shadowColor: "#000",
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
+  },
+  groupTileSolo: {
+    width: "78%",
+    marginHorizontal: "11%",
+    height: 210,
+  },
+  groupTileDuo: {
+    width: "48.6%",
+    height: 182,
+  },
+  groupTileTrioBottom: {
+    width: "100%",
+    height: 122,
+  },
+  groupTilePair: {
+    width: "48.6%",
+    height: 150,
+  },
+  groupTileCompact: {
+    width: "48.6%",
+    height: 124,
+  },
+  groupAvatarWrap: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingBottom: 14,
+  },
+  groupAvatarCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  groupAvatarCircleCompact: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+  },
+  groupAvatarInitials: {
+    color: "#FFFFFF",
+    fontSize: 20,
+    fontFamily: "Inter_700Bold",
+  },
+  groupAvatarInitialsCompact: {
+    fontSize: 17,
+  },
+  groupRingingTopBadge: {
+    position: "absolute",
+    top: 8,
+    left: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(0,0,0,0.58)",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+  },
+  groupRingingTopText: {
+    color: "#FFFFFF",
+    fontSize: 10.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  groupTileFooter: {
+    position: "absolute",
+    left: 8,
+    right: 8,
+    bottom: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  groupTileName: {
+    flexShrink: 1,
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+    overflow: "hidden",
+  },
+  groupMicBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  waitingRow: {
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingVertical: 4,
+  },
+  waitingBannerText: {
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+  },
+
+  hero: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 10,
+    paddingBottom: 18,
+  },
+  heroWithFullPhoto: {
+    flex: 1,
+    justifyContent: "flex-start",
+    paddingTop: 8,
+    paddingBottom: 0,
+  },
+  avatarStage: {
+    width: 180,
+    height: 180,
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  avatarPulseRing: {
+    position: "absolute",
+    borderWidth: 2,
+  },
+  avatarOuterRing: {
+    padding: 8,
+    borderRadius: 74,
+    borderWidth: 1.5,
+  },
+  avatarCircle: {
+    width: 124,
+    height: 124,
+    borderRadius: 62,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  initials: { color: "#FFFFFF", fontSize: 42, fontFamily: "Inter_700Bold" },
+  peerName: {
+    marginTop: 18,
+    color: "#FFFFFF",
+    textAlign: "center",
+    fontSize: 30,
+    lineHeight: 36,
+    letterSpacing: -0.5,
+    fontFamily: "Inter_700Bold",
+  },
+  peerNameOnPhoto: {
+    marginTop: 6,
+    fontSize: 34,
+    lineHeight: 40,
+    textShadowColor: "rgba(0,0,0,0.65)",
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 10,
+  },
+  subtleHintOnPhoto: {
+    color: "rgba(255,255,255,0.86)",
+    textShadowColor: "rgba(0,0,0,0.6)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 6,
+  },
+  statusRow: {
+    marginTop: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  statusErrorPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  statusDot: { width: 8, height: 8, borderRadius: 4 },
+  statusText: {
+    color: "#FFFFFF",
+    fontSize: 15.5,
+    fontFamily: "Inter_500Medium",
+    fontVariant: ["tabular-nums"],
+  },
+  statusTextOnPhoto: {
+    textShadowColor: "rgba(0,0,0,0.65)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 6,
+  },
+  subtleHint: {
+    marginTop: 10,
+    color: "rgba(255,255,255,0.62)",
+    fontSize: 12.5,
+    textAlign: "center",
+    fontFamily: "Inter_400Regular",
+  },
+
+  dockWrap: { width: "100%", alignItems: "center" },
+
+  incomingDock: {
+    width: "100%",
+    maxWidth: 320,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+  },
+  incomingSlot: { alignItems: "center", gap: 10 },
+  heroCircleBtn: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowOpacity: 0.42,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
+  },
+  declineBtn: { backgroundColor: "#EF4444", shadowColor: "#EF4444" },
+  acceptBtn: { backgroundColor: "#22C55E", shadowColor: "#22C55E" },
+  incomingLabel: {
+    color: "rgba(255,255,255,0.92)",
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+
+  activeDockCard: {
+    width: "100%",
+    maxWidth: 400,
+    borderRadius: 32,
+    paddingHorizontal: 14,
+    paddingTop: 16,
+    paddingBottom: 14,
+    gap: 16,
+    backgroundColor: "rgba(20, 20, 22, 0.88)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)",
+  },
+  utilityRow: {
+    flexDirection: "row",
+    justifyContent: "space-evenly",
+    alignItems: "flex-start",
+    gap: 4,
+  },
+  utilitySlot: { alignItems: "center", gap: 6, minWidth: 56 },
+  utilityCircle: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  utilityLabel: {
+    color: "rgba(255,255,255,0.88)",
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+  },
+
+  endRow: { alignItems: "center" },
+  endCallPill: {
+    width: "100%",
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: "#EF4444",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    shadowColor: "#EF4444",
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 6,
+  },
+  endCallText: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontFamily: "Inter_700Bold",
+  },
+
+  addSheetOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(0,0,0,0.58)",
+    justifyContent: "flex-end",
+  },
+  addSheetCard: {
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderTopWidth: 1,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    maxHeight: "78%",
+    gap: 12,
+  },
+  addSheetHandle: {
+    alignSelf: "center",
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+  },
+  addSheetHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  addSheetHeaderCopy: {
+    flex: 1,
+  },
+  addSheetTitle: {
+    fontSize: 19,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
+  },
+  addSheetSubtitle: {
+    fontSize: 12.5,
+    fontFamily: "Inter_400Regular",
+    marginTop: 2,
+  },
+  addSheetCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  inCallStripWrap: {
+    gap: 6,
+  },
+  inCallStripLabel: {
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+    textTransform: "uppercase",
+    letterSpacing: 0.4,
+  },
+  inCallStripList: {
+    gap: 8,
+    paddingRight: 8,
+  },
+  inCallChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingLeft: 4,
+    paddingRight: 10,
+    paddingVertical: 4,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  inCallChipAvatar: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  inCallChipInitials: {
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+  },
+  inCallChipName: {
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+    maxWidth: 90,
+  },
+  inCallChipDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  addSearchBox: {
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  addSearchInput: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: "Inter_400Regular",
+    paddingVertical: 0,
+  },
+  addNoticeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+  },
+  addNoticeText: {
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  addList: { maxHeight: 300 },
+  addEmptyText: {
+    textAlign: "center",
+    paddingVertical: 26,
+    fontSize: 13.5,
+    fontFamily: "Inter_400Regular",
+  },
+  addRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  addAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addAvatarText: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+  },
+  addRowCopy: { flex: 1 },
+  addRowName: {
+    fontSize: 15,
+    fontFamily: "Inter_600SemiBold",
+  },
+  addRowSub: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    marginTop: 1,
+  },
+  addActionBtn: {
+    minWidth: 80,
+    height: 34,
+    borderRadius: 17,
+    paddingHorizontal: 13,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addActionInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  ringingSmallDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "#F59E0B",
+  },
+  addActionBtnText: {
+    color: "#FFFFFF",
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
+  },
+  addDoneBtn: {
+    height: 46,
+    borderRadius: 23,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 2,
+  },
+  addDoneBtnText: {
+    fontSize: 14.5,
+    fontFamily: "Inter_700Bold",
   },
 });
 
 function CallMediaView({
   stream,
   local = false,
+  facingMode = "user",
   style,
 }: {
   stream: any;
   local?: boolean;
+  facingMode?: CameraFacingMode;
   style?: any;
 }) {
   if (Platform.OS === "web")
-    return <WebCallVideo stream={stream} local={local} style={style} />;
+    return (
+      <WebCallVideo
+        stream={stream}
+        local={local}
+        facingMode={facingMode}
+        style={style}
+      />
+    );
   const { RTCView } =
     require("@livekit/react-native-webrtc") as typeof import("@livekit/react-native-webrtc");
   return (
     <RTCView
       streamURL={stream?.toURL?.()}
-      mirror={local}
+      mirror={local && facingMode === "user"}
       zOrder={local ? 1 : 0}
       objectFit="cover"
       style={style}
@@ -376,10 +2837,12 @@ function CallMediaView({
 function WebCallVideo({
   stream,
   local,
+  facingMode = "user",
   style,
 }: {
   stream: any;
   local: boolean;
+  facingMode?: CameraFacingMode;
   style?: any;
 }) {
   const ref = useRef<any>(null);
@@ -394,6 +2857,12 @@ function WebCallVideo({
     autoPlay: true,
     playsInline: true,
     muted: local,
-    style: { width: "100%", height: "100%", objectFit: "cover", ...style },
+    style: {
+      width: "100%",
+      height: "100%",
+      objectFit: "cover",
+      transform: local && facingMode === "user" ? "scaleX(-1)" : undefined,
+      ...style,
+    },
   });
 }

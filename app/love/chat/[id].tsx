@@ -1,10 +1,13 @@
 import { ChatActionSheet } from "@/components/ChatActionSheet";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { ChatEmojiPicker } from "@/components/ChatEmojiPicker";
+import { ChatPopupMenu, type ChatMenuAnchor } from "@/components/ChatPopupMenu";
 import { ChatQuickReplyPanel } from "@/components/ChatQuickReplyPanel";
 import { ChatVideoBubble } from "@/components/ChatVideoBubble";
+import { MediaPreviewModal, type PreviewMediaItem } from "@/components/MediaPreviewModal";
 import { MessageReactions, ReactionPicker } from "@/components/MessageReactions";
 import { VoiceNoteBubble } from "@/components/VoiceNoteBubble";
+import { WhatsAppAttachmentDrawer } from "@/components/WhatsAppAttachmentDrawer";
 import { useConnectionActions } from "@/components/love/ConnectionRequests";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import { useLoveConnect } from "@/components/love/UpgradePrompt";
@@ -14,12 +17,16 @@ import { useChat } from "@/context/ChatContext";
 import { useFindLoveChat } from "@/context/FindLoveChatContext";
 import { useFindLoveDemo } from "@/context/FindLoveDemoContext";
 import { useLoveProfiles } from "@/context/LoveProfilesContext";
+import { KeyboardAvoidingView, useKeyboardState } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
-import { useColors } from "@/hooks/useColors";
+import { useChatBottomInset } from "@/hooks/useChatBottomInset";
+import { useFindLoveChatColors } from "@/hooks/useChatColors";
+import { mediaUnavailableReason } from "@/services/liveMedia";
 import { USE_FINDLOVE_API } from "@/services/findLoveService";
 import { api } from "@/utils/apiClient";
+import { formatChatDayLabel } from "@/utils/chatDates";
+import { formatCallDurationLabel, parseRichMessageContent } from "@/utils/chatRichMessages";
 import {
-  formatChatDay,
   formatMessageTime,
   loveMessagePreview,
   startsNewDay,
@@ -29,7 +36,7 @@ import {
 } from "@/utils/findLoveChat";
 import { LOVE_REQUEST_MESSAGE_MAX, messagesLeft } from "@/utils/findLoveConnections";
 import { presenceLabel } from "@/utils/findLoveDiscovery";
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
@@ -37,12 +44,13 @@ import {
   useAudioRecorder,
   useAudioRecorderState,
 } from "expo-audio";
+import Constants, { ExecutionEnvironment } from "expo-constants";
 import * as Clipboard from "expo-clipboard";
 import * as DocumentPicker from "expo-document-picker";
 import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -59,7 +67,6 @@ import {
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
 const NO_MESSAGES: LoveChatMessage[] = [];
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
@@ -100,6 +107,7 @@ function LoveMessageBubble({
   onReply,
   onLongPress,
   onImagePress,
+  onCallBack,
 }: {
   item: LoveChatMessage;
   previous?: LoveChatMessage;
@@ -110,13 +118,24 @@ function LoveMessageBubble({
   onReply: (message: LoveChatMessage) => void;
   onLongPress: (message: LoveChatMessage) => void;
   onImagePress: (uri: string) => void;
+  onCallBack?: (type: "VOICE" | "VIDEO") => void;
 }) {
-  const colors = useColors();
+  const colors = useFindLoveChatColors();
   const swipeRef = useRef<SwipeableMethods>(null);
-  const plain = item.kind === "voice" || item.kind === "document";
+  const parsed = item.kind === "text" ? parseRichMessageContent(item.text) : null;
+  const callInfo = parsed?.callInfo;
+  const displayText = parsed ? parsed.text : "";
+  const plain = item.kind === "document";
   const isMedia = item.kind === "image" || item.kind === "video";
-  const textColor = item.own && !plain ? "#FFFFFF" : colors.foreground;
-  const metaColor = item.own && !plain ? "rgba(255,255,255,0.75)" : colors.mutedForeground;
+  const newDay = startsNewDay(item, previous);
+  const grouped =
+    !newDay &&
+    Boolean(previous) &&
+    previous!.own === item.own &&
+    Date.parse(item.sentAt) - Date.parse(previous!.sentAt) < 300000;
+  const textColor = item.own && !plain ? colors.outgoingText : colors.incomingText;
+  const metaColor = item.own && !plain ? colors.outgoingMeta : colors.incomingMeta;
+  const ownOnDark = item.own && !plain && colors.outgoingIsDark;
 
   const openActions = () => {
     if (!item.id.startsWith("local-")) onLongPress(item);
@@ -124,9 +143,21 @@ function LoveMessageBubble({
 
   return (
     <View>
-      {startsNewDay(item, previous) ? (
-        <View style={[styles.dayDivider, { backgroundColor: colors.secondary }]}>
-          <Text style={[styles.dayText, { color: colors.mutedForeground }]}>{formatChatDay(item.sentAt)}</Text>
+      {newDay ? (
+        <View style={styles.dayWrap}>
+          <View
+            style={[
+              styles.dayDivider,
+              {
+                backgroundColor: colors.datePillBg,
+                borderColor: colors.isDark ? colors.border : "rgba(0,0,0,0.06)",
+              },
+            ]}
+          >
+            <Text style={[styles.dayText, { color: colors.datePillText }]}>
+              {formatChatDayLabel(item.sentAt)}
+            </Text>
+          </View>
         </View>
       ) : null}
 
@@ -148,114 +179,242 @@ function LoveMessageBubble({
           onReply(item);
         }}
       >
-        <View style={[styles.messageRow, item.own ? styles.ownRow : styles.otherRow]}>
-          <Pressable
-            onLongPress={openActions}
-            onPress={
-              item.kind === "image"
-                ? () => onImagePress(item.uri)
-                : Platform.OS === "web"
-                  ? openActions
-                  : undefined
-            }
-            delayLongPress={280}
-            onAccessibilityTap={openActions}
-            accessibilityRole="button"
-            accessibilityLabel={`${item.own ? "You" : peerUsername}: ${loveMessagePreview(item)}`}
-            accessibilityHint="Long press for message actions"
-            style={[
-              styles.bubble,
-              isMedia && styles.mediaBubble,
-              highlighted
-                ? { backgroundColor: colors.secondary, borderColor: colors.primary, borderWidth: 1.5 }
-                : item.own && !plain
-                  ? { backgroundColor: colors.primary }
-                  : { backgroundColor: item.own ? colors.glass : colors.card, borderColor: colors.border, borderWidth: 1 },
-            ]}
-          >
-            {item.replyTo ? (
-              <View
-                style={[
-                  styles.quote,
-                  {
-                    borderLeftColor: item.own && !plain ? "#FFFFFF" : colors.primary,
-                    backgroundColor: item.own && !plain ? "rgba(0,0,0,0.18)" : colors.secondary,
-                  },
-                ]}
-              >
-                <Text
-                  style={[styles.quoteAuthor, { color: item.own && !plain ? "#FFFFFF" : colors.primary }]}
-                  numberOfLines={1}
+        <View
+          style={[
+            styles.messageRow,
+            item.own ? styles.ownRow : styles.otherRow,
+            { marginTop: grouped ? 2 : 7 },
+          ]}
+        >
+          <View style={[styles.bubbleColumn, { alignItems: item.own ? "flex-end" : "flex-start" }]}>
+            <Pressable
+              onLongPress={openActions}
+              onPress={
+                item.kind === "image"
+                  ? () => onImagePress(item.uri)
+                  : Platform.OS === "web"
+                    ? openActions
+                    : undefined
+              }
+              delayLongPress={280}
+              onAccessibilityTap={openActions}
+              accessibilityRole="button"
+              accessibilityLabel={`${item.own ? "You" : peerUsername}: ${loveMessagePreview(item)}`}
+              accessibilityHint="Long press for message actions"
+              style={[
+                styles.bubble,
+                isMedia && styles.mediaBubble,
+                {
+                  borderTopRightRadius: item.own && !grouped ? 3 : 16,
+                  borderTopLeftRadius: !item.own && !grouped ? 3 : 16,
+                },
+                highlighted
+                  ? { backgroundColor: colors.highlight, borderColor: colors.primary, borderWidth: 1.5 }
+                  : item.own && !plain
+                    ? {
+                        backgroundColor: colors.outgoing,
+                        borderColor: colors.isDark ? "rgba(240,89,154,0.16)" : "rgba(219,39,119,0.10)",
+                        borderWidth: StyleSheet.hairlineWidth,
+                      }
+                    : {
+                        backgroundColor: colors.incoming,
+                        borderColor: colors.isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)",
+                        borderWidth: StyleSheet.hairlineWidth,
+                      },
+              ]}
+            >
+              {item.replyTo ? (
+                <View
+                  style={[
+                    styles.quote,
+                    {
+                      borderLeftColor: ownOnDark ? "#F9A8D4" : colors.primary,
+                      backgroundColor: ownOnDark
+                        ? "rgba(0,0,0,0.22)"
+                        : item.own
+                          ? "rgba(219,39,119,0.08)"
+                          : colors.secondary,
+                    },
+                  ]}
                 >
-                  {item.replyTo.own ? "You" : peerUsername}
-                </Text>
-                <Text
-                  style={[styles.quoteText, { color: item.own && !plain ? "rgba(255,255,255,0.88)" : colors.mutedForeground }]}
-                  numberOfLines={2}
-                >
-                  {item.replyTo.text}
-                </Text>
-              </View>
-            ) : null}
-
-            {item.kind === "text" ? (
-              <Text style={[styles.messageText, { color: textColor }]}>{item.text}</Text>
-            ) : item.kind === "image" ? (
-              <View>
-                <Image source={{ uri: item.uri }} style={styles.messageImage} resizeMode="cover" />
-                {item.caption ? (
-                  <Text style={[styles.messageText, styles.mediaCaption, { color: textColor }]}>{item.caption}</Text>
-                ) : null}
-              </View>
-            ) : item.kind === "video" ? (
-              <View>
-                <ChatVideoBubble uri={item.uri} />
-                {item.caption ? (
-                  <Text style={[styles.messageText, styles.mediaCaption, { color: textColor }]}>{item.caption}</Text>
-                ) : null}
-              </View>
-            ) : item.kind === "voice" ? (
-              <VoiceNoteBubble uri={item.uri} durationMs={item.durationMs} />
-            ) : (
-              <View style={styles.documentRow} accessibilityLabel={`Document ${item.name}`}>
-                <View style={[styles.documentIcon, { backgroundColor: colors.primary }]}>
-                  <Ionicons name="document-text-outline" size={20} color="#FFFFFF" />
-                </View>
-                <View style={styles.documentCopy}>
-                  <Text style={[styles.documentName, { color: colors.foreground }]} numberOfLines={2}>
-                    {item.name}
+                  <Text
+                    style={[styles.quoteAuthor, { color: ownOnDark ? "#F9A8D4" : colors.primary }]}
+                    numberOfLines={1}
+                  >
+                    {item.replyTo.own ? "You" : peerUsername}
                   </Text>
-                  {item.size ? (
-                    <Text style={[styles.documentSize, { color: colors.mutedForeground }]}>
-                      {formatBytes(item.size)}
-                    </Text>
+                  <Text
+                    style={[styles.quoteText, { color: ownOnDark ? "rgba(255,255,255,0.88)" : colors.mutedForeground }]}
+                    numberOfLines={2}
+                  >
+                    {item.replyTo.text}
+                  </Text>
+                </View>
+              ) : null}
+
+              {callInfo ? (() => {
+                const isMissed = callInfo.status === "MISSED";
+                const isEnded = callInfo.status === "ENDED";
+                const isCancelled = callInfo.status === "CANCELLED";
+                const isVideoCall = callInfo.type === "VIDEO";
+                const callTitle = isMissed
+                  ? isVideoCall
+                    ? "Missed video call"
+                    : "Missed voice call"
+                  : isVideoCall
+                    ? "Video call"
+                    : "Voice call";
+                const callSubtitle = isMissed
+                  ? "Tap to call back"
+                  : isEnded
+                    ? formatCallDurationLabel(callInfo.durationSec) || "Answered"
+                    : isCancelled
+                      ? "No answer"
+                      : "Declined";
+                const iconBg = isMissed
+                  ? ownOnDark
+                    ? "rgba(254, 202, 202, 0.22)"
+                    : "rgba(239, 68, 68, 0.14)"
+                  : ownOnDark
+                    ? "rgba(255, 255, 255, 0.18)"
+                    : `${colors.primary}18`;
+                const iconColor = isMissed
+                  ? ownOnDark
+                    ? "#FECACA"
+                    : "#EF4444"
+                  : ownOnDark
+                    ? "#FFFFFF"
+                    : colors.primary;
+                return (
+                  <Pressable
+                    disabled={!onCallBack}
+                    onPress={() => onCallBack?.(callInfo.type)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${callTitle}, ${callSubtitle}`}
+                    style={({ pressed }) => [
+                      styles.callCard,
+                      {
+                        backgroundColor: ownOnDark
+                          ? "rgba(0,0,0,0.18)"
+                          : colors.isDark
+                            ? "rgba(255,255,255,0.06)"
+                            : "rgba(219,39,119,0.06)",
+                        opacity: pressed ? 0.8 : 1,
+                      },
+                    ]}
+                  >
+                    <View style={[styles.callCardIcon, { backgroundColor: iconBg }]}>
+                      <Ionicons
+                        name={isVideoCall ? "videocam" : "call"}
+                        size={19}
+                        color={iconColor}
+                      />
+                    </View>
+                    <View style={styles.callCardCopy}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.callCardTitle,
+                          {
+                            color: isMissed
+                              ? ownOnDark
+                                ? "#FECACA"
+                                : "#EF4444"
+                              : textColor,
+                          },
+                        ]}
+                      >
+                        {callTitle}
+                      </Text>
+                      <View style={styles.callSubRow}>
+                        <Ionicons
+                          name={isMissed ? "arrow-down" : item.own ? "arrow-up" : "arrow-down"}
+                          size={11}
+                          color={isMissed ? (ownOnDark ? "#FECACA" : "#EF4444") : metaColor}
+                          style={{ transform: [{ rotate: item.own ? "45deg" : "-45deg" }] }}
+                        />
+                        <Text numberOfLines={1} style={[styles.callCardSub, { color: metaColor }]}>
+                          {callSubtitle}
+                        </Text>
+                      </View>
+                    </View>
+                  </Pressable>
+                );
+              })() : item.kind === "text" ? (
+                <Text style={[styles.messageText, { color: textColor }]}>{displayText}</Text>
+              ) : item.kind === "image" ? (
+                <View>
+                  <Image source={{ uri: item.uri }} style={styles.messageImage} resizeMode="cover" />
+                  {item.caption ? (
+                    <Text style={[styles.messageText, styles.mediaCaption, { color: textColor }]}>{item.caption}</Text>
                   ) : null}
                 </View>
-              </View>
-            )}
-
-            <View style={styles.metaRow}>
-              {item.editedAt ? (
-                <Text style={[styles.editedTag, { color: metaColor }]}>edited</Text>
-              ) : null}
-              <Text style={[styles.messageTime, { color: metaColor }]}>{formatMessageTime(item.sentAt)}</Text>
-              {item.own ? (
-                <Ionicons
-                  name={
-                    item.status === "pending" || item.id.startsWith("local-")
-                      ? "time-outline"
-                      : item.status === "read"
-                        ? "checkmark-done"
-                        : "checkmark"
-                  }
-                  size={13}
-                  color={item.status === "read" && plain ? colors.primary : metaColor}
+              ) : item.kind === "video" ? (
+                <View>
+                  <ChatVideoBubble uri={item.uri} />
+                  {item.caption ? (
+                    <Text style={[styles.messageText, styles.mediaCaption, { color: textColor }]}>{item.caption}</Text>
+                  ) : null}
+                </View>
+              ) : item.kind === "voice" ? (
+                <VoiceNoteBubble
+                  uri={item.uri}
+                  durationMs={item.durationMs}
+                  onPrimary={ownOnDark}
+                  accentColor={colors.primary}
                 />
-              ) : null}
-            </View>
+              ) : (
+                <View style={styles.documentRow} accessibilityLabel={`Document ${item.name}`}>
+                  <View style={[styles.documentIcon, { backgroundColor: colors.primary }]}>
+                    <Ionicons name="document-text-outline" size={20} color="#FFFFFF" />
+                  </View>
+                  <View style={styles.documentCopy}>
+                    <Text style={[styles.documentName, { color: colors.foreground }]} numberOfLines={2}>
+                      {item.name}
+                    </Text>
+                    {item.size ? (
+                      <Text style={[styles.documentSize, { color: colors.mutedForeground }]}>
+                        {formatBytes(item.size)}
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+              )}
 
-            <MessageReactions reactions={item.reactions} viewerId={viewerId} onPress={openActions} />
-          </Pressable>
+              <View style={styles.metaRow}>
+                {item.editedAt ? (
+                  <Text style={[styles.editedTag, { color: metaColor }]}>edited</Text>
+                ) : null}
+                <Text style={[styles.messageTime, { color: metaColor }]}>{formatMessageTime(item.sentAt)}</Text>
+                {item.own ? (
+                  <MaterialCommunityIcons
+                    name={
+                      item.status === "pending" || item.id.startsWith("local-")
+                        ? "clock-outline"
+                        : item.status === "read"
+                          ? "check-all"
+                          : "check"
+                    }
+                    size={15}
+                    color={
+                      item.status === "read"
+                        ? plain
+                          ? colors.primary
+                          : colors.outgoingReceipt
+                        : metaColor
+                    }
+                  />
+                ) : null}
+              </View>
+            </Pressable>
+            <MessageReactions
+              reactions={item.reactions}
+              viewerId={viewerId}
+              align={item.own ? "right" : "left"}
+              accentColor={colors.primary}
+              onPress={openActions}
+            />
+          </View>
         </View>
       </ReanimatedSwipeable>
     </View>
@@ -268,8 +427,10 @@ export default function LoveChatScreen() {
   const chat = useChat();
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const colors = useColors();
+  const colors = useFindLoveChatColors();
   const insets = useAppSafeAreaInsets();
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
+  const { viewport, measureViewport, bottomInset } = useChatBottomInset(keyboardVisible);
   const { isLoading, getProfileById, getConnectionStatus } = useLoveProfiles();
   const { recordMessage, recordConnection } = useFindLoveDemo();
   const {
@@ -280,6 +441,8 @@ export default function LoveChatScreen() {
     markRead,
     watchChat,
     reactToMessage,
+    emitActivity,
+    getPeerActivity,
   } = useFindLoveChat();
   const { connect, upgradePrompt } = useLoveConnect();
   const { accept } = useConnectionActions();
@@ -289,6 +452,7 @@ export default function LoveChatScreen() {
   const connected = status === "connected";
   const messages = (profile && threads[profile.id]?.messages) || NO_MESSAGES;
   const left = messagesLeft(status, profile ? threads[profile.id] : undefined);
+  const peerActivity = getPeerActivity(profile?.userId);
 
   const [sending, setSending] = useState(false);
   const [calling, setCalling] = useState(false);
@@ -301,22 +465,60 @@ export default function LoveChatScreen() {
   const [deleteTarget, setDeleteTarget] = useState<LoveChatMessage | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [pendingMedia, setPendingMedia] = useState<PendingMedia | null>(null);
+  const [pendingMediaItems, setPendingMediaItems] = useState<PreviewMediaItem[]>([]);
+  const [sendingPreviewMedia, setSendingPreviewMedia] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [attachOpen, setAttachOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [quickReplyOpen, setQuickReplyOpen] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [callMenuOpen, setCallMenuOpen] = useState(false);
+  const [callMenuAnchor, setCallMenuAnchor] = useState<ChatMenuAnchor>();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [matchIndex, setMatchIndex] = useState(0);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [stickyDateLabel, setStickyDateLabel] = useState<string | null>(null);
+  const [showStickyDate, setShowStickyDate] = useState(false);
 
   const recordingSession = useRef(false);
   const nearBottom = useRef(true);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stickyDateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 15 }).current;
+  const onViewableItemsChanged = useRef(
+    ({ viewableItems }: { viewableItems: Array<{ item: any; index?: number | null }> }) => {
+      if (!viewableItems.length) return;
+      const topItem = viewableItems[0]?.item as LoveChatMessage | undefined;
+      if (topItem?.sentAt) {
+        setStickyDateLabel(formatChatDayLabel(topItem.sentAt));
+      }
+    },
+  ).current;
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const listRef = useRef<FlatList<LoveChatMessage>>(null);
+  const callButtonRef = useRef<ComponentRef<typeof View>>(null);
+  const openCallMenu = () => {
+    if (!callButtonRef.current) {
+      setCallMenuOpen(true);
+      return;
+    }
+    callButtonRef.current.measureInWindow((x, y, width, height) => {
+      setCallMenuAnchor({ x, y, width, height });
+      setCallMenuOpen(true);
+    });
+  };
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(recorder, 200);
+
+  // Keep the newest messages visible above the composer whenever the keyboard opens.
+  useEffect(() => {
+    if (!keyboardVisible || searchOpen || !nearBottom.current) return;
+    const timer = setTimeout(() => {
+      listRef.current?.scrollToEnd({ animated: true });
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [keyboardVisible, searchOpen]);
 
   const canSend = composer.trim().length > 0 || Boolean(pendingMedia);
   const subtitle = useMemo(() => {
@@ -371,11 +573,17 @@ export default function LoveChatScreen() {
 
   useEffect(
     () => () => {
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+      if (stickyDateTimerRef.current) clearTimeout(stickyDateTimerRef.current);
+      if (profile?.id && connected) {
+        emitActivity(profile.id, "typing", false, profile.userId);
+        emitActivity(profile.id, "recording", false, profile.userId);
+      }
       if (recordingSession.current) {
         void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       }
     },
-    [],
+    [connected, emitActivity, profile?.id, profile?.userId],
   );
 
   const scrollToLatest = useCallback((animated = true) => {
@@ -482,6 +690,13 @@ export default function LoveChatScreen() {
     if (!text) return;
 
     if (connected || status !== "none") {
+      if (typingTimerRef.current) {
+        clearTimeout(typingTimerRef.current);
+        typingTimerRef.current = null;
+      }
+      if (connected) {
+        emitActivity(chatProfile.id, "typing", false, chatProfile.userId);
+      }
       setComposer("");
       if (!(await append({ kind: "text", text }))) setComposer(text);
       return;
@@ -502,24 +717,60 @@ export default function LoveChatScreen() {
     setComposer("");
   }
 
-  async function pickPhotoOrVideo() {
+  async function pickPhotoOrVideo(appendToPreview = false) {
     setAttachOpen(false);
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images", "videos"],
+        allowsMultipleSelection: true,
+        selectionLimit: 8,
+        quality: 0.85,
+      });
+      if (result.canceled || !result.assets?.length) return;
+      const mapped: PreviewMediaItem[] = result.assets.map((asset) => {
+        const isVideo = asset.type === "video";
+        return {
+          kind: isVideo ? "video" : "image",
+          uri: asset.uri,
+          mimeType: asset.mimeType || (isVideo ? "video/mp4" : "image/jpeg"),
+          fileName:
+            asset.fileName ||
+            `${isVideo ? "video" : "photo"}-${Date.now()}.${isVideo ? "mp4" : "jpg"}`,
+          width: asset.width ?? undefined,
+          height: asset.height ?? undefined,
+          durationMs: asset.duration ?? undefined,
+        };
+      });
+      setPendingMediaItems((current) =>
+        appendToPreview ? [...current, ...mapped].slice(0, 8) : mapped,
+      );
+    } catch {
+      setNotice("We couldn't open your photo library. Check permissions and try again.");
+    }
+  }
+
+  async function pickVideoOnly() {
+    setAttachOpen(false);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["videos"],
         quality: 0.85,
       });
       if (result.canceled || !result.assets?.[0]) return;
       const asset = result.assets[0];
-      setPendingMedia({
-        kind: asset.type === "video" ? "video" : "image",
-        uri: asset.uri,
-        width: asset.width ?? undefined,
-        height: asset.height ?? undefined,
-        durationMs: asset.duration ?? undefined,
-      });
+      setPendingMediaItems([
+        {
+          kind: "video",
+          uri: asset.uri,
+          mimeType: asset.mimeType || "video/mp4",
+          fileName: asset.fileName || `video-${Date.now()}.mp4`,
+          width: asset.width ?? undefined,
+          height: asset.height ?? undefined,
+          durationMs: asset.duration ?? undefined,
+        },
+      ]);
     } catch {
-      setNotice("We couldn't open your photo library. Check permissions and try again.");
+      setNotice("We couldn't open your video library. Check permissions and try again.");
     }
   }
 
@@ -537,14 +788,54 @@ export default function LoveChatScreen() {
       });
       if (result.canceled || !result.assets?.[0]) return;
       const asset = result.assets[0];
-      setPendingMedia({
-        kind: "image",
-        uri: asset.uri,
-        width: asset.width ?? undefined,
-        height: asset.height ?? undefined,
-      });
+      setPendingMediaItems([
+        {
+          kind: "image",
+          uri: asset.uri,
+          mimeType: asset.mimeType || "image/jpeg",
+          fileName: asset.fileName || `photo-${Date.now()}.jpg`,
+          width: asset.width ?? undefined,
+          height: asset.height ?? undefined,
+        },
+      ]);
     } catch {
       setNotice("We couldn't open the camera. Try choosing from your library instead.");
+    }
+  }
+
+  async function sendPendingMedia(captionText: string) {
+    if (!pendingMediaItems.length || sendingPreviewMedia) return;
+    const queue = [...pendingMediaItems];
+    setSendingPreviewMedia(true);
+    try {
+      for (let i = 0; i < queue.length; i++) {
+        const item = queue[i];
+        const caption = i === 0 ? captionText.trim() || undefined : undefined;
+        const ok = await append(
+          item.kind === "image"
+            ? {
+                kind: "image",
+                uri: item.uri,
+                caption,
+                width: item.width,
+                height: item.height,
+              }
+            : {
+                kind: "video",
+                uri: item.uri,
+                caption,
+                durationMs: item.durationMs,
+              },
+        );
+        if (!ok) {
+          setPendingMediaItems(queue.slice(i));
+          return;
+        }
+      }
+      setPendingMediaItems([]);
+      if (captionText.trim()) setComposer("");
+    } finally {
+      setSendingPreviewMedia(false);
     }
   }
 
@@ -571,6 +862,7 @@ export default function LoveChatScreen() {
   }
 
   async function startRecording() {
+    setAttachOpen(false);
     setEmojiOpen(false);
     setQuickReplyOpen(false);
     try {
@@ -584,6 +876,10 @@ export default function LoveChatScreen() {
       recorder.record();
       recordingSession.current = true;
       setRecording(true);
+      if (connected) {
+        emitActivity(chatProfile.id, "typing", false, chatProfile.userId);
+        emitActivity(chatProfile.id, "recording", true, chatProfile.userId);
+      }
     } catch {
       void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       setNotice("Voice recording could not start.");
@@ -592,6 +888,9 @@ export default function LoveChatScreen() {
 
   async function finishRecording(send: boolean) {
     if (!recording) return;
+    if (connected) {
+      emitActivity(chatProfile.id, "recording", false, chatProfile.userId);
+    }
     const durationMs = recorderState.durationMillis;
     try {
       await recorder.stop();
@@ -614,6 +913,22 @@ export default function LoveChatScreen() {
 
   const startCall = async (type: "VOICE" | "VIDEO") => {
     if (calling) return;
+    const isExpoGoPreview =
+      __DEV__ &&
+      (Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
+        Constants.appOwnership === "expo" ||
+        Boolean(mediaUnavailableReason()));
+    if (isExpoGoPreview) {
+      await callActions
+        .startCall(`love-preview-${chatProfile.id}`, type, chatProfile.username, {
+          avatarUrl: chatProfile.imageUrl || undefined,
+          service: "FINDLOVE",
+        })
+        .catch((error) => {
+          setNotice(error instanceof Error ? error.message : "The call could not be started.");
+        });
+      return;
+    }
     if (!USE_FINDLOVE_API || !user || user.isDemo) {
       setNotice("Sign in with an Eventis account to call in the app.");
       return;
@@ -642,7 +957,10 @@ export default function LoveChatScreen() {
         const convo = await chat.startConversation(chatProfile.userId);
         conversationId = convo.id;
       }
-      await callActions.startCall(conversationId, type, chatProfile.username);
+      await callActions.startCall(conversationId, type, chatProfile.username, {
+        avatarUrl: chatProfile.imageUrl || undefined,
+        service: "FINDLOVE",
+      });
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "The call could not be started.");
     } finally {
@@ -740,7 +1058,11 @@ export default function LoveChatScreen() {
   }, [selectedMessage, connected]);
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
+    <View
+      ref={viewport}
+      onLayout={measureViewport}
+      style={[styles.root, { backgroundColor: colors.wallpaper }]}
+    >
       {/* Header */}
       <View
         style={[
@@ -758,10 +1080,14 @@ export default function LoveChatScreen() {
         </Pressable>
 
         <Pressable
-          onPress={() => router.push({ pathname: "/love/[id]", params: { id: profile.id } } as any)}
+          onPress={() =>
+            connected
+              ? setHeaderMenuOpen(true)
+              : router.push({ pathname: "/love/[id]", params: { id: profile.id } } as any)
+          }
           style={styles.headerProfile}
           accessibilityRole="button"
-          accessibilityLabel={`View ${profile.username}'s profile`}
+          accessibilityLabel={`View ${profile.username}'s options and profile`}
         >
           <Image
             source={{ uri: profile.imageUrl }}
@@ -780,41 +1106,70 @@ export default function LoveChatScreen() {
                 </View>
               ) : null}
             </View>
-            <Text style={[styles.subtitle, { color: colors.mutedForeground }]} numberOfLines={1}>
-              {subtitle}
-            </Text>
+            {peerActivity ? (
+              <View style={styles.headerActivityRow}>
+                <Ionicons
+                  name={peerActivity === "recording" ? "mic" : "ellipsis-horizontal"}
+                  size={12}
+                  color={colors.primary}
+                />
+                <Text
+                  style={[styles.subtitle, { color: colors.primary, fontFamily: "Inter_600SemiBold", marginTop: 0 }]}
+                  numberOfLines={1}
+                >
+                  {peerActivity === "recording" ? "recording audio…" : "typing…"}
+                </Text>
+              </View>
+            ) : (
+              <Text style={[styles.subtitle, { color: colors.mutedForeground }]} numberOfLines={1}>
+                {subtitle}
+              </Text>
+            )}
           </View>
         </Pressable>
 
         {connected ? (
-          <>
-            <Pressable
-              onPress={() => void startCall("VOICE")}
-              disabled={calling}
-              style={[styles.headerAction, { backgroundColor: colors.glass, opacity: calling ? 0.5 : 1 }]}
-              accessibilityRole="button"
-              accessibilityLabel={`Voice call ${profile.username}`}
-            >
-              <Ionicons name="call-outline" size={19} color={colors.primary} />
-            </Pressable>
+          <View
+            style={[
+              styles.callPillBar,
+              {
+                backgroundColor: colors.glass,
+                borderColor: colors.border,
+                opacity: calling ? 0.5 : 1,
+              },
+            ]}
+          >
             <Pressable
               onPress={() => void startCall("VIDEO")}
               disabled={calling}
-              style={[styles.headerAction, { backgroundColor: colors.glass, opacity: calling ? 0.5 : 1 }]}
+              style={({ pressed }) => [
+                styles.callPillBtn,
+                pressed && { opacity: 0.65 },
+              ]}
               accessibilityRole="button"
               accessibilityLabel={`Video call ${profile.username}`}
             >
               <Ionicons name="videocam-outline" size={20} color={colors.primary} />
             </Pressable>
+            <View
+              style={[
+                styles.callPillDivider,
+                { backgroundColor: colors.border },
+              ]}
+            />
             <Pressable
-              onPress={() => setHeaderMenuOpen(true)}
-              style={styles.headerButton}
+              onPress={() => void startCall("VOICE")}
+              disabled={calling}
+              style={({ pressed }) => [
+                styles.callPillBtn,
+                pressed && { opacity: 0.65 },
+              ]}
               accessibilityRole="button"
-              accessibilityLabel="Conversation options"
+              accessibilityLabel={`Audio call ${profile.username}`}
             >
-              <Ionicons name="ellipsis-vertical" size={20} color={colors.foreground} />
+              <Ionicons name="call-outline" size={18} color={colors.primary} />
             </Pressable>
-          </>
+          </View>
         ) : null}
       </View>
 
@@ -923,16 +1278,23 @@ export default function LoveChatScreen() {
               const atBottom = distanceFromBottom < 120;
               nearBottom.current = atBottom;
               setShowScrollBottom(!atBottom && messages.length > 4);
+              if (messages.length > 4) {
+                setShowStickyDate(true);
+                if (stickyDateTimerRef.current) clearTimeout(stickyDateTimerRef.current);
+                stickyDateTimerRef.current = setTimeout(() => setShowStickyDate(false), 1200);
+              }
             }}
             scrollEventThrottle={120}
+            viewabilityConfig={viewabilityConfig}
+            onViewableItemsChanged={onViewableItemsChanged}
             onScrollToIndexFailed={() => {}}
             ListHeaderComponent={
               messages.length > 0 ? (
                 <View style={styles.encryptionWrap}>
-                  <View style={[styles.encryptionPill, { backgroundColor: colors.secondary }]}>
-                    <Ionicons name="lock-closed" size={11} color={colors.primary} />
-                    <Text style={[styles.encryptionText, { color: colors.mutedForeground }]}>
-                      Private FindLove chat · Swipe any message to reply, hold to react or edit
+                  <View style={[styles.encryptionPill, { backgroundColor: colors.encryptionBg }]}>
+                    <Ionicons name="lock-closed" size={11} color={colors.encryptionIcon} />
+                    <Text style={[styles.encryptionText, { color: colors.encryptionText }]}>
+                      Private FindLove chat · Swipe to reply, hold to react
                     </Text>
                   </View>
                 </View>
@@ -963,9 +1325,30 @@ export default function LoveChatScreen() {
                 }}
                 onLongPress={setSelectedMessage}
                 onImagePress={setImagePreview}
+                onCallBack={connected ? (type) => void startCall(type) : undefined}
               />
             )}
           />
+
+          {/* Floating Sticky Date Pill while scrolling */}
+          {showStickyDate && stickyDateLabel ? (
+            <View pointerEvents="none" style={styles.floatingDateWrap}>
+              <View
+                style={[
+                  styles.dayDivider,
+                  styles.floatingDatePill,
+                  {
+                    backgroundColor: colors.datePillBg,
+                    borderColor: colors.isDark ? colors.border : "rgba(0,0,0,0.08)",
+                  },
+                ]}
+              >
+                <Text style={[styles.dayText, { color: colors.datePillText }]}>
+                  {stickyDateLabel}
+                </Text>
+              </View>
+            </View>
+          ) : null}
 
           {/* Scroll to Latest FAB */}
           {showScrollBottom ? (
@@ -980,12 +1363,37 @@ export default function LoveChatScreen() {
           ) : null}
         </View>
 
+        {/* Live Typing / Recording Pill */}
+        {peerActivity ? (
+          <View
+            accessibilityLiveRegion="polite"
+            style={[
+              styles.liveActivityPill,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Ionicons
+              name={peerActivity === "recording" ? "mic" : "ellipsis-horizontal"}
+              size={14}
+              color={colors.primary}
+            />
+            <Text style={[styles.liveActivityText, { color: colors.primary }]}>
+              {peerActivity === "recording"
+                ? `${profile.username} is recording audio…`
+                : `${profile.username} is typing…`}
+            </Text>
+          </View>
+        ) : null}
+
         {/* Reply / Edit Context Banner */}
         {connected && (reply || editing) ? (
           <View
             style={[
               styles.composerContext,
-              { backgroundColor: colors.card, borderLeftColor: colors.primary, borderColor: colors.border },
+              { backgroundColor: colors.card, borderColor: colors.border },
             ]}
           >
             <View style={{ flex: 1 }}>
@@ -1045,7 +1453,7 @@ export default function LoveChatScreen() {
               {
                 borderTopColor: colors.border,
                 backgroundColor: colors.surface,
-                paddingBottom: Math.max(insets.bottom, 10),
+                paddingBottom: bottomInset + 8,
               },
             ]}
           >
@@ -1101,7 +1509,7 @@ export default function LoveChatScreen() {
               {
                 borderTopColor: colors.border,
                 backgroundColor: colors.surface,
-                paddingBottom: Math.max(insets.bottom, 10),
+                paddingBottom: bottomInset + 8,
               },
             ]}
           >
@@ -1141,23 +1549,38 @@ export default function LoveChatScreen() {
               {
                 borderTopColor: colors.border,
                 backgroundColor: colors.surface,
-                paddingBottom: emojiOpen || quickReplyOpen ? 8 : Math.max(insets.bottom, 10),
+                paddingBottom: attachOpen || emojiOpen || quickReplyOpen ? 8 : bottomInset + 8,
               },
             ]}
           >
             <Pressable
               onPress={() => {
+                if (attachOpen) {
+                  setAttachOpen(false);
+                  setTimeout(() => inputRef.current?.focus(), 60);
+                  return;
+                }
                 Keyboard.dismiss();
                 setEmojiOpen(false);
                 setQuickReplyOpen(false);
                 setAttachOpen(true);
               }}
               disabled={sending || Boolean(editing)}
-              style={[styles.composerSide, { backgroundColor: colors.secondary, opacity: sending || editing ? 0.5 : 1 }]}
+              style={[
+                styles.composerSide,
+                {
+                  backgroundColor: attachOpen ? colors.primary : colors.secondary,
+                  opacity: sending || editing ? 0.5 : 1,
+                },
+              ]}
               accessibilityRole="button"
-              accessibilityLabel="Add attachment"
+              accessibilityLabel={attachOpen ? "Switch to keyboard" : "Add attachment"}
             >
-              <Ionicons name="add" size={24} color={colors.primary} />
+              {attachOpen ? (
+                <MaterialCommunityIcons name="keyboard-outline" size={21} color="#FFFFFF" />
+              ) : (
+                <Ionicons name="add" size={24} color={colors.primary} />
+              )}
             </Pressable>
 
             <View style={[styles.inputPill, { backgroundColor: colors.input, borderColor: colors.border }]}>
@@ -1168,6 +1591,16 @@ export default function LoveChatScreen() {
                 onChangeText={(value) => {
                   setComposer(value);
                   if (emojiOpen) setEmojiOpen(false);
+                  if (connected) {
+                    const hasText = value.trim().length > 0;
+                    emitActivity(chatProfile.id, "typing", hasText, chatProfile.userId);
+                    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+                    if (hasText) {
+                      typingTimerRef.current = setTimeout(() => {
+                        emitActivity(chatProfile.id, "typing", false, chatProfile.userId);
+                      }, 3200);
+                    }
+                  }
                 }}
                 onFocus={() => {
                   if (attachOpen) setAttachOpen(false);
@@ -1238,6 +1671,85 @@ export default function LoveChatScreen() {
           </View>
         )}
 
+        {/* Inline WhatsApp-Style Attachment Drawer */}
+        <WhatsAppAttachmentDrawer
+          visible={attachOpen && connected}
+          allowVideos
+          maxSelection={8}
+          accentColor={colors.primary}
+          onOpenFullGallery={() => void pickPhotoOrVideo(false)}
+          onConfirmAssets={(items) => setPendingMediaItems(items)}
+          onClose={() => setAttachOpen(false)}
+          actions={[
+            {
+              label: "Photos",
+              icon: "images",
+              iconColor: "#FFFFFF",
+              iconBg: colors.primary,
+              onPress: () => void pickPhotoOrVideo(false),
+            },
+            {
+              label: "Camera",
+              icon: "camera",
+              iconColor: "#FFFFFF",
+              iconBg: "#EC4899",
+              onPress: () => void takePhoto(),
+            },
+            {
+              label: "Video",
+              icon: "videocam",
+              iconColor: "#FFFFFF",
+              iconBg: "#DB2777",
+              onPress: () => void pickVideoOnly(),
+            },
+            {
+              label: "Document",
+              icon: "document-text",
+              iconColor: "#FFFFFF",
+              iconBg: "#8B5CF6",
+              onPress: () => void attachDocument(),
+            },
+            {
+              label: "Quick Reply",
+              icon: "flash",
+              iconColor: "#FFFFFF",
+              iconBg: "#F59E0B",
+              onPress: () => {
+                setAttachOpen(false);
+                setEmojiOpen(false);
+                setQuickReplyOpen(true);
+              },
+            },
+            {
+              label: "Audio",
+              icon: "mic",
+              iconColor: "#FFFFFF",
+              iconBg: "#F97316",
+              onPress: () => void startRecording(),
+            },
+          ]}
+        />
+
+        {/* Full-Screen Multi-Select Media Preview Modal */}
+        <MediaPreviewModal
+          visible={pendingMediaItems.length > 0}
+          items={pendingMediaItems}
+          recipientName={profile.username}
+          initialCaption={composer}
+          sending={sendingPreviewMedia}
+          accentColor={colors.primary}
+          onAddMore={() => void pickPhotoOrVideo(true)}
+          onRemoveItem={(removeIndex) => {
+            setPendingMediaItems((current) =>
+              current.filter((_, idx) => idx !== removeIndex),
+            );
+          }}
+          onSend={(captionText) => void sendPendingMedia(captionText)}
+          onClose={() => {
+            if (!sendingPreviewMedia) setPendingMediaItems([]);
+          }}
+        />
+
         {/* Emoji Picker Panel */}
         <ChatEmojiPicker
           visible={emojiOpen}
@@ -1257,46 +1769,28 @@ export default function LoveChatScreen() {
         />
       </KeyboardAvoidingView>
 
-      {/* Rich Attachment Bottom Sheet */}
-      <ChatActionSheet
-        visible={attachOpen}
-        layout="grid"
-        title="Share"
+      {/* Call Type Menu (Audio / Video) */}
+      <ChatPopupMenu
+        visible={callMenuOpen}
+        anchor={callMenuAnchor}
+        align="right"
         actions={[
           {
-            label: "Photo & Video",
-            icon: "images-outline",
-            iconColor: "#3B82F6",
-            iconBg: "rgba(59,130,246,0.14)",
-            onPress: () => void pickPhotoOrVideo(),
-          },
-          {
-            label: "Camera",
-            icon: "camera-outline",
-            iconColor: "#EC4899",
-            iconBg: "rgba(236,72,153,0.14)",
-            onPress: () => void takePhoto(),
-          },
-          {
-            label: "Document",
-            icon: "document-text-outline",
-            iconColor: "#8B5CF6",
-            iconBg: "rgba(139,92,246,0.14)",
-            onPress: () => void attachDocument(),
-          },
-          {
-            label: "Quick Replies",
-            icon: "flash-outline",
-            iconColor: "#F59E0B",
-            iconBg: "rgba(245,158,11,0.14)",
+            label: "Audio call",
+            icon: "call-outline",
             onPress: () => {
-              setAttachOpen(false);
-              setEmojiOpen(false);
-              setQuickReplyOpen(true);
+              setTimeout(() => void startCall("VOICE"), 120);
+            },
+          },
+          {
+            label: "Video call",
+            icon: "videocam-outline",
+            onPress: () => {
+              setTimeout(() => void startCall("VIDEO"), 120);
             },
           },
         ]}
-        onClose={() => setAttachOpen(false)}
+        onClose={() => setCallMenuOpen(false)}
       />
 
       {/* Conversation Options Sheet */}
@@ -1322,11 +1816,11 @@ export default function LoveChatScreen() {
             },
           },
           {
-            label: "Voice call",
+            label: "Audio call",
             icon: "call-outline",
             onPress: () => {
               setHeaderMenuOpen(false);
-              void startCall("VOICE");
+              setTimeout(() => void startCall("VOICE"), 120);
             },
           },
           {
@@ -1334,7 +1828,7 @@ export default function LoveChatScreen() {
             icon: "videocam-outline",
             onPress: () => {
               setHeaderMenuOpen(false);
-              void startCall("VIDEO");
+              setTimeout(() => void startCall("VIDEO"), 120);
             },
           },
         ]}
@@ -1345,13 +1839,13 @@ export default function LoveChatScreen() {
       <ChatActionSheet
         visible={!!selectedMessage}
         layout="list"
-        title="Message"
         actions={messageActions}
         header={
           selectedMessage ? (
             <ReactionPicker
               reactions={messages.find((message) => message.id === selectedMessage.id)?.reactions}
               viewerId={user?.id}
+              accentColor={colors.primary}
               onReact={(emoji) => {
                 if (!selectedMessage || !id) return;
                 const messageId = selectedMessage.id;
@@ -1428,6 +1922,24 @@ const styles = StyleSheet.create({
   demoText: { fontSize: 9, letterSpacing: 0.6, fontFamily: "Inter_700Bold" },
   subtitle: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 1 },
   headerAction: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  callPillBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 3,
+    height: 36,
+  },
+  callPillBtn: {
+    width: 36,
+    height: 34,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  callPillDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 18,
+  },
   searchRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1462,13 +1974,93 @@ const styles = StyleSheet.create({
   encryptionText: { fontSize: 11, fontFamily: "Inter_500Medium" },
   emptyChat: { alignItems: "center", justifyContent: "center", paddingVertical: 64, paddingHorizontal: 28, gap: 10 },
   emptyChatText: { fontSize: 14, lineHeight: 21, textAlign: "center", fontFamily: "Inter_400Regular" },
-  dayDivider: { alignSelf: "center", paddingHorizontal: 12, paddingVertical: 4, borderRadius: 99, marginVertical: 8 },
-  dayText: { fontSize: 11, fontFamily: "Inter_600SemiBold" },
+  dayWrap: { alignItems: "center", marginTop: 12, marginBottom: 6 },
+  dayDivider: {
+    alignSelf: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: "#000",
+    shadowOpacity: 0.06,
+    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
+  },
+  dayText: { fontSize: 11.5, fontFamily: "Inter_600SemiBold" },
+  floatingDateWrap: {
+    position: "absolute",
+    top: 8,
+    left: 0,
+    right: 0,
+    alignItems: "center",
+  },
+  floatingDatePill: {
+    shadowOpacity: 0.14,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  headerActivityRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 1,
+  },
+  liveActivityPill: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginHorizontal: 14,
+    marginBottom: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  liveActivityText: {
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
+  },
+  callCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 11,
+    minWidth: 196,
+  },
+  callCardIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  callCardCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  callCardTitle: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 14,
+  },
+  callSubRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  callCardSub: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 11.5,
+  },
   swipeReply: { width: 44, alignItems: "center", justifyContent: "center" },
   messageRow: { flexDirection: "row" },
   ownRow: { justifyContent: "flex-end" },
   otherRow: { justifyContent: "flex-start" },
-  bubble: { maxWidth: "82%", borderRadius: 18, paddingHorizontal: 13, paddingVertical: 9 },
+  bubbleColumn: { maxWidth: "82%" },
+  bubble: { maxWidth: "100%", borderRadius: 18, paddingHorizontal: 13, paddingVertical: 9 },
   mediaBubble: { paddingHorizontal: 7, paddingTop: 7, paddingBottom: 8 },
   quote: {
     borderLeftWidth: 3,
@@ -1510,7 +2102,6 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
-    borderLeftWidth: 3,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,

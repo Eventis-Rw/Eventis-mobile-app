@@ -9,9 +9,9 @@ expo-env.d.ts
 .metro-health-check*
 *.tsbuildinfo
 
-# Generated native projects
-android/
-ios/
+# Generated native projects (root only — keep local Expo modules in modules/*)
+/android/
+/ios/
 
 # Local environment and signing files
 .env

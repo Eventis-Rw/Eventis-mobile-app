@@ -14,9 +14,9 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { StatusBar } from "expo-status-bar";
 import { LinearGradient } from "expo-linear-gradient";
+import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import {
   LIVE_GIFTS,

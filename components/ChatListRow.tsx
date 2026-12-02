@@ -3,10 +3,12 @@ import { useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { useChatColors } from "@/hooks/useChatColors";
 import type { ChatContact, ChatMessage } from "@/services/chatService";
+import { formatChatListDate } from "@/utils/chatDates";
 
 export function ChatListRow({
   contact,
   subtitle,
+  activityHint,
   lastMessageStatus,
   time,
   unreadCount = 0,
@@ -19,6 +21,7 @@ export function ChatListRow({
 }: {
   contact: ChatContact;
   subtitle: string;
+  activityHint?: { label: string; kind: "typing" | "recording" } | null;
   lastMessageStatus?: ChatMessage["status"];
   time?: string;
   unreadCount?: number;
@@ -34,14 +37,11 @@ export function ChatListRow({
     contact.isInAddressBook === false && contact.phone
       ? contact.phone
       : contact.name;
-  const date = time ? new Date(time) : null;
-  const label =
-    date?.toDateString() === new Date().toDateString()
-      ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-      : date?.toLocaleDateString([], { month: "short", day: "numeric" });
+  const label = formatChatListDate(time);
   const isUnread = unreadCount > 0;
   const [avatarFailed, setAvatarFailed] = useState(false);
-  const isMissedCall = !contact.blocked && subtitle.toLowerCase().includes("missed");
+  const showActivity = Boolean(activityHint && !contact.blocked);
+  const isMissedCall = !showActivity && !contact.blocked && subtitle.toLowerCase().includes("missed");
   const isVideoMissed = isMissedCall && subtitle.toLowerCase().includes("video");
 
   return (
@@ -107,14 +107,21 @@ export function ChatListRow({
             ) : null}
           </View>
           <View style={styles.line}>
-            {isMissedCall ? (
+            {showActivity && activityHint?.kind === "recording" ? (
+              <Ionicons
+                name="mic"
+                size={14}
+                color={colors.primary}
+                style={styles.statusIcon}
+              />
+            ) : isMissedCall ? (
               <Ionicons
                 name={isVideoMissed ? "videocam" : "call"}
                 size={14}
                 color="#EF4444"
                 style={styles.statusIcon}
               />
-            ) : lastMessageStatus && !contact.blocked ? (
+            ) : !showActivity && lastMessageStatus && !contact.blocked ? (
               <MaterialCommunityIcons
                 name={
                   lastMessageStatus === "pending"
@@ -133,16 +140,26 @@ export function ChatListRow({
               style={[
                 styles.subtitle,
                 {
-                  color: isMissedCall
-                    ? "#EF4444"
-                    : isUnread
-                      ? colors.foreground
-                      : colors.mutedForeground,
-                  fontFamily: isUnread || isMissedCall ? "Inter_500Medium" : "Inter_400Regular",
+                  color: showActivity
+                    ? colors.primary
+                    : isMissedCall
+                      ? "#EF4444"
+                      : isUnread
+                        ? colors.foreground
+                        : colors.mutedForeground,
+                  fontFamily: showActivity
+                    ? "Inter_600SemiBold"
+                    : isUnread || isMissedCall
+                      ? "Inter_500Medium"
+                      : "Inter_400Regular",
                 },
               ]}
             >
-              {contact.blocked ? "Blocked contact" : subtitle}
+              {contact.blocked
+                ? "Blocked contact"
+                : showActivity && activityHint
+                  ? activityHint.label
+                  : subtitle}
             </Text>
             {muted ? (
               <Ionicons

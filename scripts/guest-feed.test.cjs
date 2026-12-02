@@ -227,6 +227,7 @@ test("a rejected story reply keeps its draft and shows an error instead of a sen
     "@/context/ChatContext": { useChatOptional: () => ({ startConversation: async () => ({ id: "conversation" }), sendMessage: async (_id, text, options) => { sends++; assert.equal(text, "Nice event!"); assert.equal(options.storyReply.storyId, "story"); if (fail) throw new Error("Couldn't reach server. Please try again."); } }) },
     "@/context/EventsContext": { useListedEvent: () => ({ event: undefined }) }, "@/context/AnalyticsContext": { useAnalytics: () => ({ track() {} }) },
     "@/components/StoryCanvas": { StoryCanvas: "StoryCanvas" }, "@/components/StoryVideo": { StoryVideo: "StoryVideo" }, "@/components/StoryAvatar": { StoryAvatar: "StoryAvatar" },
+    "@/components/KeyboardCompat": { KeyboardAvoidingView: "KeyboardAvoidingView" },
     "@/services/storyService": { storyKey: item => item.id, isStoryAvailable: () => true }, "@/services/statusService": {}, "@/utils/storyPlayback": {},
   }, "\nexport { StoryPlayback };\n");
   h.mount(() => StoryPlayback({ story, group: { items: [story] }, own: false, closeRequest: { current: null }, onViewed() {}, onClose() {}, onNext() {}, onPrevious() {}, onDelete: async () => {} }));

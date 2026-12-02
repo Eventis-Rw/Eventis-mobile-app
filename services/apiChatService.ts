@@ -3,6 +3,14 @@ import { File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 
 import { API_BASE, api, getToken, refreshSession } from "@/utils/apiClient";
+import {
+  encodeCallLogContent,
+  encodeStoryReplyContent,
+  parseRichMessageContent,
+  stripRichMessageTags,
+} from "@/utils/chatRichMessages";
+import { stripGroupCallTag } from "@/utils/groupCallInvite";
+import { extractSharedEventId } from "@/utils/shareEvent";
 
 import type {
   ChatContact,
@@ -199,7 +207,11 @@ function displayName(profile: ApiProfile | null, fallback: string) {
 
 function messagePreview(message: ApiMessage | null) {
   if (!message) return "Start a conversation";
-  if (message.content?.trim()) return message.content;
+  if (message.content?.trim()) {
+    const cleaned = stripRichMessageTags(stripGroupCallTag(message.content));
+    if (extractSharedEventId(cleaned)) return "📅 Shared an event";
+    return cleaned || "Message";
+  }
   if (message.type === "POLL") return `📊 ${message.poll?.question ?? "Poll"}`;
   if (message.type === "IMAGE") return "Photo";
   if (message.type === "VOICE") return "Voice message";
@@ -422,9 +434,15 @@ export class ApiChatService implements ChatService {
   }
 
   async addMembersToGroup(conversationId: string, contactIds: string[]): Promise<ChatConversation> {
+    const userIds = contactIds.filter(
+      (id) => !id.startsWith("phone:") && !id.startsWith("group:"),
+    );
+    if (userIds.length === 0) {
+      throw new Error("Select at least one Eventis user to add to the group.");
+    }
     const result = await api.post<ApiConversation>(
       `/api/v1/chat/conversations/${conversationId}/participants`,
-      { userIds: contactIds },
+      { userIds },
     );
     return this.mapConversation(result);
   }
@@ -593,7 +611,7 @@ export class ApiChatService implements ChatService {
   async logCall(
     conversationId: string,
     type: "VOICE" | "VIDEO",
-    status: "MISSED" | "ENDED" | "REJECTED",
+    status: "MISSED" | "ENDED" | "REJECTED" | "CANCELLED",
     durationSec?: number,
   ): Promise<ChatMessage> {
     const text =
@@ -647,11 +665,24 @@ export class ApiChatService implements ChatService {
       this.messageCache.set(message.id, message);
       return this.mapMessage(message, mediaUri);
     }
-    if (!text.trim()) throw new Error("Enter a message.");
+    let wireContent = text.trim();
+    if (options?.storyReply) {
+      wireContent = encodeStoryReplyContent(wireContent, {
+        storyId: options.storyReply.storyId || "story",
+        mediaUrl: options.storyReply.mediaUrl,
+        mediaType: options.storyReply.mediaType ?? "image",
+        ownerName: options.storyReply.ownerName || "Story",
+        storyText: options.storyReply.storyText,
+        reaction: options.storyReply.reaction,
+      });
+    } else if (options?.callInfo) {
+      wireContent = encodeCallLogContent(options.callInfo);
+    }
+    if (!wireContent) throw new Error("Enter a message.");
     const message = await api.post<ApiMessage>(
       `/api/v1/chat/conversations/${conversationId}/messages`,
       {
-        content: text.trim(),
+        content: wireContent,
         ...(options?.storyReply ? { storyReply: options.storyReply } : {}),
         ...(options?.replyTo ? { replyToId: options.replyTo.id } : {}),
         clientMessageId,
@@ -1181,13 +1212,19 @@ export class ApiChatService implements ChatService {
     const senderAvatar = extractAvatarFromProfile(sender) || senderContact?.avatarUrl;
     const senderName = displayName(sender, senderContact?.name || "");
 
+    const rich = parseRichMessageContent(message.content);
+
+    const resolvedStoryReply =
+      !message.deletedAt
+        ? rich.storyReply ?? message.storyReply
+        : undefined;
+
     const result: ChatMessage = {
       reactions: message.reactions ?? [],
       deleted: !!message.deletedAt,
       id: message.id,
       conversationId: message.conversationId,
-      text: message.content ?? "",
-      ...(!message.deletedAt && message.storyReply ? { storyReply: message.storyReply } : {}),
+      text: rich.text,
       sentAt: message.createdAt,
       direction:
         message.senderId === this.currentUserId() ? "outgoing" : "incoming",
@@ -1197,11 +1234,13 @@ export class ApiChatService implements ChatService {
       ...(senderAvatar ? { senderAvatarUrl: senderAvatar } : {}),
       ...(message.editedAt ? { editedAt: message.editedAt } : {}),
       ...(message.forwardedFromId ? { forwarded: true } : {}),
+      ...(resolvedStoryReply ? { storyReply: resolvedStoryReply } : {}),
+      ...(rich.callInfo ? { callInfo: rich.callInfo } : {}),
       ...(reply
         ? {
             replyTo: {
               id: reply.id,
-              text: reply.content ?? "",
+              text: stripRichMessageTags(reply.content ?? ""),
               direction:
                 reply.senderId === this.currentUserId()
                   ? ("outgoing" as const)

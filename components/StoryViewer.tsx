@@ -177,6 +177,17 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     });
   }, [reactionFloat, reactionOpacity, reactionScale]);
 
+  const storyPreviewText =
+    story.caption?.trim() ||
+    story.overlays?.find((o) => typeof o?.text === "string" && o.text.trim())?.text?.trim() ||
+    story.eventTitle?.trim() ||
+    undefined;
+  const storyPreviewUrl =
+    story.mediaUrl ||
+    (story.storyImage && typeof story.storyImage === "object" && "uri" in story.storyImage
+      ? (story.storyImage as { uri?: string }).uri
+      : undefined);
+
   const likingStory = useRef(false);
   const sendLike = useCallback(async () => {
     if (likingStory.current) return;
@@ -189,9 +200,10 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
       await chat.sendMessage(convo.id, "Liked your story ❤️", {
         storyReply: {
           storyId: story.id,
-          mediaUrl: story.mediaUrl,
-          mediaType: story.mediaType ?? "image",
+          mediaUrl: storyPreviewUrl,
+          mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
           ownerName: story.organizerName,
+          storyText: storyPreviewText,
           reaction: "❤️",
         },
       });
@@ -202,7 +214,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     } finally {
       likingStory.current = false;
     }
-  }, [chat, story, triggerFloatingReaction, showToast]);
+  }, [chat, story, storyPreviewUrl, storyPreviewText, triggerFloatingReaction, showToast]);
 
   const toggleLike = useCallback(() => {
     if (!allowStoryAction("like") || likingStory.current) return;
@@ -303,9 +315,10 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
       await chat.sendMessage(convo.id, text, {
         storyReply: {
           storyId: story.id,
-          mediaUrl: story.mediaUrl || (story.storyImage ? (story.storyImage as any).uri : undefined),
-          mediaType: story.mediaType ?? "image",
+          mediaUrl: storyPreviewUrl,
+          mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
           ownerName: story.organizerName,
+          storyText: storyPreviewText,
         },
       });
       if (Platform.OS !== "web") {
@@ -319,7 +332,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     } finally {
       setSendingReply(false);
     }
-  }, [allowStoryAction, replyText, sendingReply, chat, story, showToast]);
+  }, [allowStoryAction, replyText, sendingReply, chat, story, storyPreviewUrl, storyPreviewText, showToast]);
 
   const handleSendReaction = useCallback(async (emoji: string) => {
     if (!allowStoryAction("chat") || sendingReply) return;
@@ -330,9 +343,10 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
       await chat.sendMessage(convo.id, emoji, {
         storyReply: {
           storyId: story.id,
-          mediaUrl: story.mediaUrl || (story.storyImage ? (story.storyImage as any).uri : undefined),
-          mediaType: story.mediaType ?? "image",
+          mediaUrl: storyPreviewUrl,
+          mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
           ownerName: story.organizerName,
+          storyText: storyPreviewText,
           reaction: emoji,
         },
       });
@@ -344,7 +358,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     } finally {
       setSendingReply(false);
     }
-  }, [allowStoryAction, sendingReply, triggerFloatingReaction, showToast, chat, story, cancelReplying]);
+  }, [allowStoryAction, sendingReply, triggerFloatingReaction, showToast, chat, story, storyPreviewUrl, storyPreviewText, cancelReplying]);
 
   const handleShareStory = useCallback(async () => {
     if (!allowStoryAction("share")) return;

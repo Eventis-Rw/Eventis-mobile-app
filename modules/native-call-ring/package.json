@@ -1,0 +1,7 @@
+{
+  "name": "native-call-ring",
+  "version": "1.0.0",
+  "description": "Local Expo native module for system default incoming call ringtones (iOS CallKit and Android RingtoneManager)",
+  "main": "index.ts",
+  "private": true
+}

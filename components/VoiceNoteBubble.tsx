@@ -16,11 +16,16 @@ const BAR_HEIGHTS = [10, 18, 13, 23, 15, 27, 11, 21, 16, 25, 12, 19, 14, 24];
 export function VoiceNoteBubble({
   uri,
   durationMs = 0,
+  onPrimary = false,
+  accentColor,
 }: {
   uri: string;
   durationMs?: number;
+  onPrimary?: boolean;
+  accentColor?: string;
 }) {
   const colors = useChatColors();
+  const accent = accentColor ?? colors.primary;
   const player = useAudioPlayer(uri, { updateInterval: 150 });
   const status = useAudioPlayerStatus(player);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -53,12 +58,15 @@ export function VoiceNoteBubble({
         accessibilityLabel={
           status.playing ? "Pause voice message" : "Play voice message"
         }
-        style={[styles.play, { backgroundColor: colors.primary }]}
+        style={[
+          styles.play,
+          { backgroundColor: onPrimary ? "#FFFFFF" : accent },
+        ]}
       >
         <Ionicons
           name={status.playing ? "pause" : "play"}
           size={20}
-          color="#FFFFFF"
+          color={onPrimary ? accent : "#FFFFFF"}
         />
       </Pressable>
       <View style={styles.track}>
@@ -72,16 +80,25 @@ export function VoiceNoteBubble({
                   styles.bar,
                   {
                     height,
-                    backgroundColor: active
-                      ? colors.primary
-                      : colors.mutedForeground,
+                    backgroundColor: onPrimary
+                      ? active
+                        ? "#FFFFFF"
+                        : "rgba(255,255,255,0.42)"
+                      : active
+                        ? accent
+                        : colors.mutedForeground,
                   },
                 ]}
               />
             );
           })}
         </View>
-        <Text style={[styles.duration, { color: colors.mutedForeground }]}>
+        <Text
+          style={[
+            styles.duration,
+            { color: onPrimary ? "rgba(255,255,255,0.82)" : colors.mutedForeground },
+          ]}
+        >
           {playbackError || status.error ? "Could not play voice message" : formatDuration(status.playing ? status.currentTime : duration)}
         </Text>
       </View>
