@@ -1,3 +1,4 @@
+import { useRequireAccount } from "@/context/AccountPromptContext";
 import { BlurView } from "expo-blur";
 import { Tabs, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -290,6 +291,7 @@ const HIDDEN_TAB_OPTIONS = {
 function TabLayout() {
   const router = useRouter();
   const { user, isRestoringOrganiser } = useAuth();
+  const requireAccount = useRequireAccount();
   const { hasOrganiserAccess, openOrganiserFlow } = useOrganiserAccess();
   const postsLeft = user?.organiserSubscription?.postsRemaining ?? 0;
   const { conversations } = useChat();
@@ -372,7 +374,7 @@ function TabLayout() {
           listeners={{
             tabPress: (event) => {
               event.preventDefault();
-              router.navigate("/chat");
+              if (requireAccount("chat")) router.navigate("/chat");
             },
           }}
           options={{
@@ -394,6 +396,7 @@ function TabLayout() {
           listeners={{
             tabPress: (event) => {
               event.preventDefault();
+              if (!requireAccount("create")) return;
               if (user?.isBusinessAccount || hasOrganiserAccess) {
                 setShowOrganizerSheet(true);
               } else {
@@ -420,7 +423,7 @@ function TabLayout() {
           listeners={{
             tabPress: (event) => {
               event.preventDefault();
-              if (FIND_LOVE_ENABLED) router.push("/love" as any);
+              if (FIND_LOVE_ENABLED && requireAccount("continue")) router.push("/love" as any);
             },
           }}
           options={{
@@ -449,7 +452,7 @@ function TabLayout() {
           name="live"
           listeners={{
             tabPress: (event) => {
-              if (!LIVE_ENABLED) event.preventDefault();
+              if (!LIVE_ENABLED || !requireAccount("continue")) event.preventDefault();
             },
           }}
           options={{

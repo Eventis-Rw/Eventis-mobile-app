@@ -40,8 +40,8 @@ export function StoriesBar({
         testID="stories-tray"
         bounces={true}
       >
-        {/* "Your Story" item */}
-        <Pressable
+        {/* Story creation is available after signing in. */}
+        {user ? <Pressable
           style={styles.item}
           disabled={loading && !mine}
           onPress={() => (mine ? openStories(mine.id, true) : addStory())}
@@ -73,7 +73,7 @@ export function StoriesBar({
           >
             Your story
           </Text>
-        </Pressable>
+        </Pressable> : null}
 
         {/* Loading Skeletons */}
         {loading
@@ -136,6 +136,11 @@ export function StoriesBar({
             ))}
       </ScrollView>
 
+      {!loading && !error && !collections.length && !user ? (
+        <Text style={{ color: colors.mutedForeground, fontSize: 12, paddingHorizontal: 20 }}>
+          No active stories yet
+        </Text>
+      ) : null}
       {error ? (
         <Pressable
           onPress={() => void refresh()}

@@ -236,3 +236,13 @@ test("phone setup is restored for its account after FindLove logout and login", 
   state.ensureLoaded(); state = await host.flush();
   assert.equal(state.phoneConfirmation, null);
 });
+
+test("FindLove heart intro is remembered per account and skipped for existing members", async () => {
+  const { storage } = sessionFixture();
+  const { claimFindLoveIntro } = load("services/findLoveIntro.ts", { "@react-native-async-storage/async-storage": { __esModule: true, default: storage } });
+  assert.equal(await claimFindLoveIntro("new-user", false), true);
+  assert.equal(await claimFindLoveIntro("new-user", false), false);
+  assert.equal(await claimFindLoveIntro("existing-member", true), false);
+  assert.equal(await claimFindLoveIntro("existing-member", false), false);
+  assert.equal(await claimFindLoveIntro("another-user", false), true);
+});

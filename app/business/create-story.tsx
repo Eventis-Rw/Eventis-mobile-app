@@ -560,6 +560,8 @@ export default function CreateStoryScreen() {
         try {
           story = await publishStatus(input);
         } catch (publishErr) {
+          // Real uploads must reach the backend so other people can see them.
+          if (!user.isDemo) throw publishErr;
           console.warn("API publishStatus failed, fallback to local story storage:", publishErr);
           const localDraft: StoryDraft = {
             mediaType: input.mediaType,

@@ -1,3 +1,4 @@
+import { useRequireAccount } from "@/context/AccountPromptContext";
 import { formatEventLocation, getEventTiming } from "@/constants/eventPresentation";
 import { BlurView } from "expo-blur";
 import { Ionicons } from "@expo/vector-icons";
@@ -53,6 +54,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
   const { scheme } = useTheme();
   const router = useRouter();
   const { user, toggleSaveEvent } = useAuth();
+  const requireAccount = useRequireAccount();
   const scale = useSharedValue(1);
   const isSaved = user?.savedEvents.includes(event.id) ?? false;
   const [saveCount, setSaveCount] = useState(event.savesCount ?? 0);
@@ -86,6 +88,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
   const handleSave = useCallback(
     async (e: any) => {
       e.stopPropagation();
+      if (!requireAccount("save")) return;
       if (saving.current) return;
       saving.current = true;
       try {
@@ -96,7 +99,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
         }
       } finally { saving.current = false; }
     },
-    [toggleSaveEvent, event, isSaved, source, trackEvent]
+    [toggleSaveEvent, event, isSaved, source, trackEvent, requireAccount]
   );
 
   const [showShareModal, setShowShareModal] = useState(false);
@@ -139,9 +142,10 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
 
   const handleShare = useCallback((e?: any) => {
     e?.stopPropagation?.();
+    if (!requireAccount("share")) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setShowShareModal(true);
-  }, []);
+  }, [requireAccount]);
 
   const handleReport = useCallback(() => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
@@ -165,19 +169,21 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
   );
 
   const handleOptionsShare = useCallback(() => {
+    if (!requireAccount("share")) return;
     setShowOptionsModal(false);
     setTimeout(() => {
       setShowShareModal(true);
     }, 200);
-  }, []);
+  }, [requireAccount]);
 
   const handleCopyLink = useCallback(async () => {
+    if (!requireAccount("share")) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     await Clipboard.setStringAsync(`https://eventis.app/event/${event.id}`);
     trackEvent(event, "link_copy", source);
     setCopyFeedback(true);
     setTimeout(() => setCopyFeedback(false), 2000);
-  }, [event, source, trackEvent]);
+  }, [event, source, trackEvent, requireAccount]);
 
   const handleOptionsCopyLink = useCallback(async () => {
     await handleCopyLink();
@@ -937,7 +943,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
             hitSlop={8}
             onPress={(e) => {
               e.stopPropagation();
-              setShowOptionsModal(true);
+              if (requireAccount("continue")) setShowOptionsModal(true);
             }}
             accessibilityRole="button"
             accessibilityLabel="More options"

@@ -175,10 +175,10 @@ export async function publishStatus(input: StatusCreateInput): Promise<Published
   return mapApiStatus(await createStatus(input));
 }
 
-export async function fetchStatusStories(): Promise<PublishedStory[]> {
+export async function fetchStatusStories(includeMine = true): Promise<PublishedStory[]> {
   const [feed, mine] = await Promise.all([
     api.get<ApiStatus[]>(`${STATUS_PATH}/feed`),
-    api.get<ApiStatus[]>(`${STATUS_PATH}/me`),
+    includeMine ? api.get<ApiStatus[]>(`${STATUS_PATH}/me`) : Promise.resolve([]),
   ]);
   const unique = new Map<string, PublishedStory>();
   for (const record of [...(Array.isArray(feed) ? feed : []), ...(Array.isArray(mine) ? mine : [])]) {
