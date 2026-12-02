@@ -1,6 +1,7 @@
 {
   "expo": {
     "name": "Eventis",
+    "description": "Eventis: Connecting people with possibilities.",
     "slug": "mobile",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -103,6 +104,14 @@
           "photosPermission": "Allow Eventis to attach photos to your messages.",
           "cameraPermission": "Allow Eventis to take photos for your messages and of your ID when you verify your age.",
           "microphonePermission": "Allow Eventis to use your microphone for voice messages, in-app calls, and Live rooms."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow Eventis to show your recent photos in the chat attachment picker.",
+          "savePhotosPermission": "Allow Eventis to save photos to your library.",
+          "isAccessMediaLocationEnabled": false
         }
       ],
       "expo-web-browser",

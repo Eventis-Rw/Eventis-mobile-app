@@ -1,17 +1,64 @@
+import Constants, { ExecutionEnvironment } from "expo-constants";
+import * as Crypto from "expo-crypto";
 import { setAudioModeAsync } from "expo-audio";
 import * as Notifications from "expo-notifications";
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Room,
+  RoomEvent,
+  Track,
+  type LocalVideoTrack,
+  type Participant,
+} from "livekit-client";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { AppState, NativeModules, Platform } from "react-native";
-import { CallOverlay } from "@/components/CallOverlay";
 import { io, type Socket } from "socket.io-client";
+
+import { CallOverlay } from "@/components/CallOverlay";
 import { useAuth } from "@/context/AuthContext";
 import { useChat } from "@/context/ChatContext";
-import { useCallTones, type CallToneMode } from "@/hooks/useCallTones";
-import { mediaUnavailableReason, prepareLiveMedia, stopLiveMedia } from "@/services/liveMedia";
+import {
+  useCallTones,
+  type CallToneMode,
+  type IncomingCallRingMeta,
+} from "@/hooks/useCallTones";
+import {
+  addCallKitListener,
+  endNativeCall,
+  isNativeCallRingAvailable,
+  reportCallConnected,
+} from "@/modules/native-call-ring";
+import { liveDirectoryApi } from "@/services/liveDirectoryService";
+import {
+  attachRoomAudio,
+  mediaUnavailableReason,
+  prepareLiveMedia,
+  stopLiveMedia,
+} from "@/services/liveMedia";
 import { API_BASE, api, getToken } from "@/utils/apiClient";
+import {
+  formatGroupCallInvite,
+  makeGroupCallRoomName,
+  parseGroupCallInvite,
+} from "@/utils/groupCallInvite";
 
-type CallStatus = "RINGING" | "ACCEPTED" | "REJECTED" | "MISSED" | "ENDED" | "CANCELLED";
+type CallStatus =
+  | "RINGING"
+  | "ACCEPTED"
+  | "REJECTED"
+  | "MISSED"
+  | "ENDED"
+  | "CANCELLED";
 export type CallService = "EVENTIS" | "FINDLOVE";
+export type CameraFacingMode = "user" | "environment";
+
 export type ChatCall = {
   id: string;
   conversationId: string;
@@ -21,20 +68,49 @@ export type ChatCall = {
   startedAt: string;
   service?: CallService;
 };
+
 export type ActiveCall = ChatCall & {
   direction: "incoming" | "outgoing";
   peerName: string;
   peerAvatar?: string;
+  /** True when this is a multi-party / group call backed by a LiveKit room. */
+  isGroup?: boolean;
+  /** LiveKit room name for multi-party / group calls. */
+  roomName?: string;
   /** True once the callee's device actually received the call and acknowledged ringing. */
   peerRinging?: boolean;
+  /** True only when previewing Call UI inside Expo Go (no native WebRTC module). */
+  isPreview?: boolean;
   connectedAt?: number;
   error?: string;
   connectionState?: "connecting" | "connected" | "failed";
 };
+
+export type GroupCallParticipant = {
+  id: string;
+  name: string;
+  avatarUrl?: string;
+  isLocal: boolean;
+  isSpeaking: boolean;
+  isMuted: boolean;
+  hasVideo: boolean;
+  /** True while an added invitee's phone is ringing before they join the LiveKit room. */
+  isRinging?: boolean;
+  participant?: Participant;
+};
+
 export type StartCallOptions = {
   avatarUrl?: string;
   service?: CallService;
+  roomName?: string;
 };
+
+export type AddCallContact = {
+  id: string;
+  name: string;
+  avatarUrl?: string;
+};
+
 export type CallContextValue = {
   call: ActiveCall | null;
   localStream: any;
@@ -42,7 +118,32 @@ export type CallContextValue = {
   muted: boolean;
   cameraEnabled: boolean;
   speakerEnabled: boolean;
-  startCall: (conversationId: string, type: "VOICE" | "VIDEO", peerName: string, options?: StartCallOptions) => Promise<void>;
+  facingMode: CameraFacingMode;
+  groupRoom: Room | null;
+  groupParticipants: GroupCallParticipant[];
+  groupRevision: number;
+  invitedNames: string[];
+  invitedContacts: AddCallContact[];
+  startCall: (
+    conversationId: string,
+    type: "VOICE" | "VIDEO",
+    peerName: string,
+    options?: StartCallOptions,
+  ) => Promise<void>;
+  startGroupCall: (
+    conversationId: string,
+    type: "VOICE" | "VIDEO",
+    groupName: string,
+    options?: StartCallOptions,
+  ) => Promise<void>;
+  joinGroupCall: (
+    roomName: string,
+    type: "VOICE" | "VIDEO",
+    title: string,
+    conversationId?: string,
+    options?: StartCallOptions,
+  ) => Promise<void>;
+  addParticipantToCall: (contact: AddCallContact) => Promise<void>;
   acceptCall: () => Promise<void>;
   rejectCall: () => Promise<void>;
   endCall: () => Promise<void>;
@@ -50,11 +151,19 @@ export type CallContextValue = {
   toggleCamera: () => Promise<void>;
   toggleSpeaker: () => Promise<void>;
   flipCamera: () => Promise<void>;
+  setPreviewStage?: (stage: "calling" | "ringing" | "incoming" | "connected" | "group") => void;
 };
+
+const IS_EXPO_GO =
+  __DEV__ &&
+  (Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
+    Constants.appOwnership === "expo" ||
+    Boolean(mediaUnavailableReason()));
 
 const CallContext = createContext<CallContextValue | null>(null);
 const DEFAULT_ICE = [{ urls: "stun:stun.l.google.com:19302" }];
-const isSupportedCallService = (service?: string) => !service || service === "EVENTIS" || service === "FINDLOVE";
+const isSupportedCallService = (service?: string) =>
+  !service || service === "EVENTIS" || service === "FINDLOVE";
 
 async function applyAudioRoute(useSpeaker: boolean) {
   if (Platform.OS === "web") return;
@@ -70,10 +179,56 @@ async function applyAudioRoute(useSpeaker: boolean) {
   try {
     const sdk = require("@livekit/react-native") as any;
     if (sdk?.AudioSession?.selectAudioOutput) {
-      await sdk.AudioSession.selectAudioOutput(useSpeaker ? "speaker" : "earpiece");
+      await sdk.AudioSession.selectAudioOutput(
+        useSpeaker ? "speaker" : "earpiece",
+      );
     }
   } catch {
     // LiveKit AudioSession may not expose selectAudioOutput on all platforms.
+  }
+}
+
+function buildGroupParticipants(
+  room: Room | null,
+  resolveName: (id: string, fallback: string) => string,
+  resolveAvatar: (id: string, isLocal: boolean) => string | undefined,
+): GroupCallParticipant[] {
+  if (!room) return [];
+  const list: Participant[] = [
+    room.localParticipant,
+    ...room.remoteParticipants.values(),
+  ];
+  return list.map((p) => {
+    const cam = p.getTrackPublication(Track.Source.Camera);
+    const hasVideo = Boolean(cam?.track && !cam.isMuted);
+    const isMuted = !p.isMicrophoneEnabled;
+    const id = p.identity || (p.isLocal ? "me" : "guest");
+    return {
+      id,
+      name: p.isLocal
+        ? "You"
+        : resolveName(p.identity, p.name || "Participant"),
+      avatarUrl: resolveAvatar(p.identity, p.isLocal),
+      isLocal: p.isLocal,
+      isSpeaking: !isMuted && p.isSpeaking,
+      isMuted,
+      hasVideo,
+      participant: p,
+    };
+  });
+}
+
+async function ensureInternetReachable() {
+  if (Platform.OS === "web" || NativeModules.RNCNetInfo) {
+    const { default: NetInfo } = await import(
+      "@react-native-community/netinfo"
+    );
+    const net = await NetInfo.fetch();
+    if (net.isConnected === false || net.isInternetReachable === false) {
+      throw new Error(
+        "No internet connection. Check your network and try again.",
+      );
+    }
   }
 }
 
@@ -86,17 +241,66 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const [muted, setMuted] = useState(false);
   const [cameraEnabled, setCameraEnabled] = useState(true);
   const [speakerEnabled, setSpeakerEnabled] = useState(false);
+  const [facingMode, setFacingMode] = useState<CameraFacingMode>("user");
+  const [groupRoom, setGroupRoom] = useState<Room | null>(null);
+  const [groupParticipants, setGroupParticipants] = useState<
+    GroupCallParticipant[]
+  >([]);
+  const [groupRevision, setGroupRevision] = useState(0);
+  const [invitedNames, setInvitedNames] = useState<string[]>([]);
+  const [invitedContacts, setInvitedContacts] = useState<AddCallContact[]>([]);
+
   const socketRef = useRef<Socket | null>(null);
   const callRef = useRef<ActiveCall | null>(null);
   const peerRef = useRef<any>(null);
   const localRef = useRef<any>(null);
   const remoteRef = useRef<any>(null);
+  const groupRoomRef = useRef<Room | null>(null);
+  const detachWebAudioRef = useRef<(() => void) | null>(null);
+  const facingRef = useRef<CameraFacingMode>("user");
+  const flippingRef = useRef(false);
+  const previewTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const pendingSignals = useRef<Record<string, any>[]>([]);
+  const callKitCallIdRef = useRef<string | null>(null);
+  const callKitUuidRef = useRef<string | null>(null);
+  const callKitAnsweredByNativeRef = useRef(false);
+
+  const clearPreviewTimers = useCallback(() => {
+    for (const timer of previewTimersRef.current.splice(0)) clearTimeout(timer);
+  }, []);
 
   const updateCall = useCallback((next: ActiveCall | null) => {
     callRef.current = next;
     setCall(next);
   }, []);
+
+  const resolvePeerName = useCallback(
+    (identity: string, fallback: string) => {
+      if (identity && identity === user?.id) return "You";
+      const contact = identity ? chat.getContact(identity) : undefined;
+      return contact?.name || fallback;
+    },
+    [chat, user?.id],
+  );
+
+  const resolvePeerAvatar = useCallback(
+    (identity: string, isLocal: boolean) => {
+      if (isLocal) return user?.avatarUrl || undefined;
+      if (!identity) return undefined;
+      return chat.getContact(identity)?.avatarUrl;
+    },
+    [chat, user?.avatarUrl],
+  );
+
+  const syncGroupRoom = useCallback(
+    (room: Room | null) => {
+      setGroupParticipants(
+        buildGroupParticipants(room, resolvePeerName, resolvePeerAvatar),
+      );
+      setGroupRevision((r) => r + 1);
+    },
+    [resolvePeerAvatar, resolvePeerName],
+  );
 
   // Compute live tone mode for incoming ringtone vs outgoing calling/ringing ringback.
   const toneMode: CallToneMode = useMemo(() => {
@@ -105,7 +309,25 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     return call.peerRinging ? "ringing" : "calling";
   }, [call]);
 
-  useCallTones(toneMode, speakerEnabled);
+  // Keep a stable RFC-4122 UUID per incoming call so Apple CallKit reports it once and cleanly tracks accept/end.
+  const incomingRingMeta = useMemo<IncomingCallRingMeta | null>(() => {
+    if (!call || call.direction !== "incoming" || call.status !== "RINGING") {
+      return null;
+    }
+    if (callKitCallIdRef.current !== call.id || !callKitUuidRef.current) {
+      callKitCallIdRef.current = call.id;
+      callKitUuidRef.current = Crypto.randomUUID();
+      callKitAnsweredByNativeRef.current = false;
+    }
+    return {
+      uuid: callKitUuidRef.current,
+      callerName: call.peerName,
+      isVideo: call.type === "VIDEO",
+      isPreview: call.isPreview,
+    };
+  }, [call]);
+
+  useCallTones(toneMode, speakerEnabled, incomingRingMeta);
 
   // Ensure Android has a high-priority incoming calls notification channel with default phone ring/alert sound.
   useEffect(() => {
@@ -121,219 +343,930 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     }).catch(() => {});
   }, []);
 
-  const sendSignal = useCallback(async (callId: string, signal: Record<string, unknown>) => {
-    const socket = socketRef.current;
-    if (!socket) throw new Error("Call connection is starting. Please try again in a moment.");
-    if (!socket.connected) {
+  const sendSignal = useCallback(
+    async (callId: string, signal: Record<string, unknown>) => {
+      const socket = socketRef.current;
+      if (!socket)
+        throw new Error(
+          "Call connection is starting. Please try again in a moment.",
+        );
+      if (!socket.connected) {
+        await new Promise<void>((resolve, reject) => {
+          const timeout = setTimeout(
+            () =>
+              reject(
+                new Error(
+                  "Could not connect to Eventis calling. Check your internet and try again.",
+                ),
+              ),
+            10000,
+          );
+          socket.once("connect", () => {
+            clearTimeout(timeout);
+            resolve();
+          });
+          socket.once("connect_error", () => {
+            clearTimeout(timeout);
+            reject(
+              new Error(
+                "Could not connect to Eventis calling. Check your internet and try again.",
+              ),
+            );
+          });
+        });
+      }
       await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error("Could not connect to Eventis calling. Check your internet and try again.")), 10000);
-        socket.once("connect", () => { clearTimeout(timeout); resolve(); });
-        socket.once("connect_error", () => { clearTimeout(timeout); reject(new Error("Could not connect to Eventis calling. Check your internet and try again.")); });
+        const timeout = setTimeout(
+          () => reject(new Error("The call took too long to connect. Try again.")),
+          8000,
+        );
+        socket.emit("chat:call:signal", { callId, signal }, (result: any) => {
+          clearTimeout(timeout);
+          if (result?.ok) resolve();
+          else reject(new Error("Could not connect the call. Try again."));
+        });
       });
-    }
-    await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error("The call took too long to connect. Try again.")), 8000);
-      socket.emit("chat:call:signal", { callId, signal }, (result: any) => {
-        clearTimeout(timeout);
-        if (result?.ok) resolve();
-        else reject(new Error("Could not connect the call. Try again."));
-      });
-    });
-  }, []);
+    },
+    [],
+  );
 
-  const handleSignal = useCallback(async (signal: Record<string, any>) => {
-    const active = callRef.current;
-    if (!active) return;
-
-    // Peer's device confirmed receipt of the incoming call -> flip outgoing UI from "Calling…" to "Ringing…".
-    if (signal.type === "ringing" && active.direction === "outgoing" && active.status === "RINGING") {
-      if (!active.peerRinging) {
-        updateCall({ ...active, peerRinging: true });
-      }
-      return;
-    }
-
-    const peer = peerRef.current;
-    if (!peer) {
-      pendingSignals.current.push(signal);
-      return;
-    }
-    if (signal.type === "offer" && active.direction === "incoming" && active.status === "ACCEPTED") {
-      await peer.setRemoteDescription(signal.description);
-      const answer = await peer.createAnswer();
-      await peer.setLocalDescription(answer);
-      await sendSignal(active.id, { type: "answer", description: peer.localDescription });
-      for (const item of pendingSignals.current.splice(0)) await handleSignal(item);
-      return;
-    }
-    if (signal.type === "answer" && active.direction === "outgoing") {
-      await peer.setRemoteDescription(signal.description);
-      for (const item of pendingSignals.current.splice(0)) await handleSignal(item);
-      return;
-    }
-    if (signal.type === "candidate" && signal.candidate) {
-      if (!peer.remoteDescription) pendingSignals.current.push(signal);
-      else await peer.addIceCandidate(signal.candidate);
-    }
-  }, [sendSignal, updateCall]);
-
-  const connectPeer = useCallback(async (active: ActiveCall, makeOffer: boolean) => {
-    updateCall({ ...active, connectionState: "connecting" });
-    await prepareLiveMedia();
-    const mediaDevices = (globalThis as any).navigator?.mediaDevices;
-    if (!mediaDevices?.getUserMedia) throw new Error("This device does not support in-app calls. Install the Eventis app and allow microphone access.");
-    const stream = await mediaDevices.getUserMedia({ audio: true, video: active.type === "VIDEO" }).catch(() => {
-      throw new Error(active.type === "VIDEO"
-        ? "Check that Eventis can use your microphone and camera, then try again."
-        : "Check that Eventis can use your microphone, then try again.");
-    });
-    localRef.current = stream;
-    setLocalStream(stream);
-    const Peer = (globalThis as any).RTCPeerConnection;
-    if (!Peer) throw new Error("Update Eventis to make calls on this device.");
-    const relay = await api.get<{ iceServers?: any[] }>("/api/v1/chat/calls/ice-servers").catch(() => ({ iceServers: DEFAULT_ICE }));
-    const peer = new Peer({ iceServers: relay.iceServers?.length ? relay.iceServers : DEFAULT_ICE });
-    peerRef.current = peer;
-    const MediaStreamClass = (globalThis as any).MediaStream;
-    const remote = MediaStreamClass ? new MediaStreamClass() : null;
-    remoteRef.current = remote;
-    for (const track of stream.getTracks()) peer.addTrack(track, stream);
-    peer.ontrack = (event: any) => {
-      const incoming = event.streams?.[0];
-      if (incoming) {
-        remoteRef.current = incoming;
-        setRemoteStream(incoming);
-      } else if (remoteRef.current) {
-        remoteRef.current.addTrack(event.track);
-        setRemoteStream(remoteRef.current);
-      }
-    };
-    peer.onicecandidate = (event: any) => {
-      if (event.candidate) void sendSignal(active.id, { type: "candidate", candidate: event.candidate.toJSON?.() ?? event.candidate }).catch(() => {});
-    };
-    peer.onconnectionstatechange = () => {
-      if (peer.connectionState === "connected") {
-        updateCall(callRef.current ? { ...callRef.current, connectionState: "connected", connectedAt: callRef.current.connectedAt ?? Date.now(), error: undefined } : null);
-      }
-      if (["failed", "disconnected"].includes(peer.connectionState)) {
-        updateCall(callRef.current ? { ...callRef.current, connectionState: "failed", error: "Connection lost. Check your internet connection." } : null);
-      }
-    };
-    if (makeOffer) {
-      const offer = await peer.createOffer();
-      await peer.setLocalDescription(offer);
-      await sendSignal(active.id, { type: "offer", description: peer.localDescription });
-    } else {
-      for (const item of pendingSignals.current.splice(0)) await handleSignal(item);
-    }
-  }, [handleSignal, sendSignal, updateCall]);
-
-  const cleanup = useCallback(async () => {
+  const cleanupPeerOnly = useCallback(() => {
     peerRef.current?.close?.();
     peerRef.current = null;
-    for (const track of localRef.current?.getTracks?.() ?? []) track.stop();
+    for (const track of localRef.current?.getTracks?.() ?? []) {
+      try {
+        track.stop();
+      } catch {}
+    }
     localRef.current = null;
     remoteRef.current = null;
     pendingSignals.current = [];
     setLocalStream(null);
     setRemoteStream(null);
+  }, []);
+
+  const cleanupGroupRoom = useCallback(async () => {
+    detachWebAudioRef.current?.();
+    detachWebAudioRef.current = null;
+    const room = groupRoomRef.current;
+    groupRoomRef.current = null;
+    setGroupRoom(null);
+    setGroupParticipants([]);
+    setGroupRevision(0);
+    if (room) {
+      try {
+        await room.disconnect();
+      } catch {}
+    }
+  }, []);
+
+  const cleanup = useCallback(async () => {
+    clearPreviewTimers();
+    const nativeUuid = callKitUuidRef.current;
+    callKitCallIdRef.current = null;
+    callKitUuidRef.current = null;
+    callKitAnsweredByNativeRef.current = false;
+    if (nativeUuid || Platform.OS === "android") {
+      void endNativeCall(nativeUuid);
+    }
+    cleanupPeerOnly();
+    await cleanupGroupRoom();
     setMuted(false);
     setCameraEnabled(true);
     setSpeakerEnabled(false);
+    facingRef.current = "user";
+    setFacingMode("user");
+    setInvitedNames([]);
+    setInvitedContacts([]);
     await stopLiveMedia().catch(() => {});
-  }, []);
+  }, [cleanupGroupRoom, cleanupPeerOnly, clearPreviewTimers]);
+
+  const connectLiveKitCall = useCallback(
+    async (
+      roomName: string,
+      type: "VOICE" | "VIDEO",
+      initialMuted = false,
+      initialCameraOn = type === "VIDEO",
+    ) => {
+      await prepareLiveMedia();
+      const { serverUrl, participantToken } = await liveDirectoryApi.token(
+        roomName,
+      );
+      const room = new Room({
+        adaptiveStream: true,
+        dynacast: true,
+      });
+      groupRoomRef.current = room;
+      setGroupRoom(room);
+
+      const refresh = () => {
+        if (groupRoomRef.current === room) syncGroupRoom(room);
+      };
+
+      room.on(RoomEvent.ParticipantConnected, refresh);
+      room.on(RoomEvent.ParticipantDisconnected, refresh);
+      room.on(RoomEvent.TrackSubscribed, refresh);
+      room.on(RoomEvent.TrackUnsubscribed, refresh);
+      room.on(RoomEvent.TrackMuted, refresh);
+      room.on(RoomEvent.TrackUnmuted, refresh);
+      room.on(RoomEvent.LocalTrackPublished, refresh);
+      room.on(RoomEvent.LocalTrackUnpublished, refresh);
+      room.on(RoomEvent.ActiveSpeakersChanged, refresh);
+      room.on(RoomEvent.Disconnected, () => {
+        if (groupRoomRef.current === room) {
+          void cleanup().finally(() => updateCall(null));
+        }
+      });
+
+      await room.connect(serverUrl, participantToken);
+      detachWebAudioRef.current = attachRoomAudio(room);
+
+      await room.localParticipant.setMicrophoneEnabled(!initialMuted);
+      if (type === "VIDEO" && initialCameraOn) {
+        await room.localParticipant.setCameraEnabled(true, {
+          facingMode: facingRef.current,
+        });
+      }
+      setMuted(initialMuted);
+      setCameraEnabled(type === "VIDEO" && initialCameraOn);
+      syncGroupRoom(room);
+      return room;
+    },
+    [cleanup, syncGroupRoom, updateCall],
+  );
+
+  const handleSignal = useCallback(
+    async (signal: Record<string, any>) => {
+      const active = callRef.current;
+      if (!active) return;
+
+      // Peer's device confirmed receipt of the incoming call -> flip outgoing UI from "Calling…" to "Ringing…".
+      if (
+        signal.type === "ringing" &&
+        active.direction === "outgoing" &&
+        active.status === "RINGING"
+      ) {
+        if (!active.peerRinging) {
+          updateCall({ ...active, peerRinging: true });
+        }
+        return;
+      }
+
+      // Peer upgraded our 1-on-1 call to a multi-party LiveKit room (WhatsApp-style "Add participant").
+      if (
+        signal.type === "upgrade_group" &&
+        typeof signal.roomName === "string" &&
+        !active.isGroup
+      ) {
+        const roomName = signal.roomName;
+        const callType: "VOICE" | "VIDEO" =
+          signal.callType === "VIDEO" ? "VIDEO" : active.type;
+        const nextTitle =
+          typeof signal.title === "string" && signal.title.trim()
+            ? signal.title.trim()
+            : active.peerName;
+        const wasMuted = muted;
+        const wasCamOn = cameraEnabled;
+        cleanupPeerOnly();
+        updateCall({
+          ...active,
+          isGroup: true,
+          roomName,
+          type: callType,
+          peerName: nextTitle,
+          status: "ACCEPTED",
+          connectionState: "connecting",
+          error: undefined,
+        });
+        try {
+          await connectLiveKitCall(roomName, callType, wasMuted, wasCamOn);
+          updateCall({
+            ...(callRef.current ?? active),
+            isGroup: true,
+            roomName,
+            type: callType,
+            peerName: nextTitle,
+            status: "ACCEPTED",
+            connectionState: "connected",
+            connectedAt: active.connectedAt ?? Date.now(),
+            error: undefined,
+          });
+          void applyAudioRoute(callType === "VIDEO" || speakerEnabled);
+        } catch (err) {
+          updateCall(
+            callRef.current
+              ? {
+                  ...callRef.current,
+                  connectionState: "failed",
+                  error:
+                    err instanceof Error
+                      ? err.message
+                      : "Could not join group call.",
+                }
+              : null,
+          );
+        }
+        return;
+      }
+
+      const peer = peerRef.current;
+      if (!peer) {
+        pendingSignals.current.push(signal);
+        return;
+      }
+      if (
+        signal.type === "offer" &&
+        active.direction === "incoming" &&
+        active.status === "ACCEPTED"
+      ) {
+        await peer.setRemoteDescription(signal.description);
+        const answer = await peer.createAnswer();
+        await peer.setLocalDescription(answer);
+        await sendSignal(active.id, {
+          type: "answer",
+          description: peer.localDescription,
+        });
+        for (const item of pendingSignals.current.splice(0))
+          await handleSignal(item);
+        return;
+      }
+      if (signal.type === "answer" && active.direction === "outgoing") {
+        await peer.setRemoteDescription(signal.description);
+        for (const item of pendingSignals.current.splice(0))
+          await handleSignal(item);
+        return;
+      }
+      if (signal.type === "candidate" && signal.candidate) {
+        if (!peer.remoteDescription) pendingSignals.current.push(signal);
+        else await peer.addIceCandidate(signal.candidate);
+      }
+    },
+    [
+      cameraEnabled,
+      cleanupPeerOnly,
+      connectLiveKitCall,
+      muted,
+      sendSignal,
+      speakerEnabled,
+      updateCall,
+    ],
+  );
+
+  const connectPeer = useCallback(
+    async (active: ActiveCall, makeOffer: boolean) => {
+      updateCall({ ...active, connectionState: "connecting" });
+      await prepareLiveMedia();
+      const mediaDevices = (globalThis as any).navigator?.mediaDevices;
+      if (!mediaDevices?.getUserMedia)
+        throw new Error(
+          "This device does not support in-app calls. Install the Eventis app and allow microphone access.",
+        );
+      facingRef.current = "user";
+      setFacingMode("user");
+      const stream = await mediaDevices
+        .getUserMedia({
+          audio: true,
+          video: active.type === "VIDEO" ? { facingMode: "user" } : false,
+        })
+        .catch(() => {
+          throw new Error(
+            active.type === "VIDEO"
+              ? "Check that Eventis can use your microphone and camera, then try again."
+              : "Check that Eventis can use your microphone, then try again.",
+          );
+        });
+      localRef.current = stream;
+      setLocalStream(stream);
+      const Peer = (globalThis as any).RTCPeerConnection;
+      if (!Peer) throw new Error("Update Eventis to make calls on this device.");
+      const relay = await api
+        .get<{ iceServers?: any[] }>("/api/v1/chat/calls/ice-servers")
+        .catch(() => ({ iceServers: DEFAULT_ICE }));
+      const peer = new Peer({
+        iceServers: relay.iceServers?.length ? relay.iceServers : DEFAULT_ICE,
+      });
+      peerRef.current = peer;
+      const MediaStreamClass = (globalThis as any).MediaStream;
+      const remote = MediaStreamClass ? new MediaStreamClass() : null;
+      remoteRef.current = remote;
+      for (const track of stream.getTracks()) peer.addTrack(track, stream);
+      peer.ontrack = (event: any) => {
+        const incoming = event.streams?.[0];
+        if (incoming) {
+          remoteRef.current = incoming;
+          setRemoteStream(incoming);
+        } else if (remoteRef.current) {
+          remoteRef.current.addTrack(event.track);
+          setRemoteStream(remoteRef.current);
+        }
+      };
+      peer.onicecandidate = (event: any) => {
+        if (event.candidate)
+          void sendSignal(active.id, {
+            type: "candidate",
+            candidate: event.candidate.toJSON?.() ?? event.candidate,
+          }).catch(() => {});
+      };
+      peer.onconnectionstatechange = () => {
+        if (peer.connectionState === "connected") {
+          updateCall(
+            callRef.current
+              ? {
+                  ...callRef.current,
+                  connectionState: "connected",
+                  connectedAt: callRef.current.connectedAt ?? Date.now(),
+                  error: undefined,
+                }
+              : null,
+          );
+        }
+        if (["failed", "disconnected"].includes(peer.connectionState)) {
+          updateCall(
+            callRef.current
+              ? {
+                  ...callRef.current,
+                  connectionState: "failed",
+                  error: "Connection lost. Check your internet connection.",
+                }
+              : null,
+          );
+        }
+      };
+      if (makeOffer) {
+        const offer = await peer.createOffer();
+        await peer.setLocalDescription(offer);
+        await sendSignal(active.id, {
+          type: "offer",
+          description: peer.localDescription,
+        });
+      } else {
+        for (const item of pendingSignals.current.splice(0))
+          await handleSignal(item);
+      }
+    },
+    [handleSignal, sendSignal, updateCall],
+  );
 
   const transition = useCallback(async (callId: string, status: string) => {
     await api.patch(`/api/v1/chat/calls/${callId}`, { status });
   }, []);
 
-  const finish = useCallback(async (status: "REJECTED" | "CANCELLED" | "ENDED") => {
-    const active = callRef.current;
-    if (!active) return;
-    if (active.direction === "incoming" && status === "REJECTED" && active.status === "RINGING") {
-      void chat.logCall(active.conversationId, active.type, "MISSED").catch(() => {});
-    }
-    updateCall({ ...active, status });
-    try { await transition(active.id, status); } finally {
-      await cleanup();
-      updateCall(null);
-    }
-  }, [cleanup, transition, updateCall, chat]);
+  const finish = useCallback(
+    async (status: "REJECTED" | "CANCELLED" | "ENDED") => {
+      const active = callRef.current;
+      if (!active) return;
 
-  const startCall = useCallback(async (
-    conversationId: string,
-    type: "VOICE" | "VIDEO",
-    peerName: string,
-    options?: StartCallOptions,
-  ) => {
-    if (!user || user.isDemo) throw new Error("Sign in to make an Eventis call.");
-    if (callRef.current) throw new Error("Finish your current call first.");
-    const unavailable = mediaUnavailableReason();
-    if (unavailable) throw new Error("Calling is unavailable in this version of Eventis. Install the latest app to call.");
-    if (Platform.OS === "web" || NativeModules.RNCNetInfo) {
-      const { default: NetInfo } = await import("@react-native-community/netinfo");
-      const net = await NetInfo.fetch();
-      if (net.isConnected === false || net.isInternetReachable === false) {
-        throw new Error("No internet connection. Check your network and try again.");
+      // Group / LiveKit call OR Expo Go preview: leaving cleanly closes the overlay locally.
+      if (active.isGroup || active.isPreview) {
+        await cleanup();
+        updateCall(null);
+        return;
       }
-    }
-    const defaultSpeaker = type === "VIDEO";
-    setSpeakerEnabled(defaultSpeaker);
-    try {
-      const created = await api.post<ChatCall>("/api/v1/chat/calls", { conversationId, type });
+
+      if (
+        active.direction === "incoming" &&
+        status === "REJECTED" &&
+        active.status === "RINGING"
+      ) {
+        void chat
+          .logCall(active.conversationId, active.type, "MISSED")
+          .catch(() => {});
+      } else if (
+        active.direction === "outgoing" &&
+        status === "CANCELLED" &&
+        active.status === "RINGING"
+      ) {
+        void chat
+          .logCall(active.conversationId, active.type, "CANCELLED")
+          .catch(() => {});
+      } else if (status === "ENDED" && active.connectedAt) {
+        const durationSec = Math.max(
+          1,
+          Math.round((Date.now() - active.connectedAt) / 1000),
+        );
+        void chat
+          .logCall(active.conversationId, active.type, "ENDED", durationSec)
+          .catch(() => {});
+      }
+      updateCall({ ...active, status });
+      try {
+        if (!active.id.startsWith("group-")) {
+          await transition(active.id, status);
+        }
+      } catch {
+        // Ignore server transition error if the call already closed.
+      } finally {
+        await cleanup();
+        updateCall(null);
+      }
+    },
+    [cleanup, transition, updateCall, chat],
+  );
+
+  const startCall = useCallback(
+    async (
+      conversationId: string,
+      type: "VOICE" | "VIDEO",
+      peerName: string,
+      options?: StartCallOptions,
+    ) => {
+      if (callRef.current) throw new Error("Finish your current call first.");
+
+      // Interactive UI Preview inside Expo Go (which lacks native WebRTC).
+      if (IS_EXPO_GO) {
+        clearPreviewTimers();
+        const defaultSpeaker = type === "VIDEO";
+        setSpeakerEnabled(defaultSpeaker);
+        setMuted(false);
+        setCameraEnabled(type === "VIDEO");
+        facingRef.current = "user";
+        setFacingMode("user");
+        const previewCall: ActiveCall = {
+          id: `preview-${Date.now()}`,
+          conversationId,
+          callerId: user?.id ?? "preview-self",
+          type,
+          status: "RINGING",
+          startedAt: new Date().toISOString(),
+          service: options?.service ?? "EVENTIS",
+          direction: "outgoing",
+          peerName,
+          peerAvatar: options?.avatarUrl,
+          peerRinging: false,
+          isPreview: true,
+        };
+        updateCall(previewCall);
+        // Auto-demo Calling… -> Ringing… -> Connected so you can test every state hands-free.
+        const t1 = setTimeout(() => {
+          if (callRef.current?.id === previewCall.id && callRef.current.status === "RINGING") {
+            updateCall({ ...callRef.current, peerRinging: true });
+          }
+        }, 2500);
+        const t2 = setTimeout(() => {
+          if (callRef.current?.id === previewCall.id && callRef.current.status === "RINGING") {
+            updateCall({
+              ...callRef.current,
+              status: "ACCEPTED",
+              connectionState: "connected",
+              connectedAt: Date.now(),
+            });
+          }
+        }, 5500);
+        previewTimersRef.current.push(t1, t2);
+        return;
+      }
+
+      if (!user || user.isDemo)
+        throw new Error("Sign in to make an Eventis call.");
+      const unavailable = mediaUnavailableReason();
+      if (unavailable)
+        throw new Error(
+          "Calling is unavailable in this version of Eventis. Install the latest app to call.",
+        );
+      await ensureInternetReachable();
+
+      const defaultSpeaker = type === "VIDEO";
+      setSpeakerEnabled(defaultSpeaker);
+      try {
+        const created = await api.post<ChatCall>("/api/v1/chat/calls", {
+          conversationId,
+          type,
+        });
+        const active: ActiveCall = {
+          ...created,
+          direction: "outgoing",
+          peerName,
+          peerAvatar: options?.avatarUrl,
+          service: options?.service ?? created.service ?? "EVENTIS",
+          peerRinging: false,
+        };
+        updateCall(active);
+        await connectPeer(active, true);
+        if (defaultSpeaker) void applyAudioRoute(true);
+      } catch (error) {
+        const active = callRef.current as ActiveCall | null;
+        if (active?.direction === "outgoing" && !active.isGroup)
+          await api
+            .patch(`/api/v1/chat/calls/${active.id}`, { status: "CANCELLED" })
+            .catch(() => {});
+        await cleanup();
+        updateCall(null);
+        throw error;
+      }
+    },
+    [cleanup, connectPeer, updateCall, user],
+  );
+
+  const joinGroupCall = useCallback(
+    async (
+      roomName: string,
+      type: "VOICE" | "VIDEO",
+      title: string,
+      conversationId = "",
+      options?: StartCallOptions,
+    ) => {
+      if (callRef.current) {
+        if (callRef.current.roomName === roomName) return;
+        throw new Error("Finish your current call first.");
+      }
+
+      // Interactive Group Call UI Preview inside Expo Go.
+      if (IS_EXPO_GO) {
+        clearPreviewTimers();
+        const defaultSpeaker = type === "VIDEO";
+        setSpeakerEnabled(defaultSpeaker);
+        setMuted(false);
+        setCameraEnabled(type === "VIDEO");
+        facingRef.current = "user";
+        setFacingMode("user");
+        const active: ActiveCall = {
+          id: `preview-group-${roomName}`,
+          conversationId,
+          callerId: user?.id ?? "preview-self",
+          type,
+          status: "ACCEPTED",
+          startedAt: new Date().toISOString(),
+          service: options?.service ?? "EVENTIS",
+          direction: "outgoing",
+          peerName: title,
+          peerAvatar: options?.avatarUrl,
+          isGroup: true,
+          roomName,
+          isPreview: true,
+          connectionState: "connected",
+          connectedAt: Date.now(),
+        };
+        updateCall(active);
+        setGroupParticipants([
+          {
+            id: user?.id ?? "preview-self",
+            name: "You",
+            isLocal: true,
+            isSpeaking: false,
+            isMuted: false,
+            hasVideo: type === "VIDEO",
+          },
+          {
+            id: "preview-peer-1",
+            name: "Aline",
+            isLocal: false,
+            isSpeaking: true,
+            isMuted: false,
+            hasVideo: type === "VIDEO",
+          },
+          {
+            id: "preview-peer-2",
+            name: "Kevin",
+            isLocal: false,
+            isSpeaking: false,
+            isMuted: true,
+            hasVideo: false,
+          },
+        ]);
+        return;
+      }
+
+      if (!user || user.isDemo)
+        throw new Error("Sign in to join an Eventis group call.");
+      const unavailable = mediaUnavailableReason();
+      if (unavailable)
+        throw new Error(
+          "Calling is unavailable in this version of Eventis. Install the latest app to call.",
+        );
+      await ensureInternetReachable();
+
+      const defaultSpeaker = type === "VIDEO";
+      setSpeakerEnabled(defaultSpeaker);
+      facingRef.current = "user";
+      setFacingMode("user");
+
       const active: ActiveCall = {
-        ...created,
+        id: `group-${roomName}`,
+        conversationId,
+        callerId: user.id,
+        type,
+        status: "ACCEPTED",
+        startedAt: new Date().toISOString(),
+        service: options?.service ?? "EVENTIS",
         direction: "outgoing",
-        peerName,
+        peerName: title,
         peerAvatar: options?.avatarUrl,
-        service: options?.service ?? created.service ?? "EVENTIS",
-        // Starts as "Calling…" until the callee's device acknowledges receipt via { type: "ringing" }.
-        peerRinging: false,
+        isGroup: true,
+        roomName,
+        connectionState: "connecting",
       };
       updateCall(active);
-      await connectPeer(active, true);
-      if (defaultSpeaker) void applyAudioRoute(true);
-    } catch (error) {
-      const active = callRef.current as ActiveCall | null;
-      if (active?.direction === "outgoing") await api.patch(`/api/v1/chat/calls/${active.id}`, { status: "CANCELLED" }).catch(() => {});
-      await cleanup();
-      updateCall(null);
-      throw error;
-    }
-  }, [cleanup, connectPeer, updateCall, user]);
+
+      try {
+        await connectLiveKitCall(roomName, type, false, type === "VIDEO");
+        updateCall({
+          ...active,
+          connectionState: "connected",
+          connectedAt: Date.now(),
+        });
+        void applyAudioRoute(defaultSpeaker);
+      } catch (error) {
+        await cleanup();
+        updateCall(null);
+        throw error;
+      }
+    },
+    [cleanup, connectLiveKitCall, updateCall, user],
+  );
+
+  const startGroupCall = useCallback(
+    async (
+      conversationId: string,
+      type: "VOICE" | "VIDEO",
+      groupName: string,
+      options?: StartCallOptions,
+    ) => {
+      const roomName =
+        options?.roomName || makeGroupCallRoomName(conversationId);
+      await joinGroupCall(roomName, type, groupName, conversationId, options);
+      // Notify all group members with an interactive call invite card & ongoing banner.
+      void chat
+        .sendMessage(conversationId, formatGroupCallInvite(type, roomName))
+        .catch(() => {});
+    },
+    [chat, joinGroupCall],
+  );
+
+  const addParticipantToCall = useCallback(
+    async (contact: AddCallContact) => {
+      const active = callRef.current;
+      if (!active) throw new Error("Start a call before adding people.");
+
+      // Expo Go UI Preview: immediately upgrade to Group Grid, show "Ringing…" tile, then connect after 2.2s.
+      if (active.isPreview) {
+        clearPreviewTimers();
+        const nextRoom = active.roomName || makeGroupCallRoomName(active.id);
+        const nextTitle = active.isGroup
+          ? active.peerName.includes(contact.name)
+            ? active.peerName
+            : `${active.peerName}, ${contact.name}`
+          : `${active.peerName}, ${contact.name}`;
+        updateCall({
+          ...active,
+          isGroup: true,
+          roomName: nextRoom,
+          peerName: nextTitle,
+          status: "ACCEPTED",
+          connectionState: "connected",
+          connectedAt: active.connectedAt ?? Date.now(),
+        });
+        setGroupParticipants((current) => {
+          const base = current.length
+            ? current
+            : [
+                {
+                  id: user?.id ?? "preview-self",
+                  name: "You",
+                  avatarUrl: user?.avatarUrl || undefined,
+                  isLocal: true,
+                  isSpeaking: false,
+                  isMuted: muted,
+                  hasVideo: active.type === "VIDEO" && cameraEnabled,
+                },
+                {
+                  id: "preview-original-peer",
+                  name: active.peerName,
+                  avatarUrl: active.peerAvatar,
+                  isLocal: false,
+                  isSpeaking: true,
+                  isMuted: false,
+                  hasVideo: active.type === "VIDEO",
+                },
+              ];
+          if (base.some((p) => p.id === contact.id)) return base;
+          return [
+            ...base,
+            {
+              id: contact.id,
+              name: contact.name,
+              avatarUrl: contact.avatarUrl,
+              isLocal: false,
+              isSpeaking: false,
+              isMuted: false,
+              hasVideo: active.type === "VIDEO",
+              isRinging: true,
+            },
+          ];
+        });
+        setInvitedNames((current) =>
+          current.includes(contact.name) ? current : [...current, contact.name],
+        );
+        setInvitedContacts((current) =>
+          current.some((c) => c.id === contact.id)
+            ? current
+            : [...current, contact],
+        );
+        const joinTimer = setTimeout(() => {
+          setGroupParticipants((current) =>
+            current.map((p) =>
+              p.id === contact.id ? { ...p, isRinging: false } : p,
+            ),
+          );
+        }, 2200);
+        previewTimersRef.current.push(joinTimer);
+        return;
+      }
+
+      if (!user || user.isDemo)
+        throw new Error("Start a call before adding people.");
+
+      let roomName = active.roomName;
+
+      // Seamlessly upgrade an active 1-on-1 call into a multi-party LiveKit room.
+      if (!active.isGroup || !roomName) {
+        roomName = makeGroupCallRoomName(active.id);
+        const combinedTitle = `${active.peerName}, ${contact.name}`;
+        const wasMuted = muted;
+        const wasCamOn = cameraEnabled;
+
+        // Tell the existing 1-on-1 peer to auto-switch into the LiveKit room.
+        void sendSignal(active.id, {
+          type: "upgrade_group",
+          roomName,
+          callType: active.type,
+          title: combinedTitle,
+        }).catch(() => {});
+
+        cleanupPeerOnly();
+        updateCall({
+          ...active,
+          isGroup: true,
+          roomName,
+          peerName: combinedTitle,
+          status: "ACCEPTED",
+          connectionState: "connecting",
+          error: undefined,
+        });
+
+        await connectLiveKitCall(roomName, active.type, wasMuted, wasCamOn);
+        updateCall({
+          ...(callRef.current ?? active),
+          isGroup: true,
+          roomName,
+          peerName: combinedTitle,
+          status: "ACCEPTED",
+          connectionState: "connected",
+          connectedAt: active.connectedAt ?? Date.now(),
+          error: undefined,
+        });
+        void applyAudioRoute(active.type === "VIDEO" || speakerEnabled);
+      }
+
+      // Send a live call invite to the added contact so their phone rings / shows a Join card.
+      const convo = await chat.startConversation(contact.id);
+      await chat.sendMessage(
+        convo.id,
+        formatGroupCallInvite(active.type, roomName),
+      );
+      setInvitedNames((current) =>
+        current.includes(contact.name) ? current : [...current, contact.name],
+      );
+      setInvitedContacts((current) =>
+        current.some((c) => c.id === contact.id)
+          ? current
+          : [...current, contact],
+      );
+    },
+    [
+      cameraEnabled,
+      chat,
+      cleanupPeerOnly,
+      connectLiveKitCall,
+      muted,
+      sendSignal,
+      speakerEnabled,
+      updateCall,
+      user,
+    ],
+  );
 
   const acceptCall = useCallback(async () => {
     const active = callRef.current;
     if (!active || active.direction !== "incoming") return;
     const defaultSpeaker = active.type === "VIDEO";
     setSpeakerEnabled(defaultSpeaker);
+
+    if (active.isPreview) {
+      clearPreviewTimers();
+      updateCall({
+        ...active,
+        status: "ACCEPTED",
+        connectionState: "connected",
+        connectedAt: Date.now(),
+        error: undefined,
+      });
+      return;
+    }
+
+    // Notify iOS CallKit if accepted from the in-app Eventis button so the system ringtone stops immediately.
+    if (callKitUuidRef.current && !callKitAnsweredByNativeRef.current) {
+      void reportCallConnected(callKitUuidRef.current);
+    }
+
+    // Accepting an incoming group / multi-party invite joins the LiveKit room directly.
+    if (active.isGroup && active.roomName) {
+      updateCall({ ...active, status: "ACCEPTED", connectionState: "connecting" });
+      try {
+        await connectLiveKitCall(
+          active.roomName,
+          active.type,
+          false,
+          active.type === "VIDEO",
+        );
+        updateCall({
+          ...active,
+          status: "ACCEPTED",
+          connectionState: "connected",
+          connectedAt: Date.now(),
+          error: undefined,
+        });
+        void applyAudioRoute(defaultSpeaker);
+      } catch (error) {
+        updateCall({
+          ...active,
+          error:
+            error instanceof Error
+              ? error.message
+              : "Could not join the call.",
+        });
+      }
+      return;
+    }
+
     try {
       await transition(active.id, "ACCEPTED");
       const accepted = { ...active, status: "ACCEPTED" as const };
       updateCall(accepted);
       await connectPeer(accepted, false);
       void applyAudioRoute(defaultSpeaker);
-      for (const item of pendingSignals.current.splice(0)) await handleSignal(item);
+      for (const item of pendingSignals.current.splice(0))
+        await handleSignal(item);
     } catch (error) {
-      updateCall({ ...active, error: error instanceof Error ? error.message : "Could not answer the call." });
+      updateCall({
+        ...active,
+        error:
+          error instanceof Error ? error.message : "Could not answer the call.",
+      });
     }
-  }, [connectPeer, handleSignal, transition, updateCall]);
+  }, [connectLiveKitCall, connectPeer, handleSignal, transition, updateCall]);
 
   const toggleMute = useCallback(() => {
     const next = !muted;
-    for (const track of localRef.current?.getAudioTracks?.() ?? []) track.enabled = !next;
+    if (callRef.current?.isPreview) {
+      setMuted(next);
+      setGroupParticipants((list) =>
+        list.map((p) => (p.isLocal ? { ...p, isMuted: next } : p)),
+      );
+      return;
+    }
+    const room = groupRoomRef.current;
+    if (room) {
+      void room.localParticipant
+        .setMicrophoneEnabled(!next)
+        .then(() => syncGroupRoom(room))
+        .catch(() => {});
+    } else {
+      for (const track of localRef.current?.getAudioTracks?.() ?? [])
+        track.enabled = !next;
+    }
     setMuted(next);
-  }, [muted]);
+  }, [muted, syncGroupRoom]);
 
   const toggleCamera = useCallback(async () => {
+    const next = !cameraEnabled;
+    if (callRef.current?.isPreview) {
+      setCameraEnabled(next);
+      setGroupParticipants((list) =>
+        list.map((p) => (p.isLocal ? { ...p, hasVideo: next } : p)),
+      );
+      return;
+    }
+    const room = groupRoomRef.current;
+    if (room) {
+      try {
+        await room.localParticipant.setCameraEnabled(
+          next,
+          next ? { facingMode: facingRef.current } : undefined,
+        );
+        setCameraEnabled(next);
+        syncGroupRoom(room);
+      } catch {
+        // Ignore camera toggle errors.
+      }
+      return;
+    }
     const stream = localRef.current;
     if (!stream) return;
     const track = stream.getVideoTracks?.()[0];
     if (!track) return;
-    const next = !cameraEnabled;
     track.enabled = next;
     setCameraEnabled(next);
-  }, [cameraEnabled]);
+  }, [cameraEnabled, syncGroupRoom]);
 
   const toggleSpeaker = useCallback(async () => {
     const next = !speakerEnabled;
@@ -342,142 +1275,550 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   }, [speakerEnabled]);
 
   const flipCamera = useCallback(async () => {
-    const stream = localRef.current;
-    const track = stream?.getVideoTracks?.()[0];
-    if (track && typeof track._switchCamera === "function") {
-      try {
-        track._switchCamera();
-      } catch {
-        // Ignore camera flip errors on devices with a single camera.
+    if (flippingRef.current) return;
+    flippingRef.current = true;
+    const nextFacing: CameraFacingMode =
+      facingRef.current === "user" ? "environment" : "user";
+
+    try {
+      if (callRef.current?.isPreview) {
+        facingRef.current = nextFacing;
+        setFacingMode(nextFacing);
+        return;
       }
+
+      // 1. LiveKit Group / Multi-Party Call path
+      const room = groupRoomRef.current;
+      if (room) {
+        const pub = room.localParticipant.getTrackPublication(
+          Track.Source.Camera,
+        );
+        const videoTrack = pub?.track as LocalVideoTrack | undefined;
+        if (!videoTrack) return;
+        try {
+          await videoTrack.restartTrack({ facingMode: nextFacing });
+        } catch {
+          await room.localParticipant.setCameraEnabled(false);
+          await room.localParticipant.setCameraEnabled(true, {
+            facingMode: nextFacing,
+          });
+        }
+        facingRef.current = nextFacing;
+        setFacingMode(nextFacing);
+        syncGroupRoom(room);
+        return;
+      }
+
+      // 2. 1-on-1 WebRTC Call path
+      const stream = localRef.current;
+      const oldTrack = stream?.getVideoTracks?.()[0];
+      if (!stream || !oldTrack) return;
+
+      let switched = false;
+
+      // Attempt A: Clean single-constraint applyConstraints (avoids stale front-camera resolution bug).
+      if (Platform.OS !== "web" && typeof oldTrack.applyConstraints === "function") {
+        try {
+          await oldTrack.applyConstraints({ facingMode: nextFacing });
+          const appliedFacing = oldTrack.getSettings?.()?.facingMode;
+          if (!appliedFacing || appliedFacing === nextFacing) {
+            switched = true;
+          }
+        } catch {
+          switched = false;
+        }
+      }
+
+      // Attempt B: Re-acquire fresh video track with nextFacing and swap via RTCRtpSender.replaceTrack().
+      if (!switched) {
+        const mediaDevices = (globalThis as any).navigator?.mediaDevices;
+        if (mediaDevices?.getUserMedia) {
+          let freshStream: any = null;
+          try {
+            freshStream = await mediaDevices.getUserMedia({
+              audio: false,
+              video: { facingMode: { exact: nextFacing } },
+            });
+          } catch {
+            freshStream = await mediaDevices
+              .getUserMedia({
+                audio: false,
+                video: { facingMode: nextFacing },
+              })
+              .catch(() => null);
+          }
+          const newTrack = freshStream?.getVideoTracks?.()[0];
+          if (newTrack) {
+            newTrack.enabled = cameraEnabled;
+            const senders = peerRef.current?.getSenders?.() ?? [];
+            const videoSender = senders.find(
+              (s: any) => s?.track?.kind === "video",
+            );
+            if (videoSender && typeof videoSender.replaceTrack === "function") {
+              await videoSender.replaceTrack(newTrack);
+            }
+            const audioTracks = stream.getAudioTracks?.() ?? [];
+            const MediaStreamClass = (globalThis as any).MediaStream;
+            const nextStream = MediaStreamClass
+              ? new MediaStreamClass([...audioTracks, newTrack])
+              : freshStream;
+            try {
+              oldTrack.stop();
+            } catch {}
+            localRef.current = nextStream;
+            setLocalStream(nextStream);
+            switched = true;
+          }
+        }
+      }
+
+      if (switched) {
+        facingRef.current = nextFacing;
+        setFacingMode(nextFacing);
+      }
+    } catch (err) {
+      console.warn("Camera flip failed:", err);
+    } finally {
+      flippingRef.current = false;
     }
-  }, []);
+  }, [cameraEnabled, syncGroupRoom]);
 
   useEffect(() => {
     if (!user || user.isDemo) return;
     let cancelled = false;
     void getToken().then((token) => {
       if (cancelled || !token) return;
-      const socket = io(API_BASE, { path: "/socket.io", transports: ["websocket"], auth: { token } });
+      const socket = io(API_BASE, {
+        path: "/socket.io",
+        transports: ["websocket"],
+        auth: { token },
+      });
       socketRef.current = socket;
-      socket.on("chat:call:incoming", (incoming: ChatCall & { service?: CallService }) => {
-        if (!isSupportedCallService(incoming.service)) return;
-        const conversation = chat.getConversation(incoming.conversationId);
-        const contact =
-          (conversation ? chat.getContact(conversation.contactId) : undefined) ??
-          chat.getContact(incoming.callerId);
-        if (callRef.current) {
-          void transition(incoming.id, "REJECTED").catch(() => {});
-          return;
-        }
-        const service: CallService = incoming.service === "FINDLOVE" ? "FINDLOVE" : "EVENTIS";
-        const fallbackName = service === "FINDLOVE" ? "FindLove match" : "Eventis contact";
-        updateCall({
-          ...incoming,
-          service,
-          direction: "incoming",
-          peerName: contact?.name || fallbackName,
-          peerAvatar: contact?.avatarUrl,
-          peerRinging: true,
-        });
-        // Acknowledge receipt to the caller so their screen transitions from "Calling…" to "Ringing…".
-        void sendSignal(incoming.id, { type: "ringing" }).catch(() => {});
-      });
-      socket.on("chat:call:signal", (payload: { callId: string; service?: string; signal: Record<string, any> }) => {
-        if (!isSupportedCallService(payload.service)) return;
-        if (callRef.current?.id !== payload.callId) return;
-        void handleSignal(payload.signal).catch(() => updateCall(callRef.current ? { ...callRef.current, error: "Couldn’t connect the call. Please try again." } : null));
-      });
-      socket.on("chat:call:updated", (updated: ChatCall & { service?: string }) => {
-        if (!isSupportedCallService(updated.service)) return;
-        const current = callRef.current;
-        if (!current || current.id !== updated.id) return;
-        updateCall({ ...current, status: updated.status });
-        if (["REJECTED", "MISSED", "ENDED", "CANCELLED"].includes(updated.status)) {
-          if (updated.status === "MISSED") {
-            void chat.logCall(updated.conversationId, updated.type, "MISSED").catch(() => {});
+
+      socket.on(
+        "chat:call:incoming",
+        (incoming: ChatCall & { service?: CallService }) => {
+          if (!isSupportedCallService(incoming.service)) return;
+          const conversation = chat.getConversation(incoming.conversationId);
+          const contact =
+            (conversation ? chat.getContact(conversation.contactId) : undefined) ??
+            chat.getContact(incoming.callerId);
+          if (callRef.current) {
+            void transition(incoming.id, "REJECTED").catch(() => {});
+            return;
           }
-          void cleanup().finally(() => updateCall(null));
-        }
-      });
+          const service: CallService =
+            incoming.service === "FINDLOVE" ? "FINDLOVE" : "EVENTIS";
+          const fallbackName =
+            service === "FINDLOVE" ? "FindLove match" : "Eventis contact";
+          updateCall({
+            ...incoming,
+            service,
+            direction: "incoming",
+            peerName: contact?.name || fallbackName,
+            peerAvatar: contact?.avatarUrl,
+            peerRinging: true,
+          });
+          // Acknowledge receipt to the caller so their screen transitions from "Calling…" to "Ringing…".
+          void sendSignal(incoming.id, { type: "ringing" }).catch(() => {});
+        },
+      );
+
+      // Ring the user immediately when someone invites them to a group/multi-party call via direct message or group chat.
+      socket.on(
+        "chat:message:new",
+        (payload: {
+          id?: string;
+          conversationId?: string;
+          senderId?: string;
+          content?: string | null;
+        }) => {
+          if (callRef.current) return;
+          if (!payload?.conversationId || payload.senderId === user.id) return;
+          const invite = parseGroupCallInvite(payload.content);
+          if (!invite) return;
+          const conversation = chat.getConversation(payload.conversationId);
+          const sender = payload.senderId
+            ? chat.getContact(payload.senderId)
+            : undefined;
+          const isGroupConv = Boolean(conversation?.isGroup);
+          const title = isGroupConv
+            ? conversation?.title || "Group call"
+            : sender?.name || "Group call";
+          const avatar = isGroupConv
+            ? conversation?.avatarUrl
+            : sender?.avatarUrl;
+          updateCall({
+            id: `group-${invite.roomName}`,
+            conversationId: payload.conversationId,
+            callerId: payload.senderId || "",
+            type: invite.type,
+            status: "RINGING",
+            startedAt: new Date().toISOString(),
+            service: "EVENTIS",
+            direction: "incoming",
+            peerName: title,
+            peerAvatar: avatar,
+            isGroup: true,
+            roomName: invite.roomName,
+            peerRinging: true,
+          });
+        },
+      );
+
+      socket.on(
+        "chat:call:signal",
+        (payload: {
+          callId: string;
+          service?: string;
+          signal: Record<string, any>;
+        }) => {
+          if (!isSupportedCallService(payload.service)) return;
+          if (callRef.current?.id !== payload.callId) return;
+          void handleSignal(payload.signal).catch(() =>
+            updateCall(
+              callRef.current
+                ? {
+                    ...callRef.current,
+                    error: "Couldn’t connect the call. Please try again.",
+                  }
+                : null,
+            ),
+          );
+        },
+      );
+
+      socket.on(
+        "chat:call:updated",
+        (updated: ChatCall & { service?: string }) => {
+          if (!isSupportedCallService(updated.service)) return;
+          const current = callRef.current;
+          if (!current || current.id !== updated.id || current.isGroup) return;
+          updateCall({ ...current, status: updated.status });
+          if (
+            ["REJECTED", "MISSED", "ENDED", "CANCELLED"].includes(
+              updated.status,
+            )
+          ) {
+            if (updated.status === "MISSED") {
+              void chat
+                .logCall(updated.conversationId, updated.type, "MISSED")
+                .catch(() => {});
+            }
+            void cleanup().finally(() => updateCall(null));
+          }
+        },
+      );
     });
     return () => {
       cancelled = true;
       socketRef.current?.disconnect();
       socketRef.current = null;
     };
-  }, [chat.getContact, chat.getConversation, cleanup, handleSignal, sendSignal, transition, updateCall, user?.id, user?.isDemo]);
+  }, [
+    chat.getContact,
+    chat.getConversation,
+    chat.logCall,
+    cleanup,
+    handleSignal,
+    sendSignal,
+    transition,
+    updateCall,
+    user?.id,
+    user?.isDemo,
+  ]);
 
-  const presentIncomingCallFromPush = useCallback(async (callId: string) => {
-    if (!user || user.isDemo || callRef.current) return;
-    try {
-      const latest = await api.get<ChatCall & { service?: CallService }>(`/api/v1/chat/calls/${callId}`);
-      if (!isSupportedCallService(latest.service)) return;
-      if (latest.status !== "RINGING") return;
-      const conversation = chat.getConversation(latest.conversationId);
-      const contact =
-        (conversation ? chat.getContact(conversation.contactId) : undefined) ??
-        chat.getContact(latest.callerId);
-      const service: CallService = latest.service === "FINDLOVE" ? "FINDLOVE" : "EVENTIS";
-      const fallbackName = service === "FINDLOVE" ? "FindLove match" : "Eventis contact";
-      updateCall({
-        ...latest,
-        service,
-        direction: "incoming",
-        peerName: contact?.name || fallbackName,
-        peerAvatar: contact?.avatarUrl,
-        peerRinging: true,
-      });
-      void sendSignal(latest.id, { type: "ringing" }).catch(() => {});
-    } catch {
-      // The call may already have ended by the time the notification was tapped.
-    }
-  }, [chat, sendSignal, updateCall, user]);
+  const presentIncomingCallFromPush = useCallback(
+    async (callId: string) => {
+      if (!user || user.isDemo || callRef.current) return;
+      try {
+        const latest = await api.get<ChatCall & { service?: CallService }>(
+          `/api/v1/chat/calls/${callId}`,
+        );
+        if (!isSupportedCallService(latest.service)) return;
+        if (latest.status !== "RINGING") return;
+        const conversation = chat.getConversation(latest.conversationId);
+        const contact =
+          (conversation ? chat.getContact(conversation.contactId) : undefined) ??
+          chat.getContact(latest.callerId);
+        const service: CallService =
+          latest.service === "FINDLOVE" ? "FINDLOVE" : "EVENTIS";
+        const fallbackName =
+          service === "FINDLOVE" ? "FindLove match" : "Eventis contact";
+        updateCall({
+          ...latest,
+          service,
+          direction: "incoming",
+          peerName: contact?.name || fallbackName,
+          peerAvatar: contact?.avatarUrl,
+          peerRinging: true,
+        });
+        void sendSignal(latest.id, { type: "ringing" }).catch(() => {});
+      } catch {
+        // The call may already have ended by the time the notification was tapped.
+      }
+    },
+    [chat, sendSignal, updateCall, user],
+  );
 
   useEffect(() => {
-    // Push notifications (and this listener) aren't supported on web — calls
-    // there rely entirely on the live socket above, same as before.
     if (Platform.OS === "web") return;
     const handledIds = new Set<string>();
-    const handle = (response: Notifications.NotificationResponse | null | undefined) => {
+    const handle = (
+      response: Notifications.NotificationResponse | null | undefined,
+    ) => {
       const id = response?.notification?.request?.identifier;
       if (!id || handledIds.has(id)) return;
       handledIds.add(id);
       const data = response?.notification?.request?.content?.data as
         | { type?: string; callId?: string }
         | undefined;
-      if (data?.type === "incoming_call" && data.callId) void presentIncomingCallFromPush(data.callId);
+      if (data?.type === "incoming_call" && data.callId)
+        void presentIncomingCallFromPush(data.callId);
     };
-    void Notifications.getLastNotificationResponseAsync().then(handle).catch(() => {});
-    const subscription = Notifications.addNotificationResponseReceivedListener(handle);
+    void Notifications.getLastNotificationResponseAsync()
+      .then(handle)
+      .catch(() => {});
+    const subscription =
+      Notifications.addNotificationResponseReceivedListener(handle);
     return () => subscription.remove();
   }, [presentIncomingCallFromPush]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active" && callRef.current && peerRef.current?.connectionState === "failed") void finish("ENDED");
+      if (
+        state !== "active" &&
+        callRef.current &&
+        !callRef.current.isGroup &&
+        peerRef.current?.connectionState === "failed"
+      )
+        void finish("ENDED");
     });
     return () => subscription.remove();
   }, [finish]);
 
-  const value = useMemo<CallContextValue>(() => ({
-    call,
-    localStream,
-    remoteStream,
-    muted,
-    cameraEnabled,
-    speakerEnabled,
-    startCall,
-    acceptCall,
-    rejectCall: () => finish("REJECTED"),
-    endCall: () => finish(call?.direction === "outgoing" && call.status === "RINGING" ? "CANCELLED" : "ENDED"),
-    toggleMute,
-    toggleCamera,
-    toggleSpeaker,
-    flipCamera,
-  }), [acceptCall, call, cameraEnabled, finish, flipCamera, localStream, muted, remoteStream, speakerEnabled, startCall, toggleCamera, toggleMute, toggleSpeaker]);
+  // Wire native iOS CallKit Answer / Decline actions back into CallContext.
+  useEffect(() => {
+    if (!isNativeCallRingAvailable || Platform.OS !== "ios") return;
 
-  return <CallContext.Provider value={value}>{children}<CallOverlay {...value} /></CallContext.Provider>;
+    const answerSub = addCallKitListener("onAnswer", ({ uuid }) => {
+      const active = callRef.current;
+      if (
+        !active ||
+        active.direction !== "incoming" ||
+        active.status !== "RINGING"
+      ) {
+        return;
+      }
+      if (
+        callKitUuidRef.current &&
+        uuid &&
+        callKitUuidRef.current.toLowerCase() !== uuid.toLowerCase()
+      ) {
+        return;
+      }
+      callKitAnsweredByNativeRef.current = true;
+      void acceptCall();
+    });
+
+    const declineSub = addCallKitListener("onDecline", ({ uuid }) => {
+      const active = callRef.current;
+      if (
+        callKitUuidRef.current &&
+        uuid &&
+        callKitUuidRef.current.toLowerCase() !== uuid.toLowerCase()
+      ) {
+        return;
+      }
+      callKitCallIdRef.current = null;
+      callKitUuidRef.current = null;
+      callKitAnsweredByNativeRef.current = false;
+      if (!active) return;
+      void finish(active.status === "RINGING" ? "REJECTED" : "ENDED");
+    });
+
+    return () => {
+      answerSub.remove();
+      declineSub.remove();
+    };
+  }, [acceptCall, finish]);
+
+  // Ensure any native CallKit / Android ringtone session stops if CallProvider unmounts.
+  useEffect(() => {
+    return () => {
+      const nativeUuid = callKitUuidRef.current;
+      callKitCallIdRef.current = null;
+      callKitUuidRef.current = null;
+      callKitAnsweredByNativeRef.current = false;
+      if (nativeUuid || Platform.OS === "android") {
+        void endNativeCall(nativeUuid);
+      }
+    };
+  }, []);
+
+  const setPreviewStage = useCallback(
+    (stage: "calling" | "ringing" | "incoming" | "connected" | "group") => {
+      const active = callRef.current;
+      if (!active || !active.isPreview) return;
+      clearPreviewTimers();
+      if (stage === "calling") {
+        setGroupParticipants([]);
+        updateCall({
+          ...active,
+          isGroup: false,
+          direction: "outgoing",
+          status: "RINGING",
+          peerRinging: false,
+          connectionState: undefined,
+          connectedAt: undefined,
+        });
+      } else if (stage === "ringing") {
+        setGroupParticipants([]);
+        updateCall({
+          ...active,
+          isGroup: false,
+          direction: "outgoing",
+          status: "RINGING",
+          peerRinging: true,
+          connectionState: undefined,
+          connectedAt: undefined,
+        });
+      } else if (stage === "incoming") {
+        setGroupParticipants([]);
+        updateCall({
+          ...active,
+          isGroup: false,
+          direction: "incoming",
+          status: "RINGING",
+          peerRinging: true,
+          connectionState: undefined,
+          connectedAt: undefined,
+        });
+      } else if (stage === "connected") {
+        setGroupParticipants([]);
+        updateCall({
+          ...active,
+          isGroup: false,
+          direction: "outgoing",
+          status: "ACCEPTED",
+          connectionState: "connected",
+          connectedAt: active.connectedAt ?? Date.now(),
+        });
+      } else if (stage === "group") {
+        updateCall({
+          ...active,
+          isGroup: true,
+          roomName: active.roomName || makeGroupCallRoomName(active.id),
+          direction: "outgoing",
+          status: "ACCEPTED",
+          connectionState: "connected",
+          connectedAt: active.connectedAt ?? Date.now(),
+        });
+        setGroupParticipants([
+          {
+            id: user?.id ?? "preview-self",
+            name: "You",
+            avatarUrl: user?.avatarUrl || undefined,
+            isLocal: true,
+            isSpeaking: false,
+            isMuted: muted,
+            hasVideo: active.type === "VIDEO" && cameraEnabled,
+          },
+          {
+            id: "preview-peer-1",
+            name: active.peerName,
+            avatarUrl: active.peerAvatar,
+            isLocal: false,
+            isSpeaking: true,
+            isMuted: false,
+            hasVideo: active.type === "VIDEO",
+          },
+          {
+            id: "preview-peer-2",
+            name: "Aline",
+            isLocal: false,
+            isSpeaking: false,
+            isMuted: true,
+            hasVideo: false,
+          },
+        ]);
+      }
+    },
+    [
+      cameraEnabled,
+      clearPreviewTimers,
+      muted,
+      updateCall,
+      user?.avatarUrl,
+      user?.id,
+    ],
+  );
+
+  const value = useMemo<CallContextValue>(
+    () => ({
+      call,
+      localStream,
+      remoteStream,
+      muted,
+      cameraEnabled,
+      speakerEnabled,
+      facingMode,
+      groupRoom,
+      groupParticipants,
+      groupRevision,
+      invitedNames,
+      invitedContacts,
+      startCall,
+      startGroupCall,
+      joinGroupCall,
+      addParticipantToCall,
+      acceptCall,
+      rejectCall: () => finish("REJECTED"),
+      endCall: () =>
+        finish(
+          call?.direction === "outgoing" && call.status === "RINGING"
+            ? "CANCELLED"
+            : "ENDED",
+        ),
+      toggleMute,
+      toggleCamera,
+      toggleSpeaker,
+      flipCamera,
+      setPreviewStage: IS_EXPO_GO ? setPreviewStage : undefined,
+    }),
+    [
+      acceptCall,
+      addParticipantToCall,
+      call,
+      cameraEnabled,
+      facingMode,
+      finish,
+      flipCamera,
+      groupParticipants,
+      groupRevision,
+      groupRoom,
+      invitedContacts,
+      invitedNames,
+      joinGroupCall,
+      localStream,
+      muted,
+      remoteStream,
+      setPreviewStage,
+      speakerEnabled,
+      startCall,
+      startGroupCall,
+      toggleCamera,
+      toggleMute,
+      toggleSpeaker,
+    ],
+  );
+
+  return (
+    <CallContext.Provider value={value}>
+      {children}
+      <CallOverlay {...value} />
+    </CallContext.Provider>
+  );
 }
 
 export function useCall() {

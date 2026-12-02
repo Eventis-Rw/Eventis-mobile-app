@@ -583,6 +583,7 @@ export default function ChatScreen() {
                 <ChatListRow
                   contact={rowContact}
                   subtitle={item.lastMessage || "Start a conversation"}
+                  activityHint={chat.getActivityHint(item.id, Boolean(item.isGroup))}
                   lastMessageStatus={item.lastMessageStatus}
                   time={item.lastMessageAt}
                   unreadCount={item.unreadCount}

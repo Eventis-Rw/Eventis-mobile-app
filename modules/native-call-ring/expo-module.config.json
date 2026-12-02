@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["NativeCallRingModule"]
+  },
+  "android": {
+    "modules": ["today.eventis.nativecallring.NativeCallRingModule"]
+  }
+}

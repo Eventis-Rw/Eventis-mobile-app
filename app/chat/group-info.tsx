@@ -1,4 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
+import Constants, { ExecutionEnvironment } from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
@@ -8,6 +10,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -18,15 +21,17 @@ import {
 import { ChatActionSheet, type ChatAction } from "@/components/ChatActionSheet";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
-import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useAuth } from "@/context/AuthContext";
+import { useCall } from "@/context/CallContext";
 import { useChat } from "@/context/ChatContext";
+import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useChatColors } from "@/hooks/useChatColors";
 import {
   DEMO_SELF_ID,
   type ChatConversation,
   type ChatGroupMember,
 } from "@/services/chatService";
+import { mediaUnavailableReason } from "@/services/liveMedia";
 
 export default function GroupInfoScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -34,6 +39,8 @@ export default function GroupInfoScreen() {
   const insets = useAppSafeAreaInsets();
   const colors = useChatColors();
   const chat = useChat();
+  const { refreshGroup, listJoinRequests } = chat;
+  const callActions = useCall();
   const { user } = useAuth();
   const yourUserId = chat.isDemoMode ? DEMO_SELF_ID : user?.id;
 
@@ -42,9 +49,10 @@ export default function GroupInfoScreen() {
   const [requests, setRequests] = useState<ChatGroupMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [selectedMember, setSelectedMember] = useState<ChatGroupMember | null>(null);
-  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<"leave" | "clear" | "delete" | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [editTitle, setEditTitle] = useState("");
   const [editDescription, setEditDescription] = useState("");
@@ -57,13 +65,13 @@ export default function GroupInfoScreen() {
     if (!id) return;
     setError(null);
     try {
-      const result = await chat.refreshGroup(id);
+      const result = await refreshGroup(id);
       setConversation(result.conversation);
       setMembers(result.members);
       const self = result.members.find((m) => m.userId === yourUserId);
       const isAdmin = self?.role === "OWNER" || self?.role === "ADMIN";
       if (isAdmin && result.conversation.requiresApproval) {
-        setRequests(await chat.listJoinRequests(id));
+        setRequests(await listJoinRequests(id));
       } else {
         setRequests([]);
       }
@@ -72,7 +80,32 @@ export default function GroupInfoScreen() {
     } finally {
       setLoading(false);
     }
-  }, [chat, id, yourUserId]);
+  }, [id, listJoinRequests, refreshGroup, yourUserId]);
+
+  const startGroupCall = (type: "VOICE" | "VIDEO") => {
+    if (!id || !conversation) return;
+    const isExpoGo =
+      __DEV__ &&
+      (Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
+        Constants.appOwnership === "expo" ||
+        Boolean(mediaUnavailableReason()));
+    if (chat.isDemoMode && !isExpoGo) {
+      setError("Sign in with an Eventis account to call people in the app.");
+      return;
+    }
+    void callActions
+      .startGroupCall(id, type, conversation.title || "Group Chat", {
+        avatarUrl: conversation.avatarUrl,
+        service: "EVENTIS",
+      })
+      .catch((cause) => {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "The group call could not be started.",
+        );
+      });
+  };
 
   useEffect(() => {
     void load();
@@ -265,9 +298,178 @@ export default function GroupInfoScreen() {
             ) : null}
           </View>
 
+          {/* WhatsApp-style quick actions row */}
+          <View style={styles.quickGrid}>
+            <Pressable
+              onPress={() => startGroupCall("VOICE")}
+              accessibilityRole="button"
+              accessibilityLabel="Group audio call"
+              style={({ pressed }) => [
+                styles.quickTile,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  opacity: pressed ? 0.72 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="call-outline" size={21} color={colors.primary} />
+              <Text style={[styles.quickLabel, { color: colors.foreground }]}>
+                Audio
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => startGroupCall("VIDEO")}
+              accessibilityRole="button"
+              accessibilityLabel="Group video call"
+              style={({ pressed }) => [
+                styles.quickTile,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  opacity: pressed ? 0.72 : 1,
+                },
+              ]}
+            >
+              <Ionicons
+                name="videocam-outline"
+                size={21}
+                color={colors.primary}
+              />
+              <Text style={[styles.quickLabel, { color: colors.foreground }]}>
+                Video
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() =>
+                router.replace({
+                  pathname: "/chat/[id]",
+                  params: { id: id!, openAddMembers: String(Date.now()) },
+                } as never)
+              }
+              accessibilityRole="button"
+              accessibilityLabel="Add members"
+              style={({ pressed }) => [
+                styles.quickTile,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  opacity: pressed ? 0.72 : 1,
+                },
+              ]}
+            >
+              <Ionicons
+                name="person-add-outline"
+                size={21}
+                color={colors.primary}
+              />
+              <Text style={[styles.quickLabel, { color: colors.foreground }]}>
+                Add
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() =>
+                router.replace({
+                  pathname: "/chat/[id]",
+                  params: { id: id!, openSearch: String(Date.now()) },
+                } as never)
+              }
+              accessibilityRole="button"
+              accessibilityLabel="Search messages"
+              style={({ pressed }) => [
+                styles.quickTile,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  opacity: pressed ? 0.72 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="search-outline" size={21} color={colors.primary} />
+              <Text style={[styles.quickLabel, { color: colors.foreground }]}>
+                Search
+              </Text>
+            </Pressable>
+          </View>
+
+          {notice ? (
+            <Text style={[styles.noticeText, { color: colors.primary }]}>{notice}</Text>
+          ) : null}
           {error ? (
             <Text style={[styles.errorText, { color: colors.destructive }]}>{error}</Text>
           ) : null}
+
+          {/* Conversation settings & invite actions */}
+          <View style={styles.section}>
+            <Pressable
+              onPress={() =>
+                void run(async () => {
+                  const nextMuted = !conversation.muted;
+                  await chat.setMuted(id!, nextMuted);
+                  setNotice(
+                    nextMuted
+                      ? "Group notifications muted"
+                      : "Group notifications unmuted",
+                  );
+                })
+              }
+              accessibilityRole="button"
+              style={[styles.actionRow, { borderBottomColor: colors.border }]}
+            >
+              <Ionicons
+                name={
+                  conversation.muted
+                    ? "notifications-outline"
+                    : "notifications-off-outline"
+                }
+                size={20}
+                color={colors.primary}
+              />
+              <Text style={[styles.actionRowLabel, { color: colors.foreground }]}>
+                {conversation.muted ? "Unmute notifications" : "Mute notifications"}
+              </Text>
+            </Pressable>
+
+            {conversation.inviteCode ? (
+              <>
+                <Pressable
+                  onPress={() => {
+                    void Clipboard.setStringAsync(conversation.inviteCode!).then(() =>
+                      setNotice(`Invite code copied: ${conversation.inviteCode}`),
+                    );
+                  }}
+                  accessibilityRole="button"
+                  style={[styles.actionRow, { borderBottomColor: colors.border }]}
+                >
+                  <Ionicons name="copy-outline" size={20} color={colors.primary} />
+                  <Text style={[styles.actionRowLabel, { color: colors.foreground }]}>
+                    Copy invite code
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    void Share.share({
+                      message: `Join our group "${conversation.title || "Group Chat"}" on Eventis using invite code: ${conversation.inviteCode}`,
+                    }).catch(() => {});
+                  }}
+                  accessibilityRole="button"
+                  style={[styles.actionRow, { borderBottomColor: colors.border }]}
+                >
+                  <Ionicons
+                    name="share-social-outline"
+                    size={20}
+                    color={colors.primary}
+                  />
+                  <Text style={[styles.actionRowLabel, { color: colors.foreground }]}>
+                    Share invite code
+                  </Text>
+                </Pressable>
+              </>
+            ) : null}
+          </View>
 
           {requests.length > 0 ? (
             <View style={styles.section}>
@@ -338,14 +540,44 @@ export default function GroupInfoScreen() {
             ))}
           </View>
 
-          <Pressable
-            onPress={() => setConfirmLeave(true)}
-            style={styles.leaveRow}
-            accessibilityRole="button"
-          >
-            <Ionicons name="exit-outline" size={20} color={colors.destructive} />
-            <Text style={[styles.leaveText, { color: colors.destructive }]}>Leave group</Text>
-          </Pressable>
+          <View style={styles.section}>
+            <Pressable
+              onPress={() => setConfirmAction("clear")}
+              style={[styles.actionRow, { borderBottomColor: colors.border }]}
+              accessibilityRole="button"
+            >
+              <Ionicons name="trash-outline" size={20} color={colors.destructive} />
+              <Text style={[styles.actionRowLabel, { color: colors.destructive }]}>
+                Clear chat
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setConfirmAction("delete")}
+              style={[styles.actionRow, { borderBottomColor: colors.border }]}
+              accessibilityRole="button"
+            >
+              <Ionicons
+                name="close-circle-outline"
+                size={20}
+                color={colors.destructive}
+              />
+              <Text style={[styles.actionRowLabel, { color: colors.destructive }]}>
+                Delete chat
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setConfirmAction("leave")}
+              style={[styles.actionRow, { borderBottomColor: "transparent" }]}
+              accessibilityRole="button"
+            >
+              <Ionicons name="exit-outline" size={20} color={colors.destructive} />
+              <Text style={[styles.actionRowLabel, { color: colors.destructive }]}>
+                Leave group
+              </Text>
+            </Pressable>
+          </View>
         </ScrollView>
       </View>
 
@@ -358,16 +590,51 @@ export default function GroupInfoScreen() {
       />
 
       <ChatConfirmDialog
-        visible={confirmLeave}
+        visible={confirmAction === "leave"}
         title="Leave group?"
         description="You will need to be re-invited or re-request to join."
         confirmLabel="Leave"
         destructive
         busy={busy}
-        onConfirm={() =>
-          void run(() => chat.leaveGroup(id!).then(() => back()))
-        }
-        onClose={() => setConfirmLeave(false)}
+        onConfirm={() => {
+          setConfirmAction(null);
+          void run(() => chat.leaveGroup(id!).then(() => router.dismissTo("/chat")));
+        }}
+        onClose={() => setConfirmAction(null)}
+      />
+
+      <ChatConfirmDialog
+        visible={confirmAction === "clear"}
+        title="Clear this conversation?"
+        description="All messages will be removed from this device. You stay in this group."
+        confirmLabel="Clear"
+        destructive
+        busy={busy}
+        onConfirm={() => {
+          setConfirmAction(null);
+          void run(async () => {
+            await chat.clearConversation(id!);
+            setNotice("Chat cleared");
+          });
+        }}
+        onClose={() => setConfirmAction(null)}
+      />
+
+      <ChatConfirmDialog
+        visible={confirmAction === "delete"}
+        title="Delete this conversation?"
+        description="This removes the group chat and its messages from this device."
+        confirmLabel="Delete"
+        destructive
+        busy={busy}
+        onConfirm={() => {
+          setConfirmAction(null);
+          void run(async () => {
+            await chat.clearConversation(id!, true);
+            router.dismissTo("/chat");
+          });
+        }}
+        onClose={() => setConfirmAction(null)}
       />
 
       {editOpen ? (
@@ -465,7 +732,35 @@ const styles = StyleSheet.create({
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   badgeText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
   inviteCode: { fontSize: 12, marginTop: 8 },
+  quickGrid: {
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 20,
+    marginBottom: 10,
+  },
+  quickTile: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 13,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  quickLabel: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 12,
+  },
+  noticeText: { fontSize: 13, textAlign: "center", paddingHorizontal: 20, paddingBottom: 6, fontFamily: "Inter_500Medium" },
   errorText: { fontSize: 13, textAlign: "center", paddingHorizontal: 20, paddingBottom: 8 },
+  actionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    minHeight: 52,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  actionRowLabel: { flex: 1, fontSize: 14.5, fontFamily: "Inter_500Medium" },
   section: { paddingHorizontal: 20, paddingTop: 8 },
   sectionTitle: { fontSize: 12.5, fontFamily: "Inter_600SemiBold", textTransform: "uppercase", marginBottom: 6 },
   memberRow: {

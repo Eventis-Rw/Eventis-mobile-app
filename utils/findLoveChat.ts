@@ -54,9 +54,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** One line for the Inbox row. */
 export function loveMessagePreview(message: LoveChatMessage): string {
+  const cleanText =
+    message.kind === "text"
+      ? message.text.replace(/\n?\[\[EVENTIS_CALL:[^\]]+\]\]\s*$/, "").trim()
+      : "";
   const body =
     message.kind === "text"
-      ? message.text
+      ? cleanText || "Call"
       : message.kind === "image"
         ? message.caption?.trim() || "Photo"
         : message.kind === "video"

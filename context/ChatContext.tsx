@@ -35,6 +35,15 @@ import {
   type SendMessageOptions,
 } from "@/services/chatService";
 import { API_BASE, getToken } from "@/utils/apiClient";
+import {
+  formatChatActivityLabel,
+  pruneExpiredActivities,
+  type ChatActivityEntry,
+  type ChatActivityKind,
+} from "@/utils/chatActivity";
+import { stripRichMessageTags } from "@/utils/chatRichMessages";
+import { stripGroupCallTag } from "@/utils/groupCallInvite";
+import { extractSharedEventId } from "@/utils/shareEvent";
 
 const PENDING_INVITE_KEY = "@eventis_pending_invite";
 const REALTIME_SYNC_EVENTS = [
@@ -61,9 +70,27 @@ interface IncomingContactJoined {
   avatarUrl?: string | null;
 }
 
+interface IncomingRealtimeActivity {
+  conversationId?: string;
+  userId?: string;
+  senderId?: string;
+  userName?: string;
+  senderName?: string;
+  name?: string;
+  activity?: string | null;
+  type?: string | null;
+  isTyping?: boolean;
+  isRecording?: boolean;
+  active?: boolean;
+}
+
 function realtimePreview(payload: IncomingRealtimeMessage) {
   const content = payload.content?.trim();
-  if (content) return content;
+  if (content) {
+    const clean = stripRichMessageTags(stripGroupCallTag(content));
+    if (extractSharedEventId(clean)) return "📅 Shared an event";
+    return clean || "New message";
+  }
   if (payload.type === "IMAGE") return "Photo";
   if (payload.type === "VOICE") return "Voice message";
   if (payload.type === "FILE") return "Attachment";
@@ -120,6 +147,15 @@ interface ChatContextValue {
   ) => Promise<void>;
   simulateIncoming: (conversationId: string) => Promise<void>;
   typingConversationId: string | null;
+  activityByConversation: Record<string, ChatActivityEntry[]>;
+  getActivityHint: (
+    conversationId: string,
+    isGroup?: boolean,
+  ) => { label: string; kind: ChatActivityKind } | null;
+  setChatActivity: (
+    conversationId: string,
+    kind: ChatActivityKind | null,
+  ) => void;
   notification: { conversationId: string; text: string; senderId?: string; previews?: string[] } | null;
   dismissNotification: (expected?: NonNullable<ChatContextValue["notification"]>) => void;
   /** Telegram-style "X joined Eventis" top banner, for a just-registered contact. */
@@ -177,7 +213,7 @@ interface ChatContextValue {
   logCall: (
     conversationId: string,
     type: "VOICE" | "VIDEO",
-    status: "MISSED" | "ENDED" | "REJECTED",
+    status: "MISSED" | "ENDED" | "REJECTED" | "CANCELLED",
     durationSec?: number,
   ) => Promise<ChatMessage>;
 }
@@ -197,7 +233,28 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const isDemoMode = !user || Boolean(user.isDemo);
   const service = useMemo<ChatService>(() => {
     if (user && !user.isDemo) {
-      return serializeChatService(createApiChatService(() => user.id), ["getMessages", "loadAttachment"]);
+      return serializeChatService(createApiChatService(() => user.id), [
+        "getMessages",
+        "loadAttachment",
+        "searchUsers",
+        "lookupPhone",
+        "searchGroups",
+        "refreshGroup",
+        "listJoinRequests",
+        "addMembersToGroup",
+        "createGroup",
+        "joinGroupById",
+        "joinGroupByInviteCode",
+        "leaveGroup",
+        "approveJoinRequest",
+        "rejectJoinRequest",
+        "removeGroupMember",
+        "setGroupMemberBan",
+        "setGroupMemberRole",
+        "transferGroupOwnership",
+        "updateGroupSettings",
+        "updateGroupAvatar",
+      ]);
     }
     return chatService;
   }, [user?.id, user?.isDemo]);
@@ -216,6 +273,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const [typingConversationId, setTypingConversationId] = useState<
     string | null
   >(null);
+  const [activityByConversation, setActivityByConversation] = useState<
+    Record<string, ChatActivityEntry[]>
+  >({});
+  const socketRef = useRef<Socket | null>(null);
+  const lastActivityEmitRef = useRef<{
+    conversationId: string;
+    kind: ChatActivityKind | null;
+    at: number;
+  } | null>(null);
   const [notification, setNotification] = useState<{
     conversationId: string;
     text: string;
@@ -364,13 +430,35 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   const addMembersToGroup = useCallback(
     async (conversationId: string, contactIds: string[]) => {
-      const conversation = await serviceRef.current.addMembersToGroup(conversationId, contactIds);
-      setConversations((current) =>
-        current.some((item) => item.id === conversation.id)
-          ? current.map((item) => (item.id === conversation.id ? conversation : item))
-          : sortConversations([conversation, ...current]),
-      );
-      return conversation;
+      const previous = conversationsRef.current.find((item) => item.id === conversationId);
+      if (previous) {
+        const mergedIds = Array.from(new Set([...(previous.memberIds ?? []), ...contactIds]));
+        const addedCount = mergedIds.length - (previous.memberIds?.length ?? 0);
+        const optimistic: ChatConversation = {
+          ...previous,
+          memberIds: mergedIds,
+          memberCount: (previous.memberCount ?? mergedIds.length) + Math.max(0, addedCount),
+        };
+        setConversations((current) =>
+          current.map((item) => (item.id === conversationId ? optimistic : item)),
+        );
+      }
+      try {
+        const conversation = await serviceRef.current.addMembersToGroup(conversationId, contactIds);
+        setConversations((current) =>
+          current.some((item) => item.id === conversation.id)
+            ? current.map((item) => (item.id === conversation.id ? conversation : item))
+            : sortConversations([conversation, ...current]),
+        );
+        return conversation;
+      } catch (err) {
+        if (previous) {
+          setConversations((current) =>
+            current.map((item) => (item.id === conversationId ? previous : item)),
+          );
+        }
+        throw err;
+      }
     },
     [],
   );
@@ -490,7 +578,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     async (
       conversationId: string,
       type: "VOICE" | "VIDEO",
-      status: "MISSED" | "ENDED" | "REJECTED",
+      status: "MISSED" | "ENDED" | "REJECTED" | "CANCELLED",
       durationSec?: number,
     ) => {
       const message = await serviceRef.current.logCall(
@@ -824,6 +912,61 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     [refresh],
   );
 
+  const setChatActivity = useCallback(
+    (conversationId: string, kind: ChatActivityKind | null) => {
+      if (!conversationId || isDemoMode) return;
+      const socket = socketRef.current;
+      if (!socket?.connected) return;
+      const now = Date.now();
+      const prev = lastActivityEmitRef.current;
+      // Throttle identical active heartbeats to once every 2.2s; stop events always send immediately.
+      if (
+        kind !== null &&
+        prev &&
+        prev.conversationId === conversationId &&
+        prev.kind === kind &&
+        now - prev.at < 2200
+      ) {
+        return;
+      }
+      // Skip redundant stop events when already stopped for this conversation.
+      if (
+        kind === null &&
+        (!prev || (prev.conversationId === conversationId && prev.kind === null))
+      ) {
+        return;
+      }
+      lastActivityEmitRef.current = { conversationId, kind, at: now };
+      const payload = {
+        conversationId,
+        activity: kind,
+        isTyping: kind === "typing",
+        isRecording: kind === "recording",
+        active: kind !== null,
+      };
+      socket.emit("chat:activity", payload);
+      if (kind === "recording") {
+        socket.emit("chat:recording", { conversationId, isRecording: true, activity: "recording" });
+        socket.emit("chat:typing", { conversationId, isTyping: true, isRecording: true, activity: "recording" });
+      } else if (kind === "typing") {
+        socket.emit("chat:typing", { conversationId, isTyping: true, isRecording: false, activity: "typing" });
+      } else {
+        socket.emit("chat:typing", { conversationId, isTyping: false, isRecording: false, activity: null });
+        socket.emit("chat:recording", { conversationId, isRecording: false, activity: null });
+      }
+    },
+    [isDemoMode],
+  );
+
+  // Automatically clear stale typing/recording hints if a peer disconnects mid-activity.
+  useEffect(() => {
+    if (Object.keys(activityByConversation).length === 0) return;
+    const timer = setInterval(() => {
+      setActivityByConversation((current) => pruneExpiredActivities(current));
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [activityByConversation]);
+
   const realtimeActive = Boolean(user && !user.isDemo);
   useEffect(() => {
     if (!realtimeActive || !user) return;
@@ -860,6 +1003,21 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           )?.muted
         : undefined;
       if (!conversationId) return;
+      // Clear any typing/recording hint for the sender immediately when their message lands.
+      if (payload.senderId) {
+        const senderId = payload.senderId;
+        setActivityByConversation((current) => {
+          const existing = current[conversationId];
+          if (!existing?.some((item) => item.userId === senderId)) return current;
+          const remaining = existing.filter((item) => item.userId !== senderId);
+          if (remaining.length === 0) {
+            const copy = { ...current };
+            delete copy[conversationId];
+            return copy;
+          }
+          return { ...current, [conversationId]: remaining };
+        });
+      }
       void sync();
       if (!fromSelf) {
         if (active === conversationId) {
@@ -886,6 +1044,66 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         auth: { token },
       });
       socket = client;
+      socketRef.current = client;
+      const applyActivityEvent = (
+        raw: IncomingRealtimeActivity,
+        forcedKind?: ChatActivityKind | null,
+      ) => {
+        if (cancelled) return;
+        const conversationId = raw?.conversationId;
+        const actorId = raw?.userId ?? raw?.senderId;
+        if (!conversationId || !actorId || actorId === user.id) return;
+        const actorName =
+          raw.userName?.trim() ||
+          raw.senderName?.trim() ||
+          raw.name?.trim() ||
+          undefined;
+
+        let nextKind: ChatActivityKind | null = null;
+        if (forcedKind !== undefined) {
+          nextKind = forcedKind;
+        } else if (
+          raw.activity === "recording" ||
+          raw.type === "recording" ||
+          raw.isRecording === true
+        ) {
+          nextKind = "recording";
+        } else if (
+          raw.activity === "typing" ||
+          raw.type === "typing" ||
+          raw.isTyping === true ||
+          raw.active === true
+        ) {
+          nextKind = "typing";
+        }
+
+        setActivityByConversation((current) => {
+          const existing = current[conversationId] ?? [];
+          const withoutActor = existing.filter((item) => item.userId !== actorId);
+          if (!nextKind) {
+            if (withoutActor.length === existing.length) return current;
+            if (withoutActor.length === 0) {
+              const copy = { ...current };
+              delete copy[conversationId];
+              return copy;
+            }
+            return { ...current, [conversationId]: withoutActor };
+          }
+          return {
+            ...current,
+            [conversationId]: [
+              ...withoutActor,
+              {
+                conversationId,
+                userId: actorId,
+                userName: actorName,
+                kind: nextKind,
+                updatedAt: Date.now(),
+              },
+            ],
+          };
+        });
+      };
       let authRetries = 0;
       client.on("connect", () => {
         authRetries = 0;
@@ -932,6 +1150,23 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           ? { ...current, [update.conversationId]: apply(current[update.conversationId]) } : current);
         publishMessageReactionUpdate(update);
       });
+      client.on("chat:activity", (raw: IncomingRealtimeActivity) => applyActivityEvent(raw));
+      client.on("chat:typing", (raw: IncomingRealtimeActivity) => applyActivityEvent(raw));
+      client.on("chat:recording", (raw: IncomingRealtimeActivity) =>
+        applyActivityEvent(raw, raw?.isRecording === false || raw?.active === false ? null : "recording"),
+      );
+      client.on("chat:typing:start", (raw: IncomingRealtimeActivity) =>
+        applyActivityEvent(raw, raw?.activity === "recording" || raw?.isRecording ? "recording" : "typing"),
+      );
+      client.on("chat:typing:stop", (raw: IncomingRealtimeActivity) =>
+        applyActivityEvent(raw, null),
+      );
+      client.on("chat:recording:start", (raw: IncomingRealtimeActivity) =>
+        applyActivityEvent(raw, "recording"),
+      );
+      client.on("chat:recording:stop", (raw: IncomingRealtimeActivity) =>
+        applyActivityEvent(raw, null),
+      );
       client.on("chat:message:new", onNewMessage);
       for (const event of REALTIME_SYNC_EVENTS) client.on(event, sync);
     });
@@ -940,8 +1175,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }, 20_000);
     return () => {
       cancelled = true;
+      if (socketRef.current === socket) socketRef.current = null;
       socket?.disconnect();
       clearInterval(poll);
+      setActivityByConversation({});
     };
   }, [
     realtimeActive,
@@ -973,6 +1210,27 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     };
   }, [realtimeActive, user?.id, refresh, router]);
 
+  const getActivityHint = useCallback(
+    (conversationId: string, isGroup?: boolean) => {
+      if (!conversationId) return null;
+      const entries = activityByConversation[conversationId];
+      const groupFlag =
+        isGroup ??
+        Boolean(conversationsRef.current.find((c) => c.id === conversationId)?.isGroup);
+      if (entries && entries.length > 0) {
+        return formatChatActivityLabel(entries, groupFlag, (actorId, fallback) => {
+          const matched = getContact(actorId);
+          return matched?.name || fallback || "Someone";
+        });
+      }
+      if (typingConversationId === conversationId) {
+        return { label: "Typing…", kind: "typing" as const };
+      }
+      return null;
+    },
+    [activityByConversation, getContact, typingConversationId],
+  );
+
   const value = useMemo(
     () => ({
       contacts,
@@ -1001,6 +1259,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       reportContact,
       simulateIncoming,
       typingConversationId,
+      activityByConversation,
+      getActivityHint,
+      setChatActivity,
       notification,
       dismissNotification,
       contactJoined,
@@ -1060,6 +1321,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       reportContact,
       simulateIncoming,
       typingConversationId,
+      activityByConversation,
+      getActivityHint,
+      setChatActivity,
       notification,
       dismissNotification,
       contactJoined,

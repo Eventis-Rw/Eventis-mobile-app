@@ -142,7 +142,7 @@ export interface ChatMessage {
   poll?: ChatPoll;
   callInfo?: {
     type: "VOICE" | "VIDEO";
-    status: "MISSED" | "ENDED" | "REJECTED";
+    status: "MISSED" | "ENDED" | "REJECTED" | "CANCELLED";
     durationSec?: number;
   };
   storyReply?: {
@@ -150,6 +150,7 @@ export interface ChatMessage {
     mediaUrl?: string;
     mediaType?: "image" | "video" | "text";
     ownerName?: string;
+    storyText?: string;
     reaction?: string;
   };
 }
@@ -189,7 +190,15 @@ export function chatMessagePreview(
       : "Missed voice call";
   }
   if (message.callInfo) {
-    return message.callInfo.type === "VIDEO" ? "Video call" : "Voice call";
+    const base = message.callInfo.type === "VIDEO" ? "Video call" : "Voice call";
+    if (message.callInfo.status === "ENDED" && message.callInfo.durationSec) {
+      const m = Math.floor(message.callInfo.durationSec / 60);
+      const s = message.callInfo.durationSec % 60;
+      return `${base} · ${m > 0 ? `${m}m ${s}s` : `${s}s`}`;
+    }
+    if (message.callInfo.status === "CANCELLED") return `${base} · No answer`;
+    if (message.callInfo.status === "REJECTED") return `${base} · Declined`;
+    return base;
   }
   if (message.storyReply) {
     if (message.storyReply.reaction) {
@@ -198,7 +207,13 @@ export function chatMessagePreview(
     return `Replied to story: ${message.text || "Photo"}`;
   }
   if (message.poll) return `📊 ${message.poll.question}`;
-  if (message.text) return message.text;
+  if (message.text) {
+    const callInvite = /\[eventis-call:(VOICE|VIDEO):[a-zA-Z0-9_-]{6,96}\]/.exec(message.text);
+    if (callInvite) {
+      return callInvite[1] === "VIDEO" ? "🎥 Group video call" : "📞 Group voice call";
+    }
+    return message.text;
+  }
   if (message.audioUri) return "Voice message";
   if (message.videoUri) return "Video";
   if (message.imageUri) return "Photo";
@@ -316,7 +331,7 @@ export interface ChatService {
   logCall(
     conversationId: string,
     type: "VOICE" | "VIDEO",
-    status: "MISSED" | "ENDED" | "REJECTED",
+    status: "MISSED" | "ENDED" | "REJECTED" | "CANCELLED",
     durationSec?: number,
   ): Promise<ChatMessage>;
 }
@@ -923,7 +938,7 @@ export class MockChatService implements ChatService {
   async logCall(
     conversationId: string,
     type: "VOICE" | "VIDEO",
-    status: "MISSED" | "ENDED" | "REJECTED",
+    status: "MISSED" | "ENDED" | "REJECTED" | "CANCELLED",
     durationSec?: number,
   ): Promise<ChatMessage> {
     const text =

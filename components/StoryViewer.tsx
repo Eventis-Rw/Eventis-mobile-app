@@ -183,6 +183,11 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
                 mediaUrl: story.mediaUrl || (story.storyImage ? (story.storyImage as any).uri : undefined),
                 mediaType: story.mediaType ?? "image",
                 ownerName: story.organizerName,
+                storyText:
+                  story.caption?.trim() ||
+                  story.overlays?.find((o) => typeof o?.text === "string" && o.text.trim())?.text?.trim() ||
+                  story.eventTitle?.trim() ||
+                  undefined,
                 reaction: "❤️",
               },
             });
@@ -214,6 +219,11 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
                 mediaUrl: story.mediaUrl || (story.storyImage ? (story.storyImage as any).uri : undefined),
                 mediaType: story.mediaType ?? "image",
                 ownerName: story.organizerName,
+                storyText:
+                  story.caption?.trim() ||
+                  story.overlays?.find((o) => typeof o?.text === "string" && o.text.trim())?.text?.trim() ||
+                  story.eventTitle?.trim() ||
+                  undefined,
                 reaction: "❤️",
               },
             });
@@ -289,6 +299,17 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     setReplyText("");
   }, []);
 
+  const storyPreviewText =
+    story.caption?.trim() ||
+    story.overlays?.find((o) => typeof o?.text === "string" && o.text.trim())?.text?.trim() ||
+    story.eventTitle?.trim() ||
+    undefined;
+  const storyPreviewUrl =
+    story.mediaUrl ||
+    (story.storyImage && typeof story.storyImage === "object" && "uri" in story.storyImage
+      ? (story.storyImage as { uri?: string }).uri
+      : undefined);
+
   const handleSendReply = useCallback(async () => {
     const text = replyText.trim();
     if (!text || sendingReply) return;
@@ -305,9 +326,10 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
         await chat.sendMessage(convo.id, text, {
           storyReply: {
             storyId: story.id,
-            mediaUrl: story.mediaUrl || (story.storyImage ? (story.storyImage as any).uri : undefined),
-            mediaType: story.mediaType ?? "image",
+            mediaUrl: storyPreviewUrl,
+            mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
             ownerName: story.organizerName,
+            storyText: storyPreviewText,
           },
         });
       } catch (err) {
@@ -319,7 +341,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     setSendingReply(false);
     setReplyText("");
     setIsReplying(false);
-  }, [replyText, sendingReply, chat, story.ownerId, story.organizerName, story.id, story.mediaUrl, story.storyImage, story.mediaType, showToast]);
+  }, [replyText, sendingReply, chat, story.ownerId, story.organizerName, story.id, storyPreviewUrl, storyPreviewText, story.mediaType, showToast]);
 
   const handleSendReaction = useCallback((emoji: string) => {
     if (Platform.OS !== "web") {
@@ -332,9 +354,10 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
         void chat.sendMessage(convo.id, emoji, {
           storyReply: {
             storyId: story.id,
-            mediaUrl: story.mediaUrl || (story.storyImage ? (story.storyImage as any).uri : undefined),
-            mediaType: story.mediaType ?? "image",
+            mediaUrl: storyPreviewUrl,
+            mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
             ownerName: story.organizerName,
+            storyText: storyPreviewText,
             reaction: emoji,
           },
         });
@@ -343,7 +366,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     setTimeout(() => {
       cancelReplying();
     }, 500);
-  }, [triggerFloatingReaction, showToast, chat, story.ownerId, story.organizerName, story.id, story.mediaUrl, story.storyImage, story.mediaType, cancelReplying]);
+  }, [triggerFloatingReaction, showToast, chat, story.ownerId, story.organizerName, story.id, storyPreviewUrl, storyPreviewText, story.mediaType, cancelReplying]);
 
   const handleShareStory = useCallback(async () => {
     try {

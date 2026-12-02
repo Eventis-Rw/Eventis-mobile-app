@@ -1,5 +1,7 @@
 import { MessageReactions, ReactionPicker } from "@/components/MessageReactions";
+import Constants, { ExecutionEnvironment } from "expo-constants";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { mediaUnavailableReason } from "@/services/liveMedia";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   RecordingPresets,
@@ -53,11 +55,21 @@ import {
   type ChatMenuAnchor,
 } from "@/components/ChatPopupMenu";
 import { ChatVideoBubble } from "@/components/ChatVideoBubble";
+import {
+  MediaPreviewModal,
+  type PreviewMediaItem,
+} from "@/components/MediaPreviewModal";
 import { VoiceNoteBubble } from "@/components/VoiceNoteBubble";
+import { WhatsAppAttachmentDrawer } from "@/components/WhatsAppAttachmentDrawer";
 import { useAuth } from "@/context/AuthContext";
 import { useChat } from "@/context/ChatContext";
 import { useCall } from "@/context/CallContext";
 import { useChatColors } from "@/hooks/useChatColors";
+import {
+  findRecentGroupCallInvite,
+  parseGroupCallInvite,
+  type GroupCallInvite,
+} from "@/utils/groupCallInvite";
 import { useChatBottomInset } from "@/hooks/useChatBottomInset";
 import {
   chatMessagePreview,
@@ -65,20 +77,15 @@ import {
   type ChatContact,
   type ChatMessage,
 } from "@/services/chatService";
-import { extractSharedEventId } from "@/utils/shareEvent";
+import {
+  extractSharedEventId,
+  stripSharedEventBoilerplate,
+} from "@/utils/shareEvent";
+import { formatChatDayLabel, groupSenderColor } from "@/utils/chatDates";
+import { formatCallDurationLabel } from "@/utils/chatRichMessages";
 
 function dayLabel(value: string) {
-  const date = new Date(value);
-  const now = new Date();
-  if (date.toDateString() === now.toDateString()) return "Today";
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
-  return date.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
+  return formatChatDayLabel(value);
 }
 
 function formatRecordingTime(durationMillis: number) {
@@ -109,6 +116,7 @@ function MessageBubble({
   replyEnabled,
   contactName,
   onCallBack,
+  onJoinGroupCall,
   yourUserId,
   resolveVoterName,
   onVotePoll,
@@ -126,6 +134,7 @@ function MessageBubble({
   replyEnabled: boolean;
   contactName: string;
   onCallBack?: (type: "VOICE" | "VIDEO") => void;
+  onJoinGroupCall?: (invite: GroupCallInvite) => void;
   yourUserId: string | undefined;
   resolveVoterName: (userId: string) => string;
   onVotePoll: (messageId: string, pollOptionId: string) => void;
@@ -147,6 +156,11 @@ function MessageBubble({
   const resolved = media?.id === summary.id ? media.fields : undefined;
   const message = resolved ? { ...summary, ...resolved } : summary;
   const sharedEventId = useMemo(() => extractSharedEventId(message.text), [message.text]);
+  const displayMessageText = useMemo(
+    () => (sharedEventId ? stripSharedEventBoilerplate(message.text) : message.text),
+    [message.text, sharedEventId],
+  );
+  const groupCallInvite = useMemo(() => parseGroupCallInvite(message.text), [message.text]);
   const showActions = () => onActions(message);
   const swipe = useRef<SwipeableMethods>(null);
   const own = message.direction === "outgoing";
@@ -159,23 +173,28 @@ function MessageBubble({
   const senderContact = !own && isGroupChat && message.senderId && resolveSender ? resolveSender(message.senderId) : undefined;
   const senderName = message.senderName || senderContact?.name || contactName;
   const senderAvatar = message.senderAvatarUrl || senderContact?.avatarUrl;
-  const showSenderInfo = isGroupChat && !own && (!previous || previous.direction === "outgoing" || previous.senderId !== message.senderId);
+  const showSenderInfo = isGroupChat && !own && (!sameDay || !previous || previous.direction === "outgoing" || previous.senderId !== message.senderId);
+  const bubbleTextColor = own ? colors.outgoingText : colors.incomingText;
+  const bubbleMetaColor = own ? colors.outgoingMeta : colors.incomingMeta;
+  const senderColor = groupSenderColor(message.senderId || senderName, colors.isDark);
 
   return (
     <View>
       {!sameDay ? (
         <View style={styles.day}>
-          <Text
+          <View
             style={[
-              styles.dayText,
+              styles.dayPill,
               {
-                color: colors.mutedForeground,
-                backgroundColor: colors.secondary,
+                backgroundColor: colors.datePillBg,
+                borderColor: colors.isDark ? colors.border : "rgba(0,0,0,0.06)",
               },
             ]}
           >
-            {dayLabel(message.sentAt)}
-          </Text>
+            <Text style={[styles.dayText, { color: colors.datePillText }]}>
+              {dayLabel(message.sentAt)}
+            </Text>
+          </View>
         </View>
       ) : null}
       <ReanimatedSwipeable
@@ -196,25 +215,35 @@ function MessageBubble({
             styles.messageRow,
             {
               justifyContent: own ? "flex-end" : "flex-start",
-              marginTop: grouped ? 3 : 8,
+              marginTop: grouped ? 2 : 9,
             },
           ]}
         >
           {!own && isGroupChat ? (
             <View style={styles.bubbleAvatarWrap}>
-              {senderAvatar ? (
-                <Image source={{ uri: senderAvatar }} style={styles.bubbleAvatar} />
+              {showSenderInfo ? (
+                senderAvatar ? (
+                  <Image source={{ uri: senderAvatar }} style={styles.bubbleAvatar} />
+                ) : (
+                  <View style={[styles.bubbleAvatar, { backgroundColor: colors.secondary, alignItems: "center", justifyContent: "center" }]}>
+                    <Text style={{ fontSize: 10, fontFamily: "Inter_700Bold", color: senderColor }}>
+                      {senderName.charAt(0).toUpperCase()}
+                    </Text>
+                  </View>
+                )
               ) : (
-                <View style={[styles.bubbleAvatar, { backgroundColor: colors.secondary, alignItems: "center", justifyContent: "center" }]}>
-                  <Text style={{ fontSize: 10, fontFamily: "Inter_700Bold", color: colors.mutedForeground }}>
-                    {senderName.charAt(0).toUpperCase()}
-                  </Text>
-                </View>
+                <View style={styles.bubbleAvatarSpacer} />
               )}
             </View>
           ) : null}
-          <Pressable
-            onLongPress={showActions}
+          <View
+            style={[
+              styles.bubbleColumn,
+              { alignItems: own ? "flex-end" : "flex-start" },
+            ]}
+          >
+            <Pressable
+              onLongPress={showActions}
             onPress={
               message.imageUri
                 ? () => onImage(message.imageUri!)
@@ -239,148 +268,240 @@ function MessageBubble({
                   : own
                     ? colors.outgoing
                     : colors.incoming,
-                borderTopRightRadius: own && !grouped ? 2 : 9,
-                borderTopLeftRadius: !own && !grouped ? 2 : 9,
+                borderColor: !own && colors.isDark ? "rgba(255,255,255,0.06)" : "transparent",
+                borderWidth: !own && colors.isDark ? StyleSheet.hairlineWidth : 0,
+                borderTopRightRadius: own && !grouped ? 3 : 15,
+                borderTopLeftRadius: !own && !grouped ? 3 : 15,
               },
             ]}
           >
             {showSenderInfo ? (
-              <Text style={[styles.bubbleSenderName, { color: colors.primary }]}>
+              <Text style={[styles.bubbleSenderName, { color: senderColor }]}>
                 {senderName}
               </Text>
             ) : null}
             {message.forwarded ? (
               <Text
-                style={[styles.smallText, { color: colors.mutedForeground }]}
+                style={[styles.smallText, { color: bubbleMetaColor }]}
               >
                 ↪ Forwarded
               </Text>
             ) : null}
-            {message.callInfo ? (
-              <View style={styles.callMessageContent}>
-                <View style={styles.callMessageRow}>
-                  <View
-                    style={[
-                      styles.callMessageIconWrap,
-                      {
-                        backgroundColor:
-                          message.callInfo.status === "MISSED"
-                            ? "rgba(239, 68, 68, 0.15)"
-                            : colors.glass,
-                      },
-                    ]}
-                  >
+            {message.callInfo ? (() => {
+              const ci = message.callInfo;
+              const isMissed = ci.status === "MISSED";
+              const isEnded = ci.status === "ENDED";
+              const isCancelled = ci.status === "CANCELLED";
+              const isVideoCall = ci.type === "VIDEO";
+              const callTitle = isMissed
+                ? isVideoCall
+                  ? "Missed video call"
+                  : "Missed voice call"
+                : isVideoCall
+                  ? "Video call"
+                  : "Voice call";
+              const callSubtitle = isMissed
+                ? "Tap to call back"
+                : isEnded
+                  ? formatCallDurationLabel(ci.durationSec) || "Answered"
+                  : isCancelled
+                    ? "No answer"
+                    : "Declined";
+              const iconBg = isMissed
+                ? own
+                  ? "rgba(254, 202, 202, 0.22)"
+                  : "rgba(239, 68, 68, 0.14)"
+                : own
+                  ? "rgba(255, 255, 255, 0.2)"
+                  : `${colors.primary}18`;
+              const iconColor = isMissed
+                ? own
+                  ? "#FECACA"
+                  : "#EF4444"
+                : own
+                  ? "#FFFFFF"
+                  : colors.primary;
+
+              return (
+                <Pressable
+                  disabled={!onCallBack}
+                  onPress={() => onCallBack?.(ci.type)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${callTitle}, ${callSubtitle}`}
+                  style={({ pressed }) => [
+                    styles.callCard,
+                    {
+                      backgroundColor: own
+                        ? "rgba(0,0,0,0.16)"
+                        : colors.isDark
+                          ? "rgba(255,255,255,0.06)"
+                          : "rgba(2,132,199,0.06)",
+                      opacity: pressed ? 0.8 : 1,
+                    },
+                  ]}
+                >
+                  <View style={[styles.callMessageIconWrap, { backgroundColor: iconBg }]}>
                     <Ionicons
-                      name={
-                        message.callInfo.type === "VIDEO"
-                          ? "videocam"
-                          : "call"
-                      }
-                      size={20}
-                      color={
-                        message.callInfo.status === "MISSED"
-                          ? "#EF4444"
-                          : colors.primary
-                      }
+                      name={isVideoCall ? "videocam" : "call"}
+                      size={19}
+                      color={iconColor}
                     />
                   </View>
-                  <View style={{ flex: 1 }}>
+                  <View style={styles.callCardCopy}>
                     <Text
+                      numberOfLines={1}
                       style={[
                         styles.callMessageTitle,
                         {
-                          color:
-                            message.callInfo.status === "MISSED"
-                              ? "#EF4444"
-                              : colors.foreground,
+                          color: isMissed
+                            ? own
+                              ? "#FECACA"
+                              : "#EF4444"
+                            : bubbleTextColor,
                         },
                       ]}
                     >
-                      {message.callInfo.status === "MISSED"
-                        ? message.callInfo.type === "VIDEO"
-                          ? "Missed video call"
-                          : "Missed voice call"
-                        : message.callInfo.type === "VIDEO"
-                          ? "Video call"
-                          : "Voice call"}
+                      {callTitle}
                     </Text>
-                    <Text
-                      style={[styles.smallText, { color: colors.mutedForeground }]}
-                    >
-                      {message.callInfo.status === "MISSED"
-                        ? "Tap to call back"
-                        : message.callInfo.durationSec
-                          ? `${Math.floor(message.callInfo.durationSec / 60)}m ${message.callInfo.durationSec % 60}s`
-                          : "Completed"}
-                    </Text>
+                    <View style={styles.callSubRow}>
+                      <Ionicons
+                        name={
+                          isMissed
+                            ? "arrow-down"
+                            : own
+                              ? "arrow-up"
+                              : "arrow-down"
+                        }
+                        size={11}
+                        color={isMissed ? (own ? "#FECACA" : "#EF4444") : bubbleMetaColor}
+                        style={{
+                          transform: [{ rotate: own ? "45deg" : "-45deg" }],
+                        }}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.smallText, { color: bubbleMetaColor }]}
+                      >
+                        {callSubtitle}
+                      </Text>
+                    </View>
                   </View>
+                </Pressable>
+              );
+            })() : null}
+            {message.storyReply ? (() => {
+              const sr = message.storyReply;
+              const headerText = own
+                ? `Replied to ${sr.ownerName || contactName}'s story`
+                : "Replied to your story";
+              return (
+                <View
+                  style={[
+                    styles.storyReplyCard,
+                    {
+                      backgroundColor: own
+                        ? "rgba(0,0,0,0.18)"
+                        : colors.isDark
+                          ? "rgba(255,255,255,0.06)"
+                          : "rgba(2,132,199,0.07)",
+                      borderLeftColor: own ? "#FFFFFF" : colors.primary,
+                    },
+                  ]}
+                >
+                  <View style={styles.storyReplyBody}>
+                    <View style={styles.storyReplyHeader}>
+                      <Ionicons
+                        name="sparkles"
+                        size={12}
+                        color={own ? "#FFFFFF" : colors.primary}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.storyReplyTag,
+                          { color: own ? "#FFFFFF" : colors.primary },
+                        ]}
+                      >
+                        {headerText}
+                      </Text>
+                    </View>
+                    {sr.storyText ? (
+                      <Text
+                        numberOfLines={2}
+                        style={[
+                          styles.storyReplyExcerpt,
+                          {
+                            color: own
+                              ? "rgba(255,255,255,0.88)"
+                              : colors.mutedForeground,
+                          },
+                        ]}
+                      >
+                        “{sr.storyText}”
+                      </Text>
+                    ) : !sr.mediaUrl ? (
+                      <Text
+                        style={[
+                          styles.storyReplyExcerpt,
+                          {
+                            color: own
+                              ? "rgba(255,255,255,0.78)"
+                              : colors.mutedForeground,
+                          },
+                        ]}
+                      >
+                        Story
+                      </Text>
+                    ) : null}
+                  </View>
+                  {sr.mediaUrl ? (
+                    <Pressable
+                      onPress={() => onImage(sr.mediaUrl!)}
+                      accessibilityRole="button"
+                      accessibilityLabel="View replied story"
+                      style={styles.storyThumbPress}
+                    >
+                      <Image
+                        source={{ uri: sr.mediaUrl }}
+                        style={styles.storyReplyThumb}
+                        resizeMode="cover"
+                      />
+                      {sr.mediaType === "video" ? (
+                        <View style={styles.storyThumbPlay}>
+                          <Ionicons name="play" size={14} color="#FFFFFF" />
+                        </View>
+                      ) : null}
+                    </Pressable>
+                  ) : null}
                 </View>
-                {onCallBack && message.callInfo.status === "MISSED" ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Call back ${message.callInfo.type === "VIDEO" ? "video" : "voice"}`}
-                    onPress={() => onCallBack(message.callInfo!.type)}
-                    style={[styles.callBackPill, { backgroundColor: colors.primary }]}
-                  >
-                    <Ionicons
-                      name={
-                        message.callInfo.type === "VIDEO"
-                          ? "videocam"
-                          : "call"
-                      }
-                      size={14}
-                      color="#FFFFFF"
-                    />
-                    <Text style={styles.callBackPillText}>Call back</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
-            {message.storyReply ? (
-              <View
-                style={[
-                  styles.storyReplyCard,
-                  {
-                    backgroundColor: colors.glass,
-                    borderLeftColor: colors.primary,
-                  },
-                ]}
-              >
-                <View style={styles.storyReplyHeader}>
-                  <Ionicons name="sparkles" size={13} color={colors.primary} />
-                  <Text
-                    style={[styles.storyReplyTag, { color: colors.primary }]}
-                  >
-                    {own ? "Replied to their story" : `${contactName}'s story`}
-                  </Text>
-                </View>
-                {message.storyReply.mediaUrl ? (
-                  <Image
-                    source={{ uri: message.storyReply.mediaUrl }}
-                    style={styles.storyReplyThumb}
-                    resizeMode="cover"
-                  />
-                ) : null}
-              </View>
-            ) : null}
+              );
+            })() : null}
             {message.replyTo ? (
               <View
                 style={[
                   styles.quote,
                   {
-                    backgroundColor: colors.glass,
-                    borderLeftColor: colors.primary,
+                    backgroundColor: own ? "rgba(0,0,0,0.18)" : colors.secondary,
+                    borderLeftColor: own ? "#FFFFFF" : colors.primary,
                   },
                 ]}
               >
-                <Text style={[styles.quoteAuthor, { color: colors.primary }]}>
+                <Text
+                  style={[
+                    styles.quoteAuthor,
+                    { color: own ? "#FFFFFF" : colors.primary },
+                  ]}
+                >
                   {message.replyTo.direction === "outgoing"
                     ? "You"
                     : contactName}
                 </Text>
                 <Text
                   numberOfLines={2}
-                  style={[styles.quoteText, { color: colors.foreground }]}
+                  style={[
+                    styles.quoteText,
+                    { color: own ? "rgba(255,255,255,0.9)" : colors.foreground },
+                  ]}
                 >
                   {message.replyTo.text || "Attachment"}
                 </Text>
@@ -397,6 +518,7 @@ function MessageBubble({
               <VoiceNoteBubble
                 uri={message.audioUri}
                 durationMs={message.audioDurationMs}
+                onPrimary={own}
               />
             ) : null}
             {summary.attachmentDeferred && !resolved ? <Text style={[styles.smallText, { color: colors.mutedForeground }]}>
@@ -412,12 +534,52 @@ function MessageBubble({
             {message.videoUri ? (
               <ChatVideoBubble uri={message.videoUri} />
             ) : null}
-            {message.text ? (
-              <Text style={[styles.messageText, { color: colors.foreground }]}>
-                {message.text}
+            {groupCallInvite ? (
+              <View style={styles.groupCallCard}>
+                <View style={styles.groupCallCardTop}>
+                  <View style={[styles.groupCallCardIcon, { backgroundColor: "#16A34A" }]}>
+                    <Ionicons
+                      name={groupCallInvite.type === "VIDEO" ? "videocam" : "call"}
+                      size={18}
+                      color="#FFFFFF"
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.groupCallCardTitle, { color: bubbleTextColor }]}>
+                      {groupCallInvite.type === "VIDEO" ? "Group video call" : "Group voice call"}
+                    </Text>
+                    <Text style={[styles.smallText, { color: bubbleMetaColor }]}>
+                      Tap Join to enter the live call
+                    </Text>
+                  </View>
+                </View>
+                {onJoinGroupCall ? (
+                  <Pressable
+                    onPress={() => onJoinGroupCall(groupCallInvite)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Join ${groupCallInvite.type === "VIDEO" ? "video" : "voice"} call`}
+                    style={({ pressed }) => [
+                      styles.groupCallJoinBtn,
+                      { opacity: pressed ? 0.8 : 1 },
+                    ]}
+                  >
+                    <Ionicons
+                      name={groupCallInvite.type === "VIDEO" ? "videocam" : "call"}
+                      size={15}
+                      color="#FFFFFF"
+                    />
+                    <Text style={styles.groupCallJoinText}>Join call</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : displayMessageText && !message.callInfo ? (
+              <Text style={[styles.messageText, { color: bubbleTextColor }]}>
+                {displayMessageText}
               </Text>
             ) : null}
-            {sharedEventId ? <ChatEventCard eventId={sharedEventId} /> : null}
+            {sharedEventId ? (
+              <ChatEventCard eventId={sharedEventId} onPrimary={own} />
+            ) : null}
             {message.poll ? (
               <ChatPollBubble
                 poll={message.poll}
@@ -430,7 +592,7 @@ function MessageBubble({
             <View style={styles.meta}>
               {message.editedAt ? (
                 <Text
-                  style={[styles.timestamp, { color: colors.mutedForeground }]}
+                  style={[styles.timestamp, { color: bubbleMetaColor }]}
                 >
                   edited
                 </Text>
@@ -439,7 +601,7 @@ function MessageBubble({
                 style={[
                   styles.timestamp,
                   {
-                    color: colors.mutedForeground,
+                    color: bubbleMetaColor,
                   },
                 ]}
               >
@@ -461,14 +623,20 @@ function MessageBubble({
                   size={15}
                   color={
                     message.status === "read"
-                      ? colors.receipt
-                      : colors.mutedForeground
+                      ? colors.outgoingReceipt
+                      : bubbleMetaColor
                   }
                 />
               ) : null}
             </View>
-            <MessageReactions reactions={message.deleted ? [] : message.reactions} viewerId={yourUserId} onPress={showActions} />
-          </Pressable>
+            </Pressable>
+            <MessageReactions
+              reactions={message.deleted ? [] : message.reactions}
+              viewerId={yourUserId}
+              align={own ? "right" : "left"}
+              onPress={showActions}
+            />
+          </View>
         </View>
       </ReanimatedSwipeable>
     </View>
@@ -476,9 +644,11 @@ function MessageBubble({
 }
 
 export default function ConversationScreen() {
-  const { id, messageId } = useLocalSearchParams<{
+  const { id, messageId, openSearch, openAddMembers } = useLocalSearchParams<{
     id: string;
     messageId?: string;
+    openSearch?: string;
+    openAddMembers?: string;
   }>();
   const router = useRouter();
   const colors = useChatColors();
@@ -541,9 +711,11 @@ export default function ConversationScreen() {
         !c.blocked &&
         !c.isGroup &&
         !c.id.startsWith("group:") &&
+        !c.id.startsWith("phone:") &&
+        (chat.isDemoMode || c.isEventisUser) &&
         !currentMemberIds.has(c.id),
     );
-  }, [chat.contacts, conversation?.memberIds]);
+  }, [chat.contacts, chat.isDemoMode, conversation?.memberIds]);
 
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   const [selectedNewMembers, setSelectedNewMembers] = useState<string[]>([]);
@@ -559,6 +731,8 @@ export default function ConversationScreen() {
   const [addMemberSearchHasMore, setAddMemberSearchHasMore] = useState(false);
   const addMemberSearchRequest = useRef(0);
   const addMemberSearchPage = useRef(1);
+
+  const { searchUsers } = chat;
 
   useEffect(() => {
     if (!addMembersOpen) return;
@@ -577,8 +751,7 @@ export default function ConversationScreen() {
       setAddMemberSearchLoading(true);
       setAddMemberSearchError(null);
       addMemberSearchPage.current = 1;
-      void chat
-        .searchUsers(needle, 1)
+      void searchUsers(needle, 1)
         .then((result) => {
           if (requestId !== addMemberSearchRequest.current) return;
           setAddMemberSearchResults(result.items);
@@ -595,9 +768,9 @@ export default function ConversationScreen() {
         .finally(() => {
           if (requestId === addMemberSearchRequest.current) setAddMemberSearchLoading(false);
         });
-    }, 300);
+    }, 180);
     return () => clearTimeout(timeout);
-  }, [addMembersOpen, addMemberSearchQuery, chat]);
+  }, [addMembersOpen, addMemberSearchQuery, searchUsers]);
 
   const loadMoreAddMemberResults = async () => {
     if (addMemberSearchLoading || !addMemberSearchHasMore) return;
@@ -691,10 +864,39 @@ export default function ConversationScreen() {
   const allMessages = chat.messagesByConversation[id] ?? [];
   const list = useRef<FlatList<ChatMessage>>(null);
   const menuButton = useRef<ComponentRef<typeof View>>(null);
+  const groupCallButton = useRef<ComponentRef<typeof View>>(null);
   const jumpRetry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const jumpAttempts = useRef(0);
   const nearBottom = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
+  const [floatingDate, setFloatingDate] = useState<string | null>(null);
+  const [floatingDateVisible, setFloatingDateVisible] = useState(false);
+  const floatingDateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 20 }).current;
+  const onViewableItemsChanged = useRef(
+    ({ viewableItems }: { viewableItems: Array<{ item: any; index?: number | null }> }) => {
+      if (!viewableItems.length) return;
+      // In an inverted FlatList, the highest index visible is the topmost message on screen.
+      let topItem = viewableItems[0];
+      for (const token of viewableItems) {
+        if ((token.index ?? -1) > (topItem.index ?? -1)) topItem = token;
+      }
+      const sentAt = topItem?.item?.sentAt;
+      if (sentAt) setFloatingDate(dayLabel(sentAt));
+    },
+  ).current;
+  const showFloatingDateBriefly = useCallback(() => {
+    setFloatingDateVisible(true);
+    if (floatingDateTimer.current) clearTimeout(floatingDateTimer.current);
+    floatingDateTimer.current = setTimeout(() => {
+      setFloatingDateVisible(false);
+    }, 1200);
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (floatingDateTimer.current) clearTimeout(floatingDateTimer.current);
+    };
+  }, []);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const [composer, setComposer] = useState("");
   const [composerSelection, setComposerSelection] = useState({
@@ -714,12 +916,16 @@ export default function ConversationScreen() {
   const [reply, setReply] = useState<ChatMessage | null>(null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [media, setMedia] = useState<ComposerMedia | null>(null);
+  const [pendingMediaItems, setPendingMediaItems] = useState<PreviewMediaItem[]>([]);
+  const [sendingPreviewMedia, setSendingPreviewMedia] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const [quickReplyOpen, setQuickReplyOpen] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [selected, setSelected] = useState<ChatMessage | null>(null);
   const [menu, setMenu] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<ChatMenuAnchor>();
+  const [groupCallMenu, setGroupCallMenu] = useState(false);
+  const [groupCallAnchor, setGroupCallAnchor] = useState<ChatMenuAnchor>();
   const [confirm, setConfirm] = useState<{
     title: string;
     description: string;
@@ -761,6 +967,20 @@ export default function ConversationScreen() {
   }, [targetIndex]);
   useEffect(() => setFocusedMessageId(messageId), [id, messageId]);
   useEffect(() => {
+    if (openSearch) {
+      setSearchOpen(true);
+      setQuery("");
+      setMatchIndex(0);
+    }
+  }, [openSearch]);
+  useEffect(() => {
+    if (openAddMembers && isGroupChat) {
+      setSelectedNewMembers([]);
+      setAddMembersError(null);
+      setAddMembersOpen(true);
+    }
+  }, [openAddMembers, isGroupChat]);
+  useEffect(() => {
     jumpAttempts.current = 0;
     const timer = setTimeout(jumpToTarget, 100);
     return () => {
@@ -774,7 +994,52 @@ export default function ConversationScreen() {
     setShowLatest(false);
     list.current?.scrollToOffset({ offset: 0, animated: true });
   };
-  const { loadMessages, markConversationRead, setActiveConversation } = chat;
+  const { loadMessages, markConversationRead, setActiveConversation, setChatActivity } = chat;
+  const activityHint = id ? chat.getActivityHint(id, isGroupChat) : null;
+  const typingStopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Emit live "typing" activity when typing in 1-on-1 or group chats, auto-stopping after idle.
+  useEffect(() => {
+    if (!id || recordingActive || contact?.blocked) return;
+    if (typingStopTimer.current) {
+      clearTimeout(typingStopTimer.current);
+      typingStopTimer.current = null;
+    }
+    if (composer.trim().length > 0 && !editing) {
+      setChatActivity(id, "typing");
+      typingStopTimer.current = setTimeout(() => {
+        setChatActivity(id, null);
+      }, 3200);
+    } else {
+      setChatActivity(id, null);
+    }
+    return () => {
+      if (typingStopTimer.current) {
+        clearTimeout(typingStopTimer.current);
+        typingStopTimer.current = null;
+      }
+    };
+  }, [composer, contact?.blocked, editing, id, recordingActive, setChatActivity]);
+
+  // Emit live "recording" activity with a periodic heartbeat while recording a voice note.
+  useEffect(() => {
+    if (!id || !recordingActive || contact?.blocked) return;
+    setChatActivity(id, "recording");
+    const heartbeat = setInterval(() => {
+      setChatActivity(id, "recording");
+    }, 2200);
+    return () => {
+      clearInterval(heartbeat);
+      setChatActivity(id, null);
+    };
+  }, [contact?.blocked, id, recordingActive, setChatActivity]);
+
+  // Always clear our typing/recording activity when leaving the conversation screen.
+  useEffect(() => {
+    return () => {
+      if (id) setChatActivity(id, null);
+    };
+  }, [id, setChatActivity]);
   const back = () =>
     router.canGoBack() ? router.back() : router.replace("/chat");
   const openMenu = () => {
@@ -785,6 +1050,16 @@ export default function ConversationScreen() {
     menuButton.current.measureInWindow((x, y, width, height) => {
       setMenuAnchor({ x, y, width, height });
       setMenu(true);
+    });
+  };
+  const openGroupCallMenu = () => {
+    if (!groupCallButton.current) {
+      setGroupCallMenu(true);
+      return;
+    }
+    groupCallButton.current.measureInWindow((x, y, width, height) => {
+      setGroupCallAnchor({ x, y, width, height });
+      setGroupCallMenu(true);
     });
   };
 
@@ -918,52 +1193,78 @@ export default function ConversationScreen() {
     }
   }
 
-  const applyImageAsset = (
+  const assetToPreviewItem = (
     asset: ImagePicker.ImagePickerAsset,
     demo: boolean,
     actionLabel: string,
-  ) => {
+  ): PreviewMediaItem => {
+    const isVideo =
+      asset.type === "video" ||
+      (asset.mimeType ?? "").toLowerCase().startsWith("video/");
+    if (isVideo) {
+      if (!asset.uri) throw new Error("This video could not be opened.");
+      return {
+        kind: "video",
+        uri: asset.uri,
+        mimeType: asset.mimeType ?? "video/mp4",
+        fileName: asset.fileName ?? `video-${Date.now()}.mp4`,
+        durationMs: asset.duration ?? undefined,
+        width: asset.width,
+        height: asset.height,
+      };
+    }
     if (demo) {
       if (!asset.base64) throw new Error("This photo could not be opened.");
       if (asset.base64.length > 700000)
         throw new Error(
           `${actionLabel} a smaller photo (under 500 KB after compression).`,
         );
-      setMedia({
+      return {
         kind: "image",
         uri: `data:${asset.mimeType ?? "image/jpeg"};base64,${asset.base64}`,
         mimeType: asset.mimeType ?? "image/jpeg",
         fileName: asset.fileName ?? `photo-${Date.now()}.jpg`,
         width: asset.width,
         height: asset.height,
-      });
-      return;
+      };
     }
-    setMedia({
+    return {
       kind: "image",
       uri: asset.uri,
       mimeType: asset.mimeType ?? "image/jpeg",
       fileName: asset.fileName ?? `photo-${Date.now()}.jpg`,
       width: asset.width,
       height: asset.height,
-    });
+    };
   };
 
-  async function pickPhoto() {
+  async function pickPhoto(appendToPreview = false) {
     setEmojiOpen(false);
     setAttachOpen(false);
     await run(async () => {
       const demo = chat.isDemoMode;
+      const remainingSlots = appendToPreview
+        ? Math.max(1, 8 - pendingMediaItems.length)
+        : 8;
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images"],
-        allowsEditing: true,
-        quality: demo ? 0.3 : 0.7,
+        mediaTypes: demo ? ["images"] : ["images", "videos"],
+        allowsEditing: false,
+        allowsMultipleSelection: !demo,
+        selectionLimit: demo ? 1 : remainingSlots,
+        videoMaxDuration: 60,
+        videoQuality: ImagePicker.UIImagePickerControllerQualityType.Medium,
+        quality: demo ? 0.3 : 0.75,
         base64: demo,
         preferredAssetRepresentationMode:
           ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
       });
-      if (result.canceled) return;
-      applyImageAsset(result.assets[0], demo, "Choose");
+      if (result.canceled || !result.assets?.length) return;
+      const mapped = result.assets.map((asset) =>
+        assetToPreviewItem(asset, demo, "Choose"),
+      );
+      setPendingMediaItems((current) =>
+        appendToPreview ? [...current, ...mapped].slice(0, 8) : mapped,
+      );
     });
   }
 
@@ -978,12 +1279,14 @@ export default function ConversationScreen() {
       if (result.canceled) return;
       const asset = result.assets[0];
       if (!asset) return;
-      setMedia({
-        kind: "image",
-        uri: asset.uri,
-        mimeType: asset.mimeType ?? "image/jpeg",
-        fileName: asset.name || `image-${Date.now()}.jpg`,
-      });
+      setPendingMediaItems([
+        {
+          kind: "image",
+          uri: asset.uri,
+          mimeType: asset.mimeType ?? "image/jpeg",
+          fileName: asset.name || `image-${Date.now()}.jpg`,
+        },
+      ]);
     });
   }
 
@@ -995,20 +1298,11 @@ export default function ConversationScreen() {
         mediaTypes: ["videos"],
         videoMaxDuration: 60,
         videoQuality: ImagePicker.UIImagePickerControllerQualityType.Medium,
-        quality: 0.7,
+        quality: 0.75,
       });
-      if (result.canceled) return;
-      const asset = result.assets[0];
-      if (!asset.uri) throw new Error("This video could not be opened.");
-      setMedia({
-        kind: "video",
-        uri: asset.uri,
-        mimeType: asset.mimeType ?? "video/mp4",
-        fileName: asset.fileName ?? `video-${Date.now()}.mp4`,
-        durationMs: asset.duration ?? undefined,
-        width: asset.width,
-        height: asset.height,
-      });
+      if (result.canceled || !result.assets?.length) return;
+      const mapped = assetToPreviewItem(result.assets[0], false, "Choose");
+      setPendingMediaItems([mapped]);
     });
   }
 
@@ -1023,21 +1317,72 @@ export default function ConversationScreen() {
       const demo = chat.isDemoMode;
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ["images"],
-        allowsEditing: true,
-        quality: demo ? 0.3 : 0.7,
+        allowsEditing: false,
+        quality: demo ? 0.3 : 0.75,
         base64: demo,
         preferredAssetRepresentationMode:
           ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
       });
-      if (result.canceled) return;
-      applyImageAsset(result.assets[0], demo, "Take");
+      if (result.canceled || !result.assets?.length) return;
+      const mapped = assetToPreviewItem(result.assets[0], demo, "Take");
+      setPendingMediaItems([mapped]);
     });
+  }
+
+  async function sendPendingMedia(caption: string) {
+    if (!pendingMediaItems.length || sendingPreviewMedia || !contact || contact.blocked) {
+      return;
+    }
+    const itemsToSend = [...pendingMediaItems];
+    const replySnapshot = reply;
+    setSendingPreviewMedia(true);
+    setError(null);
+    setComposer("");
+    setReply(null);
+    setMedia(null);
+    setEmojiOpen(false);
+    showNewest();
+    try {
+      for (let i = 0; i < itemsToSend.length; i += 1) {
+        const item = itemsToSend[i];
+        await chat.sendMessage(id, i === 0 ? caption : "", {
+          imageUri: item.kind === "image" ? item.uri : undefined,
+          videoUri: item.kind === "video" ? item.uri : undefined,
+          videoDurationMs:
+            item.kind === "video" && item.durationMs !== undefined
+              ? Math.round(item.durationMs)
+              : undefined,
+          attachmentName: item.fileName,
+          attachmentMimeType: item.mimeType,
+          attachmentWidth: item.width,
+          attachmentHeight: item.height,
+          replyTo:
+            i === 0 && replySnapshot
+              ? {
+                  id: replySnapshot.id,
+                  text: replySnapshot.text,
+                  direction: replySnapshot.direction,
+                }
+              : undefined,
+        });
+      }
+      setPendingMediaItems([]);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Media could not be sent. Please try again.",
+      );
+    } finally {
+      setSendingPreviewMedia(false);
+    }
   }
 
   const openAttachments = () => {
     if (busy || editing) return;
     if (attachOpen) {
       setAttachOpen(false);
+      setTimeout(() => input.current?.focus(), 60);
       return;
     }
     Keyboard.dismiss();
@@ -1065,8 +1410,30 @@ export default function ConversationScreen() {
 
   const startCall = (type: "VOICE" | "VIDEO") => {
     if (!conversation || !contact) return;
-    if (chat.isDemoMode) {
+    const isExpoGo =
+      __DEV__ &&
+      (Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
+        Constants.appOwnership === "expo" ||
+        Boolean(mediaUnavailableReason()));
+    if (chat.isDemoMode && !isExpoGo) {
       setNotice("Sign in with an Eventis account to call people in the app.");
+      return;
+    }
+    if (isGroupChat) {
+      void callActions
+        .startGroupCall(
+          conversation.id,
+          type,
+          contactDisplayName || contact.name,
+          { avatarUrl: contact.avatarUrl, service: "EVENTIS" },
+        )
+        .catch((error) => {
+          setNotice(
+            error instanceof Error
+              ? error.message
+              : "The group call could not be started.",
+          );
+        });
       return;
     }
     if (!contact.isEventisUser) {
@@ -1084,6 +1451,50 @@ export default function ConversationScreen() {
       setNotice(error instanceof Error ? error.message : "The call could not be started.");
     });
   };
+
+  const joinGroupCallInvite = (invite: GroupCallInvite) => {
+    if (!conversation || !contact) return;
+    const isExpoGo =
+      __DEV__ &&
+      (Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
+        Constants.appOwnership === "expo" ||
+        Boolean(mediaUnavailableReason()));
+    if (chat.isDemoMode && !isExpoGo) {
+      setNotice("Sign in with an Eventis account to join calls.");
+      return;
+    }
+    void callActions
+      .joinGroupCall(
+        invite.roomName,
+        invite.type,
+        contactDisplayName || contact.name,
+        conversation.id,
+        { avatarUrl: contact.avatarUrl, service: "EVENTIS" },
+      )
+      .catch((error) => {
+        setNotice(
+          error instanceof Error
+            ? error.message
+            : "Could not join the call.",
+        );
+      });
+  };
+
+  const activeGroupCallInvite = useMemo(() => {
+    if (!messages.length) return null;
+    const recent = findRecentGroupCallInvite(
+      messages.map((m) => ({
+        id: m.id,
+        text: m.text,
+        createdAt: m.sentAt,
+        deleted: m.deleted,
+        senderName: m.senderName,
+      })),
+    );
+    if (!recent) return null;
+    if (callActions.call?.roomName === recent.roomName) return null;
+    return recent;
+  }, [messages, callActions.call?.roomName]);
 
   const toggleEmojiPicker = () => {
     if (emojiOpen) {
@@ -1346,13 +1757,22 @@ export default function ConversationScreen() {
           </Pressable>
           <Pressable
             onPress={() =>
-              router.push({
-                pathname: "/chat/contact/[id]",
-                params: { id: contact.id },
-              })
+              isGroupChat
+                ? router.push({
+                    pathname: "/chat/group-info",
+                    params: { id },
+                  })
+                : router.push({
+                    pathname: "/chat/contact/[id]",
+                    params: { id: contact.id, conversationId: id },
+                  })
             }
             accessibilityRole="button"
-            accessibilityLabel={`View ${contact.name}'s contact details`}
+            accessibilityLabel={
+              isGroupChat
+                ? `View ${contactDisplayName} group info`
+                : `View ${contact.name}'s contact details`
+            }
             style={styles.profile}
           >
             <View style={styles.avatarWrap}>
@@ -1388,80 +1808,95 @@ export default function ConversationScreen() {
               >
                 {contactDisplayName}
               </Text>
-              <Text
-                style={[styles.smallText, { color: colors.mutedForeground }]}
-              >
-                {isGroupChat
-                  ? `${conversation.memberCount ?? contact.memberCount ?? 2} members`
-                  : contact.blocked
-                    ? chat.isDemoMode
-                      ? "Blocked on this device"
-                      : "Blocked"
-                    : chat.isDemoMode
-                      ? chat.typingConversationId === id
-                        ? "Typing… · demo"
-                        : contact.isOnline
+              {activityHint && !contact.blocked ? (
+                <View style={styles.headerActivityRow}>
+                  {activityHint.kind === "recording" ? (
+                    <Ionicons
+                      name="mic"
+                      size={12}
+                      color={colors.primary}
+                    />
+                  ) : null}
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.smallText,
+                      { color: colors.primary, fontFamily: "Inter_600SemiBold" },
+                    ]}
+                  >
+                    {activityHint.label}
+                  </Text>
+                </View>
+              ) : (
+                <Text
+                  numberOfLines={1}
+                  style={[styles.smallText, { color: colors.mutedForeground }]}
+                >
+                  {isGroupChat
+                    ? `${conversation.memberCount ?? contact.memberCount ?? 2} members`
+                    : contact.blocked
+                      ? chat.isDemoMode
+                        ? "Blocked on this device"
+                        : "Blocked"
+                      : chat.isDemoMode
+                        ? contact.isOnline
                           ? "Online · demo"
                           : "Offline · demo"
-                      : contact.isOnline === undefined
-                        ? "On Eventis"
-                        : contact.isOnline
-                          ? "Online"
-                          : "Offline"}
-              </Text>
+                        : contact.isOnline === undefined
+                          ? "On Eventis"
+                          : contact.isOnline
+                            ? "Online"
+                            : "Offline"}
+                </Text>
+              )}
             </View>
           </Pressable>
-          {isGroupChat ? (
+          <View
+            style={[
+              styles.callPillBar,
+              {
+                backgroundColor: colors.secondary,
+                borderColor: colors.border,
+              },
+            ]}
+          >
             <Pressable
-              onPress={() => {
-                setSelectedNewMembers([]);
-                setAddMembersError(null);
-                setAddMembersOpen(true);
-              }}
+              onPress={() => startCall("VIDEO")}
               accessibilityRole="button"
-              accessibilityLabel="Add members to group"
-              style={styles.iconButton}
+              accessibilityLabel={`Video call ${contactDisplayName}`}
+              style={({ pressed }) => [
+                styles.callPillBtn,
+                pressed && { opacity: 0.65 },
+              ]}
             >
               <Ionicons
-                name="person-add-outline"
-                size={21}
+                name="videocam-outline"
+                size={20}
                 color={colors.foreground}
               />
             </Pressable>
-          ) : null}
-          <Pressable
-            onPress={() => startCall("VOICE")}
-            accessibilityRole="button"
-            accessibilityLabel={`${isGroupChat ? "Group voice call" : "Voice call"} with ${contactDisplayName}`}
-            style={styles.iconButton}
-          >
-            <Ionicons
-              name="call-outline"
-              size={21}
-              color={colors.foreground}
+            <View
+              style={[
+                styles.callPillDivider,
+                { backgroundColor: colors.border },
+              ]}
             />
-          </Pressable>
-          <Pressable
-            onPress={() => startCall("VIDEO")}
-            accessibilityRole="button"
-            accessibilityLabel={`${isGroupChat ? "Group video call" : "Video call"} with ${contactDisplayName}`}
-            style={styles.iconButton}
-          >
-            <Ionicons name="videocam-outline" size={21} color={colors.foreground} />
-          </Pressable>
-          <Pressable
-            ref={menuButton}
-            onPress={openMenu}
-            accessibilityRole="button"
-            accessibilityLabel="Conversation options"
-            style={styles.iconButton}
-          >
-            <Ionicons
-              name="ellipsis-vertical"
-              size={21}
-              color={colors.foreground}
-            />
-          </Pressable>
+            <Pressable
+              onPress={() => startCall("VOICE")}
+              accessibilityRole="button"
+              accessibilityLabel={`Audio call ${contactDisplayName}`}
+              style={({ pressed }) => [
+                styles.callPillBtn,
+                pressed && { opacity: 0.65 },
+              ]}
+            >
+              <Ionicons
+                name="call-outline"
+                size={18}
+                color={colors.foreground}
+              />
+            </Pressable>
+          </View>
         </View>
         {searchOpen ? (
           <View style={[styles.searchRow, { backgroundColor: colors.input }]}>
@@ -1543,6 +1978,34 @@ export default function ConversationScreen() {
             </Text>
           </Pressable>
         ) : null}
+        {activeGroupCallInvite ? (
+          <View style={styles.ongoingCallBanner}>
+            <View style={styles.ongoingCallLeft}>
+              <View style={styles.ongoingCallDot} />
+              <Ionicons
+                name={activeGroupCallInvite.type === "VIDEO" ? "videocam" : "call"}
+                size={16}
+                color="#FFFFFF"
+              />
+              <Text numberOfLines={1} style={styles.ongoingCallText}>
+                {activeGroupCallInvite.type === "VIDEO"
+                  ? "Ongoing group video call"
+                  : "Ongoing group voice call"}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => joinGroupCallInvite(activeGroupCallInvite)}
+              accessibilityRole="button"
+              accessibilityLabel="Join ongoing call"
+              style={({ pressed }) => [
+                styles.ongoingCallJoinPill,
+                { opacity: pressed ? 0.8 : 1 },
+              ]}
+            >
+              <Text style={styles.ongoingCallJoinText}>Join</Text>
+            </Pressable>
+          </View>
+        ) : null}
         {notice ? (
           <Text
             accessibilityLiveRegion="polite"
@@ -1589,6 +2052,7 @@ export default function ConversationScreen() {
                   onImage={setImagePreview}
                   loadAttachment={chat.loadAttachment}
                   onCallBack={startCall}
+                  onJoinGroupCall={joinGroupCallInvite}
                   yourUserId={yourUserId}
                   resolveVoterName={resolveVoterName}
                   onVotePoll={votePollOption}
@@ -1600,19 +2064,24 @@ export default function ConversationScreen() {
                   <View
                     style={[
                       styles.encryptionCard,
-                      { backgroundColor: colors.secondary },
+                      {
+                        backgroundColor: colors.encryptionBg,
+                        borderColor: colors.isDark
+                          ? "rgba(0, 163, 255, 0.22)"
+                          : "rgba(2, 132, 199, 0.20)",
+                      },
                     ]}
                   >
                     <Ionicons
                       name="lock-closed"
                       size={12}
-                      color={colors.primary}
-                      style={{ marginTop: 1 }}
+                      color={colors.encryptionIcon}
+                      style={{ marginTop: 2 }}
                     />
                     <Text
                       style={[
                         styles.encryptionCardText,
-                        { color: colors.mutedForeground },
+                        { color: colors.encryptionText },
                       ]}
                     >
                       Messages and calls are end-to-end encrypted. No one outside of this chat, not even Eventis, can read or listen to them.
@@ -1622,15 +2091,22 @@ export default function ConversationScreen() {
               }
               contentContainerStyle={[
                 styles.messages,
-                !messages.length ? { justifyContent: "center" } : null,
+                { justifyContent: "flex-end" },
               ]}
               automaticallyAdjustContentInsets={false}
               contentInsetAdjustmentBehavior="never"
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="interactive"
+              viewabilityConfig={viewabilityConfig}
+              onViewableItemsChanged={onViewableItemsChanged}
+              onScrollBeginDrag={showFloatingDateBriefly}
+              onMomentumScrollBegin={showFloatingDateBriefly}
               onScroll={(event) => {
                 nearBottom.current = event.nativeEvent.contentOffset.y < 120;
                 setShowLatest(!nearBottom.current);
+                if (event.nativeEvent.contentOffset.y > 24) {
+                  showFloatingDateBriefly();
+                }
               }}
               scrollEventThrottle={100}
               onContentSizeChange={() => {
@@ -1677,6 +2153,24 @@ export default function ConversationScreen() {
                 </View>
               }
             />
+            {floatingDateVisible && floatingDate && messages.length > 0 ? (
+              <View pointerEvents="none" style={styles.floatingDateWrap}>
+                <View
+                  style={[
+                    styles.dayPill,
+                    styles.floatingDatePill,
+                    {
+                      backgroundColor: colors.datePillBg,
+                      borderColor: colors.isDark ? colors.border : "rgba(0,0,0,0.08)",
+                    },
+                  ]}
+                >
+                  <Text style={[styles.dayText, { color: colors.datePillText }]}>
+                    {floatingDate}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
             {showLatest && !searchOpen ? (
               <Pressable
                 onPress={showNewest}
@@ -1706,8 +2200,8 @@ export default function ConversationScreen() {
               style={[
                 styles.composerContext,
                 {
-                  backgroundColor: colors.secondary,
-                  borderLeftColor: colors.primary,
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
                 },
               ]}
             >
@@ -1760,6 +2254,34 @@ export default function ConversationScreen() {
                   color={colors.primary}
                 />
               </Pressable>
+            </View>
+          ) : null}
+          {activityHint && !contact.blocked ? (
+            <View
+              accessibilityLiveRegion="polite"
+              style={[
+                styles.liveActivityPill,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Ionicons
+                name={
+                  activityHint.kind === "recording"
+                    ? "mic"
+                    : "ellipsis-horizontal"
+                }
+                size={14}
+                color={colors.primary}
+              />
+              <Text
+                numberOfLines={1}
+                style={[styles.liveActivityText, { color: colors.foreground }]}
+              >
+                {activityHint.label}
+              </Text>
             </View>
           ) : null}
           <ChatEmojiPicker
@@ -1876,22 +2398,34 @@ export default function ConversationScreen() {
                 onPress={openAttachments}
                 disabled={busy || Boolean(editing)}
                 accessibilityRole="button"
-                accessibilityLabel={attachOpen ? "Close attachments" : "Add an attachment"}
+                accessibilityLabel={
+                  attachOpen ? "Switch to keyboard" : "Add an attachment"
+                }
                 style={styles.composerPlusButton}
               >
                 <View
                   style={[
                     styles.composerPlusCircle,
                     {
-                      backgroundColor: colors.secondary,
+                      backgroundColor: attachOpen
+                        ? colors.primary
+                        : colors.secondary,
                     },
                   ]}
                 >
-                  <Ionicons
-                    name="add"
-                    size={24}
-                    color={busy || editing ? colors.disabled : colors.primary}
-                  />
+                  {attachOpen ? (
+                    <MaterialCommunityIcons
+                      name="keyboard-outline"
+                      size={22}
+                      color={busy || editing ? colors.disabled : "#FFFFFF"}
+                    />
+                  ) : (
+                    <Ionicons
+                      name="add"
+                      size={24}
+                      color={busy || editing ? colors.disabled : colors.primary}
+                    />
+                  )}
                 </View>
               </Pressable>
 
@@ -1992,53 +2526,25 @@ export default function ConversationScreen() {
               </Pressable>
             </View>
           )}
-          <ChatActionSheet
+          <WhatsAppAttachmentDrawer
             visible={attachOpen}
-            layout="grid"
-            inline
+            allowVideos={!chat.isDemoMode}
+            maxSelection={chat.isDemoMode ? 1 : 8}
+            onOpenCamera={() => void takePhoto()}
+            onOpenFullGallery={() => void pickPhoto(false)}
+            onSwitchToKeyboard={() => {
+              setAttachOpen(false);
+              setTimeout(() => input.current?.focus(), 60);
+            }}
+            onConfirmAssets={(items) => setPendingMediaItems(items)}
+            onClose={() => setAttachOpen(false)}
             actions={[
               {
-                label: "Gallery",
+                label: "Photos",
                 icon: "images" as const,
                 iconColor: "#FFFFFF",
-                iconBg: "#7C3AED",
-                onPress: () => void pickPhoto(),
-              },
-              {
-                label: "Upload Image",
-                icon: "folder-open" as const,
-                iconColor: "#FFFFFF",
-                iconBg: "#6366F1",
-                onPress: () => void pickDocumentImage(),
-              },
-              {
-                label: "Event",
-                icon: "calendar" as const,
-                iconColor: "#FFFFFF",
-                iconBg: "#F59E0B",
-                onPress: () =>
-                  router.push({
-                    pathname: "/chat/share-event",
-                    params: { conversationId: id },
-                  } as never),
-              },
-              {
-                label: "Quick Reply",
-                icon: "flash" as const,
-                iconColor: "#FFFFFF",
-                iconBg: "#FACC15",
-                onPress: () => toggleQuickReplies(),
-              },
-              {
-                label: "Poll",
-                icon: "bar-chart" as const,
-                iconColor: "#FFFFFF",
-                iconBg: "#22C55E",
-                onPress: () =>
-                  router.push({
-                    pathname: "/chat/create-poll",
-                    params: { conversationId: id },
-                  } as never),
+                iconBg: colors.primary,
+                onPress: () => void pickPhoto(false),
               },
               {
                 label: "Camera",
@@ -2055,19 +2561,55 @@ export default function ConversationScreen() {
                 onPress: () => void pickVideo(),
               },
               {
+                label: "Document",
+                icon: "document-text" as const,
+                iconColor: "#FFFFFF",
+                iconBg: "#6366F1",
+                onPress: () => void pickDocumentImage(),
+              },
+              {
+                label: "Event",
+                icon: "calendar" as const,
+                iconColor: "#FFFFFF",
+                iconBg: "#F59E0B",
+                onPress: () =>
+                  router.push({
+                    pathname: "/chat/share-event",
+                    params: { conversationId: id },
+                  } as never),
+              },
+              {
+                label: "Poll",
+                icon: "bar-chart" as const,
+                iconColor: "#FFFFFF",
+                iconBg: "#22C55E",
+                onPress: () =>
+                  router.push({
+                    pathname: "/chat/create-poll",
+                    params: { conversationId: id },
+                  } as never),
+              },
+              {
+                label: "Quick Reply",
+                icon: "flash" as const,
+                iconColor: "#FFFFFF",
+                iconBg: "#0EA5E9",
+                onPress: () => toggleQuickReplies(),
+              },
+              {
                 label: "Audio",
                 icon: "mic" as const,
                 iconColor: "#FFFFFF",
                 iconBg: "#F97316",
                 onPress: () => void startVoiceRecording(),
               },
-              ...(isGroupChat
+              ...(isGroupChat && conversation?.inviteCode
                 ? [
                     {
                       label: "Invite",
                       icon: "people" as const,
                       iconColor: "#FFFFFF",
-                      iconBg: "#3B82F6",
+                      iconBg: "#8B5CF6",
                       onPress: () => {
                         if (conversation?.inviteCode) {
                           void Share.share({
@@ -2077,24 +2619,25 @@ export default function ConversationScreen() {
                       },
                     },
                   ]
-                : [
-                    {
-                      label: "Voice Call",
-                      icon: "call" as const,
-                      iconColor: "#FFFFFF",
-                      iconBg: "#10B981",
-                      onPress: () => startCall("VOICE"),
-                    },
-                    {
-                      label: "Video Call",
-                      icon: "videocam" as const,
-                      iconColor: "#FFFFFF",
-                      iconBg: "#06B6D4",
-                      onPress: () => startCall("VIDEO"),
-                    },
-                  ]),
+                : []),
             ]}
-            onClose={() => setAttachOpen(false)}
+          />
+          <MediaPreviewModal
+            visible={pendingMediaItems.length > 0}
+            items={pendingMediaItems}
+            recipientName={contactDisplayName || contact.name}
+            initialCaption={composer}
+            sending={sendingPreviewMedia}
+            onAddMore={chat.isDemoMode ? undefined : () => void pickPhoto(true)}
+            onRemoveItem={(removeIndex) => {
+              setPendingMediaItems((current) =>
+                current.filter((_, idx) => idx !== removeIndex),
+              );
+            }}
+            onSend={(captionText) => void sendPendingMedia(captionText)}
+            onClose={() => {
+              if (!sendingPreviewMedia) setPendingMediaItems([]);
+            }}
           />
           <ChatQuickReplyPanel
             visible={quickReplyOpen}
@@ -2106,7 +2649,11 @@ export default function ConversationScreen() {
       <ChatActionSheet
         visible={Boolean(selected)}
         layout="list"
-        title="Message"
+        title={
+          selected && selected.status !== "pending" && !selected.deleted
+            ? undefined
+            : "Message"
+        }
         header={selected && selected.status !== "pending" && !selected.deleted ? <ReactionPicker
           reactions={allMessages.find(item => item.id === selected.id)?.reactions}
           viewerId={yourUserId}
@@ -2117,6 +2664,28 @@ export default function ConversationScreen() {
           }} /> : undefined}
         actions={messageActions}
         onClose={() => setSelected(null)}
+      />
+      <ChatPopupMenu
+        visible={groupCallMenu}
+        anchor={groupCallAnchor}
+        align="right"
+        actions={[
+          {
+            label: "Audio call",
+            icon: "call-outline",
+            onPress: () => {
+              setTimeout(() => startCall("VOICE"), 120);
+            },
+          },
+          {
+            label: "Video call",
+            icon: "videocam-outline",
+            onPress: () => {
+              setTimeout(() => startCall("VIDEO"), 120);
+            },
+          },
+        ]}
+        onClose={() => setGroupCallMenu(false)}
       />
       <ChatPopupMenu
         visible={menu}
@@ -2138,9 +2707,11 @@ export default function ConversationScreen() {
                   label: "Add members",
                   icon: "person-add-outline" as const,
                   onPress: () => {
-                    setSelectedNewMembers([]);
-                    setAddMembersError(null);
-                    setAddMembersOpen(true);
+                    setTimeout(() => {
+                      setSelectedNewMembers([]);
+                      setAddMembersError(null);
+                      setAddMembersOpen(true);
+                    }, 120);
                   },
                 },
                 ...(conversation.inviteCode
@@ -2148,19 +2719,21 @@ export default function ConversationScreen() {
                       {
                         label: "Copy invite code",
                         icon: "copy-outline" as const,
-                        onPress: async () => {
-                          await Clipboard.setStringAsync(conversation.inviteCode!);
-                          setNotice(`Invite code copied: ${conversation.inviteCode}`);
-                        },
+                        onPress: () =>
+                          void run(async () => {
+                            await Clipboard.setStringAsync(conversation.inviteCode!);
+                            setNotice(`Invite code copied: ${conversation.inviteCode}`);
+                          }),
                       },
                       {
                         label: "Share invite code",
                         icon: "share-social-outline" as const,
-                        onPress: async () => {
-                          await Share.share({
-                            message: `Join our group "${contactDisplayName}" on Eventis using invite code: ${conversation.inviteCode}`,
-                          });
-                        },
+                        onPress: () =>
+                          void run(() =>
+                            Share.share({
+                              message: `Join our group "${contactDisplayName}" on Eventis using invite code: ${conversation.inviteCode}`,
+                            }),
+                          ),
                       },
                     ]
                   : []),
@@ -2218,28 +2791,34 @@ export default function ConversationScreen() {
             label: "Clear chat",
             icon: "trash-outline",
             destructive: true,
-            onPress: () =>
-              setConfirm({
-                title: "Clear this conversation?",
-                description:
-                  "All messages will be removed from this device. The contact stays in your chats.",
-                action: () => chat.clearConversation(id),
-              }),
+            onPress: () => {
+              setTimeout(() => {
+                setConfirm({
+                  title: "Clear this conversation?",
+                  description:
+                    "All messages will be removed from this device. The contact stays in your chats.",
+                  action: () => chat.clearConversation(id),
+                });
+              }, 120);
+            },
           },
           {
             label: "Delete chat",
             icon: "close-circle-outline",
             destructive: true,
-            onPress: () =>
-              setConfirm({
-                title: "Delete this conversation?",
-                description:
-                  "This removes the chat and its messages from this device. You can start a new chat with this contact later.",
-                action: async () => {
-                  await chat.clearConversation(id, true);
-                  router.dismissTo("/chat");
-                },
-              }),
+            onPress: () => {
+              setTimeout(() => {
+                setConfirm({
+                  title: "Delete this conversation?",
+                  description:
+                    "This removes the chat and its messages from this device. You can start a new chat with this contact later.",
+                  action: async () => {
+                    await chat.clearConversation(id, true);
+                    router.dismissTo("/chat");
+                  },
+                });
+              }, 120);
+            },
           },
         ]}
         onClose={() => setMenu(false)}
@@ -2362,86 +2941,91 @@ export default function ConversationScreen() {
               </Text>
             ) : null}
 
-            <ScrollView
+            <FlatList
+              data={addMembersPickerContacts}
+              keyExtractor={(c) => c.id}
               style={{ maxHeight: 260, marginVertical: 6 }}
               showsVerticalScrollIndicator={false}
-            >
-              {addMembersPickerContacts.length === 0 ? (
+              keyboardShouldPersistTaps="handled"
+              initialNumToRender={12}
+              maxToRenderPerBatch={12}
+              windowSize={5}
+              ListEmptyComponent={
                 <Text style={[styles.emptyPrompt, { color: colors.mutedForeground }]}>
                   {addMemberSearchQuery.trim()
                     ? `No Eventis users matching "${addMemberSearchQuery.trim()}"`
                     : "All your contacts are already in this group — search above to find any Eventis user."}
                 </Text>
-              ) : (
-                addMembersPickerContacts.map((c) => {
-                  const isSelected = selectedNewMembers.includes(c.id);
-                  return (
-                    <Pressable
-                      key={c.id}
-                      onPress={() => toggleNewMember(c)}
+              }
+              renderItem={({ item: c }) => {
+                const isSelected = selectedNewMembers.includes(c.id);
+                return (
+                  <Pressable
+                    onPress={() => toggleNewMember(c)}
+                    style={[
+                      styles.contactRowSelect,
+                      { borderBottomColor: colors.border },
+                    ]}
+                  >
+                    <View style={styles.contactSelectAvatarBox}>
+                      {c.avatarUrl ? (
+                        <Image
+                          source={{ uri: c.avatarUrl }}
+                          style={styles.contactSelectAvatar}
+                        />
+                      ) : (
+                        <View
+                          style={[
+                            styles.contactSelectAvatar,
+                            { backgroundColor: colors.secondary, alignItems: "center", justifyContent: "center" },
+                          ]}
+                        >
+                          <Ionicons name="person" size={16} color={colors.mutedForeground} />
+                        </View>
+                      )}
+                    </View>
+                    <Text
                       style={[
-                        styles.contactRowSelect,
-                        { borderBottomColor: colors.border },
+                        styles.contactSelectName,
+                        { color: colors.foreground, flex: 1 },
                       ]}
                     >
-                      <View style={styles.contactSelectAvatarBox}>
-                        {c.avatarUrl ? (
-                          <Image
-                            source={{ uri: c.avatarUrl }}
-                            style={styles.contactSelectAvatar}
-                          />
-                        ) : (
-                          <View
-                            style={[
-                              styles.contactSelectAvatar,
-                              { backgroundColor: colors.secondary, alignItems: "center", justifyContent: "center" },
-                            ]}
-                          >
-                            <Ionicons name="person" size={16} color={colors.mutedForeground} />
-                          </View>
-                        )}
-                      </View>
-                      <Text
-                        style={[
-                          styles.contactSelectName,
-                          { color: colors.foreground, flex: 1 },
-                        ]}
-                      >
-                        {c.name}
-                      </Text>
-                      <View
-                        style={[
-                          styles.checkbox,
-                          {
-                            borderColor: isSelected ? colors.primary : colors.mutedForeground,
-                            backgroundColor: isSelected ? colors.primary : "transparent",
-                          },
-                        ]}
-                      >
-                        {isSelected ? (
-                          <Ionicons name="checkmark" size={14} color="#FFFFFF" />
-                        ) : null}
-                      </View>
-                    </Pressable>
-                  );
-                })
-              )}
-              {addMemberSearchHasMore && addMemberSearchQuery.trim() ? (
-                <Pressable
-                  disabled={addMemberSearchLoading}
-                  onPress={() => void loadMoreAddMemberResults()}
-                  style={[styles.loadMoreBtn, { borderColor: colors.border }]}
-                >
-                  {addMemberSearchLoading ? (
-                    <ActivityIndicator size="small" color={colors.primary} />
-                  ) : (
-                    <Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold", fontSize: 13 }}>
-                      Load more
+                      {c.name}
                     </Text>
-                  )}
-                </Pressable>
-              ) : null}
-            </ScrollView>
+                    <View
+                      style={[
+                        styles.checkbox,
+                        {
+                          borderColor: isSelected ? colors.primary : colors.mutedForeground,
+                          backgroundColor: isSelected ? colors.primary : "transparent",
+                        },
+                      ]}
+                    >
+                      {isSelected ? (
+                        <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                      ) : null}
+                    </View>
+                  </Pressable>
+                );
+              }}
+              ListFooterComponent={
+                addMemberSearchHasMore && addMemberSearchQuery.trim() ? (
+                  <Pressable
+                    disabled={addMemberSearchLoading}
+                    onPress={() => void loadMoreAddMemberResults()}
+                    style={[styles.loadMoreBtn, { borderColor: colors.border }]}
+                  >
+                    {addMemberSearchLoading ? (
+                      <ActivityIndicator size="small" color={colors.primary} />
+                    ) : (
+                      <Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold", fontSize: 13 }}>
+                        Load more
+                      </Text>
+                    )}
+                  </Pressable>
+                ) : undefined
+              }
+            />
 
             {addMembersError ? (
               <Text style={[styles.modalErrorText, { color: colors.destructive }]}>
@@ -2503,6 +3087,25 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  callPillBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 3,
+    height: 36,
+    marginRight: 4,
+  },
+  callPillBtn: {
+    width: 38,
+    height: 34,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  callPillDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 18,
+  },
   profile: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
   avatar: { width: 42, height: 42, borderRadius: 21 },
   avatarFallback: { alignItems: "center", justifyContent: "center", backgroundColor: "#25283A" },
@@ -2518,6 +3121,28 @@ const styles = StyleSheet.create({
   },
   title: { fontFamily: "Inter_600SemiBold", fontSize: 16 },
   smallText: { fontFamily: "Inter_400Regular", fontSize: 11, lineHeight: 17 },
+  headerActivityRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 1,
+  },
+  liveActivityPill: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginHorizontal: 14,
+    marginBottom: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  liveActivityText: {
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
+  },
   searchRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -2550,50 +3175,80 @@ const styles = StyleSheet.create({
   swipeReply: { width: 48, alignItems: "center", justifyContent: "center" },
   bubbleAvatarWrap: {
     marginRight: 6,
-    alignSelf: "flex-end",
-    marginBottom: 4,
+    alignSelf: "flex-start",
+    marginTop: 2,
   },
   bubbleAvatar: {
     width: 28,
     height: 28,
     borderRadius: 14,
   },
+  bubbleAvatarSpacer: {
+    width: 28,
+    height: 1,
+  },
   bubbleSenderName: {
     fontSize: 12,
     fontFamily: "Inter_700Bold",
-    marginBottom: 3,
+    marginBottom: 2,
+  },
+  bubbleColumn: {
+    maxWidth: "82%",
   },
   bubble: {
-    maxWidth: "84%",
-    minWidth: 75,
-    borderRadius: 9,
-    paddingHorizontal: 9,
+    maxWidth: "100%",
+    minWidth: 78,
+    borderRadius: 15,
+    paddingHorizontal: 11,
     paddingTop: 7,
-    paddingBottom: 4,
-    boxShadow: "0 1px 1px rgba(0,0,0,0.10)",
+    paddingBottom: 5,
+    shadowColor: "#000",
+    shadowOpacity: 0.08,
+    shadowRadius: 2,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
   },
   messageText: {
     fontFamily: "Inter_400Regular",
     fontSize: 15,
-    lineHeight: 22,
+    lineHeight: 21,
     flexShrink: 1,
   },
   meta: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "flex-end",
-    gap: 5,
-    marginTop: 2,
+    gap: 4,
+    marginTop: 3,
   },
-  timestamp: { fontSize: 10 },
-  day: { alignItems: "center", marginTop: 12, marginBottom: 5 },
-  dayText: {
-    fontFamily: "Inter_600SemiBold",
-    fontSize: 11,
+  timestamp: { fontSize: 10.5, fontVariant: ["tabular-nums"] },
+  day: { alignItems: "center", marginTop: 14, marginBottom: 8 },
+  dayPill: {
     paddingHorizontal: 12,
     paddingVertical: 5,
-    borderRadius: 7,
-    overflow: "hidden",
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: "#000",
+    shadowOpacity: 0.06,
+    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
+  },
+  dayText: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 11.5,
+  },
+  floatingDateWrap: {
+    position: "absolute",
+    top: 8,
+    left: 0,
+    right: 0,
+    alignItems: "center",
+  },
+  floatingDatePill: {
+    shadowOpacity: 0.14,
+    shadowRadius: 6,
+    elevation: 3,
   },
   quote: {
     borderLeftWidth: 3,
@@ -2624,10 +3279,10 @@ const styles = StyleSheet.create({
     marginHorizontal: 12,
     marginTop: 8,
     marginBottom: 2,
-    paddingHorizontal: 11,
+    paddingHorizontal: 12,
     paddingVertical: 8,
-    borderLeftWidth: 3,
-    borderRadius: 9,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 12,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
@@ -2919,41 +3574,92 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   storyReplyCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
     borderRadius: 10,
     borderLeftWidth: 3,
-    padding: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
     marginBottom: 6,
-    gap: 6,
+    minWidth: 196,
+  },
+  storyReplyBody: {
+    flex: 1,
+    gap: 3,
   },
   storyReplyHeader: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 5,
   },
   storyReplyTag: {
-    fontSize: 11,
+    flexShrink: 1,
+    fontSize: 11.5,
     fontFamily: "Inter_600SemiBold",
-    letterSpacing: 0.2,
+  },
+  storyReplyExcerpt: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: "Inter_400Regular",
+  },
+  storyThumbPress: {
+    position: "relative",
+    width: 48,
+    height: 64,
+    borderRadius: 8,
+    overflow: "hidden",
   },
   storyReplyThumb: {
-    width: 70,
-    height: 100,
+    width: 48,
+    height: 64,
     borderRadius: 8,
+  },
+  storyThumbPlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(0,0,0,0.35)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  callCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 11,
+    minWidth: 196,
+  },
+  callCardCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  callSubRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
   },
   encryptionHeaderWrap: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 14,
-    paddingHorizontal: 20,
+    paddingTop: 4,
+    paddingBottom: 10,
+    paddingHorizontal: 18,
   },
   encryptionCard: {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 8,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 9,
     borderRadius: 12,
-    maxWidth: 380,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: 360,
   },
   encryptionCardText: {
     flex: 1,
@@ -2961,5 +3667,78 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     lineHeight: 16,
     textAlign: "center",
+  },
+  ongoingCallBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    backgroundColor: "#15803D",
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  ongoingCallLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  ongoingCallDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: "#86EFAC",
+  },
+  ongoingCallText: {
+    flex: 1,
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+  },
+  ongoingCallJoinPill: {
+    backgroundColor: "#FFFFFF",
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    borderRadius: 99,
+  },
+  ongoingCallJoinText: {
+    color: "#15803D",
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
+  },
+  groupCallCard: {
+    gap: 10,
+    minWidth: 205,
+    paddingVertical: 2,
+  },
+  groupCallCardTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  groupCallCardIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  groupCallCardTitle: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+  },
+  groupCallJoinBtn: {
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#16A34A",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  groupCallJoinText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
   },
 });
