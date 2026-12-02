@@ -1,3 +1,4 @@
+import { useRequireAccount } from "@/context/AccountPromptContext";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
@@ -99,6 +100,7 @@ export default function SearchScreen() {
   const router = useRouter();
 
   const { user } = useAuth();
+  const requireAccount = useRequireAccount();
   const [showSavedOnly, setShowSavedOnly] = useState(false);
   const savedCount = user?.savedEvents?.length ?? 0;
   const [query, setQuery] = useState("");
@@ -293,7 +295,7 @@ export default function SearchScreen() {
 
                 {/* Saved Posts Filter (like Instagram Saved) */}
                 <Pressable
-                  onPress={() => setShowSavedOnly((s) => !s)}
+                  onPress={() => { if (requireAccount("save")) setShowSavedOnly((s) => !s); }}
                   style={[
                     styles.viewToggleBtn,
                     {

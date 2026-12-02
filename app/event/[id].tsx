@@ -1,3 +1,4 @@
+import { useRequireAccount } from "@/context/AccountPromptContext";
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import * as Clipboard from "expo-clipboard";
@@ -51,12 +52,14 @@ export default function EventDetailScreen() {
   const router = useRouter();
 
   const { user, toggleSaveEvent } = useAuth();
+  const requireAccount = useRequireAccount();
   const { event, isLoading } = useListedEvent(id);
   const { events } = useEvents();
   const { conversations, getContact, sendMessage } = useChat();
 
   const [showShareModal, setShowShareModal] = useState(false);
   const [showOptionsModal, setShowOptionsModal] = useState(false);
+  useEffect(() => { if (!user) { setShowShareModal(false); setShowOptionsModal(false); } }, [user?.id]);
   const [reportState, setReportState] = useState<"idle" | "reported">("idle");
 
   const [chatSearch, setChatSearch] = useState("");
@@ -78,8 +81,7 @@ export default function EventDetailScreen() {
   }, [events, event]);
   useEffect(() => {
     if (!event || !focused || !foreground || showShareModal || showOptionsModal) return;
-    const timer = setTimeout(() => trackEvent(event, "detail_view", source), 1000);
-    return () => clearTimeout(timer);
+    trackEvent(event, "detail_view", source);
   }, [event, focused, foreground, trackEvent, source, showShareModal, showOptionsModal]);
   const isSaved = user?.savedEvents.includes(id ?? "") ?? false;
   const palette = { accent: colors.primary };
@@ -87,7 +89,7 @@ export default function EventDetailScreen() {
   const timing = event ? getEventTiming(event, now) : null;
 
   // Saving organisers is a customer feature; publishers have no list to save into.
-  const savedOrganisers = useSavedOrganisers({ active: getAccountType(user) === "customer" });
+  const savedOrganisers = useSavedOrganisers({ active: !!user && getAccountType(user) === "customer" });
   const [saveOrganiserError, setSaveOrganiserError] = useState<string | null>(null);
   const organiserId = event ? organiserIdFromName(event.organizer) : "";
   const isOrganiserSaved = savedOrganisers.isSaved(organiserId);
@@ -99,40 +101,40 @@ export default function EventDetailScreen() {
 
   const toggleSaveOrganiser = useCallback(async () => {
     if (!event) return;
-    if (!user) {
-      router.push("/auth/login" as never);
-      return;
-    }
+    if (!requireAccount("save")) return;
     Haptics.selectionAsync();
     setSaveOrganiserError(await savedOrganisers.toggle({ id: organiserId, name: event.organizer, location: event.city }));
-  }, [event, user, router, savedOrganisers, organiserId]);
+  }, [event, savedOrganisers, organiserId, requireAccount]);
 
   // Actions
   const handleSave = useCallback(async () => {
-    if (!event || saving.current) return;
+    if (!event || saving.current || !requireAccount("save")) return;
     saving.current = true;
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       if (await toggleSaveEvent(event.id)) trackEvent(event, isSaved ? "unsave" : "save", "details");
     } finally { saving.current = false; }
-  }, [event, toggleSaveEvent, isSaved, trackEvent]);
+  }, [event, toggleSaveEvent, isSaved, trackEvent, requireAccount]);
 
   const handleOpenShare = useCallback(() => {
+    if (!requireAccount("share")) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setChatSearch("");
     setShowShareModal(true);
-  }, []);
+  }, [requireAccount]);
 
   const handleCopyLink = useCallback(async () => {
+    if (!requireAccount("share")) return;
     if (!event) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     await Clipboard.setStringAsync(`https://eventis.app/event/${event.id}`);
     trackEvent(event, "link_copy", "details");
     setCopyFeedback(true);
     setTimeout(() => setCopyFeedback(false), 2000);
-  }, [event, trackEvent]);
+  }, [event, trackEvent, requireAccount]);
 
   const handleNativeShare = useCallback(() => {
+    if (!requireAccount("share")) return;
     if (!event) return;
     setShowShareModal(false);
     // Let the share-sheet modal finish its dismiss animation before handing off
@@ -141,7 +143,7 @@ export default function EventDetailScreen() {
     setTimeout(async () => {
       if (await shareEvent(event)) trackEvent(event, "share", "details");
     }, 300);
-  }, [event, trackEvent]);
+  }, [event, trackEvent, requireAccount]);
 
   const handleSendToChat = useCallback(
     async (convId: string) => {
@@ -203,17 +205,18 @@ export default function EventDetailScreen() {
       await Linking.openURL(`https://maps.google.com/?q=${query}`);
       trackEvent(event, "directions_click", "details");
     } catch { /* An unavailable maps app isn't a completed action. */ }
-  }, [event, trackEvent]);
+  }, [event, trackEvent, requireAccount]);
 
   // Paid entry: tickets are bought on the organiser's external ticket link.
   const ticketUrl = event && timing?.kind !== "ended" ? ticketLink(event) : undefined;
   const openTickets = useCallback(async () => {
+    if (!requireAccount("book")) return;
     if (!event || !ticketUrl || getEventTiming(event).kind === "ended") return;
     try {
       await Linking.openURL(ticketUrl);
       trackEvent(event, "website_click", "details");
     } catch { /* Only record successful hand-offs. */ }
-  }, [event, ticketUrl, trackEvent]);
+  }, [event, ticketUrl, trackEvent, requireAccount]);
 
   const openWebsite = useCallback(async () => {
     if (!event?.organizerWebsite || (event.isPaid && getEventTiming(event).kind === "ended")) return;
@@ -221,7 +224,7 @@ export default function EventDetailScreen() {
       await Linking.openURL(event.organizerWebsite);
       trackEvent(event, "website_click", "details");
     } catch { /* Only record successful hand-offs. */ }
-  }, [event, trackEvent]);
+  }, [event, trackEvent, requireAccount]);
 
   const filteredConversations = useMemo(() => {
     if (!chatSearch.trim()) return conversations;
@@ -317,7 +320,7 @@ export default function EventDetailScreen() {
               <FrostedIconButton
                 icon="ellipsis-horizontal"
                 label="Options"
-                onPress={() => setShowOptionsModal(true)}
+                onPress={() => { if (requireAccount("continue")) setShowOptionsModal(true); }}
               />
             </View>
           </View>

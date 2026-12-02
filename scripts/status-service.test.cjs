@@ -252,3 +252,12 @@ test("view and delete use the status endpoints", async () => {
     `DELETE /api/v1/statuses/${record().id}`,
   ]);
 });
+
+
+test("guest stories load only the public feed without requesting the private own-stories endpoint", async () => {
+  const { fetchStatusStories } = loadStatusService();
+  api.get = async (url) => { calls.push({ method: "GET", url }); return [record()]; };
+  const stories = await fetchStatusStories(false);
+  assert.equal(stories.length, 1);
+  assert.deepEqual(calls.map((call) => call.url), ["/api/v1/statuses/feed"]);
+});

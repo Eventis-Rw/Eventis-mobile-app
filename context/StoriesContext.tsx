@@ -1,3 +1,4 @@
+import { USE_EVENTS_API } from "@/services/eventApi";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
 import { useAuth } from "@/context/AuthContext";
@@ -50,19 +51,20 @@ function StoriesScope({ children, viewerId, ownId }: { children: React.ReactNode
         pending.current.delete(id);
       }
       const [savedViews, token] = await Promise.all([getViewedStories(viewerId), getToken()]);
-      const useStatusApi = token !== null && !token.startsWith("demo_token_");
+      const useStatusApi = USE_EVENTS_API && (token === null || !token.startsWith("demo_token_"));
       let remote: PublishedStory[] = [];
+      let syncError: string | null = null;
       if (useStatusApi) {
         try {
-          remote = await fetchStatusStories();
+          remote = await fetchStatusStories(!!ownId && token !== null);
         } catch {
-          // If remote fetch fails, we continue with local stories
+          syncError = "Stories couldn't load. Tap to retry.";
         }
       }
-      const local = await getStoryFeed();
+      const local = useStatusApi ? [] : await getStoryFeed();
       if (!mounted.current || version !== request.current) return;
       const synced = new Map<string, PublishedStory>();
-      for (const item of [...remote, ...local]) {
+      for (const item of [...local, ...remote]) {
         synced.set(item.id, item);
       }
       for (const [id, item] of recentPublications.current) {
@@ -73,16 +75,16 @@ function StoriesScope({ children, viewerId, ownId }: { children: React.ReactNode
           synced.set(id, item);
         }
       }
-      setItems([...synced.values()]);
+      if (!syncError) setItems([...synced.values()]);
       setViewed({ ...savedViews, ...optimistic.current });
       setNow(Date.now());
-      setError(null);
+      setError(syncError);
     } catch {
       if (mounted.current && version === request.current) setError("Stories couldn't sync. Tap to retry.");
     } finally {
       if (mounted.current && version === request.current) setLoading(false);
     }
-  }, [viewerId]);
+  }, [viewerId, ownId]);
   const refresh = useCallback(() => {
     if (inFlight.current) return inFlight.current;
     const operation = fetchStories().finally(() => {
@@ -141,8 +143,8 @@ function StoriesScope({ children, viewerId, ownId }: { children: React.ReactNode
     void persistStoryView(viewerId, story).then(() => pending.current.delete(id)).catch(() => {
       if (mounted.current) setError("Watched status couldn't sync. Tap to retry.");
     });
-    if (story.source === "api") void recordStatusView(story.id).catch(() => {});
-  }, [viewerId]);
+    if (ownId && story.source === "api") void recordStatusView(story.id).catch(() => {});
+  }, [viewerId, ownId]);
   const openStories = useCallback((collectionId: string, ownOnly = false) => {
     setNow(Date.now());
     setSession(buildStorySession(groupStories(items, viewed, ownId), collectionId, viewed, ownOnly));

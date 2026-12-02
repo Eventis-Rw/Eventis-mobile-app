@@ -53,19 +53,12 @@ export function EventsProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [settledUserId, setSettledUserId] = useState<string | null>(null);
-  const userId = user?.id;
+  const userId = user?.id ?? "guest";
   const activeUserId = useRef(userId);
   activeUserId.current = userId;
   const refreshInFlight = useRef<string | null>(null);
 
   const refreshEvents = useCallback(async () => {
-    if (!userId) {
-      setCatalogue(null);
-      setError(null);
-      setSettledUserId(null);
-      setIsLoading(false);
-      return;
-    }
     void queryClient.invalidateQueries({ queryKey: ["home-events", userId], refetchType: "none" });
     if (refreshInFlight.current === userId) return;
     refreshInFlight.current = userId;
@@ -86,11 +79,8 @@ export function EventsProvider({ children }: { children: React.ReactNode }) {
   }, [userId, queryClient]);
 
   const ensureEvents = useCallback(() => {
-    if (userId && settledUserId !== userId) void refreshEvents();
+    if (settledUserId !== userId) void refreshEvents();
   }, [userId, settledUserId, refreshEvents]);
-  useEffect(() => {
-    if (!userId) void refreshEvents();
-  }, [userId, refreshEvents]);
   const events = useMemo(() => catalogue && catalogue.userId === userId ? catalogue.items : [], [catalogue, userId]);
 
   const featuredEvents = useMemo(
@@ -157,9 +147,9 @@ export function useListedEvent(id: string | undefined) {
   const { user } = useAuth();
   const client = useQueryClient();
   const fromFeed = useMemo(() => {
-    if (!user?.id || !id) return;
+    if (!id) return;
     const feeds = client.getQueriesData<InfiniteData<Awaited<ReturnType<typeof fetchHomeEventPage>>>>({
-      queryKey: ["home-events", user.id],
+      queryKey: ["home-events", user?.id ?? "guest"],
       predicate: query => !query.state.isInvalidated && Date.now() - query.state.dataUpdatedAt < 30_000,
     });
     for (const [, data] of feeds) {

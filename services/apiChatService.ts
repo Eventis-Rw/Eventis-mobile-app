@@ -73,6 +73,7 @@ interface ApiPoll {
 }
 
 interface ApiMessage {
+  storyReply?: ChatMessage["storyReply"] | null;
   reactions?: MessageReaction[];
   id: string;
   conversationId: string;
@@ -651,6 +652,7 @@ export class ApiChatService implements ChatService {
       `/api/v1/chat/conversations/${conversationId}/messages`,
       {
         content: text.trim(),
+        ...(options?.storyReply ? { storyReply: options.storyReply } : {}),
         ...(options?.replyTo ? { replyToId: options.replyTo.id } : {}),
         clientMessageId,
       },
@@ -1185,6 +1187,7 @@ export class ApiChatService implements ChatService {
       id: message.id,
       conversationId: message.conversationId,
       text: message.content ?? "",
+      ...(!message.deletedAt && message.storyReply ? { storyReply: message.storyReply } : {}),
       sentAt: message.createdAt,
       direction:
         message.senderId === this.currentUserId() ? "outgoing" : "incoming",

@@ -16,6 +16,7 @@
     "test:chat": "node scripts/chat-service.test.cjs",
     "test:profile": "node --test scripts/profile-service.test.cjs scripts/profile-api-contract.test.cjs",
     "test:findlove": "node --test --test-concurrency=1 scripts/findlove-service.test.cjs scripts/findlove-session.test.cjs scripts/findlove-message-navigation.test.cjs scripts/findlove-phone-verification.test.cjs",
+    "test:guest": "node --test scripts/guest-feed.test.cjs scripts/event-interactions.test.cjs",
     "test:analytics": "node scripts/analytics.test.cjs",
     "test:live": "node --test scripts/live.test.cjs scripts/live-broadcast.test.cjs",
     "export": "expo export"

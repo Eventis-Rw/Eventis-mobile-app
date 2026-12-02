@@ -14,6 +14,7 @@ import {
 
 import { CustomerOverview } from "@/components/profile/ProfileActivity";
 import { MyBookingsTab, MyReviewsTab, MyTicketsTab, SavedOrganisersTab } from "@/components/profile/CustomerTabs";
+import { ProfileLogout } from "@/components/profile/ProfileLogout";
 import { ProfileHeader } from "@/components/profile/ProfileHeader";
 import { ProfileCard, ProfileNavRow, ProfileSection } from "@/components/profile/ProfileSection";
 import {
@@ -305,6 +306,7 @@ export default function ProfileScreen() {
 
         <View style={styles.tabBody}>
           {renderTab()}
+          <ProfileLogout />
         </View>
       </ScrollView>
     </View>

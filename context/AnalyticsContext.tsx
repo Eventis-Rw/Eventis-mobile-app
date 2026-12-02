@@ -25,7 +25,7 @@ type AnalyticsState = {
 };
 const AnalyticsContext = createContext<AnalyticsState | null>(null);
 export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const [records, setRecords] = useState<AnalyticsRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +60,7 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refresh]);
   const track = useCallback((input: Omit<AnalyticsInput, "viewerId">) => {
-    if (!foreground) return;
+    if (!foreground || authLoading) return;
     const serverType = input.entityType === "event" ? SERVER_ANALYTICS_TYPES[input.type] : undefined;
     void recordAnalytics({ ...input, viewerId: user?.id }).then((recorded) => {
       if (!recorded || !serverType || !UUID.test(input.entityId) || user?.isDemo) return;
@@ -69,7 +69,7 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
         source: input.source,
       }).catch(() => undefined);
     }).catch(() => setError("Activity couldn't be saved on this device."));
-  }, [user?.id, user?.isDemo, foreground]);
+  }, [user?.id, user?.isDemo, foreground, authLoading]);
   const trackEvent = useCallback((event: Event, type: AnalyticsType, source: AnalyticsSource) => {
     const ownName = user?.organisation?.name ?? user?.businessName;
     if ((event.ownerId && event.ownerId === user?.id) || (ownName && ownName.trim().toLowerCase() === event.organizer.trim().toLowerCase())) return;

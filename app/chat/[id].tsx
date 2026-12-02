@@ -351,7 +351,7 @@ function MessageBubble({
                   <Text
                     style={[styles.storyReplyTag, { color: colors.primary }]}
                   >
-                    {own ? "Replied to their story" : `${contactName}'s story`}
+                    {own ? "Replied to their story" : "Replied to your story"}
                   </Text>
                 </View>
                 {message.storyReply.mediaUrl ? (
