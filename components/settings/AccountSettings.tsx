@@ -46,9 +46,9 @@ export function AccountSummary({ user, accountType }: { user: User; accountType:
       accessibilityLabel={`${name}, ${ACCOUNT_LABEL[accountType]}. Open profile`}
     >
       <GlassSurface style={styles.summary}>
-        <View style={[styles.avatar, isBusiness && styles.logo, { backgroundColor: colors.primary }]}>
+        <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
           {image ? (
-            <Image source={{ uri: image }} style={[styles.avatarImg, isBusiness && styles.logo]} />
+            <Image source={{ uri: image }} style={styles.avatarImg} />
           ) : (
             <Text style={styles.avatarLetter}>{name.charAt(0).toUpperCase()}</Text>
           )}
@@ -126,7 +126,6 @@ export function AccountSettings({ capabilities }: { capabilities: AccountCapabil
 const styles = StyleSheet.create({
   summary: { flexDirection: "row", alignItems: "center", gap: 14, padding: 14, borderRadius: 20 },
   avatar: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", overflow: "hidden" },
-  logo: { borderRadius: 14 },
   avatarImg: { width: "100%", height: "100%", borderRadius: 26 },
   avatarLetter: { color: "#FFFFFF", fontSize: 22, fontFamily: "Inter_700Bold" },
   summaryCopy: { flex: 1, minWidth: 0, gap: 2 },

@@ -15,15 +15,14 @@ import {
 } from "react-native";
 
 import { OrganiserAtmosphere } from "@/components/OrganiserAtmosphere";
-import { OrganiserSurface } from "@/components/OrganiserSurface";
+import { PortalScreenHeader } from "@/components/PortalScreenHeader";
 import { useAuth } from "@/context/AuthContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
-import { useOrganiserColors, useOrganiserPalette } from "@/hooks/useOrganiserPalette";
+import { useOrganiserPalette } from "@/hooks/useOrganiserPalette";
 import { describeError, USE_ORGANISER_API } from "@/services/organiserService";
 import {
   fetchMyManualPayments,
   formatMinorAmount,
-  manualPaymentStatusLabel,
   type ManualPaymentSubmission,
 } from "@/services/manualPaymentsService";
 
@@ -32,50 +31,51 @@ const PROVIDER_LABEL: Record<string, string> = {
   airtel_money: "Airtel Money",
 };
 
-const STATUS_CONFIG: Record<
-  ManualPaymentSubmission["status"],
-  {
-    bg: string;
-    fg: string;
-    border: string;
-    icon: keyof typeof Ionicons.glyphMap;
-    label: string;
-    description: string;
+function getStatusConfig(
+  status: ManualPaymentSubmission["status"],
+  palette: ReturnType<typeof useOrganiserPalette>,
+): {
+  bg: string;
+  fg: string;
+  border: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+} {
+  switch (status) {
+    case "pending":
+      return {
+        bg: `${palette.warning}1A`,
+        fg: palette.warning,
+        border: `${palette.warning}44`,
+        icon: "hourglass-outline",
+        label: "Awaiting review",
+      };
+    case "under_review":
+      return {
+        bg: palette.blueSoft,
+        fg: palette.blue,
+        border: `${palette.blue}44`,
+        icon: "sync-outline",
+        label: "Under review",
+      };
+    case "approved":
+      return {
+        bg: `${palette.positive}1A`,
+        fg: palette.positive,
+        border: `${palette.positive}44`,
+        icon: "checkmark-circle",
+        label: "Approved",
+      };
+    case "rejected":
+      return {
+        bg: `${palette.danger}1A`,
+        fg: palette.danger,
+        border: `${palette.danger}44`,
+        icon: "alert-circle",
+        label: "Needs attention",
+      };
   }
-> = {
-  pending: {
-    bg: "rgba(245,158,11,0.12)",
-    fg: "#F59E0B",
-    border: "rgba(245,158,11,0.28)",
-    icon: "hourglass-outline",
-    label: "Awaiting review",
-    description: "Proof uploaded. Waiting for admin queue.",
-  },
-  under_review: {
-    bg: "rgba(14,165,233,0.12)",
-    fg: "#0284C7",
-    border: "rgba(14,165,233,0.28)",
-    icon: "sync-outline",
-    label: "Under review",
-    description: "Our team is actively reviewing your payment.",
-  },
-  approved: {
-    bg: "rgba(16,185,129,0.12)",
-    fg: "#10B981",
-    border: "rgba(16,185,129,0.28)",
-    icon: "checkmark-circle",
-    label: "Approved & Active",
-    description: "Payment confirmed. Plan activated.",
-  },
-  rejected: {
-    bg: "rgba(239,68,68,0.12)",
-    fg: "#EF4444",
-    border: "rgba(239,68,68,0.28)",
-    icon: "alert-circle",
-    label: "Needs attention",
-    description: "Payment proof could not be verified.",
-  },
-};
+}
 
 const DEMO_PAYMENTS: ManualPaymentSubmission[] = [
   {
@@ -249,7 +249,6 @@ function PaymentTimeline({
 }
 
 export default function OrganiserPaymentsScreen() {
-  const colors = useOrganiserColors();
   const palette = useOrganiserPalette();
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
@@ -272,7 +271,6 @@ export default function OrganiserPaymentsScreen() {
           setItems(page.items);
           await refreshOrganiserSubscription();
         } else {
-          // Demo fallback keeps payment tracking fully testable in demo mode
           await new Promise((resolve) => setTimeout(resolve, 350));
           setItems(DEMO_PAYMENTS);
         }
@@ -301,141 +299,154 @@ export default function OrganiserPaymentsScreen() {
     }, 2200);
   };
 
-  const leave = () => (router.canGoBack() ? router.back() : router.replace("/organiser" as any));
-
-  const activeSubmission = items.find((item) => item.status === "pending" || item.status === "under_review");
+  const refreshSlot = (
+    <Pressable
+      onPress={() => void load(true)}
+      disabled={refreshing}
+      style={({ pressed }) => [
+        styles.refreshButton,
+        {
+          backgroundColor: palette.dark
+            ? "rgba(255, 255, 255, 0.08)"
+            : "rgba(15, 23, 42, 0.06)",
+          borderColor: palette.line,
+          opacity: pressed ? 0.72 : 1,
+        },
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel="Refresh status"
+    >
+      {refreshing ? (
+        <ActivityIndicator size="small" color={palette.blue} />
+      ) : (
+        <Ionicons name="refresh-outline" size={18} color={palette.blue} />
+      )}
+    </Pressable>
+  );
 
   return (
     <View style={[styles.root, { backgroundColor: palette.canvas }]}>
       <OrganiserAtmosphere />
 
-      {/* Screen Header */}
-      <View style={[styles.header, { paddingTop: insets.top + 8, borderBottomColor: palette.line }]}>
-        <Pressable
-          onPress={leave}
-          style={({ pressed }) => [
-            styles.backButton,
-            { backgroundColor: palette.surfaceRaised, borderColor: palette.line },
-            pressed && { backgroundColor: palette.surfacePressed },
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-        >
-          <Ionicons name="chevron-back" size={20} color={palette.text} />
-        </Pressable>
-
-        <View style={styles.headerTitleWrap}>
-          <Text style={[styles.headerTitle, { color: palette.text }]}>Track Payments</Text>
-          <Text style={[styles.headerSubtitle, { color: palette.muted }]}>Subscription & Review Status</Text>
-        </View>
-
-        <Pressable
-          onPress={() => void load(true)}
-          style={({ pressed }) => [
-            styles.refreshButton,
-            { backgroundColor: palette.surfaceRaised, borderColor: palette.line },
-            pressed && { backgroundColor: palette.surfacePressed },
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="Refresh status"
-        >
-          {refreshing ? (
-            <ActivityIndicator size="small" color={palette.blue} />
-          ) : (
-            <Ionicons name="refresh-outline" size={19} color={palette.text} />
-          )}
-        </Pressable>
-      </View>
+      <PortalScreenHeader
+        title="Payments"
+        subtitle="Subscription & review status"
+        rightSlot={refreshSlot}
+      />
 
       {loading && !refreshing ? (
         <View style={styles.content}>
           <View style={styles.inlineState}>
-            <ActivityIndicator color={colors.primary} size="large" />
-            <Text style={[styles.stateTitle, { color: palette.text, marginTop: 12 }]}>Checking payment status…</Text>
-            <Text style={[styles.stateText, { color: palette.muted }]}>Retrieving your latest manual payment verification data.</Text>
+            <ActivityIndicator color={palette.blue} size="large" />
+            <Text style={[styles.stateTitle, { color: palette.text, marginTop: 12 }]}>
+              Checking payment status…
+            </Text>
+            <Text style={[styles.stateText, { color: palette.muted }]}>
+              Retrieving your latest payment verification data.
+            </Text>
           </View>
         </View>
       ) : error ? (
         <View style={styles.content}>
-          <OrganiserSurface style={[styles.stateCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
-            <View style={[styles.stateIconCircle, { backgroundColor: "rgba(239,68,68,0.1)" }]}>
-              <Ionicons name="cloud-offline-outline" size={28} color={colors.destructive} />
+          <View
+            style={[
+              styles.stateCard,
+              { backgroundColor: palette.surface, borderColor: palette.line },
+            ]}
+          >
+            <View style={[styles.stateIconCircle, { backgroundColor: `${palette.danger}1A` }]}>
+              <Ionicons name="cloud-offline-outline" size={26} color={palette.danger} />
             </View>
             <Text style={[styles.stateTitle, { color: palette.text }]}>Connection error</Text>
             <Text style={[styles.stateText, { color: palette.muted }]}>{error}</Text>
             <Pressable
-              style={[styles.smallBtn, { backgroundColor: colors.primary }]}
+              style={({ pressed }) => [
+                styles.primaryActionBtn,
+                { backgroundColor: palette.blue, opacity: pressed ? 0.86 : 1 },
+              ]}
               onPress={() => void load(false)}
               accessibilityRole="button"
             >
-              <Text style={styles.smallBtnText}>Try again</Text>
+              <Text style={styles.primaryActionBtnText}>Try again</Text>
             </Pressable>
-          </OrganiserSurface>
+          </View>
         </View>
       ) : (
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 36 }, items.length === 0 ? { flexGrow: 1 } : null]}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.primary} />}
-          ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
-          ListHeaderComponent={
-            activeSubmission ? (
-              <View style={[styles.heroCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
-                <View style={styles.heroHeader}>
-                  <View style={[styles.heroIconBox, { backgroundColor: palette.blueSoft }]}>
-                    <Ionicons name="time" size={20} color={palette.blue} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.heroTitle, { color: palette.text }]}>Payment Under Review</Text>
-                    <Text style={[styles.heroSubtitle, { color: palette.muted }]}>
-                      Reference: #{activeSubmission.reference}
-                    </Text>
-                  </View>
-                </View>
-                <Text style={[styles.heroBody, { color: palette.muted }]}>
-                  We received your proof of payment for the {activeSubmission.plan.name}. Our team is verifying your transaction. Approvals usually take 5 to 15 minutes.
-                </Text>
-              </View>
-            ) : undefined
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.content,
+            { paddingBottom: insets.bottom + 36 },
+            items.length === 0 ? { flexGrow: 1 } : null,
+          ]}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void load(true)}
+              tintColor={palette.blue}
+            />
           }
+          ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
           ListEmptyComponent={
-            <OrganiserSurface style={[styles.stateCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+            <View
+              style={[
+                styles.stateCard,
+                { backgroundColor: palette.surface, borderColor: palette.line },
+              ]}
+            >
               <View style={[styles.stateIconCircle, { backgroundColor: palette.blueSoft }]}>
-                <Ionicons name="receipt-outline" size={28} color={palette.blue} />
+                <Ionicons name="receipt-outline" size={26} color={palette.blue} />
               </View>
-              <Text style={[styles.stateTitle, { color: palette.text }]}>No payments to track</Text>
+              <Text style={[styles.stateTitle, { color: palette.text }]}>
+                No payments yet
+              </Text>
               <Text style={[styles.stateText, { color: palette.muted }]}>
-                When you upgrade or renew an organiser plan, your payment submissions and review statuses will appear here in real time.
+                When you upgrade or renew an organiser plan, your payment submissions and review
+                statuses will appear here in real time.
               </Text>
               <Pressable
-                style={[styles.primaryActionBtn, { backgroundColor: colors.primary }]}
+                style={({ pressed }) => [
+                  styles.primaryActionBtn,
+                  { backgroundColor: palette.blue, opacity: pressed ? 0.86 : 1 },
+                ]}
                 onPress={() => router.push("/organiser/subscribe" as any)}
                 accessibilityRole="button"
               >
                 <Text style={styles.primaryActionBtnText}>Browse plans</Text>
               </Pressable>
-            </OrganiserSurface>
+            </View>
           }
           renderItem={({ item }) => {
-            const config = STATUS_CONFIG[item.status];
+            const config = getStatusConfig(item.status, palette);
             const isCopied = copiedRef === item.reference;
             const isMTN = item.paymentMethod.provider === "mtn_momo";
 
             return (
-              <OrganiserSurface style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+              <View
+                style={[
+                  styles.card,
+                  { backgroundColor: palette.surface, borderColor: palette.line },
+                ]}
+              >
                 {/* Card Header: Plan Name, Amount & Status Pill */}
                 <View style={styles.cardHead}>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={[styles.plan, { color: palette.text }]} numberOfLines={1}>
                       {item.plan.name}
                     </Text>
-                    <Text style={[styles.amountText, { color: palette.text }]}>
+                    <Text style={[styles.amountText, { color: palette.blue }]}>
                       {formatMinorAmount(item.amountMinor, item.currency)}
                     </Text>
                   </View>
 
-                  <View style={[styles.pill, { backgroundColor: config.bg, borderColor: config.border }]}>
+                  <View
+                    style={[
+                      styles.pill,
+                      { backgroundColor: config.bg, borderColor: config.border },
+                    ]}
+                  >
                     <Ionicons name={config.icon} size={12} color={config.fg} />
                     <Text style={[styles.pillText, { color: config.fg }]}>{config.label}</Text>
                   </View>
@@ -444,7 +455,6 @@ export default function OrganiserPaymentsScreen() {
                 {/* Tracking Progress Timeline */}
                 <PaymentTimeline item={item} palette={palette} />
 
-                {/* Divider */}
                 <View style={[styles.divider, { backgroundColor: palette.line }]} />
 
                 {/* Metadata Row: Provider, Phone & Reference */}
@@ -454,12 +464,13 @@ export default function OrganiserPaymentsScreen() {
                       <Ionicons
                         name={isMTN ? "phone-portrait" : "phone-portrait-outline"}
                         size={15}
-                        color={isMTN ? "#F59E0B" : palette.muted}
+                        color={isMTN ? palette.warning : palette.muted}
                       />
                       <Text style={[styles.metaLabel, { color: palette.muted }]}>Paid via</Text>
                     </View>
                     <Text style={[styles.metaValue, { color: palette.text }]}>
-                      {PROVIDER_LABEL[item.paymentMethod.provider] ?? item.paymentMethod.provider} · {item.paymentMethod.phoneNumber}
+                      {PROVIDER_LABEL[item.paymentMethod.provider] ?? item.paymentMethod.provider} ·{" "}
+                      {item.paymentMethod.phoneNumber}
                     </Text>
                   </View>
 
@@ -471,95 +482,86 @@ export default function OrganiserPaymentsScreen() {
 
                     <Pressable
                       onPress={() => void copyReference(item.reference)}
-                      style={[
+                      style={({ pressed }) => [
                         styles.copyRefBtn,
-                        { backgroundColor: palette.surfaceRaised, borderColor: palette.line },
+                        {
+                          backgroundColor: palette.surfaceRaised,
+                          borderColor: palette.line,
+                          opacity: pressed ? 0.78 : 1,
+                        },
                       ]}
                       accessibilityRole="button"
                       accessibilityLabel="Copy reference code"
                     >
-                      <Text style={[styles.copyRefText, { color: palette.text }]}>#{item.reference}</Text>
+                      <Text style={[styles.copyRefText, { color: palette.text }]}>
+                        #{item.reference}
+                      </Text>
                       <Ionicons
                         name={isCopied ? "checkmark" : "copy-outline"}
                         size={13}
-                        color={isCopied ? palette.positive : palette.muted}
+                        color={isCopied ? palette.positive : palette.blue}
                       />
-                      {isCopied ? <Text style={[styles.copiedTooltip, { color: palette.positive }]}>Copied</Text> : null}
+                      {isCopied ? (
+                        <Text style={[styles.copiedTooltip, { color: palette.positive }]}>
+                          Copied
+                        </Text>
+                      ) : null}
                     </Pressable>
                   </View>
 
                   <View style={styles.metaRow}>
                     <View style={styles.metaLabelGroup}>
                       <Ionicons name="image-outline" size={15} color={palette.muted} />
-                      <Text style={[styles.metaLabel, { color: palette.muted }]}>Proof of payment</Text>
+                      <Text style={[styles.metaLabel, { color: palette.muted }]}>Receipt</Text>
                     </View>
                     <View style={styles.proofBadge}>
                       <Ionicons name="checkmark-circle" size={13} color={palette.positive} />
-                      <Text style={[styles.proofBadgeText, { color: palette.positive }]}>Screenshot attached</Text>
+                      <Text style={[styles.proofBadgeText, { color: palette.positive }]}>
+                        Screenshot attached
+                      </Text>
                     </View>
                   </View>
                 </View>
 
-                {/* Status-specific action or note */}
+                {/* Rejection feedback & retry (only shown if declined) */}
                 {item.status === "rejected" ? (
-                  <View style={[styles.reasonBox, { backgroundColor: "rgba(239,68,68,0.08)", borderColor: "rgba(239,68,68,0.22)" }]}>
+                  <View
+                    style={[
+                      styles.reasonBox,
+                      {
+                        backgroundColor: `${palette.danger}14`,
+                        borderColor: `${palette.danger}38`,
+                      },
+                    ]}
+                  >
                     <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-                      <Ionicons name="alert-circle" size={16} color={palette.danger} style={{ marginTop: 2 }} />
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.reasonTitle, { color: palette.danger }]}>Declined by review team</Text>
-                        <Text style={[styles.reasonText, { color: palette.text }]}>
-                          {item.rejectionReason || "The uploaded screenshot could not be matched with incoming mobile money records."}
-                        </Text>
-                      </View>
+                      <Ionicons
+                        name="alert-circle"
+                        size={16}
+                        color={palette.danger}
+                        style={{ marginTop: 2 }}
+                      />
+                      <Text style={[styles.reasonText, { color: palette.text, flex: 1 }]}>
+                        {item.rejectionReason ||
+                          "Payment screenshot could not be verified."}
+                      </Text>
                     </View>
                     <Pressable
                       onPress={() => router.replace("/organiser/subscribe" as any)}
-                      style={[styles.retryBtn, { backgroundColor: palette.danger }]}
+                      style={({ pressed }) => [
+                        styles.retryBtn,
+                        { backgroundColor: palette.danger, opacity: pressed ? 0.85 : 1 },
+                      ]}
                       accessibilityRole="button"
                     >
                       <Ionicons name="refresh-outline" size={15} color="#FFFFFF" />
                       <Text style={styles.retryBtnText}>Submit new payment</Text>
                     </Pressable>
                   </View>
-                ) : item.status === "approved" ? (
-                  <View style={[styles.approvedBox, { backgroundColor: "rgba(16,185,129,0.08)", borderColor: "rgba(16,185,129,0.22)" }]}>
-                    <Ionicons name="checkmark-circle" size={17} color={palette.positive} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.approvedTitle, { color: palette.positive }]}>Organiser plan is active</Text>
-                      <Text style={[styles.approvedSub, { color: palette.muted }]}>All event creation and marketing features are unlocked.</Text>
-                    </View>
-                    <Pressable
-                      onPress={() => router.replace("/organiser" as any)}
-                      style={[styles.dashboardBtn, { backgroundColor: palette.positive }]}
-                      accessibilityRole="button"
-                    >
-                      <Text style={styles.dashboardBtnText}>Dashboard</Text>
-                    </Pressable>
-                  </View>
-                ) : (
-                  <View style={[styles.pendingFooter, { backgroundColor: palette.surfaceRaised }]}>
-                    <Ionicons name="notifications-outline" size={14} color={palette.muted} />
-                    <Text style={[styles.pendingFooterText, { color: palette.muted }]}>
-                      You will be notified once review is done.
-                    </Text>
-                  </View>
-                )}
-              </OrganiserSurface>
+                ) : null}
+              </View>
             );
           }}
-          ListFooterComponent={
-            items.length > 0 ? (
-              <View style={[styles.helpSection, { backgroundColor: palette.surfaceRaised, borderColor: palette.line }]}>
-                <Ionicons name="help-circle-outline" size={18} color={palette.muted} />
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.helpTitle, { color: palette.text }]}>Need assistance with your payment?</Text>
-                  <Text style={[styles.helpText, { color: palette.muted }]}>
-                    Contact our support team at support@eventis.app or mention your reference code for express assistance.
-                  </Text>
-                </View>
-              </View>
-            ) : undefined
-          }
         />
       )}
     </View>
@@ -568,55 +570,26 @@ export default function OrganiserPaymentsScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   refreshButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    borderWidth: 1,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-  },
-  headerTitleWrap: {
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerTitle: {
-    fontSize: 17,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: -0.2,
-  },
-  headerSubtitle: {
-    fontSize: 12,
-    fontFamily: "Inter_500Medium",
-    marginTop: 1,
   },
   content: {
     width: "100%",
     maxWidth: 720,
     alignSelf: "center",
-    padding: 16,
+    paddingHorizontal: 18,
+    paddingTop: 14,
   },
   heroCard: {
-    borderRadius: 16,
+    borderRadius: 22,
     borderWidth: 1,
     padding: 16,
-    marginBottom: 16,
+    marginBottom: 14,
     gap: 10,
   },
   heroHeader: {
@@ -627,7 +600,7 @@ const styles = StyleSheet.create({
   heroIconBox: {
     width: 40,
     height: 40,
-    borderRadius: 12,
+    borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -636,7 +609,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   heroSubtitle: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontFamily: "Inter_500Medium",
     marginTop: 1,
   },
@@ -648,21 +621,21 @@ const styles = StyleSheet.create({
   inlineState: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 48,
+    paddingVertical: 56,
     gap: 6,
   },
   stateCard: {
-    borderRadius: 18,
-    padding: 24,
+    borderRadius: 22,
+    padding: 26,
     alignItems: "center",
-    gap: 12,
+    gap: 10,
     borderWidth: 1,
-    marginTop: 16,
+    marginTop: 14,
   },
   stateIconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 54,
+    height: 54,
+    borderRadius: 27,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 4,
@@ -677,31 +650,23 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     fontFamily: "Inter_400Regular",
     textAlign: "center",
-  },
-  smallBtn: {
-    paddingHorizontal: 18,
-    paddingVertical: 9,
-    borderRadius: 11,
-    marginTop: 6,
-  },
-  smallBtnText: {
-    color: "#FFFFFF",
-    fontFamily: "Inter_600SemiBold",
-    fontSize: 13,
+    maxWidth: 280,
   },
   primaryActionBtn: {
+    height: 42,
     paddingHorizontal: 22,
-    paddingVertical: 11,
-    borderRadius: 12,
-    marginTop: 8,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 6,
   },
   primaryActionBtnText: {
     color: "#FFFFFF",
-    fontFamily: "Inter_600SemiBold",
-    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    fontSize: 13.5,
   },
   card: {
-    borderRadius: 18,
+    borderRadius: 22,
     borderWidth: 1,
     padding: 16,
     gap: 14,
@@ -800,18 +765,18 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 7,
-    borderWidth: 1,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   copyRefText: {
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
   },
   copiedTooltip: {
-    fontSize: 10,
-    fontFamily: "Inter_600SemiBold",
+    fontSize: 10.5,
+    fontFamily: "Inter_700Bold",
     marginLeft: 2,
   },
   proofBadge: {
@@ -821,17 +786,17 @@ const styles = StyleSheet.create({
   },
   proofBadgeText: {
     fontSize: 12,
-    fontFamily: "Inter_500Medium",
+    fontFamily: "Inter_600SemiBold",
   },
   reasonBox: {
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
     padding: 12,
     gap: 10,
   },
   reasonTitle: {
     fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
+    fontFamily: "Inter_700Bold",
   },
   reasonText: {
     fontSize: 12,
@@ -844,48 +809,50 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingVertical: 9,
-    borderRadius: 9,
+    height: 40,
+    borderRadius: 999,
   },
   retryBtnText: {
     color: "#FFFFFF",
     fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
+    fontFamily: "Inter_700Bold",
   },
   approvedBox: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
     padding: 12,
   },
   approvedTitle: {
     fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
+    fontFamily: "Inter_700Bold",
   },
   approvedSub: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontFamily: "Inter_400Regular",
     marginTop: 1,
   },
   dashboardBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
+    paddingHorizontal: 13,
+    height: 32,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
   },
   dashboardBtnText: {
     color: "#FFFFFF",
     fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
+    fontFamily: "Inter_700Bold",
   },
   pendingFooter: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 7,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 9,
+    paddingVertical: 9,
+    borderRadius: 999,
   },
   pendingFooterText: {
     fontSize: 12,
@@ -895,10 +862,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 10,
-    borderRadius: 14,
+    borderRadius: 20,
     borderWidth: 1,
     padding: 14,
-    marginTop: 16,
+    marginTop: 14,
   },
   helpTitle: {
     fontSize: 13,

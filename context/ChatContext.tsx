@@ -313,6 +313,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
    * retry automatically on a flaky connection instead of leaving the chat
    * list empty until the user notices and taps the "tap to retry" banner. */
   const refresh = useCallback(async (reuseDirectory = false): Promise<boolean> => {
+    if (!user) {
+      setContacts([]);
+      setConversations([]);
+      setMessagesByConversation({});
+      setAllMessages([]);
+      setIsLoading(false);
+      setError(null);
+      return true;
+    }
     const source = serviceRef.current;
     setError(null);
     try {
@@ -340,15 +349,20 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     } finally {
       if (source === serviceRef.current) setIsLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
-    setIsLoading(true);
     setNotification(null);
     setContacts([]);
     setConversations([]);
     setMessagesByConversation({});
     setAllMessages([]);
+    setError(null);
+    if (!user) {
+      setIsLoading(false);
+      return;
+    }
+    setIsLoading(true);
     let cancelled = false;
     // A flaky connection can fail the first attempt; retry once more after a
     // short pause before falling back to the manual "tap to retry" banner.
@@ -367,7 +381,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [service, refresh]);
+  }, [user, service, refresh]);
 
   const contactsById = useMemo(() => new Map(contacts.map(contact => [contact.id, contact])), [contacts]);
   const getContact = useCallback(

@@ -59,8 +59,9 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
   const isSaved = user?.savedEvents.includes(event.id) ?? false;
   const [saveCount, setSaveCount] = useState(event.savesCount ?? 0);
   const saving = useRef(false);
-  const postSurface =
-    scheme === "dark" ? "rgba(18, 18, 18, 0.90)" : "rgba(255, 255, 255, 0.78)";
+  const postSurface = colors.background;
+  const postDividerColor =
+    scheme === "dark" ? "rgba(255, 255, 255, 0.10)" : "rgba(10, 16, 34, 0.08)";
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [
@@ -904,6 +905,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
           styles.instaCard,
           {
             backgroundColor: postSurface,
+            borderBottomColor: postDividerColor,
           },
           animatedStyle,
         ]}
@@ -1570,9 +1572,11 @@ const styles = StyleSheet.create({
     marginHorizontal: 0,
     borderRadius: 0,
     borderWidth: 0,
-    borderBottomWidth: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
-    marginBottom: 16,
+    paddingTop: 4,
+    paddingBottom: 6,
+    marginBottom: 0,
   },
   instaHeader: {
     flexDirection: "row",

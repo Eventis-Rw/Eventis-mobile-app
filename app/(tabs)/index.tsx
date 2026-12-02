@@ -1,14 +1,19 @@
 import { useRequireAccount } from "@/context/AccountPromptContext";
+import { useChromeVisibility } from "@/context/ChromeVisibilityContext";
 import { type InfiniteData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchHomeEventPage, USE_EVENTS_API } from "@/services/eventApi";
 import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
 import { useFocusEffect, useRouter } from "expo-router";
 import React, { type ComponentRef, useCallback, useMemo, useRef, useState } from "react";
 import {
+  Animated,
   AppState,
   Image,
   FlatList,
   Linking,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Platform,
   Pressable,
   RefreshControl,
@@ -26,6 +31,7 @@ import { useNotificationsOptional } from "@/context/NotificationsContext";
 import { EventCardSkeleton } from "@/components/SkeletonLoader";
 import { StoriesBar } from "@/components/StoriesBar";
 import { useAuth } from "@/context/AuthContext";
+import { useTheme } from "@/context/ThemeContext";
 import { useEvents } from "@/context/EventsContext";
 import { useColors } from "@/hooks/useColors";
 import { useLocationPermission } from "@/hooks/useLocationPermission";
@@ -42,6 +48,8 @@ type EventsView = "nearby" | "all";
 
 export default function HomeScreen() {
   const colors = useColors();
+  const { scheme } = useTheme();
+  const isDark = scheme === "dark";
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const { user, isRestoringOrganiser } = useAuth();
@@ -113,6 +121,11 @@ export default function HomeScreen() {
   }, [openOrganiserFlow, requireAccount]);
 
   const flatListRef = useRef<FlatList<any>>(null);
+  const { progress: chromeProgress, setChromeHidden, showChrome } = useChromeVisibility();
+  const [headerHeight, setHeaderHeight] = useState(() => insets.top + 54);
+  const lastScrollYRef = useRef(0);
+  const scrollAnchorYRef = useRef(0);
+  const scrollDirRef = useRef<"up" | "down" | null>(null);
   const notifications = useNotificationsOptional();
   const unreadNotifications = notifications?.unreadCount ?? 0;
   const catalogue = useEvents(!USE_EVENTS_API);
@@ -120,6 +133,12 @@ export default function HomeScreen() {
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [refreshing, setRefreshing] = useState(false);
   const [visibleCount, setVisibleCount] = useState(FEED_PAGE_SIZE);
+  const [pendingNewCount, setPendingNewCount] = useState(0);
+  const [pendingNewAvatars, setPendingNewAvatars] = useState<string[]>([]);
+  const loadedEventIdsRef = useRef<Set<string>>(new Set());
+  const pendingPageRef = useRef<Awaited<ReturnType<typeof fetchHomeEventPage>> | null>(null);
+  const checkingNewRef = useRef(false);
+  const newFeedsAnim = useRef(new Animated.Value(0)).current;
   const { viewerOpen, refresh: refreshStories } = useStories();
   const [cardCovered, setCardCovered] = useState(false);
   const feedAnalytics = useFeedAnalytics(selectedCategory === "All" ? "home" : "category", viewerOpen || cardCovered);
@@ -184,45 +203,165 @@ export default function HomeScreen() {
     if (needsMore && !isFetching && !pageError) void fetchNextPage();
   }, [needsMore, isFetching, pageError, fetchNextPage]);
   const showSkeletons = filtered.length === 0 && (!user || isLoading || (needsMore && !pageError));
-  const recheck = useCallback(() => {
-    if (!USE_EVENTS_API) { void refreshCatalogue(); return; }
-    // Scrolling through previous pages must not cause those pages to download on every poll.
-    if (user?.id && (data?.pages.length ?? 0) <= 1) void refetch({ cancelRefetch: false });
-  }, [user?.id, data?.pages.length, refetch, refreshCatalogue]);
+  const activeFeedKeyRef = useRef("");
+  const currentFeedKey = `${user?.id ?? "guest"}:${selectedCategory}:${since}`;
+  activeFeedKeyRef.current = currentFeedKey;
+
+  React.useEffect(() => {
+    loadedEventIdsRef.current = new Set(events.map((item) => item.id));
+  }, [events]);
+
+  React.useEffect(() => {
+    setPendingNewCount(0);
+    setPendingNewAvatars([]);
+    pendingPageRef.current = null;
+  }, [currentFeedKey]);
+
+  React.useEffect(() => {
+    Animated.spring(newFeedsAnim, {
+      toValue: pendingNewCount > 0 ? 1 : 0,
+      friction: 7,
+      tension: 85,
+      useNativeDriver: Platform.OS !== "web",
+    }).start();
+  }, [pendingNewCount, newFeedsAnim]);
+
+  const recheck = useCallback(async () => {
+    if (!USE_EVENTS_API) {
+      void refreshCatalogue();
+      return;
+    }
+    if (checkingNewRef.current) return;
+    // Recover from an empty/errored initial load right away.
+    if (loadedEventIdsRef.current.size === 0) {
+      void refetch({ cancelRefetch: false });
+      return;
+    }
+
+    const requestFeedKey = activeFeedKeyRef.current;
+    checkingNewRef.current = true;
+    try {
+      const fresh = await fetchHomeEventPage(1, selectedCategory, since);
+      if (activeFeedKeyRef.current !== requestFeedKey) return;
+
+      const newItems = fresh.items.filter((item) => !loadedEventIdsRef.current.has(item.id));
+      if (newItems.length > 0) {
+        pendingPageRef.current = fresh;
+        setPendingNewCount(newItems.length);
+        const avatars = Array.from(
+          new Set(
+            newItems
+              .map((item) => item.organizerAvatarUrl || item.image)
+              .filter((uri): uri is string => typeof uri === "string" && uri.trim().length > 0),
+          ),
+        ).slice(0, 3);
+        setPendingNewAvatars(avatars);
+      } else if ((data?.pages.length ?? 0) <= 1 && lastScrollYRef.current <= 48) {
+        // No new events, but quietly keep top-of-feed interaction counts fresh.
+        queryClient.setQueryData<InfiniteData<Awaited<ReturnType<typeof fetchHomeEventPage>>>>(
+          queryKey,
+          (old) =>
+            old
+              ? { pages: [fresh, ...old.pages.slice(1)], pageParams: old.pageParams }
+              : { pages: [fresh], pageParams: [1] },
+        );
+      }
+    } catch {
+      // Silent background poll failure; keep current feed untouched.
+    } finally {
+      checkingNewRef.current = false;
+    }
+  }, [data?.pages.length, queryClient, queryKey, refetch, refreshCatalogue, selectedCategory, since]);
 
   const onRefresh = useCallback(async () => {
+    showChrome();
+    setPendingNewCount(0);
+    setPendingNewAvatars([]);
+    pendingPageRef.current = null;
     setVisibleCount(FEED_PAGE_SIZE);
     setRefreshing(true);
     try {
-      await Promise.all([refreshEvents(), refreshStories()]);
+      await Promise.all([refreshEvents(), user ? refreshStories() : Promise.resolve()]);
     } finally {
       setRefreshing(false);
     }
-  }, [refreshEvents, refreshStories]);
+  }, [refreshEvents, refreshStories, showChrome, user]);
+
+  const handleLoadNewFeeds = useCallback(async () => {
+    const cachedFreshPage = pendingPageRef.current;
+    pendingPageRef.current = null;
+    setPendingNewCount(0);
+    setPendingNewAvatars([]);
+    showChrome();
+    setVisibleCount(FEED_PAGE_SIZE);
+    flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
+    if (USE_EVENTS_API && cachedFreshPage) {
+      queryClient.setQueryData<InfiniteData<Awaited<ReturnType<typeof fetchHomeEventPage>>>>(
+        queryKey,
+        { pages: [cachedFreshPage], pageParams: [1] },
+      );
+    }
+    await Promise.all([refreshEvents(), user ? refreshStories() : Promise.resolve()]);
+  }, [queryClient, queryKey, refreshEvents, refreshStories, showChrome, user]);
+
+  const handleFeedScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const y = event.nativeEvent.contentOffset.y;
+      const prevY = lastScrollYRef.current;
+      lastScrollYRef.current = y;
+
+      // Never hide near the top of the feed or during iOS pull-to-refresh bounce.
+      if (y <= 48) {
+        scrollAnchorYRef.current = Math.max(0, y);
+        scrollDirRef.current = null;
+        setChromeHidden(false);
+        return;
+      }
+
+      const delta = y - prevY;
+      if (Math.abs(delta) < 1) return;
+
+      const dir: "up" | "down" = delta > 0 ? "down" : "up";
+      if (scrollDirRef.current !== dir) {
+        scrollDirRef.current = dir;
+        scrollAnchorYRef.current = prevY;
+      }
+
+      const distanceFromAnchor = y - scrollAnchorYRef.current;
+      if (dir === "down" && distanceFromAnchor > 18) {
+        setChromeHidden(true);
+      } else if (dir === "up" && distanceFromAnchor < -12) {
+        setChromeHidden(false);
+      }
+    },
+    [setChromeHidden],
+  );
 
   useFocusEffect(
     useCallback(() => {
+      showChrome();
       if (USE_EVENTS_API && queryClient.getQueryState(queryKey)?.isInvalidated) void refreshEvents();
       // Recheck the feed while the landing page is open, so a dropped
       // connection recovers on its own when the API becomes reachable again.
       const interval = setInterval(() => {
         if (AppState.currentState === "active") {
-          recheck();
-          void refreshStories();
+          void recheck();
+          if (user) void refreshStories();
         }
       }, 30_000);
       const appState = AppState.addEventListener("change", (state) => {
-        if (state === "active") recheck();
+        if (state === "active") void recheck();
       });
-      const onOnline = recheck;
+      const onOnline = () => { void recheck(); };
       if (Platform.OS === "web") window.addEventListener("online", onOnline);
 
       return () => {
+        showChrome();
         clearInterval(interval);
         appState.remove();
         if (Platform.OS === "web") window.removeEventListener("online", onOnline);
       };
-    }, [recheck, queryClient, queryKey, refreshEvents, refreshStories]),
+    }, [recheck, queryClient, queryKey, refreshEvents, refreshStories, showChrome, user]),
   );
 
   const categoryScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -285,32 +424,44 @@ export default function HomeScreen() {
           <LocationPrompt onAllow={location.request} onDismiss={location.decline} />
         )}
 
-        {/* Category filters */}
-        <ScrollView
-          ref={categoryScrollRef}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={[styles.bleed, styles.categoryScroll]}
-          contentContainerStyle={styles.bleedContent}
+        {/* Category filters — seamlessly on the same Home page canvas */}
+        <View
+          style={[
+            styles.categoryBarWrap,
+            {
+              backgroundColor: colors.background,
+              borderBottomColor: isDark
+                ? "rgba(255, 255, 255, 0.09)"
+                : "rgba(10, 16, 34, 0.07)",
+            },
+          ]}
         >
-          {categories.map((cat) => (
-            <View
-              key={cat}
-              onLayout={(e) => {
-                categoryLayouts.current[cat] = {
-                  x: e.nativeEvent.layout.x,
-                  width: e.nativeEvent.layout.width,
-                };
-              }}
-            >
-              <CategoryPill
-                category={cat}
-                isSelected={selectedCategory === cat}
-                onPress={selectCategory}
-              />
-            </View>
-          ))}
-        </ScrollView>
+          <ScrollView
+            ref={categoryScrollRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.bleed}
+            contentContainerStyle={styles.categoryScrollContent}
+          >
+            {categories.map((cat) => (
+              <View
+                key={cat}
+                onLayout={(e) => {
+                  categoryLayouts.current[cat] = {
+                    x: e.nativeEvent.layout.x,
+                    width: e.nativeEvent.layout.width,
+                  };
+                }}
+              >
+                <CategoryPill
+                  category={cat}
+                  isSelected={selectedCategory === cat}
+                  onPress={selectCategory}
+                />
+              </View>
+            ))}
+          </ScrollView>
+        </View>
 
         {/* Skeletons or empty state */}
         {showSkeletons ? (
@@ -332,8 +483,220 @@ export default function HomeScreen() {
     );
   };
 
+  const topBarTranslateY = chromeProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -(headerHeight + 8)],
+  });
+  const newFeedsChromeShift = chromeProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -(headerHeight - insets.top - 2)],
+  });
+  const newFeedsEntranceY = newFeedsAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-14, 0],
+  });
+  const newFeedsScale = newFeedsAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.86, 1],
+  });
+
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
+      {/* Floating LinkedIn-style auto-hiding Glass Top Bar */}
+      <Animated.View
+        onLayout={(e) => {
+          const next = Math.round(e.nativeEvent.layout.height);
+          if (next > 0 && Math.abs(next - headerHeight) > 1) {
+            setHeaderHeight(next);
+          }
+        }}
+        style={[
+          styles.floatingTopHeader,
+          {
+            paddingTop: insets.top + 8,
+            backgroundColor:
+              Platform.OS === "ios"
+                ? "transparent"
+                : isDark
+                  ? "rgba(0, 0, 0, 0.78)"
+                  : "rgba(240, 244, 250, 0.82)",
+            borderBottomColor: isDark
+              ? "rgba(255, 255, 255, 0.10)"
+              : "rgba(0, 0, 0, 0.06)",
+            ...(Platform.OS === "web"
+              ? ({ backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)" } as any)
+              : {}),
+            transform: [{ translateY: topBarTranslateY }],
+          },
+        ]}
+      >
+        {Platform.OS === "ios" ? (
+          <BlurView
+            intensity={85}
+            tint={isDark ? "dark" : "light"}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
+        ) : null}
+        {!user ? (
+          <View style={[styles.headerRow, { gap: 8 }]}>
+            <Pressable
+              onPress={openSearch}
+              accessibilityRole="button"
+              accessibilityLabel="Search events"
+              style={[styles.guestSearchPill, { backgroundColor: colors.card, borderColor: colors.border }]}
+            >
+              <Ionicons name="search-outline" size={16} color={colors.mutedForeground} />
+              <Text numberOfLines={1} style={[styles.guestSearchText, { color: colors.mutedForeground }]}>
+                Search events
+              </Text>
+            </Pressable>
+            <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+              <Pressable onPress={() => requireAccount("login")} accessibilityRole="button" style={[styles.guestLogin, { backgroundColor: colors.card, borderColor: colors.border }]}><Text style={[styles.guestLoginText, { color: colors.foreground }]}>Log in</Text></Pressable>
+              <Pressable onPress={() => requireAccount("continue")} style={[styles.guestJoin, { backgroundColor: colors.primary }]} accessibilityRole="button"><Text style={styles.guestJoinText}>Sign up</Text></Pressable>
+            </View>
+          </View>
+        ) : (
+          <View style={styles.headerRow}>
+            <View style={styles.leftActions}>
+              {/* Dedicated Profile Avatar Button -> goes to Profile & Settings */}
+              <Pressable
+                onPress={() => router.push("/(tabs)/profile" as any)}
+                style={[styles.profileAvatarBtn, { borderColor: colors.border }]}
+                accessibilityRole="button"
+                accessibilityLabel="Open profile and settings"
+              >
+                {user?.avatarUrl ? (
+                  <Image source={{ uri: user.avatarUrl }} style={styles.avatarImg} />
+                ) : user?.username ? (
+                  <View style={[styles.avatarLetterWrap, { backgroundColor: colors.primary }]}>
+                    <Text style={styles.avatarLetterText}>
+                      {user.username.charAt(0).toUpperCase()}
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={[styles.avatarLetterWrap, { backgroundColor: colors.secondary }]}>
+                    <Ionicons name="person" size={17} color={colors.foreground} />
+                  </View>
+                )}
+              </Pressable>
+
+              <Pressable
+                onPress={handleOrganizerPress}
+                style={[
+                  styles.organizerPill,
+                  {
+                    backgroundColor: organizerConfig.bg,
+                    borderColor: organizerConfig.border,
+                  },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={organizerConfig.label}
+              >
+                <Ionicons name={organizerConfig.icon} size={14} color={organizerConfig.color} />
+                <Text style={[styles.organizerPillText, { color: organizerConfig.color }]}>
+                  {organizerConfig.label}
+                </Text>
+                <Ionicons
+                  name="chevron-forward"
+                  size={11}
+                  color={organizerConfig.color}
+                  style={{ opacity: 0.6 }}
+                />
+              </Pressable>
+            </View>
+
+            <View style={styles.headerActions}>
+              <Pressable
+                onPress={openSearch}
+                style={[styles.iconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+                accessibilityRole="button"
+                accessibilityLabel="Search events"
+              >
+                <Ionicons name="search-outline" size={19} color={colors.foreground} />
+              </Pressable>
+
+              <Pressable
+                onPress={() => router.push("/notifications" as any)}
+                style={[styles.iconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+                accessibilityRole="button"
+                accessibilityLabel="Notifications"
+              >
+                <Ionicons name="notifications-outline" size={19} color={colors.foreground} />
+                {unreadNotifications > 0 ? (
+                  <View style={[styles.notifBadge, { backgroundColor: colors.primary, borderColor: colors.background }]}>
+                    <Text style={styles.notifBadgeText}>{unreadNotifications > 9 ? "9+" : unreadNotifications}</Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            </View>
+          </View>
+        )}
+      </Animated.View>
+
+      {/* Full-rounded floating "New events" pill */}
+      {pendingNewCount > 0 ? (
+        <Animated.View
+          pointerEvents="box-none"
+          style={[
+            styles.newFeedsHost,
+            {
+              top: headerHeight + 10,
+              transform: [{ translateY: newFeedsChromeShift }],
+            },
+          ]}
+        >
+          <Animated.View
+            style={{
+              opacity: newFeedsAnim,
+              transform: [
+                { translateY: newFeedsEntranceY },
+                { scale: newFeedsScale },
+              ],
+            }}
+          >
+            <Pressable
+              onPress={() => void handleLoadNewFeeds()}
+              accessibilityRole="button"
+              accessibilityLabel={
+                pendingNewCount === 1
+                  ? "1 new event available. Tap to view."
+                  : `${pendingNewCount} new events available. Tap to view.`
+              }
+              style={({ pressed }) => [
+                styles.newFeedsPill,
+                {
+                  backgroundColor: colors.primary,
+                  opacity: pressed ? 0.9 : 1,
+                  transform: [{ scale: pressed ? 0.96 : 1 }],
+                },
+              ]}
+            >
+              <Ionicons name="arrow-up" size={14} color="#FFFFFF" />
+              {pendingNewAvatars.length > 0 ? (
+                <View style={styles.newFeedsAvatarStack}>
+                  {pendingNewAvatars.map((uri, idx) => (
+                    <Image
+                      key={uri}
+                      source={{ uri }}
+                      style={[
+                        styles.newFeedsAvatar,
+                        idx > 0 && styles.newFeedsAvatarOverlap,
+                      ]}
+                    />
+                  ))}
+                </View>
+              ) : null}
+              <Text style={styles.newFeedsText}>
+                {pendingNewCount === 1
+                  ? "New event"
+                  : `${pendingNewCount} new events`}
+              </Text>
+            </Pressable>
+          </Animated.View>
+        </Animated.View>
+      ) : null}
+
       <FlatList
         ref={flatListRef}
         key={selectedCategory}
@@ -342,98 +705,9 @@ export default function HomeScreen() {
         renderItem={({ item }) => (
           <EventCard event={item} variant="feed" inset={0} source={selectedCategory === "All" ? "home" : "category"} onMediaReady={feedAnalytics.onMediaReady} onTrackingBlocked={setCardCovered} />
         )}
+        onScroll={handleFeedScroll}
         ListHeaderComponent={
           <>
-            <View
-              style={[
-                styles.topHeader,
-                {
-                  paddingTop: insets.top + 8,
-                },
-              ]}
-            >
-              {!user ? <View style={styles.headerRow}>
-                <Text style={[styles.guestBrand, { color: colors.foreground }]}>eventis<Text style={{ color: colors.primary }}>.</Text></Text>
-                <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-                  <Pressable onPress={() => router.push("/auth/login")} accessibilityRole="button" style={styles.guestLogin}><Text style={[styles.guestLoginText, { color: colors.foreground }]}>Log in</Text></Pressable>
-                  <Pressable onPress={() => router.push("/auth/register")} style={[styles.guestJoin, { backgroundColor: colors.primary }]} accessibilityRole="button"><Text style={styles.guestJoinText}>Join free</Text></Pressable>
-                </View>
-              </View> : <View style={styles.headerRow}>
-                <View style={styles.leftActions}>
-                  {/* Dedicated Profile Avatar Button -> goes to Profile & Settings */}
-                  <Pressable
-                    onPress={() => router.push("/(tabs)/profile" as any)}
-                    style={[styles.profileAvatarBtn, { borderColor: colors.border }]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Open profile and settings"
-                  >
-                    {user?.avatarUrl ? (
-                      <Image source={{ uri: user.avatarUrl }} style={styles.avatarImg} />
-                    ) : user?.username ? (
-                      <View style={[styles.avatarLetterWrap, { backgroundColor: colors.primary }]}>
-                        <Text style={styles.avatarLetterText}>
-                          {user.username.charAt(0).toUpperCase()}
-                        </Text>
-                      </View>
-                    ) : (
-                      <View style={[styles.avatarLetterWrap, { backgroundColor: colors.secondary }]}>
-                        <Ionicons name="person" size={17} color={colors.foreground} />
-                      </View>
-                    )}
-                  </Pressable>
-
-                  <Pressable
-                    onPress={handleOrganizerPress}
-                    style={[
-                      styles.organizerPill,
-                      {
-                        backgroundColor: organizerConfig.bg,
-                        borderColor: organizerConfig.border,
-                      },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={organizerConfig.label}
-                  >
-                    <Ionicons name={organizerConfig.icon} size={14} color={organizerConfig.color} />
-                    <Text style={[styles.organizerPillText, { color: organizerConfig.color }]}>
-                      {organizerConfig.label}
-                    </Text>
-                    <Ionicons
-                      name="chevron-forward"
-                      size={11}
-                      color={organizerConfig.color}
-                      style={{ opacity: 0.6 }}
-                    />
-                  </Pressable>
-                </View>
-
-                <View style={styles.headerActions}>
-                  <Pressable
-                    onPress={openSearch}
-                    style={[styles.iconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Search events"
-                  >
-                    <Ionicons name="search-outline" size={19} color={colors.foreground} />
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => router.push("/notifications" as any)}
-                    style={[styles.iconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Notifications"
-                  >
-                    <Ionicons name="notifications-outline" size={19} color={colors.foreground} />
-                    {unreadNotifications > 0 ? (
-                      <View style={[styles.notifBadge, { backgroundColor: colors.primary, borderColor: colors.background }]}>
-                        <Text style={styles.notifBadgeText}>{unreadNotifications > 9 ? "9+" : unreadNotifications}</Text>
-                      </View>
-                    ) : null}
-                  </Pressable>
-                </View>
-              </View>}
-            </View>
-
             {application && application.status === "REJECTED" ? (
               <View style={{ margin: 20, padding: 16, borderRadius: 12, backgroundColor: colors.card, gap: 8 }}>
                 <Text style={{ color: colors.foreground, fontWeight: "700" }}>
@@ -447,7 +721,7 @@ export default function HomeScreen() {
                 </Pressable>
               </View>
             ) : null}
-            <StoriesBar user={user} onOpenBecomeOrganizer={handleOrganizerPress} />
+            {user ? <StoriesBar user={user} onOpenBecomeOrganizer={handleOrganizerPress} /> : null}
             {renderBody()}
           </>
         }
@@ -472,7 +746,8 @@ export default function HomeScreen() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingBottom: Platform.OS === "web" ? 84 + 20 : 100,
+            paddingTop: headerHeight,
+            paddingBottom: Platform.OS === "web" ? 104 : 116,
           },
         ]}
         showsVerticalScrollIndicator={false}
@@ -480,6 +755,7 @@ export default function HomeScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
+            progressViewOffset={headerHeight}
             tintColor={colors.primary}
           />
         }
@@ -640,11 +916,32 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
-  guestBrand: { fontSize: 29, fontFamily: "Inter_700Bold", letterSpacing: -1 },
-  guestLogin: { paddingHorizontal: 10, paddingVertical: 10 },
+  guestSearchPill: {
+    flex: 1,
+    height: 38,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  guestSearchText: { fontSize: 13, fontFamily: "Inter_400Regular", flexShrink: 1 },
+  guestLogin: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, borderWidth: 1 },
   guestLoginText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
-  guestJoin: { paddingHorizontal: 14, paddingVertical: 11, borderRadius: 12 },
-  guestJoinText: { color: "#FFFFFF", fontSize: 12, fontFamily: "Inter_600SemiBold" },
+  guestJoin: { paddingHorizontal: 15, paddingVertical: 10, borderRadius: 999 },
+  guestJoinText: { color: "#FFFFFF", fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  floatingTopHeader: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 20,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
   topHeader: {
     paddingHorizontal: 16,
     paddingBottom: 8,
@@ -826,8 +1123,14 @@ const styles = StyleSheet.create({
   bleedContent: {
     paddingHorizontal: PAGE_PADDING,
   },
-  categoryScroll: {
-    marginBottom: 16,
+  categoryBarWrap: {
+    paddingTop: 10,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  categoryScrollContent: {
+    paddingHorizontal: 14,
+    alignItems: "center",
   },
   state: {
     alignItems: "center",
@@ -861,5 +1164,47 @@ const styles = StyleSheet.create({
   },
   feedContainer: {
     marginTop: 0,
+  },
+  newFeedsHost: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    zIndex: 18,
+    alignItems: "center",
+  },
+  newFeedsPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    height: 38,
+    paddingHorizontal: 15,
+    borderRadius: 999,
+    elevation: 10,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.24,
+    shadowRadius: 14,
+  },
+  newFeedsAvatarStack: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  newFeedsAvatar: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: "#FFFFFF",
+    backgroundColor: "rgba(255,255,255,0.25)",
+  },
+  newFeedsAvatarOverlap: {
+    marginLeft: -7,
+  },
+  newFeedsText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.1,
   },
 });

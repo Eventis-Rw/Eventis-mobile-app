@@ -27,7 +27,7 @@ export interface LiveStreamCardData {
   title: string;
   host: LivePerson;
   viewers: number;
-  cover: string;
+  cover?: string;
   eventName?: string;
   tag?: string;
   likes?: string;
@@ -35,115 +35,6 @@ export interface LiveStreamCardData {
   onPress: () => void;
   disabled?: boolean;
 }
-
-// Active live broadcast streams (Rwandan & Eventis creators currently broadcasting)
-const ACTIVE_LIVE_STREAMS: Omit<LiveStreamCardData, "onPress">[] = [
-  {
-    id: "stream_toxxyk",
-    title: "Soundcheck & Live DJ Set at BK Arena Mega Fest 🎧🔥",
-    host: {
-      id: "host_toxxyk",
-      name: "DJ Toxxyk",
-      avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400",
-    },
-    viewers: 2840,
-    cover: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=1000",
-    eventName: "BK Arena Mega Fest 2026",
-    tag: "#Afrohouse #LiveMix",
-    likes: "14.2k",
-    mode: "video",
-  },
-  {
-    id: "stream_melodie",
-    title: "Acoustic Rehearsal for Intore Arena Tour 🎸",
-    host: {
-      id: "host_melodie",
-      name: "Bruce Melodie",
-      avatar: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400",
-    },
-    viewers: 1950,
-    cover: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=900",
-    eventName: "Intore Arena Tour",
-    tag: "#Acoustic #KigaliVibes",
-    likes: "9.8k",
-    mode: "video",
-  },
-  {
-    id: "stream_jazz",
-    title: "Backstage VIP Lounge & Live Saxophone Jam 🎷✨",
-    host: {
-      id: "host_jazz",
-      name: "Kigali Jazz Junction",
-      avatar: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=400",
-    },
-    viewers: 1240,
-    cover: "https://images.unsplash.com/photo-1511192336575-5a79af67a629?w=900",
-    eventName: "Kigali Jazz Festival",
-    tag: "#Jazz #Backstage",
-    likes: "6.1k",
-    mode: "video",
-  },
-  {
-    id: "stream_patriots",
-    title: "Courtside Warmups: Patriots BBC vs REG BBC 🏀🔥",
-    host: {
-      id: "host_patriots",
-      name: "BK Arena Sports",
-      avatar: "https://images.unsplash.com/photo-1546519638-68e109498ffc?w=400",
-    },
-    viewers: 3120,
-    cover: "https://images.unsplash.com/photo-1504450758481-7338eba7524a?w=900",
-    eventName: "Rwanda Basketball League",
-    tag: "#Patriots #BAL2026",
-    likes: "18.5k",
-    mode: "video",
-  },
-  {
-    id: "stream_aline",
-    title: "Friday Warmup: Deep Afrohouse & Amapiano Vibes 🎛️",
-    host: {
-      id: "host_aline",
-      name: "Aline Umuhoza",
-      avatar: "https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=400",
-    },
-    viewers: 760,
-    cover: "https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=900",
-    eventName: "Kigali Nightlife Live",
-    tag: "#Amapiano #Party",
-    likes: "4.3k",
-    mode: "video",
-  },
-  {
-    id: "stream_charly",
-    title: "Exclusive Live Q&A & Tour Announcement 🎙️",
-    host: {
-      id: "host_charly",
-      name: "Charly na Nina",
-      avatar: "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=400",
-    },
-    viewers: 890,
-    cover: "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?w=900",
-    eventName: "Women in African Music",
-    tag: "#LiveQnA #Kigali",
-    likes: "5.7k",
-    mode: "voice",
-  },
-  {
-    id: "stream_fashion",
-    title: "Runway Backstage: Imigongo Couture Showcase 👗✨",
-    host: {
-      id: "host_fashion",
-      name: "Kigali Fashion Week",
-      avatar: "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=400",
-    },
-    viewers: 640,
-    cover: "https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=900",
-    eventName: "Kigali Fashion Week 2026",
-    tag: "#Runway #Imigongo",
-    likes: "3.1k",
-    mode: "video",
-  },
-];
 
 function formatViewers(n: number) {
   return n >= 1000
@@ -214,17 +105,21 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
         { opacity: pressed ? 0.94 : 1, transform: [{ scale: pressed ? 0.99 : 1 }] },
       ]}
     >
-      <Image
-        source={{
-          uri:
-            failed || !card.cover
-              ? "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=1000"
-              : card.cover,
-        }}
-        onError={() => setFailed(true)}
-        style={StyleSheet.absoluteFill}
-        resizeMode="cover"
-      />
+      {card.cover && !failed ? (
+        <Image
+          source={{ uri: card.cover }}
+          onError={() => setFailed(true)}
+          style={StyleSheet.absoluteFill}
+          resizeMode="cover"
+        />
+      ) : (
+        <LinearGradient
+          colors={["#2B0B24", "#151226", "#09090D"]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+      )}
       <LinearGradient
         colors={[
           "rgba(0, 0, 0, 0.45)",
@@ -261,14 +156,18 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
         {/* Host row */}
         <View style={styles.heroHostRow}>
           <View style={styles.heroHostAvatarBorder}>
-            <Image
-              source={{
-                uri:
-                  card.host.avatar ||
-                  "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400",
-              }}
-              style={styles.heroHostAvatar}
-            />
+            {card.host.avatar ? (
+              <Image
+                source={{ uri: card.host.avatar }}
+                style={styles.heroHostAvatar}
+              />
+            ) : (
+              <View style={[styles.heroHostAvatar, styles.avatarInitials]}>
+                <Text style={styles.avatarInitialsText}>
+                  {(card.host.name || "L").charAt(0).toUpperCase()}
+                </Text>
+              </View>
+            )}
           </View>
           <View style={styles.heroHostMeta}>
             <View style={styles.heroHostNameRow}>
@@ -339,17 +238,21 @@ function LiveGridCard({ card }: { card: LiveStreamCardData }) {
         { opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] },
       ]}
     >
-      <Image
-        source={{
-          uri:
-            failed || !card.cover
-              ? "https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=800"
-              : card.cover,
-        }}
-        onError={() => setFailed(true)}
-        style={StyleSheet.absoluteFill}
-        resizeMode="cover"
-      />
+      {card.cover && !failed ? (
+        <Image
+          source={{ uri: card.cover }}
+          onError={() => setFailed(true)}
+          style={StyleSheet.absoluteFill}
+          resizeMode="cover"
+        />
+      ) : (
+        <LinearGradient
+          colors={["#2B0B24", "#151226", "#09090D"]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+      )}
       <LinearGradient
         colors={[
           "rgba(0, 0, 0, 0.4)",
@@ -375,14 +278,18 @@ function LiveGridCard({ card }: { card: LiveStreamCardData }) {
       {/* Bottom info */}
       <View style={styles.gridBottomInfo}>
         <View style={styles.gridHostRow}>
-          <Image
-            source={{
-              uri:
-                card.host.avatar ||
-                "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200",
-            }}
-            style={styles.gridHostAvatar}
-          />
+          {card.host.avatar ? (
+            <Image
+              source={{ uri: card.host.avatar }}
+              style={styles.gridHostAvatar}
+            />
+          ) : (
+            <View style={[styles.gridHostAvatar, styles.avatarInitials]}>
+              <Text style={styles.gridAvatarInitialsText}>
+                {(card.host.name || "L").charAt(0).toUpperCase()}
+              </Text>
+            </View>
+          )}
           <Text numberOfLines={1} style={styles.gridHostName}>
             {card.host.name}
           </Text>
@@ -444,83 +351,18 @@ export function LiveDiscovery({
   const { scheme } = useTheme();
   const isDark = scheme === "dark";
 
-  // Convert real live broadcast listings from backend
-  const liveListingsCards: LiveStreamCardData[] = liveRooms.map((room) => ({
+  // Show only real live broadcasts returned by the backend directory.
+  const liveStreams: LiveStreamCardData[] = liveRooms.map((room) => ({
     id: `live:${room.id}`,
     title: room.title,
     host: room.host,
     viewers: room.viewers,
-    cover:
-      room.event?.image ||
-      "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=900",
+    cover: room.event?.image || room.host.avatar,
     eventName: room.event?.title,
     mode: room.mode,
-    disabled: !onWatch,
+    disabled: !onWatch || busy,
     onPress: () => onWatch?.(room),
   }));
-
-  // Convert local interactive rooms
-  const interactiveRoomCards: LiveStreamCardData[] = rooms.map((room, idx) => ({
-    id: `room:${room.id}`,
-    title: room.title,
-    host: room.host,
-    viewers: room.previewViewers ?? room.audience.length ?? 120 + idx * 85,
-    cover:
-      room.cover ||
-      ACTIVE_LIVE_STREAMS[idx % ACTIVE_LIVE_STREAMS.length].cover,
-    eventName:
-      ACTIVE_LIVE_STREAMS[idx % ACTIVE_LIVE_STREAMS.length].eventName,
-    tag: ACTIVE_LIVE_STREAMS[idx % ACTIVE_LIVE_STREAMS.length].tag,
-    likes: ACTIVE_LIVE_STREAMS[idx % ACTIVE_LIVE_STREAMS.length].likes,
-    mode: room.mode,
-    disabled: busy,
-    onPress: () => onRoom(room),
-  }));
-
-  // Active community live cards
-  const fallbackCards: LiveStreamCardData[] = ACTIVE_LIVE_STREAMS.map(
-    (stream, idx) => ({
-      ...stream,
-      disabled: busy,
-      onPress: () => {
-        if (rooms[idx]) {
-          onRoom(rooms[idx]);
-        } else if (onWatch && liveRooms[idx]) {
-          onWatch(liveRooms[idx]);
-        } else {
-          onRoom({
-            id: stream.id,
-            host: stream.host,
-            title: stream.title,
-            mode: stream.mode ?? "video",
-            cover: stream.cover,
-            previewViewers: stream.viewers,
-            startedAt: Date.now() - 15 * 60_000,
-            endsAt: Date.now() + 45 * 60_000,
-            guests: [],
-            requests: [],
-            invitations: [],
-            audience: [],
-            mutedIds: [],
-            blockedIds: [],
-            messages: [],
-            chatEnabled: true,
-            giftsEnabled: true,
-            reactions: 142,
-          });
-        }
-      },
-    })
-  );
-
-  // Purely those who are LIVE right now
-  const liveStreams: LiveStreamCardData[] = [
-    ...liveListingsCards,
-    ...interactiveRoomCards,
-    ...(liveListingsCards.length === 0 && interactiveRoomCards.length === 0
-      ? fallbackCards
-      : fallbackCards.slice(interactiveRoomCards.length)),
-  ];
 
   const featuredCard = liveStreams[0];
   const gridCards = liveStreams.slice(1);
@@ -569,25 +411,27 @@ export function LiveDiscovery({
             <Text accessibilityRole="header" style={[styles.headerTitle, { color: isDark ? "#FFFFFF" : "#0F172A" }]}>
               Live
             </Text>
-            <View
-              style={[
-                styles.liveNowPill,
-                !isDark && {
-                  backgroundColor: "rgba(255, 45, 85, 0.1)",
-                  borderColor: "rgba(255, 45, 85, 0.25)",
-                },
-              ]}
-            >
-              <PulsingBeacon />
-              <Text
+            {liveStreams.length > 0 ? (
+              <View
                 style={[
-                  styles.liveNowText,
-                  !isDark && { color: "#E11D48" },
+                  styles.liveNowPill,
+                  !isDark && {
+                    backgroundColor: "rgba(255, 45, 85, 0.1)",
+                    borderColor: "rgba(255, 45, 85, 0.25)",
+                  },
                 ]}
               >
-                {liveStreams.length} LIVE NOW
-              </Text>
-            </View>
+                <PulsingBeacon />
+                <Text
+                  style={[
+                    styles.liveNowText,
+                    !isDark && { color: "#E11D48" },
+                  ]}
+                >
+                  {liveStreams.length} LIVE NOW
+                </Text>
+              </View>
+            ) : null}
           </View>
 
           <View style={styles.headerRightGroup}>
@@ -651,6 +495,82 @@ export function LiveDiscovery({
             <Text style={[styles.loadingText, { color: isDark ? "#AAA6C0" : "#64748B" }]}>
               Connecting to live broadcasts…
             </Text>
+          </View>
+        ) : null}
+
+        {/* Empty state when no real broadcasts are live */}
+        {!liveLoading && !liveError && liveStreams.length === 0 ? (
+          <View
+            style={[
+              styles.emptyCard,
+              {
+                backgroundColor: isDark
+                  ? "rgba(255, 255, 255, 0.04)"
+                  : "rgba(255, 255, 255, 0.85)",
+                borderColor: isDark
+                  ? "rgba(255, 255, 255, 0.09)"
+                  : "rgba(15, 23, 42, 0.08)",
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.emptyIconCircle,
+                {
+                  backgroundColor: isDark
+                    ? "rgba(255, 45, 85, 0.14)"
+                    : "rgba(255, 45, 85, 0.10)",
+                },
+              ]}
+            >
+              <BootstrapIcon name="broadcast" size={28} color="#FF2D55" />
+            </View>
+            <Text
+              style={[
+                styles.emptyTitle,
+                { color: isDark ? "#FFFFFF" : "#0F172A" },
+              ]}
+            >
+              No one is live right now
+            </Text>
+            <Text
+              style={[
+                styles.emptySubtitle,
+                { color: isDark ? "#9E9AB0" : "#64748B" },
+              ]}
+            >
+              When creators or event organisers go live, their broadcasts will appear here in real time.
+            </Text>
+            {onRefresh ? (
+              <Pressable
+                onPress={onRefresh}
+                accessibilityRole="button"
+                accessibilityLabel="Refresh live broadcasts"
+                style={({ pressed }) => [
+                  styles.emptyRefreshBtn,
+                  {
+                    backgroundColor: isDark
+                      ? "rgba(255, 255, 255, 0.08)"
+                      : "rgba(15, 23, 42, 0.06)",
+                    opacity: pressed ? 0.75 : 1,
+                  },
+                ]}
+              >
+                <BootstrapIcon
+                  name="arrow-repeat"
+                  size={14}
+                  color={isDark ? "#FFFFFF" : "#0F172A"}
+                />
+                <Text
+                  style={[
+                    styles.emptyRefreshText,
+                    { color: isDark ? "#FFFFFF" : "#0F172A" },
+                  ]}
+                >
+                  Refresh
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
@@ -1150,5 +1070,64 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontFamily: "Inter_800ExtraBold",
     letterSpacing: -0.2,
+  },
+  avatarInitials: {
+    backgroundColor: "#FF2D55",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarInitialsText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+  },
+  gridAvatarInitialsText: {
+    color: "#FFFFFF",
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+  },
+  emptyCard: {
+    marginTop: 28,
+    paddingHorizontal: 24,
+    paddingVertical: 36,
+    borderRadius: 24,
+    borderWidth: 1,
+    alignItems: "center",
+    gap: 12,
+  },
+  emptyIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontFamily: "Inter_700Bold",
+    textAlign: "center",
+    letterSpacing: -0.3,
+  },
+  emptySubtitle: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    fontFamily: "Inter_400Regular",
+    textAlign: "center",
+    maxWidth: 300,
+  },
+  emptyRefreshBtn: {
+    marginTop: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 18,
+    height: 38,
+    borderRadius: 999,
+  },
+  emptyRefreshText: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
   },
 });

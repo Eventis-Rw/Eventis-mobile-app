@@ -38,22 +38,30 @@ test("guests can open the feed, event details and search while private routes st
 
 test("each guest action offers login, account creation, and keeping the feed open", async () => {
   const h = host(), routes = []; let user = null;
-  const { AccountPromptProvider } = load("context/AccountPromptContext.tsx", { react: h.react, "react/jsx-runtime": runtime, "react-native": native, "@expo/vector-icons": { Ionicons: "Icon" }, "expo-router": { useRouter: () => ({ push: (route) => routes.push(route) }) }, "@/context/AuthContext": { useAuth: () => ({ user, isLoading: false }) }, "@/hooks/useAppSafeAreaInsets": { useAppSafeAreaInsets: () => ({ bottom: 0 }) }, "@/hooks/useColors": { useColors: () => colors }, "@/utils/guestAccess": guest });
+  const { AccountPromptProvider } = load("context/AccountPromptContext.tsx", { react: h.react, "react/jsx-runtime": runtime, "react-native": native, "@expo/vector-icons": { Ionicons: "Icon" }, "@/components/GoogleIcon": { GoogleIcon: "GoogleIcon" }, "@/components/KeyboardCompat": { KeyboardAvoidingView: "KeyboardAvoidingView" }, "expo-router": { useRouter: () => ({ push: (route) => routes.push(route) }) }, "@/context/AuthContext": { useAuth: () => ({ user, isLoading: false }) }, "@/hooks/useAppSafeAreaInsets": { useAppSafeAreaInsets: () => ({ bottom: 0 }) }, "@/hooks/useColors": { useColors: () => colors }, "@/utils/guestAccess": guest });
   h.mount(() => AccountPromptProvider({ children: "Feed" }));
   let tree = await h.flush();
   for (const action of ["like", "comment", "share", "save"]) {
     assert.equal(tree.props.value(action), false); tree = await h.flush();
     assert.equal(find(tree, (node) => node.type === "Modal").props.visible, true);
-    assert.ok(find(tree, (node) => node.props?.children === "Create an account"));
-    assert.ok(find(tree, (node) => node.props?.children === "Log in"));
+    assert.ok(find(tree, (node) => node.props?.children === "Login / Signup"));
+    assert.ok(find(tree, (node) => node.props?.children === "Continue with Google"));
+    assert.ok(find(tree, (node) => node.props?.children === "Continue with email"));
     assert.equal(find(tree, (node) => node.props?.name === "sparkles-outline"), undefined);
     find(tree, (node) => node.props?.accessibilityLabel === "Keep exploring").props.onPress(); tree = await h.flush();
     assert.equal(find(tree, (node) => node.type === "Modal").props.visible, false);
   }
   assert.deepEqual(routes, []);
   tree.props.value("save"); tree = await h.flush();
-  find(tree, (node) => node.type === "Pressable" && !!find(node.props.children, (child) => child.props?.children === "Create an account")).props.onPress();
-  assert.deepEqual(routes, ["/auth/register"]);
+  find(tree, (node) => node.type === "Pressable" && !!find(node.props.children, (child) => child.props?.children === "Continue with email")).props.onPress();
+  tree = await h.flush();
+  assert.equal(find(tree, (node) => node.props?.children === "Continue with Google"), undefined);
+  assert.equal(find(tree, (node) => node.props?.children === "Continue with email"), undefined);
+  assert.ok(find(tree, (node) => node.props?.children === "Sign up with email"));
+  tree.props.value("login"); tree = await h.flush();
+  find(tree, (node) => node.type === "Pressable" && !!find(node.props.children, (child) => child.props?.children === "Continue with email")).props.onPress();
+  tree = await h.flush();
+  assert.ok(find(tree, (node) => node.props?.children === "Log in with email"));
   tree.props.value("like"); tree = await h.flush();
   user = { id: "member" }; h.invalidate(); tree = await h.flush();
   assert.equal(find(tree, (node) => node.type === "Modal").props.visible, false);

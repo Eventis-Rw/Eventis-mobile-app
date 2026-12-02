@@ -14,6 +14,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -25,6 +26,8 @@ import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { OrganiserSurface } from "@/components/OrganiserSurface";
 import { OrganiserFlowHeader } from "@/components/OrganiserFlowHeader";
 import { OrganiserAtmosphere } from "@/components/OrganiserAtmosphere";
+import { OrganiserSubscriptionCard } from "@/components/OrganiserSubscriptionCard";
+import { PortalScreenHeader } from "@/components/PortalScreenHeader";
 import { ReceiptPhotoPicker } from "@/components/payments/ReceiptPhotoPicker";
 import { COUNTRIES, PhoneInput, type Country } from "@/components/PhoneInput";
 import { useAuth } from "@/context/AuthContext";
@@ -45,6 +48,7 @@ import {
 } from "@/services/organiserService";
 import {
   fetchManualPaymentMethods,
+  fetchMyManualPayments,
   formatMinorAmount,
   isDuplicateManualPaymentError,
   submitManualPayment,
@@ -154,6 +158,8 @@ function ManualSubscribeCheckout() {
   const [plansLoading, setPlansLoading] = useState(true);
   const [plansError, setPlansError] = useState<string | null>(null);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+  const [pendingPayment, setPendingPayment] = useState<ManualPaymentSubmission | null>(null);
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
 
   const sortedPlans = useMemo(() => {
     const ORDER: Record<SubscriptionInterval, number> = {
@@ -180,23 +186,74 @@ function ManualSubscribeCheckout() {
   const [duplicatePayment, setDuplicatePayment] = useState(false);
   const [submission, setSubmission] = useState<ManualPaymentSubmission | null>(null);
 
+  const currentSub = user?.organiserSubscription;
+
+  const loadPendingPayment = useCallback(async () => {
+    try {
+      const page = await fetchMyManualPayments({ platform: "organiser", limit: 5 });
+      const active =
+        page.items.find((item) => item.status === "pending" || item.status === "under_review") ??
+        null;
+      setPendingPayment(active);
+    } catch {
+      // Non-critical banner lookup; ignore transient errors.
+    }
+  }, []);
+
   const loadPlans = useCallback(async () => {
     setPlansLoading(true);
     setPlansError(null);
     try {
       const list = await fetchSubscriptionPlans();
       setPlans(list);
-      setSelectedPlanId((current) => current ?? list.find((p) => p.interval === "month")?.id ?? list.find((p) => p.recommended)?.id ?? list[0]?.id ?? null);
+      setSelectedPlanId((current) => {
+        if (current) return current;
+        const activePlanId = user?.organiserSubscription?.planId;
+        if (activePlanId) {
+          const curPlan = list.find((p) => p.id === activePlanId);
+          const TIER: Record<SubscriptionInterval, number> = {
+            post: 1,
+            month: 2,
+            quarter: 3,
+            year: 4,
+          };
+          const curTier = curPlan ? TIER[curPlan.interval] ?? 0 : 0;
+          const nextUpgrade = [...list]
+            .sort((a, b) => (TIER[a.interval] ?? 0) - (TIER[b.interval] ?? 0))
+            .find((p) => (TIER[p.interval] ?? 0) > curTier);
+          if (nextUpgrade) return nextUpgrade.id;
+        }
+        return (
+          list.find((p) => p.interval === "month")?.id ??
+          list.find((p) => p.recommended)?.id ??
+          list[0]?.id ??
+          null
+        );
+      });
     } catch (error) {
       setPlansError(describeError(error, "We couldn't load subscription plans."));
     } finally {
       setPlansLoading(false);
     }
-  }, []);
+  }, [user?.organiserSubscription?.planId]);
 
   useEffect(() => {
     void loadPlans();
-  }, [loadPlans]);
+    void loadPendingPayment();
+  }, [loadPlans, loadPendingPayment]);
+
+  const handleRefreshSubscription = async () => {
+    setRefreshingStatus(true);
+    try {
+      await Promise.all([
+        loadPlans(),
+        loadPendingPayment(),
+        refreshOrganiserSubscription().catch(() => {}),
+      ]);
+    } finally {
+      setRefreshingStatus(false);
+    }
+  };
 
   useEffect(() => {
     if (!submitting) return;
@@ -205,15 +262,18 @@ function ManualSubscribeCheckout() {
   }, [submitting]);
 
   const activePlan = plans.find((p) => p.id === selectedPlanId) ?? null;
+  const currentPlan = currentSub ? plans.find((p) => p.id === currentSub.planId) ?? null : null;
   /** A returning organiser managing an existing plan, vs. a first-time subscriber. */
-  const isChangingPlan = !!user?.organiserSubscription || !!user?.organisation;
+  const isChangingPlan = !!currentSub || !!user?.organisation;
 
   if (!isLoading && !user?.isDemo && !user?.serverRoles?.includes("organizer_owner") && user?.organiserApplication?.status !== "PENDING_PAYMENT") {
     return <Redirect href={"/organiser" as any} />;
   }
 
-  const goToMethods = async () => {
-    if (!activePlan) return;
+  const goToMethods = async (overridePlan?: SubscriptionPlan | null) => {
+    const target = overridePlan ?? activePlan;
+    if (!target) return;
+    if (overridePlan) setSelectedPlanId(overridePlan.id);
     setResolvingMethods(true);
     setMethodsError(null);
     try {
@@ -839,45 +899,150 @@ function ManualSubscribeCheckout() {
   }
 
   // step === "plan"
+  const TIER_RANK: Record<SubscriptionInterval, number> = {
+    post: 1,
+    month: 2,
+    quarter: 3,
+    year: 4,
+  };
+  const currentTierRank = currentPlan ? TIER_RANK[currentPlan.interval] ?? 0 : 0;
+  const selectedTierRank = activePlan ? TIER_RANK[activePlan.interval] ?? 0 : 0;
+  const isRenewingSame = Boolean(currentSub && activePlan && activePlan.id === currentSub.planId);
+  const isUpgradingSelected = Boolean(
+    currentSub && activePlan && selectedTierRank > currentTierRank,
+  );
+
+  const ctaLabel = resolvingMethods
+    ? "Loading…"
+    : !activePlan
+    ? "Continue"
+    : isRenewingSame
+    ? activePlan.interval === "post"
+      ? `Buy more posts · ${activePlan.price.toLocaleString()} RWF`
+      : `Renew ${activePlan.name} · ${activePlan.price.toLocaleString()} RWF`
+    : isUpgradingSelected
+    ? `Upgrade to ${activePlan.name} · ${activePlan.price.toLocaleString()} RWF`
+    : isChangingPlan
+    ? `Switch to ${activePlan.name} · ${activePlan.price.toLocaleString()} RWF`
+    : `Continue · ${activePlan.price.toLocaleString()} RWF`;
+
+  const headerRefreshSlot = (
+    <Pressable
+      onPress={() => void handleRefreshSubscription()}
+      disabled={refreshingStatus}
+      accessibilityRole="button"
+      accessibilityLabel="Refresh subscription status"
+      style={({ pressed }) => [
+        styles.subHeaderRefreshBtn,
+        {
+          backgroundColor: palette.dark
+            ? "rgba(255, 255, 255, 0.08)"
+            : "rgba(15, 23, 42, 0.06)",
+          borderColor: palette.line,
+          opacity: pressed ? 0.72 : 1,
+        },
+      ]}
+    >
+      {refreshingStatus ? (
+        <ActivityIndicator size="small" color={palette.blue} />
+      ) : (
+        <Ionicons name="refresh-outline" size={18} color={palette.blue} />
+      )}
+    </Pressable>
+  );
+
   return (
     <View style={[styles.root, { backgroundColor: palette.canvas }]}>
       <OrganiserAtmosphere />
-      <OrganiserFlowHeader title={isChangingPlan ? "Change plan" : "Choose access"} step={2} />
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 40 }]} showsVerticalScrollIndicator={false}>
-        <View style={styles.headerBlock}>
-          <Text style={[styles.title, { color: palette.text, fontSize: 19, letterSpacing: -0.3 }]}>
-            {isChangingPlan ? "Change your plan" : "Choose your organiser access"}
-          </Text>
-          <Text style={[styles.subtitle, { color: palette.muted }]}>
-            {isChangingPlan
-              ? "Pick a new plan to replace your current one. It starts as soon as we confirm payment."
-              : "Pay once for a few posts, or subscribe to keep posting. Complete payment with Mobile Money."}
-          </Text>
-        </View>
+      {isChangingPlan ? (
+        <PortalScreenHeader
+          title="Subscription"
+          subtitle={currentPlan?.name ?? "Manage your access"}
+          rightSlot={headerRefreshSlot}
+        />
+      ) : (
+        <OrganiserFlowHeader title="Choose access" step={2} />
+      )}
+
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 40 }]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshingStatus}
+            onRefresh={() => void handleRefreshSubscription()}
+            tintColor={palette.blue}
+          />
+        }
+      >
+        {/* Active Plan + Live Countdown + Quick Actions */}
+        {currentSub ? (
+          <OrganiserSubscriptionCard
+            subscription={currentSub}
+            currentPlan={currentPlan}
+            pendingPayment={pendingPayment}
+            onTrackPayments={() => router.push("/organiser/payments" as any)}
+            onRenewNow={currentPlan ? () => void goToMethods(currentPlan) : undefined}
+          />
+        ) : pendingPayment ? (
+          <Pressable
+            onPress={() => router.push("/organiser/payments" as any)}
+            accessibilityRole="button"
+            style={[
+              styles.subPendingCard,
+              { backgroundColor: palette.surface, borderColor: `${palette.blue}44` },
+            ]}
+          >
+            <View style={[styles.subPendingIcon, { backgroundColor: palette.blueSoft }]}>
+              <Ionicons name="time-outline" size={18} color={palette.blue} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.subPendingTitle, { color: palette.text }]} numberOfLines={1}>
+                {pendingPayment.plan.name} under review
+              </Text>
+              <Text style={[styles.subPendingSub, { color: palette.muted }]} numberOfLines={1}>
+                Ref #{pendingPayment.reference} · Tap to track payment
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={palette.blue} />
+          </Pressable>
+        ) : null}
+
+        <Text style={[styles.title, { color: palette.text, fontSize: 16, letterSpacing: -0.2 }]}>
+          {currentSub ? "Upgrade or switch plan" : "Choose a plan"}
+        </Text>
 
         {plansLoading ? (
           <View style={styles.inlineState}>
-            <ActivityIndicator color={colors.primary} />
-            <Text style={[styles.statusText, { color: colors.mutedForeground }]}>Loading plans…</Text>
+            <ActivityIndicator color={palette.blue} />
+            <Text style={[styles.statusText, { color: palette.muted }]}>Loading plans…</Text>
           </View>
         ) : plansError ? (
           <OrganiserSurface style={[styles.errorCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
-            <Ionicons name="cloud-offline-outline" size={36} color={colors.destructive} />
-            <Text style={[styles.statusText, { color: colors.mutedForeground }]}>{plansError}</Text>
-            <Pressable style={[styles.smallBtn, { backgroundColor: colors.primary }]} onPress={() => void loadPlans()} accessibilityRole="button">
+            <Ionicons name="cloud-offline-outline" size={34} color={palette.danger} />
+            <Text style={[styles.statusText, { color: palette.muted }]}>{plansError}</Text>
+            <Pressable
+              style={[styles.smallBtn, { backgroundColor: palette.blue, borderRadius: 999 }]}
+              onPress={() => void loadPlans()}
+              accessibilityRole="button"
+            >
               <Text style={styles.smallBtnText}>Try again</Text>
             </Pressable>
           </OrganiserSurface>
         ) : sortedPlans.length === 0 ? (
           <OrganiserSurface style={[styles.errorCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
-            <Ionicons name="pricetags-outline" size={36} color={colors.mutedForeground} />
-            <Text style={[styles.statusText, { color: colors.mutedForeground }]}>No plans are available right now.</Text>
+            <Ionicons name="pricetags-outline" size={34} color={palette.muted} />
+            <Text style={[styles.statusText, { color: palette.muted }]}>No plans are available right now.</Text>
           </OrganiserSurface>
         ) : (
           <View style={styles.gridContainer}>
             {sortedPlans.map((plan) => {
               const selected = plan.id === selectedPlanId;
-              const isRecommended = plan.interval === "month";
+              const isCurrent = Boolean(currentSub && plan.id === currentSub.planId);
+              const isUpgradeOption = Boolean(
+                currentSub && (TIER_RANK[plan.interval] ?? 0) > currentTierRank,
+              );
+              const isRecommended = !currentSub && plan.interval === "month";
               const billingPeriod =
                 plan.interval === "month"
                   ? "/ month"
@@ -913,27 +1078,53 @@ function ManualSubscribeCheckout() {
                     style={[
                       styles.gridCard,
                       {
-                        backgroundColor: selected
-                          ? (palette.dark ? "rgba(56,189,248,0.08)" : "rgba(14,165,233,0.06)")
-                          : palette.surface,
+                        backgroundColor: selected ? palette.blueSoft : palette.surface,
                         borderColor: selected
-                          ? palette.accent
+                          ? palette.blue
+                          : isCurrent
+                          ? `${palette.positive}66`
                           : isRecommended
-                          ? (palette.dark ? "rgba(56,189,248,0.45)" : "rgba(14,165,233,0.4)")
+                          ? `${palette.blue}55`
                           : palette.line,
                         borderWidth: selected ? 2 : 1,
                       },
                     ]}
                   >
-                    {/* Top Row: Badge or space + Radio Indicator */}
+                    {/* Top Row: Current / Upgrade / Recommended Badge + Radio */}
                     <View style={styles.gridCardTopRow}>
-                      {isRecommended ? (
-                        <View style={[styles.heroBadgePill, { backgroundColor: palette.accent }]}>
-                          <Text style={styles.heroBadgeText}>RECOMMENDED</Text>
+                      {isCurrent ? (
+                        <View
+                          style={[
+                            styles.heroBadgePill,
+                            { backgroundColor: `${palette.positive}22` },
+                          ]}
+                        >
+                          <Text style={[styles.heroBadgeText, { color: palette.positive }]}>
+                            CURRENT
+                          </Text>
+                        </View>
+                      ) : isUpgradeOption ? (
+                        <View style={[styles.heroBadgePill, { backgroundColor: palette.blue }]}>
+                          <Text style={[styles.heroBadgeText, { color: palette.onBlue }]}>
+                            UPGRADE
+                          </Text>
+                        </View>
+                      ) : isRecommended ? (
+                        <View style={[styles.heroBadgePill, { backgroundColor: palette.blue }]}>
+                          <Text style={[styles.heroBadgeText, { color: palette.onBlue }]}>
+                            POPULAR
+                          </Text>
                         </View>
                       ) : plan.badge && plan.badge !== "Recommended" ? (
-                        <View style={[styles.subBadgePill, { backgroundColor: palette.surfaceRaised, borderColor: palette.line }]}>
-                          <Text style={[styles.subBadgeText, { color: palette.muted }]}>{plan.badge}</Text>
+                        <View
+                          style={[
+                            styles.subBadgePill,
+                            { backgroundColor: palette.surfaceRaised, borderColor: palette.line },
+                          ]}
+                        >
+                          <Text style={[styles.subBadgeText, { color: palette.muted }]}>
+                            {plan.badge}
+                          </Text>
                         </View>
                       ) : (
                         <View style={{ height: 22 }} />
@@ -943,25 +1134,36 @@ function ManualSubscribeCheckout() {
                         style={[
                           styles.premiumRadio,
                           {
-                            borderColor: selected ? palette.accent : palette.line,
-                            backgroundColor: selected ? (palette.dark ? "rgba(56,189,248,0.18)" : "rgba(14,165,233,0.12)") : "transparent",
+                            borderColor: selected ? palette.blue : palette.line,
+                            backgroundColor: selected ? palette.blueSoft : "transparent",
                           },
                         ]}
                       >
-                        {selected ? <View style={[styles.premiumRadioDot, { backgroundColor: palette.accent }]} /> : null}
+                        {selected ? (
+                          <View style={[styles.premiumRadioDot, { backgroundColor: palette.blue }]} />
+                        ) : null}
                       </View>
                     </View>
 
                     {/* Middle: Plan Name & Tagline */}
                     <View style={styles.gridCardMiddle}>
                       <Text style={[styles.gridPlanName, { color: palette.text }]}>{plan.name}</Text>
-                      <Text style={[styles.gridPlanSubtext, { color: palette.muted }]}>{highlightSubtext}</Text>
+                      <Text style={[styles.gridPlanSubtext, { color: palette.muted }]}>
+                        {highlightSubtext}
+                      </Text>
                     </View>
 
                     {/* Bottom: Price */}
                     <View style={styles.gridCardPriceBlock}>
                       <View style={styles.priceRowInline}>
-                        <Text style={[styles.priceCurrencyTag, { color: isRecommended ? palette.accent : palette.muted }]}>RWF</Text>
+                        <Text
+                          style={[
+                            styles.priceCurrencyTag,
+                            { color: selected ? palette.blue : palette.muted },
+                          ]}
+                        >
+                          RWF
+                        </Text>
                         <Text style={[styles.gridPriceNumber, { color: palette.text }]}>
                           {plan.price.toLocaleString()}
                         </Text>
@@ -978,14 +1180,22 @@ function ManualSubscribeCheckout() {
         )}
 
         <Pressable
-          disabled={!activePlan}
-          style={[styles.primaryPayBtn, { backgroundColor: colors.primary, marginTop: 4, opacity: activePlan ? 1 : 0.6 }]}
+          disabled={!activePlan || resolvingMethods}
+          style={({ pressed }) => [
+            styles.primaryPayBtn,
+            {
+              backgroundColor: palette.blue,
+              borderRadius: 999,
+              marginTop: 2,
+              opacity: !activePlan ? 0.5 : pressed ? 0.88 : 1,
+            },
+          ]}
           onPress={() => void goToMethods()}
+          accessibilityRole="button"
         >
-          {resolvingMethods ? <ActivityIndicator color="#fff" /> : null}
-          <Text style={styles.primaryPayBtnText}>{resolvingMethods ? "Loading…" : "Continue"}</Text>
+          {resolvingMethods ? <ActivityIndicator color="#FFFFFF" /> : null}
+          <Text style={styles.primaryPayBtnText}>{ctaLabel}</Text>
         </Pressable>
-
       </ScrollView>
     </View>
   );
@@ -3086,5 +3296,61 @@ const styles = StyleSheet.create({
   backLinkText: {
     fontSize: 13,
     fontFamily: "Inter_600SemiBold",
+  },
+  subHeaderRefreshBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  subPendingCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    padding: 14,
+    borderRadius: 18,
+    borderWidth: 1,
+  },
+  subPendingIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  subPendingTitle: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+  },
+  subPendingSub: {
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    marginTop: 1,
+  },
+  subFeaturesCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 14,
+    gap: 10,
+  },
+  subFeaturesTitle: {
+    fontSize: 13.5,
+    fontFamily: "Inter_700Bold",
+  },
+  subFeaturesList: {
+    gap: 7,
+  },
+  subFeatureRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  subFeatureText: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontFamily: "Inter_400Regular",
   },
 });
