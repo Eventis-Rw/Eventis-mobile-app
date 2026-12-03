@@ -75,7 +75,6 @@ export function ProfileHeader({
           accessibilityLabel={isBusiness ? "Change business logo" : "Change profile photo"}
           style={({ pressed }) => [
             styles.avatar,
-            isBusiness && styles.logo,
             { backgroundColor: imageUrl ? colors.card : colors.primary, borderColor: colors.border },
             { opacity: pressed ? 0.85 : 1 },
           ]}
@@ -83,7 +82,7 @@ export function ProfileHeader({
           {imageUrl ? (
             <Image
               source={{ uri: imageUrl }}
-              style={[styles.avatarImg, isBusiness && styles.logo]}
+              style={styles.avatarImg}
               accessibilityLabel={isBusiness ? `${displayName} logo` : "Profile photo"}
             />
           ) : (
@@ -233,7 +232,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     overflow: "hidden",
   },
-  logo: { borderRadius: 18 },
   avatarImg: { width: "100%", height: "100%", borderRadius: 36 },
   avatarLetter: { color: "#FFFFFF", fontSize: 28, fontFamily: "Inter_700Bold" },
   identity: { flex: 1, minWidth: 0, gap: 2 },

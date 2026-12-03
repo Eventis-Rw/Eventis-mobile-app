@@ -1,3 +1,4 @@
+import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback } from "react";
 import { Pressable, StyleSheet, Text } from "react-native";
 import Animated, {
@@ -6,7 +7,7 @@ import Animated, {
   withSpring,
 } from "react-native-reanimated";
 
-import { useColors } from "@/hooks/useColors";
+import { useTheme } from "@/context/ThemeContext";
 
 interface CategoryPillProps {
   category: string;
@@ -14,23 +15,69 @@ interface CategoryPillProps {
   onPress: (category: string) => void;
 }
 
+const CATEGORY_ICONS: Record<
+  string,
+  { active: keyof typeof Ionicons.glyphMap; inactive: keyof typeof Ionicons.glyphMap }
+> = {
+  Music: { active: "musical-notes", inactive: "musical-notes-outline" },
+  Sports: { active: "football", inactive: "football-outline" },
+  Business: { active: "briefcase", inactive: "briefcase-outline" },
+  Food: { active: "restaurant", inactive: "restaurant-outline" },
+  Tech: { active: "hardware-chip", inactive: "hardware-chip-outline" },
+  Art: { active: "color-palette", inactive: "color-palette-outline" },
+  Nightlife: { active: "moon", inactive: "moon-outline" },
+  Community: { active: "people", inactive: "people-outline" },
+};
+
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export function CategoryPill({ category, isSelected, onPress }: CategoryPillProps) {
-  const colors = useColors();
+  const { scheme } = useTheme();
+  const isDark = scheme === "dark";
   const scale = useSharedValue(1);
+  const iconSpec = CATEGORY_ICONS[category];
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
   }));
 
   const handlePressIn = useCallback(() => {
-    scale.value = withSpring(0.93, { damping: 15 });
+    scale.value = withSpring(0.94, { damping: 16, stiffness: 320 });
   }, [scale]);
 
   const handlePressOut = useCallback(() => {
-    scale.value = withSpring(1, { damping: 15 });
+    scale.value = withSpring(1, { damping: 16, stiffness: 320 });
   }, [scale]);
+
+  const bgColor = isSelected
+    ? isDark
+      ? "#FFFFFF"
+      : "#0A1022"
+    : isDark
+      ? "rgba(255, 255, 255, 0.08)"
+      : "rgba(10, 16, 34, 0.05)";
+
+  const borderColor = isSelected
+    ? isDark
+      ? "#FFFFFF"
+      : "#0A1022"
+    : isDark
+      ? "rgba(255, 255, 255, 0.12)"
+      : "rgba(10, 16, 34, 0.09)";
+
+  const labelColor = isSelected
+    ? isDark
+      ? "#09090B"
+      : "#FFFFFF"
+    : isDark
+      ? "rgba(255, 255, 255, 0.84)"
+      : "#1E293B";
+
+  const iconColor = isSelected
+    ? labelColor
+    : isDark
+      ? "rgba(255, 255, 255, 0.64)"
+      : "#475569";
 
   return (
     <AnimatedPressable
@@ -40,21 +87,27 @@ export function CategoryPill({ category, isSelected, onPress }: CategoryPillProp
         styles.pill,
         animatedStyle,
         {
-          backgroundColor: isSelected
-            ? colors.primary
-            : colors.card,
-          borderColor: isSelected ? colors.primary : colors.border,
+          backgroundColor: bgColor,
+          borderColor,
         },
       ]}
       onPress={() => onPress(category)}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
     >
+      {iconSpec ? (
+        <Ionicons
+          name={isSelected ? iconSpec.active : iconSpec.inactive}
+          size={14}
+          color={iconColor}
+        />
+      ) : null}
       <Text
+        numberOfLines={1}
         style={[
           styles.text,
           {
-            color: isSelected ? colors.primaryForeground : colors.mutedForeground,
+            color: labelColor,
             fontFamily: isSelected ? "Inter_600SemiBold" : "Inter_500Medium",
           },
         ]}
@@ -67,17 +120,20 @@ export function CategoryPill({ category, isSelected, onPress }: CategoryPillProp
 
 const styles = StyleSheet.create({
   pill: {
-    minHeight: 40,
+    height: 36,
     flexShrink: 0,
+    flexDirection: "row",
+    alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 20,
-    borderWidth: 1,
+    gap: 6,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
     marginRight: 8,
   },
   text: {
-    fontSize: 12,
-    letterSpacing: 0.15,
+    fontSize: 13,
+    letterSpacing: -0.1,
+    lineHeight: 16,
   },
 });

@@ -111,37 +111,83 @@ export function OrganisationFields({
   return (
     <View style={[styles.section, { backgroundColor: palette.surface, borderColor: palette.line }]}>
       {cropPhoto && <ProfilePhotoCrop photo={cropPhoto} onCancel={() => setCropPhoto(undefined)} onSave={uri => { onLogoChange(uri); setCropPhoto(undefined); }} />}
-      {showLogo && <View style={styles.logoRow}>
-        <Pressable
-          onPress={pickLogo}
-          style={[styles.logo, { backgroundColor: palette.surfaceRaised, borderColor: palette.line }]}
-          accessibilityRole="button"
-          accessibilityLabel={logoUri ? "Change organisation logo" : "Add organisation logo"}
-        >
-          {logoUri ? (
-            <Image source={{ uri: logoUri }} style={styles.logoImg} />
-          ) : (
-            <Ionicons name="camera-outline" size={26} color={palette.muted} />
-          )}
-        </Pressable>
-        <View style={styles.logoCopy}>
-          <Text style={[styles.label, { color: palette.text }]}>
-            Brand image <Text style={{ color: palette.muted }}>(optional)</Text>
-          </Text>
-          <Text style={[styles.hint, { color: palette.muted }]}>Shown on events and your public profile.</Text>
-          <View style={styles.logoActions}>
-            <Pressable onPress={pickLogo} hitSlop={6} accessibilityRole="button">
-              <Text style={[styles.link, { color: palette.accent }]}>{logoUri ? "Change" : "Choose image"}</Text>
-            </Pressable>
-            {logoUri && (
-              <Pressable onPress={() => onLogoChange(undefined)} hitSlop={6} accessibilityRole="button" accessibilityLabel="Remove organisation image">
-                <Text style={[styles.link, { color: colors.destructive }]}>Remove</Text>
+      {showLogo && (
+        <View style={styles.logoRow}>
+          <Pressable
+            onPress={pickLogo}
+            style={({ pressed }) => [
+              styles.logoWrap,
+              { opacity: pressed ? 0.85 : 1 },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={logoUri ? "Change organisation logo" : "Add organisation logo"}
+          >
+            <View
+              style={[
+                styles.logo,
+                { backgroundColor: palette.surfaceRaised, borderColor: palette.line },
+              ]}
+            >
+              {logoUri ? (
+                <Image source={{ uri: logoUri }} style={styles.logoImg} />
+              ) : (
+                <Ionicons name="business-outline" size={28} color={palette.muted} />
+              )}
+            </View>
+            <View
+              style={[
+                styles.logoBadge,
+                { backgroundColor: palette.blue, borderColor: palette.surface },
+              ]}
+            >
+              <Ionicons name="camera" size={12} color={palette.onBlue} />
+            </View>
+          </Pressable>
+          <View style={styles.logoCopy}>
+            <Text style={[styles.label, { color: palette.text }]}>
+              Brand logo <Text style={{ color: palette.muted, fontFamily: "Inter_400Regular" }}>(optional)</Text>
+            </Text>
+            <Text style={[styles.hint, { color: palette.muted }]}>
+              Shown on events and your public profile.
+            </Text>
+            <View style={styles.logoActions}>
+              <Pressable
+                onPress={pickLogo}
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.logoPill,
+                  { backgroundColor: palette.blueSoft, opacity: pressed ? 0.78 : 1 },
+                ]}
+              >
+                <Ionicons name="images-outline" size={13} color={palette.blue} />
+                <Text style={[styles.logoPillText, { color: palette.blue }]}>
+                  {logoUri ? "Change" : "Choose image"}
+                </Text>
               </Pressable>
-            )}
+              {logoUri ? (
+                <Pressable
+                  onPress={() => onLogoChange(undefined)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove organisation image"
+                  style={({ pressed }) => [
+                    styles.logoPill,
+                    {
+                      backgroundColor: `${palette.danger}16`,
+                      opacity: pressed ? 0.78 : 1,
+                    },
+                  ]}
+                >
+                  <Ionicons name="trash-outline" size={13} color={palette.danger} />
+                  <Text style={[styles.logoPillText, { color: palette.danger }]}>Remove</Text>
+                </Pressable>
+              ) : null}
+            </View>
+            {logoError ? (
+              <Text style={[styles.error, { color: palette.danger }]}>{logoError}</Text>
+            ) : null}
           </View>
-          {logoError && <Text style={[styles.error, { color: colors.destructive }]}>{logoError}</Text>}
         </View>
-      </View>}
+      )}
 
       <FormField
         label="Organisation name"
@@ -215,7 +261,7 @@ export function FormField({
     <View style={styles.field}>
       <Text style={[styles.label, { color: palette.text }]}>
         {label}
-        {required && <Text style={{ color: palette.accent }}> *</Text>}
+        {required && <Text style={{ color: palette.blue }}> *</Text>}
       </Text>
       <View
         style={[
@@ -273,19 +319,39 @@ const styles = StyleSheet.create({
     gap: 20,
   },
   logoRow: { flexDirection: "row", alignItems: "center", gap: 14 },
+  logoWrap: { position: "relative" },
   logo: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
+    width: 74,
+    height: 74,
+    borderRadius: 37,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
   },
-  logoImg: { width: "100%", height: "100%" },
+  logoBadge: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  logoImg: { width: "100%", height: "100%", borderRadius: 999 },
   logoCopy: { flex: 1, gap: 3 },
-  logoActions: { flexDirection: "row", gap: 16, marginTop: 4 },
-  link: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  logoActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 6 },
+  logoPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    height: 30,
+    paddingHorizontal: 11,
+    borderRadius: 999,
+  },
+  logoPillText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
   field: { gap: 6 },
   label: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
   inputWrap: {

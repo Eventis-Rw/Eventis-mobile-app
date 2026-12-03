@@ -259,29 +259,27 @@ export default function LoginScreen() {
             entering={Platform.OS !== "web" ? FadeInDown.delay(240).duration(450).springify() : undefined}
             style={styles.socialRow}
           >
-            {Platform.OS !== "ios" || Boolean(process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID?.trim()) ? (
-              <Pressable
-                onPress={() => handleSocialSignIn("google")}
-                disabled={loading || !!socialLoading}
-                style={({ pressed }) => [
-                  styles.googleBtn,
-                  { opacity: pressed || socialLoading === "google" ? 0.8 : 1 },
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel="Continue with Google"
-              >
-                {socialLoading === "google" ? (
-                  <ActivityIndicator size="small" color="#1F2937" />
-                ) : (
-                  <>
-                    <GoogleIcon size={18} />
-                    <Text style={styles.googleBtnText}>
-                      {Platform.OS === "ios" ? "Google" : "Continue with Google"}
-                    </Text>
-                  </>
-                )}
-              </Pressable>
-            ) : null}
+            <Pressable
+              onPress={() => handleSocialSignIn("google")}
+              disabled={loading || !!socialLoading}
+              style={({ pressed }) => [
+                styles.googleBtn,
+                { opacity: pressed || socialLoading === "google" ? 0.8 : 1 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Google"
+            >
+              {socialLoading === "google" ? (
+                <ActivityIndicator size="small" color="#1F2937" />
+              ) : (
+                <>
+                  <GoogleIcon size={18} />
+                  <Text style={styles.googleBtnText}>
+                    {Platform.OS === "ios" ? "Google" : "Continue with Google"}
+                  </Text>
+                </>
+              )}
+            </Pressable>
 
             {Platform.OS === "ios" ? (
               <Pressable

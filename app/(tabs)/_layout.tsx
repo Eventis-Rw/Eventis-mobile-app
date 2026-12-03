@@ -1,6 +1,8 @@
 import { useRequireAccount } from "@/context/AccountPromptContext";
+import { ChromeVisibilityProvider, useChromeVisibility } from "@/context/ChromeVisibilityContext";
 import { BlurView } from "expo-blur";
 import { Tabs, useRouter } from "expo-router";
+import { type BottomTabBarProps } from "expo-router/tabs";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -12,6 +14,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -34,6 +37,7 @@ interface TabIconProps {
   focused: boolean;
   activeIcon: keyof typeof Ionicons.glyphMap;
   inactiveIcon: keyof typeof Ionicons.glyphMap;
+  activeColor?: string;
   badgeCount?: number;
   isCreate?: boolean;
   isDisabled?: boolean;
@@ -46,6 +50,7 @@ function TabIcon({
   focused,
   activeIcon,
   inactiveIcon,
+  activeColor,
   badgeCount,
   isCreate = false,
   isDisabled = false,
@@ -55,116 +60,107 @@ function TabIcon({
   const { scheme } = useTheme();
   const isDark = scheme === "dark";
   const scaleAnim = useRef(new Animated.Value(1)).current;
+  const resolvedActiveColor =
+    activeColor ?? (typeof color === "string" ? color : colors.primary);
+  const resolvedTint = isDisabled
+    ? colors.disabled
+    : focused
+    ? resolvedActiveColor
+    : typeof color === "string"
+    ? color
+    : colors.mutedForeground;
 
   useEffect(() => {
     if (focused) {
       Animated.sequence([
         Animated.timing(scaleAnim, {
-          toValue: 1.14,
-          duration: 100,
+          toValue: 1.12,
+          duration: 95,
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
         Animated.spring(scaleAnim, {
           toValue: 1,
-          friction: 4,
-          tension: 40,
+          friction: 5,
+          tension: 50,
           useNativeDriver: USE_NATIVE_DRIVER,
         }),
       ]).start();
     }
   }, [focused, scaleAnim]);
 
-  if (isCreate) {
-    return (
-      <Animated.View
-        style={[
-          styles.iconSlot,
-          label && styles.labelledSlot,
-          { transform: [{ scale: scaleAnim }] },
-        ]}
-      >
-        <View
-          style={[
-            styles.createSquircle,
-            label && styles.createSquircleLabelled,
-            {
-              borderColor: focused
-                ? colors.primary
-                : isDark
-                ? "rgba(255, 255, 255, 0.28)"
-                : "rgba(0, 0, 0, 0.22)",
-              backgroundColor: focused
-                ? `${colors.primary}1A`
-                : isDark
-                ? "rgba(255, 255, 255, 0.06)"
-                : "rgba(0, 0, 0, 0.04)",
-            },
-          ]}
-        >
-          <Ionicons
-            name="add"
-            size={label ? 20 : 22}
-            color={focused ? colors.primary : colors.foreground}
-          />
-        </View>
-        {label ? (
-          <Text numberOfLines={1} style={[styles.iconLabel, { color: focused ? colors.primary : color }]}>
-            {label}
-          </Text>
-        ) : null}
-        {focused && !label && <View style={[styles.activeDot, { backgroundColor: colors.primary }]} />}
-      </Animated.View>
-    );
-  }
-
   return (
     <Animated.View
       style={[
         styles.iconSlot,
-        label && styles.labelledSlot,
         isDisabled && styles.disabledSlot,
         { transform: [{ scale: scaleAnim }] },
       ]}
     >
-      <Ionicons
-        name={focused ? activeIcon : inactiveIcon}
-        size={label ? 22 : 24}
-        color={isDisabled ? colors.disabled : focused ? colors.primary : (typeof color === "string" ? color : colors.foreground)}
-      />
+      <View style={styles.iconBox}>
+        {isCreate ? (
+          <View
+            style={[
+              styles.createSquircle,
+              {
+                borderColor: focused
+                  ? resolvedActiveColor
+                  : isDark
+                  ? "rgba(255, 255, 255, 0.30)"
+                  : "rgba(0, 0, 0, 0.24)",
+                backgroundColor: focused
+                  ? `${resolvedActiveColor}1F`
+                  : isDark
+                  ? "rgba(255, 255, 255, 0.08)"
+                  : "rgba(0, 0, 0, 0.05)",
+              },
+            ]}
+          >
+            <Ionicons
+              name="add"
+              size={18}
+              color={focused ? resolvedActiveColor : colors.foreground}
+            />
+          </View>
+        ) : (
+          <Ionicons
+            name={focused ? activeIcon : inactiveIcon}
+            size={22}
+            color={resolvedTint}
+          />
+        )}
+
+        {/* Unread message badge anchored directly to the icon box */}
+        {badgeCount !== undefined && badgeCount > 0 && (
+          <View
+            style={[
+              styles.tabBadge,
+              {
+                backgroundColor: "#38BDF8",
+                borderColor: isDark ? "#121216" : "#FFFFFF",
+              },
+            ]}
+          >
+            <Text style={styles.tabBadgeText}>
+              {badgeCount > 99 ? "99+" : badgeCount}
+            </Text>
+          </View>
+        )}
+      </View>
+
       {label ? (
         <Text
           numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.85}
           style={[
             styles.iconLabel,
-            { color: isDisabled ? colors.disabled : focused ? colors.primary : color },
+            focused && styles.iconLabelActive,
+            { color: resolvedTint },
           ]}
         >
           {label}
         </Text>
       ) : null}
-
-      {/* Unread message badge */}
-      {badgeCount !== undefined && badgeCount > 0 && (
-        <View
-          style={[
-            styles.tabBadge,
-            label ? { top: -1, right: 14 } : null,
-            {
-              backgroundColor: "#38BDF8",
-              borderColor: isDark ? "#000000" : "#FFFFFF",
-            },
-          ]}
-        >
-          <Text style={styles.tabBadgeText}>
-            {badgeCount > 99 ? "99+" : badgeCount}
-          </Text>
-        </View>
-      )}
-
-      {/* Active micro indicator dot */}
-      {focused && !isDisabled && !label && (
-        <View style={[styles.activeDot, { backgroundColor: colors.primary }]} />
-      )}
     </Animated.View>
   );
 }
@@ -288,7 +284,180 @@ const HIDDEN_TAB_OPTIONS = {
   tabBarItemStyle: { display: "none" as const },
 };
 
-function TabLayout() {
+const HIDDEN_TAB_NAMES = new Set(["tickets", "settings", "profile"]);
+
+function FloatingPillTabBar({
+  state,
+  descriptors,
+  emitter,
+  navigateToTab,
+  bottomOffset,
+  isSignedIn,
+}: BottomTabBarProps & { bottomOffset: number; isSignedIn: boolean }) {
+  const { progress, showChrome } = useChromeVisibility();
+  const { width: windowWidth } = useWindowDimensions();
+  const colors = useColors();
+  const { scheme } = useTheme();
+  const isDark = scheme === "dark";
+  const isIOS = Platform.OS === "ios";
+  const isWeb = Platform.OS === "web";
+
+  // Always bring the top bar back when switching tabs.
+  useEffect(() => {
+    showChrome();
+  }, [state.index, showChrome]);
+
+  const focusedRoute = state.routes[state.index];
+  const focusedStyle = focusedRoute
+    ? StyleSheet.flatten(descriptors[focusedRoute.key]?.options?.tabBarStyle)
+    : undefined;
+  if (focusedStyle?.display === "none") {
+    return null;
+  }
+
+  const visibleRoutes = state.routes.filter((route) => {
+    if (!isSignedIn) return route.name === "index";
+    if (HIDDEN_TAB_NAMES.has(route.name)) return false;
+    const itemStyle = StyleSheet.flatten(descriptors[route.key]?.options?.tabBarItemStyle);
+    return itemStyle?.display !== "none";
+  });
+  const isCompact = visibleRoutes.length === 1;
+  // Glide the standalone Home circle from center to left (16px inset) when scrolling down.
+  const compactLeftShift = Math.max(0, (windowWidth - 32 - 68) / 2);
+  const compactTranslateX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -compactLeftShift],
+  });
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[styles.floatingTabBarHost, { bottom: bottomOffset }]}
+    >
+      <Animated.View
+        style={[
+          styles.floatingPill,
+          isCompact ? styles.floatingPillCompact : styles.floatingPillFull,
+          isCompact && { transform: [{ translateX: compactTranslateX }] },
+          {
+            backgroundColor: isIOS
+              ? "transparent"
+              : isDark
+              ? "rgba(20, 20, 24, 0.95)"
+              : "rgba(255, 255, 255, 0.95)",
+            borderColor: isDark
+              ? "rgba(255, 255, 255, 0.16)"
+              : "rgba(0, 0, 0, 0.08)",
+            shadowOpacity: isDark ? 0.45 : 0.14,
+          },
+        ]}
+      >
+        {isIOS ? (
+          <View pointerEvents="none" style={styles.pillBlurClip}>
+            <BlurView
+              intensity={88}
+              tint={isDark ? "dark" : "light"}
+              style={StyleSheet.absoluteFill}
+            />
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backgroundColor: isDark
+                    ? "rgba(18, 18, 22, 0.46)"
+                    : "rgba(255, 255, 255, 0.62)",
+                },
+              ]}
+            />
+          </View>
+        ) : isWeb ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.pillBlurClip,
+              {
+                backgroundColor: colors.glass,
+                backdropFilter: "blur(20px)",
+                WebkitBackdropFilter: "blur(20px)",
+              } as any,
+            ]}
+          />
+        ) : null}
+
+        <View
+          role="tablist"
+          style={[
+            styles.floatingPillRow,
+            isCompact && styles.floatingPillRowCompact,
+          ]}
+        >
+          {visibleRoutes.map((route) => {
+            const descriptor = descriptors[route.key];
+            const options = descriptor?.options ?? {};
+            const focused = focusedRoute?.key === route.key;
+            const activeTint = isCompact
+              ? colors.foreground
+              : route.name === "live"
+              ? "#EF4444"
+              : colors.primary;
+            const tint = focused ? activeTint : colors.mutedForeground;
+            const label =
+              options.tabBarAccessibilityLabel ??
+              (typeof options.title === "string" ? options.title : route.name);
+
+            const handlePress = () => {
+              const event = emitter.emit({
+                type: "tabPress",
+                target: route.key,
+                canPreventDefault: true,
+              });
+              if (!focused && !event.defaultPrevented) {
+                navigateToTab(route.key);
+              }
+            };
+
+            const handleLongPress = () => {
+              emitter.emit({
+                type: "tabLongPress",
+                target: route.key,
+              });
+            };
+
+            return (
+              <Pressable
+                key={route.key}
+                onPress={handlePress}
+                onLongPress={handleLongPress}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: focused }}
+                accessibilityLabel={label}
+                testID={options.tabBarButtonTestID}
+                style={({ pressed }) => [
+                  styles.pillTabButton,
+                  isCompact && styles.pillTabButtonCompact,
+                  pressed && {
+                    backgroundColor: isDark
+                      ? "rgba(255, 255, 255, 0.08)"
+                      : "rgba(0, 0, 0, 0.05)",
+                    transform: [{ scale: 0.94 }],
+                  },
+                ]}
+              >
+                {options.tabBarIcon?.({
+                  focused,
+                  color: tint,
+                  size: 22,
+                })}
+              </Pressable>
+            );
+          })}
+        </View>
+      </Animated.View>
+    </View>
+  );
+}
+
+function TabLayoutInner() {
   const router = useRouter();
   const { user, isRestoringOrganiser } = useAuth();
   const requireAccount = useRequireAccount();
@@ -296,62 +465,30 @@ function TabLayout() {
   const postsLeft = user?.organiserSubscription?.postsRemaining ?? 0;
   const { conversations } = useChat();
   const [showOrganizerSheet, setShowOrganizerSheet] = useState(false);
-  const unread = conversations.reduce(
-    (count, item) => count + item.unreadCount,
-    0,
-  );
+  const unread = user
+    ? conversations.reduce((count, item) => count + item.unreadCount, 0)
+    : 0;
   const colors = useColors();
-  const { scheme } = useTheme();
   const insets = useAppSafeAreaInsets();
-  const isDark = scheme === "dark";
-  const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
+  const bottomOffset = isWeb ? 14 : Math.max(insets.bottom - 4, 12);
   return (
     <>
       <Tabs
-        safeAreaInsets={insets}
+        safeAreaInsets={{ ...insets, bottom: 0 }}
+        tabBar={(props) => (
+          <FloatingPillTabBar
+            {...props}
+            bottomOffset={bottomOffset}
+            isSignedIn={Boolean(user)}
+          />
+        )}
         screenOptions={{
           headerShown: false,
           sceneStyle: { backgroundColor: colors.background },
           tabBarShowLabel: false,
           tabBarActiveTintColor: colors.primary,
           tabBarInactiveTintColor: colors.mutedForeground,
-          tabBarItemStyle: styles.item,
-          tabBarStyle: {
-            position: "absolute",
-            backgroundColor: isIOS
-              ? "transparent"
-              : isDark
-              ? "rgba(0, 0, 0, 0.96)"
-              : "rgba(255, 255, 255, 0.94)",
-            borderTopWidth: StyleSheet.hairlineWidth,
-            borderTopColor: isDark
-              ? "rgba(255, 255, 255, 0.10)"
-              : "rgba(0, 0, 0, 0.08)",
-            elevation: 8,
-            shadowColor: "#000000",
-            shadowOffset: { width: 0, height: -4 },
-            shadowOpacity: isDark ? 0.25 : 0.06,
-            shadowRadius: 16,
-            height: mainTabBarHeight(insets.bottom),
-            paddingBottom: isWeb ? 0 : Math.max(insets.bottom - 4, 4),
-            paddingTop: 4,
-          },
-          tabBarBackground: () =>
-            isIOS ? (
-              <BlurView intensity={95} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
-            ) : isWeb ? (
-              <View
-                style={[
-                  StyleSheet.absoluteFill,
-                  {
-                    backgroundColor: colors.glass,
-                    backdropFilter: "blur(20px)",
-                    WebkitBackdropFilter: "blur(20px)",
-                  } as any,
-                ]}
-              />
-            ) : null,
         }}
       >
         <Tabs.Screen
@@ -463,7 +600,8 @@ function TabLayout() {
               <TabIcon
                 activeIcon="videocam"
                 inactiveIcon="videocam-outline"
-                color={focused ? "#EF4444" : color}
+                color={color}
+                activeColor="#EF4444"
                 focused={LIVE_ENABLED && focused}
                 isDisabled={!LIVE_ENABLED}
                 label="Live"
@@ -586,12 +724,84 @@ function TabLayout() {
   );
 }
 
+function TabLayout() {
+  return (
+    <ChromeVisibilityProvider>
+      <TabLayoutInner />
+    </ChromeVisibilityProvider>
+  );
+}
+
 const styles = StyleSheet.create({
+  floatingTabBarHost: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    zIndex: 20,
+    alignItems: "center",
+  },
+  floatingPill: {
+    borderRadius: 999,
+    borderWidth: 1,
+    elevation: 14,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowRadius: 22,
+  },
+  floatingPillFull: {
+    width: "100%",
+    maxWidth: 440,
+    height: 68,
+  },
+  floatingPillCompact: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+  },
+  floatingPillRow: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 7,
+    gap: 2,
+  },
+  floatingPillRowCompact: {
+    paddingHorizontal: 0,
+    gap: 0,
+  },
+  pillTabButton: {
+    flex: 1,
+    height: 54,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 2,
+  },
+  pillTabButtonCompact: {
+    width: 66,
+    height: 66,
+    borderRadius: 33,
+    paddingHorizontal: 0,
+  },
+  pillBlurClip: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 999,
+    overflow: "hidden",
+  },
   iconSlot: {
     alignItems: "center",
-    height: 44,
     justifyContent: "center",
-    width: 48,
+  },
+  iconBox: {
+    width: 28,
+    height: 26,
+    alignItems: "center",
+    justifyContent: "center",
     position: "relative",
   },
   disabledSlot: {
@@ -601,10 +811,14 @@ const styles = StyleSheet.create({
     width: 64,
   },
   iconLabel: {
-    fontSize: 10,
-    fontFamily: "Inter_600SemiBold",
-    marginTop: 1,
-    lineHeight: 12,
+    fontSize: 10.5,
+    fontFamily: "Inter_500Medium",
+    marginTop: 2,
+    lineHeight: 13,
+    textAlign: "center",
+  },
+  iconLabelActive: {
+    fontFamily: "Inter_700Bold",
   },
   activeDot: {
     position: "absolute",
@@ -613,30 +827,25 @@ const styles = StyleSheet.create({
     height: 4,
     borderRadius: 2,
   },
-  createSquircleLabelled: {
-    width: 30,
-    height: 26,
-    borderRadius: 9,
-  },
   createSquircle: {
-    width: 34,
-    height: 32,
-    borderRadius: 10,
+    width: 28,
+    height: 24,
+    borderRadius: 8,
     borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center",
   },
   tabBadge: {
     position: "absolute",
-    top: 1,
-    right: 3,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
+    top: -3,
+    right: -8,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 8.5,
     backgroundColor: "#38BDF8",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 3,
+    paddingHorizontal: 4,
     borderWidth: 1.5,
   },
   tabBadgeText: {
@@ -697,7 +906,7 @@ const styles = StyleSheet.create({
   item: {
     alignItems: "center",
     justifyContent: "center",
-    paddingTop: 2,
+    height: 66,
   },
   disabledItem: {
     opacity: 0.5,

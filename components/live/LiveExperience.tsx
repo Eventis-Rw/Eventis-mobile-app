@@ -58,7 +58,7 @@ export default function LiveScreen() {
   return (
     <>
       <LiveDiscovery
-        rooms={demo.state?.rooms ?? []}
+        rooms={[]}
         busy={false}
         coinBalance={balance}
         onHost={() => setHosting(true)}
