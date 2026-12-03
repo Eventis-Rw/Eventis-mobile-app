@@ -74,12 +74,41 @@ type CompatKeyboardAvoidingViewProps = KeyboardAvoidingViewProps & {
   automaticOffset?: boolean;
 };
 
+function FallbackKeyboardAvoidingView({
+  automaticOffset,
+  keyboardVerticalOffset,
+  behavior,
+  onLayout,
+  ...props
+}: CompatKeyboardAvoidingViewProps) {
+  const [measuredTop, setMeasuredTop] = useState(0);
+  const resolvedOffset =
+    keyboardVerticalOffset !== undefined
+      ? keyboardVerticalOffset
+      : automaticOffset && Platform.OS === "ios"
+      ? measuredTop
+      : 0;
+
+  return (
+    <RNKeyboardAvoidingView
+      {...(props as KeyboardAvoidingViewProps)}
+      behavior={Platform.OS === "ios" ? behavior ?? "padding" : behavior ?? "height"}
+      keyboardVerticalOffset={resolvedOffset}
+      onLayout={(event) => {
+        if (automaticOffset && Platform.OS === "ios") {
+          const y = Math.max(0, Math.round(event.nativeEvent.layout.y));
+          if (y !== measuredTop) setMeasuredTop(y);
+        }
+        onLayout?.(event);
+      }}
+    />
+  );
+}
+
 export const KeyboardAvoidingView: React.ComponentType<CompatKeyboardAvoidingViewProps> =
   native?.KeyboardAvoidingView
     ? (native.KeyboardAvoidingView as unknown as React.ComponentType<CompatKeyboardAvoidingViewProps>)
-    : (({ automaticOffset: _automaticOffset, ...props }) => (
-        <RNKeyboardAvoidingView {...(props as KeyboardAvoidingViewProps)} />
-      ));
+    : FallbackKeyboardAvoidingView;
 
 export type CompatScrollViewProps = ScrollViewProps & {
   children?: React.ReactNode;

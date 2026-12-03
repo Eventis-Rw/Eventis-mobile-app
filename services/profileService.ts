@@ -224,9 +224,28 @@ export function validatePhoneCode(code: string): string | null {
   return /^\d{6}$/.test(code) ? null : "Enter the 6-digit code.";
 }
 
+function isInternalApiMessage(message?: string): boolean {
+  if (!message) return false;
+  return (
+    /\/api\/v\d+\//i.test(message) ||
+    /^cannot\s+(get|post|put|patch|delete|head|options)\s+\//i.test(message) ||
+    /not\s*found\s*:\s*\//i.test(message) ||
+    /^request failed(\s+\(\d+\))?$/i.test(message.trim()) ||
+    message.trim() === "This service is temporarily unavailable. Please try again later."
+  );
+}
+
 export function describeProfileError(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) return error.message || fallback;
-  if (error instanceof Error && error.message) return error.message;
+  if (error instanceof ApiError) {
+    if (error.status === 404 || error.status >= 500 || isInternalApiMessage(error.message)) {
+      return fallback;
+    }
+    return error.message || fallback;
+  }
+  if (error instanceof Error && error.message) {
+    if (isInternalApiMessage(error.message)) return fallback;
+    return error.message;
+  }
   return fallback;
 }
 

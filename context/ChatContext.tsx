@@ -11,7 +11,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { AppState, Linking, Platform } from "react-native";
+import { AppState, Linking, Platform, Share } from "react-native";
 import { io, type Socket } from "socket.io-client";
 
 import { useAuth } from "@/context/AuthContext";
@@ -43,6 +43,12 @@ import {
 } from "@/utils/chatActivity";
 import { stripRichMessageTags } from "@/utils/chatRichMessages";
 import { stripGroupCallTag } from "@/utils/groupCallInvite";
+import {
+  canDeleteForEveryone,
+  canEditMessage,
+  hideMessageForMe,
+  readHiddenMessageIds,
+} from "@/utils/messageActions";
 import { extractSharedEventId } from "@/utils/shareEvent";
 
 const PENDING_INVITE_KEY = "@eventis_pending_invite";
@@ -123,6 +129,7 @@ interface ChatContextValue {
     text: string,
   ) => Promise<void>;
   deleteMessage: (conversationId: string, messageId: string) => Promise<void>;
+  deleteMessageForMe: (conversationId: string, messageId: string) => Promise<void>;
   createPoll: (
     conversationId: string,
     question: string,
@@ -164,7 +171,10 @@ interface ChatContextValue {
   /** Contacts who joined during this session, with no conversation yet — for a "newly joined" chat-list row. */
   justJoinedContacts: ChatContact[];
   setActiveConversation: (id: string | null) => void;
-  inviteContact: (contactId: string) => Promise<void>;
+  inviteContact: (
+    contactId: string,
+    channel?: "whatsapp" | "share" | "sms",
+  ) => Promise<void>;
   updateContactName: (contactId: string, name: string) => Promise<void>;
   updateContact: (
     contactId: string,
@@ -400,6 +410,29 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     [contacts, justJoinedContactIds],
   );
 
+  const hiddenMessageIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let active = true;
+    void readHiddenMessageIds("eventis", user?.id).then((ids) => {
+      if (!active) return;
+      hiddenMessageIdsRef.current = ids;
+      if (ids.size > 0) {
+        setAllMessages((current) => current.filter((m) => !ids.has(m.id)));
+        setMessagesByConversation((current) => {
+          const next: Record<string, ChatMessage[]> = {};
+          for (const [convId, list] of Object.entries(current)) {
+            next[convId] = list.filter((m) => !ids.has(m.id));
+          }
+          return next;
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
   const historyRequests = useRef(new Map<string, Set<string>>());
   const loadAttachment = useCallback(async (messageId: string) => {
     return await serviceRef.current.loadAttachment?.(messageId) ?? {};
@@ -410,13 +443,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     historyRequests.current.set(conversationId, sentDuringRequest);
     const isCurrent = () => source === serviceRef.current && historyRequests.current.get(conversationId) === sentDuringRequest;
     try {
-      const messages = await source.getMessages(conversationId, true);
+      const fetched = await source.getMessages(conversationId, true);
       if (!isCurrent()) return;
-      const ids = new Set(messages.map(message => message.id));
+      const hidden = hiddenMessageIdsRef.current;
+      const messages = hidden.size > 0 ? fetched.filter((m) => !hidden.has(m.id)) : fetched;
+      const ids = new Set(fetched.map(message => message.id));
       setError(null);
       setMessagesByConversation(current => {
         const local = (current[conversationId] ?? []).filter(item =>
-          !ids.has(item.id) && (item.status === "pending" || sentDuringRequest.has(item.id)));
+          !ids.has(item.id) && !hidden.has(item.id) && (item.status === "pending" || sentDuringRequest.has(item.id)));
         return { ...current, [conversationId]: [...messages, ...local] };
       });
     } catch {
@@ -728,17 +763,40 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   const editMessage = useCallback(
     async (conversationId: string, messageId: string, text: string) => {
+      const existing = (messagesByConversation[conversationId] ?? []).find(
+        (m) => m.id === messageId,
+      );
+      if (existing && !canEditMessage(existing.sentAt)) {
+        throw new Error("Messages can only be edited within 15 minutes of sending.");
+      }
       await serviceRef.current.editMessage(conversationId, messageId, text);
       await Promise.all([loadMessages(conversationId), refresh()]);
     },
-    [loadMessages, refresh],
+    [loadMessages, messagesByConversation, refresh],
   );
   const deleteMessage = useCallback(
     async (conversationId: string, messageId: string) => {
+      const existing = (messagesByConversation[conversationId] ?? []).find(
+        (m) => m.id === messageId,
+      );
+      if (existing && !canDeleteForEveryone(existing.sentAt)) {
+        throw new Error("Messages can only be deleted for everyone within 1 hour of sending.");
+      }
       await serviceRef.current.deleteMessage(conversationId, messageId);
       await Promise.all([loadMessages(conversationId), refresh()]);
     },
-    [loadMessages, refresh],
+    [loadMessages, messagesByConversation, refresh],
+  );
+  const deleteMessageForMe = useCallback(
+    async (conversationId: string, messageId: string) => {
+      hiddenMessageIdsRef.current = await hideMessageForMe("eventis", user?.id, messageId);
+      setAllMessages((current) => current.filter((m) => m.id !== messageId));
+      setMessagesByConversation((current) => ({
+        ...current,
+        [conversationId]: (current[conversationId] ?? []).filter((m) => m.id !== messageId),
+      }));
+    },
+    [user?.id],
   );
   const createPoll = useCallback(
     async (conversationId: string, question: string, options: string[]) => {
@@ -749,17 +807,37 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   );
   const votePoll = useCallback(
     async (conversationId: string, messageId: string, pollOptionId: string) => {
-      await serviceRef.current.votePoll(messageId, pollOptionId);
-      await Promise.all([loadMessages(conversationId), refresh()]);
+      const updated = await serviceRef.current.votePoll(messageId, pollOptionId);
+      if (updated) {
+        const apply = (items: ChatMessage[]) =>
+          items.map((item) => (item.id === messageId ? { ...item, poll: updated.poll } : item));
+        setMessagesByConversation((current) => ({
+          ...current,
+          [conversationId]: apply(current[conversationId] ?? []),
+        }));
+        setAllMessages(apply);
+      } else {
+        await loadMessages(conversationId);
+      }
     },
-    [loadMessages, refresh],
+    [loadMessages],
   );
   const retractPollVote = useCallback(
     async (conversationId: string, messageId: string) => {
-      await serviceRef.current.retractPollVote(messageId);
-      await Promise.all([loadMessages(conversationId), refresh()]);
+      const updated = await serviceRef.current.retractPollVote(messageId);
+      if (updated) {
+        const apply = (items: ChatMessage[]) =>
+          items.map((item) => (item.id === messageId ? { ...item, poll: updated.poll } : item));
+        setMessagesByConversation((current) => ({
+          ...current,
+          [conversationId]: apply(current[conversationId] ?? []),
+        }));
+        setAllMessages(apply);
+      } else {
+        await loadMessages(conversationId);
+      }
     },
-    [loadMessages, refresh],
+    [loadMessages],
   );
   const clearConversation = useCallback(
     async (conversationId: string, remove = false) => {
@@ -815,18 +893,53 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     [loadMessages, refresh],
   );
 
-  const inviteContact = useCallback(async (contactId: string) => {
-    const contact = await serviceRef.current.inviteContact(contactId);
-    setContacts((current) =>
-      current.map((item) => (item.id === contactId ? contact : item)),
-    );
-    if (contact.inviteUrl) {
-      const body = encodeURIComponent(`Join me on Eventis so we can chat: ${contact.inviteUrl}`);
-      const separator = Platform.OS === "ios" ? "&" : "?";
-      const url = `sms:${contact.phone.replace(/[^+\d]/g, "")}${separator}body=${body}`;
-      await Linking.openURL(url).catch(() => undefined);
-    }
-  }, []);
+  const inviteContact = useCallback(
+    async (contactId: string, channel: "whatsapp" | "share" | "sms" = "whatsapp") => {
+      const contact = await serviceRef.current.inviteContact(contactId);
+      setContacts((current) =>
+        current.map((item) => (item.id === contactId ? contact : item)),
+      );
+      const link = contact.inviteUrl || "https://eventis.app";
+      const message = `Join me on Eventis so we can discover events and chat: ${link}`;
+      const digits = contact.phone.replace(/\D/g, "");
+      const encoded = encodeURIComponent(message);
+
+      if (channel === "whatsapp") {
+        const waAppUrl = digits
+          ? `whatsapp://send?phone=${digits}&text=${encoded}`
+          : `whatsapp://send?text=${encoded}`;
+        const waWebUrl = digits
+          ? `https://wa.me/${digits}?text=${encoded}`
+          : `https://wa.me/?text=${encoded}`;
+        try {
+          const canOpenApp = Platform.OS !== "web" && (await Linking.canOpenURL(waAppUrl).catch(() => false));
+          if (canOpenApp) {
+            await Linking.openURL(waAppUrl);
+            return;
+          }
+          const canOpenWeb = await Linking.canOpenURL(waWebUrl).catch(() => false);
+          if (canOpenWeb) {
+            await Linking.openURL(waWebUrl);
+            return;
+          }
+        } catch {
+          // Fall through to native share sheet below.
+        }
+        await Share.share({ message, url: link }).catch(() => undefined);
+        return;
+      }
+
+      if (channel === "sms" && contact.phone) {
+        const separator = Platform.OS === "ios" ? "&" : "?";
+        const smsUrl = `sms:${contact.phone.replace(/[^+\d]/g, "")}${separator}body=${encoded}`;
+        const opened = await Linking.openURL(smsUrl).then(() => true).catch(() => false);
+        if (opened) return;
+      }
+
+      await Share.share({ message, url: link }).catch(() => undefined);
+    },
+    [],
+  );
 
   const updateContactName = useCallback(
     async (contactId: string, name: string) => {
@@ -1286,6 +1399,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       reactToMessage,
       editMessage,
       deleteMessage,
+      deleteMessageForMe,
       createPoll,
       votePoll,
       retractPollVote,
@@ -1348,6 +1462,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       reactToMessage,
       editMessage,
       deleteMessage,
+      deleteMessageForMe,
       createPoll,
       votePoll,
       retractPollVote,

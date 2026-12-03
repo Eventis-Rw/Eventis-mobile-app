@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
+import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { Skeleton } from "@/components/SkeletonLoader";
 import { RequestMessageSheet, useConnectionActions } from "@/components/love/ConnectionRequests";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
@@ -17,7 +18,7 @@ export default function LoveProfileDetailScreen() {
   const router = useRouter();
   const insets = useAppSafeAreaInsets();
   const colors = useColors();
-  const { isLoading, getProfileById, getConnectionStatus } = useLoveProfiles();
+  const { isLoading, getProfileById, getConnectionStatus, cancelRequest, unconnect } = useLoveProfiles();
   const { connectWithNote, upgradePrompt } = useLoveConnect();
   const { accept } = useConnectionActions();
   const openMessage = useLoveMessageNavigation();
@@ -25,6 +26,7 @@ export default function LoveProfileDetailScreen() {
   const [replyOpen, setReplyOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [openPost, setOpenPost] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<"unconnect" | "cancel" | null>(null);
   const profile = getProfileById(id ?? "");
 
   if (isLoading && !profile) {
@@ -61,13 +63,34 @@ export default function LoveProfileDetailScreen() {
   const posts = profile.postImageUrls.slice(0, 2);
   const background = profile.backgroundImageUrl || profile.imageUrl;
 
-  // Connect follows the request: Connect → Pending, or Accept when they asked first.
+  // Connect follows the request: Connect → Pending (tap to cancel), Connected (tap to unconnect), or Accept when they asked first.
   async function connectAction() {
-    if (!profile || pending || connected || busy) return;
+    if (!profile || busy) return;
+    if (connected) {
+      setConfirmAction("unconnect");
+      return;
+    }
+    if (pending) {
+      setConfirmAction("cancel");
+      return;
+    }
     setBusy(true);
     if (received) await accept(profile);
     else await connectWithNote(profile);
     setBusy(false);
+  }
+
+  async function runConfirmedDisconnect() {
+    if (!profile || !confirmAction) return;
+    const mode = confirmAction;
+    setConfirmAction(null);
+    setBusy(true);
+    try {
+      if (mode === "unconnect") await unconnect(profile.id);
+      else await cancelRequest(profile.id);
+    } finally {
+      setBusy(false);
+    }
   }
 
   // Message works before connecting too: one message goes with the request
@@ -195,12 +218,16 @@ export default function LoveProfileDetailScreen() {
         <View style={styles.actions}>
           <Pressable
             onPress={() => void connectAction()}
-            disabled={connectMuted || busy}
+            disabled={busy}
             accessibilityRole="button"
             accessibilityLabel={
-              pending ? `Connection pending with ${profile.username}` : connected ? `Connected with ${profile.username}` : `${connectLabel} ${profile.username}`
+              pending
+                ? `Cancel pending request to ${profile.username}`
+                : connected
+                ? `Unconnect from ${profile.username}`
+                : `${connectLabel} ${profile.username}`
             }
-            accessibilityState={{ disabled: connectMuted, busy }}
+            accessibilityState={{ busy }}
             style={({ pressed }) => [
               styles.actionButton,
               { backgroundColor: connectStyle.background, borderColor: connectStyle.border },
@@ -229,6 +256,19 @@ export default function LoveProfileDetailScreen() {
         </Pressable>
       </Modal>
       <RequestMessageSheet profile={replyOpen ? profile : null} onClose={() => setReplyOpen(false)} />
+      <ChatConfirmDialog
+        visible={confirmAction !== null}
+        title={confirmAction === "unconnect" ? `Unconnect from ${profile.username}?` : "Cancel this request?"}
+        description={
+          confirmAction === "unconnect"
+            ? `You and ${profile.username} will no longer be connected on FindLove. You can connect again later.`
+            : `${profile.username} will no longer see your connection request.`
+        }
+        confirmLabel={confirmAction === "unconnect" ? "Unconnect" : "Cancel request"}
+        destructive
+        onConfirm={() => void runConfirmedDisconnect()}
+        onClose={() => setConfirmAction(null)}
+      />
       {upgradePrompt}
     </View>
   );

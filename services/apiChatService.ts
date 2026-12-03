@@ -236,6 +236,19 @@ function inferMimeType(uri: string, fallback: string) {
   if (extension === "webp") return "image/webp";
   if (extension === "heic" || extension === "heif") return "image/heic";
   if (extension === "jpg" || extension === "jpeg") return "image/jpeg";
+  if (extension === "pdf") return "application/pdf";
+  if (extension === "doc") return "application/msword";
+  if (extension === "docx")
+    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  if (extension === "xls") return "application/vnd.ms-excel";
+  if (extension === "xlsx")
+    return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  if (extension === "ppt") return "application/vnd.ms-powerpoint";
+  if (extension === "pptx")
+    return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+  if (extension === "txt") return "text/plain";
+  if (extension === "csv") return "text/csv";
+  if (extension === "zip") return "application/zip";
   return fallback;
 }
 
@@ -633,20 +646,37 @@ export class ApiChatService implements ChatService {
     options?: Parameters<ChatService["sendMessage"]>[2],
   ): Promise<ChatMessage> {
     const clientMessageId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const mediaUri = options?.videoUri ?? options?.imageUri ?? options?.audioUri;
+    const mediaUri =
+      options?.videoUri ?? options?.imageUri ?? options?.audioUri ?? options?.fileUri;
     if (mediaUri) {
       const fallbackType = options?.videoUri
         ? "video/mp4"
         : options?.imageUri
           ? "image/jpeg"
-          : "audio/mp4";
+          : options?.audioUri
+            ? "audio/mp4"
+            : "application/octet-stream";
       const type =
         options?.attachmentMimeType ??
-        inferMimeType(mediaUri, fallbackType);
-      const extension = extensionOf(mediaUri);
+        inferMimeType(options?.attachmentName || mediaUri, fallbackType);
+      const extension = extensionOf(options?.attachmentName || mediaUri);
+      const defaultPrefix = options?.videoUri
+        ? "video"
+        : options?.imageUri
+          ? "photo"
+          : options?.audioUri
+            ? "voice"
+            : "document";
+      const defaultExt = options?.videoUri
+        ? "mp4"
+        : options?.imageUri
+          ? "jpg"
+          : options?.audioUri
+            ? "m4a"
+            : "pdf";
       const name =
         options?.attachmentName ??
-        `${options?.videoUri ? "video" : options?.imageUri ? "photo" : "voice"}-${Date.now()}.${extension ?? (options?.videoUri ? "mp4" : options?.imageUri ? "jpg" : "m4a")}`;
+        `${defaultPrefix}-${Date.now()}.${extension ?? defaultExt}`;
       const form = new FormData();
       await appendChatFile(form, mediaUri, name, type);
       if (text.trim()) form.append("content", text.trim());
@@ -1183,8 +1213,30 @@ export class ApiChatService implements ChatService {
   async loadAttachment(messageId: string): Promise<Partial<ChatMessage>> {
     const message = this.messageCache.get(messageId);
     if (!message?.attachments.length) throw new Error("This attachment is unavailable.");
-    const { imageUri, audioUri, videoUri, attachmentError, audioDurationMs, videoDurationMs } = await this.mapMessage(message);
-    return { imageUri, audioUri, videoUri, attachmentError, audioDurationMs, videoDurationMs };
+    const {
+      imageUri,
+      audioUri,
+      videoUri,
+      fileUri,
+      attachmentName,
+      attachmentMimeType,
+      attachmentSizeBytes,
+      attachmentError,
+      audioDurationMs,
+      videoDurationMs,
+    } = await this.mapMessage(message);
+    return {
+      imageUri,
+      audioUri,
+      videoUri,
+      fileUri,
+      attachmentName,
+      attachmentMimeType,
+      attachmentSizeBytes,
+      attachmentError,
+      audioDurationMs,
+      videoDurationMs,
+    };
   }
 
   private async mapMessage(
@@ -1254,6 +1306,9 @@ export class ApiChatService implements ChatService {
       if (deferAttachments) result.attachmentDeferred = true;
       result.attachmentName = attachment.fileName;
       result.attachmentMimeType = attachment.mimeType;
+      if (typeof attachment.sizeBytes === "number" && attachment.sizeBytes > 0) {
+        result.attachmentSizeBytes = attachment.sizeBytes;
+      }
       if (attachmentError) result.attachmentError = attachmentError;
       if (attachment.width !== null) result.attachmentWidth = attachment.width;
       if (attachment.height !== null) result.attachmentHeight = attachment.height;
@@ -1268,6 +1323,8 @@ export class ApiChatService implements ChatService {
           result.videoUri = uri;
           if (attachment.durationMs !== null)
             result.videoDurationMs = attachment.durationMs;
+        } else {
+          result.fileUri = uri;
         }
       }
     }

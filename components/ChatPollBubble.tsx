@@ -11,6 +11,7 @@ export function ChatPollBubble({
   onVote,
   onRetract,
   disabled,
+  onPrimary = false,
 }: {
   poll: ChatPoll;
   yourUserId: string | undefined;
@@ -18,17 +19,26 @@ export function ChatPollBubble({
   onVote: (pollOptionId: string) => void;
   onRetract: () => void;
   disabled?: boolean;
+  onPrimary?: boolean;
 }) {
   const colors = useChatColors();
   const yourOptionId = yourUserId
     ? poll.options.find((option) => option.voterIds.includes(yourUserId))?.id
     : undefined;
 
+  const fg = onPrimary ? "#FFFFFF" : colors.foreground;
+  const mutedFg = onPrimary ? "rgba(255,255,255,0.78)" : colors.mutedForeground;
+  const accentFg = onPrimary ? "#FFFFFF" : colors.primary;
+  const optionBorder = onPrimary ? "rgba(255,255,255,0.28)" : colors.border;
+  const optionBorderMine = onPrimary ? "#FFFFFF" : colors.primary;
+  const optionFill = onPrimary ? "rgba(255,255,255,0.16)" : colors.secondary;
+  const optionFillMine = onPrimary ? "rgba(255,255,255,0.28)" : `${colors.primary}26`;
+
   return (
     <View style={styles.wrap}>
       <View style={styles.questionRow}>
-        <Ionicons name="bar-chart" size={16} color={colors.primary} />
-        <Text style={[styles.question, { color: colors.foreground }]}>
+        <Ionicons name="bar-chart" size={16} color={accentFg} />
+        <Text style={[styles.question, { color: fg }]}>
           {poll.question}
         </Text>
       </View>
@@ -49,7 +59,7 @@ export function ChatPollBubble({
             }${mine ? ", your vote" : ""}`}
             style={[
               styles.option,
-              { borderColor: mine ? colors.primary : colors.border },
+              { borderColor: mine ? optionBorderMine : optionBorder },
             ]}
           >
             <View
@@ -57,23 +67,23 @@ export function ChatPollBubble({
                 styles.optionFill,
                 {
                   width: `${pct}%`,
-                  backgroundColor: mine ? `${colors.primary}26` : colors.secondary,
+                  backgroundColor: mine ? optionFillMine : optionFill,
                 },
               ]}
             />
             <View style={styles.optionRow}>
               {mine ? (
-                <Ionicons name="checkmark-circle" size={15} color={colors.primary} />
+                <Ionicons name="checkmark-circle" size={15} color={accentFg} />
               ) : null}
-              <Text numberOfLines={2} style={[styles.optionText, { color: colors.foreground }]}>
+              <Text numberOfLines={2} style={[styles.optionText, { color: fg }]}>
                 {option.text}
               </Text>
-              <Text style={[styles.optionPct, { color: colors.mutedForeground }]}>
+              <Text style={[styles.optionPct, { color: mutedFg }]}>
                 {pct}%
               </Text>
             </View>
             {option.voterIds.length > 0 ? (
-              <Text numberOfLines={1} style={[styles.voters, { color: colors.mutedForeground }]}>
+              <Text numberOfLines={1} style={[styles.voters, { color: mutedFg }]}>
                 {option.voterIds
                   .map((id) => (id === yourUserId ? "You" : resolveName(id)))
                   .join(", ")}
@@ -82,7 +92,7 @@ export function ChatPollBubble({
           </Pressable>
         );
       })}
-      <Text style={[styles.total, { color: colors.mutedForeground }]}>
+      <Text style={[styles.total, { color: mutedFg }]}>
         {poll.totalVotes} vote{poll.totalVotes === 1 ? "" : "s"} · Tap an option to vote
       </Text>
     </View>

@@ -114,6 +114,7 @@ function verificationScreen(status) {
     "expo-router": { useRouter: () => router, useLocalSearchParams: () => ({ from: "interaction" }), Stack: { Screen: "StackScreen" } },
     "@/components/love/DateOfBirthPicker": { DateOfBirthPicker: "DatePicker" },
     "@/components/love/LoveScreenShell": { LoveScreenShell: "Shell" },
+    "@/components/media/CoverImageCropper": { CoverImageCropper: "CoverImageCropper" },
     "@/components/profile/ProfileSection": { InlineError: "Error", SectionState: "State" },
     "@/constants/legal": {},
     "@/context/AuthContext": { useAuth: () => ({ user: { id: "alice" } }) },

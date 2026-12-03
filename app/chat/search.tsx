@@ -351,15 +351,14 @@ export default function ChatSearchScreen() {
                         ? "Registered Eventis user · Tap to message"
                         : item.contact.headline
                       : item.contact.invited
-                        ? "Invitation ready to share"
-                        : "Invite to Eventis"
+                        ? "Invited · Tap to share again"
+                        : "Invite via WhatsApp"
                   }
                   onPress={() => openContact(item.contact)}
-                  actionLabel={item.contact.isEventisUser ? "Message" : item.contact.invited ? "Invited" : "Invite"}
-                  actionDisabled={item.contact.invited}
+                  actionLabel={item.contact.isEventisUser ? "Message" : item.contact.invited ? "Re-invite" : "Invite"}
                   onAction={item.contact.isEventisUser
                     ? () => openContact(item.contact)
-                    : () => void run(() => chat.inviteContact(item.contact.id))}
+                    : () => void run(() => chat.inviteContact(item.contact.id, "whatsapp"))}
                 />
               );
             return (
@@ -477,21 +476,15 @@ export default function ChatSearchScreen() {
                             chat.getContact(lookupResult.contact.id) ??
                             lookupResult.contact
                           ).invited
-                          ? "Invited"
+                          ? "Re-invite"
                           : "Invite"
                         : undefined
-                    }
-                    actionDisabled={
-                      (
-                        chat.getContact(lookupResult.contact.id) ??
-                        lookupResult.contact
-                      ).invited
                     }
                     onAction={
                       lookupResult.kind === "invite"
                         ? () =>
                             void run(() =>
-                              chat.inviteContact(lookupResult.contact.id),
+                              chat.inviteContact(lookupResult.contact.id, "whatsapp"),
                             )
                         : undefined
                     }

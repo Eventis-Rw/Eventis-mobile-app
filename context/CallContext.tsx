@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import * as Crypto from "expo-crypto";
 import { setAudioModeAsync } from "expo-audio";
@@ -162,8 +163,115 @@ const IS_EXPO_GO =
 
 const CallContext = createContext<CallContextValue | null>(null);
 const DEFAULT_ICE = [{ urls: "stun:stun.l.google.com:19302" }];
+const PENDING_CALLS_STORAGE_KEY = "@eventis:pending_call_ids:v1";
+const OUTGOING_RING_TIMEOUT_MS = 45_000;
 const isSupportedCallService = (service?: string) =>
   !service || service === "EVENTIS" || service === "FINDLOVE";
+
+function isPendingLimitError(error: unknown): boolean {
+  const msg =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+  return /pending[\s_-]*limit|too many (pending|active) calls|call limit reached/i.test(
+    msg,
+  );
+}
+
+async function readPendingCallIds(): Promise<string[]> {
+  try {
+    const raw = await AsyncStorage.getItem(PENDING_CALLS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === "string" && id.length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+async function trackPendingCallId(callId: string): Promise<void> {
+  if (!callId || callId.startsWith("group-") || callId.startsWith("preview-")) return;
+  try {
+    const existing = await readPendingCallIds();
+    if (existing.includes(callId)) return;
+    await AsyncStorage.setItem(
+      PENDING_CALLS_STORAGE_KEY,
+      JSON.stringify([...existing.slice(-9), callId]),
+    );
+  } catch {
+    // Best-effort tracking only.
+  }
+}
+
+async function untrackPendingCallId(callId: string): Promise<void> {
+  if (!callId) return;
+  try {
+    const existing = await readPendingCallIds();
+    const next = existing.filter((id) => id !== callId);
+    if (next.length === existing.length) return;
+    if (next.length === 0) {
+      await AsyncStorage.removeItem(PENDING_CALLS_STORAGE_KEY);
+    } else {
+      await AsyncStorage.setItem(PENDING_CALLS_STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // Best-effort tracking only.
+  }
+}
+
+async function cleanupStalePendingCalls(excludeCallId?: string): Promise<number> {
+  const idsToClose = new Set<string>();
+  const stored = await readPendingCallIds();
+  for (const id of stored) {
+    if (id && id !== excludeCallId) idsToClose.add(id);
+  }
+
+  // Also query the server if an active/pending calls listing endpoint exists.
+  try {
+    const res = await api.get<any>("/api/v1/chat/calls");
+    const rows: any[] = Array.isArray(res)
+      ? res
+      : Array.isArray(res?.calls)
+        ? res.calls
+        : Array.isArray(res?.items)
+          ? res.items
+          : Array.isArray(res?.data)
+            ? res.data
+            : [];
+    for (const row of rows) {
+      const id = typeof row?.id === "string" ? row.id : "";
+      const status = typeof row?.status === "string" ? row.status.toUpperCase() : "";
+      if (id && id !== excludeCallId && (status === "RINGING" || status === "ACCEPTED")) {
+        idsToClose.add(id);
+      }
+    }
+  } catch {
+    // Listing endpoint may not exist on all backend versions; rely on stored IDs.
+  }
+
+  let closed = 0;
+  for (const id of idsToClose) {
+    let settled = false;
+    for (const status of ["CANCELLED", "ENDED"] as const) {
+      try {
+        await api.patch(`/api/v1/chat/calls/${id}`, { status });
+        settled = true;
+        closed += 1;
+        break;
+      } catch {
+        // Try next terminal status or ignore if already closed.
+      }
+    }
+    if (settled || stored.includes(id)) {
+      await untrackPendingCallId(id);
+    }
+  }
+  return closed;
+}
 
 async function applyAudioRoute(useSpeaker: boolean) {
   if (Platform.OS === "web") return;
@@ -527,6 +635,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             : active.peerName;
         const wasMuted = muted;
         const wasCamOn = cameraEnabled;
+        // Close the 1-on-1 call record on the server so it doesn't linger toward pending call limits.
+        if (!active.id.startsWith("group-") && !active.id.startsWith("preview-")) {
+          void api
+            .patch(`/api/v1/chat/calls/${active.id}`, { status: "ENDED" })
+            .catch(() => {});
+          void untrackPendingCallId(active.id);
+        }
+
         cleanupPeerOnly();
         updateCall({
           ...active,
@@ -756,6 +872,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // Ignore server transition error if the call already closed.
       } finally {
+        void untrackPendingCallId(active.id);
         await cleanup();
         updateCall(null);
       }
@@ -828,10 +945,31 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       const defaultSpeaker = type === "VIDEO";
       setSpeakerEnabled(defaultSpeaker);
       try {
-        const created = await api.post<ChatCall>("/api/v1/chat/calls", {
-          conversationId,
-          type,
-        });
+        let created: ChatCall;
+        try {
+          created = await api.post<ChatCall>("/api/v1/chat/calls", {
+            conversationId,
+            type,
+          });
+        } catch (initialError) {
+          if (!isPendingLimitError(initialError)) throw initialError;
+          // Auto-clear any stale pending/ringing calls left over from a prior disconnect and retry once.
+          await cleanupStalePendingCalls();
+          try {
+            created = await api.post<ChatCall>("/api/v1/chat/calls", {
+              conversationId,
+              type,
+            });
+          } catch (retryError) {
+            if (isPendingLimitError(retryError)) {
+              throw new Error(
+                "A previous call is still closing. Please wait a moment and try calling again.",
+              );
+            }
+            throw retryError;
+          }
+        }
+        void trackPendingCallId(created.id);
         const active: ActiveCall = {
           ...created,
           direction: "outgoing",
@@ -845,10 +983,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         if (defaultSpeaker) void applyAudioRoute(true);
       } catch (error) {
         const active = callRef.current as ActiveCall | null;
-        if (active?.direction === "outgoing" && !active.isGroup)
+        if (active?.direction === "outgoing" && !active.isGroup) {
           await api
             .patch(`/api/v1/chat/calls/${active.id}`, { status: "CANCELLED" })
             .catch(() => {});
+          void untrackPendingCallId(active.id);
+        }
         await cleanup();
         updateCall(null);
         throw error;
@@ -1092,6 +1232,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           title: combinedTitle,
         }).catch(() => {});
 
+        // Close the 1-on-1 call record on the server so it doesn't linger toward pending call limits.
+        if (!active.id.startsWith("group-") && !active.id.startsWith("preview-")) {
+          void api
+            .patch(`/api/v1/chat/calls/${active.id}`, { status: "ENDED" })
+            .catch(() => {});
+          void untrackPendingCallId(active.id);
+        }
+
         cleanupPeerOnly();
         updateCall({
           ...active,
@@ -1198,8 +1346,11 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    let transitionedAccepted = false;
     try {
       await transition(active.id, "ACCEPTED");
+      transitionedAccepted = true;
+      void trackPendingCallId(active.id);
       const accepted = { ...active, status: "ACCEPTED" as const };
       updateCall(accepted);
       await connectPeer(accepted, false);
@@ -1207,6 +1358,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       for (const item of pendingSignals.current.splice(0))
         await handleSignal(item);
     } catch (error) {
+      if (transitionedAccepted && !active.id.startsWith("group-")) {
+        void api
+          .patch(`/api/v1/chat/calls/${active.id}`, { status: "ENDED" })
+          .catch(() => {});
+        void untrackPendingCallId(active.id);
+      }
       updateCall({
         ...active,
         error:
@@ -1500,6 +1657,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
               updated.status,
             )
           ) {
+            void untrackPendingCallId(updated.id);
             if (updated.status === "MISSED") {
               void chat
                 .logCall(updated.conversationId, updated.type, "MISSED")
@@ -1642,6 +1800,35 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       declineSub.remove();
     };
   }, [acceptCall, finish]);
+
+  // Clean up any stale pending/ringing calls left over from an unexpected app termination.
+  useEffect(() => {
+    if (!user || user.isDemo) return;
+    void cleanupStalePendingCalls(callRef.current?.id);
+  }, [user]);
+
+  // Automatically cancel unanswered outgoing 1-on-1 calls after 45s so they never accumulate as pending.
+  useEffect(() => {
+    if (
+      !call ||
+      call.direction !== "outgoing" ||
+      call.status !== "RINGING" ||
+      call.isGroup ||
+      call.isPreview
+    ) {
+      return;
+    }
+    const callId = call.id;
+    const timer = setTimeout(() => {
+      if (
+        callRef.current?.id === callId &&
+        callRef.current.status === "RINGING"
+      ) {
+        void finish("CANCELLED");
+      }
+    }, OUTGOING_RING_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [call, finish]);
 
   // Ensure any native CallKit / Android ringtone session stops if CallProvider unmounts.
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { buildGroupInviteMessage, shareViaWhatsApp } from "@/utils/inviteShare";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import Constants, { ExecutionEnvironment } from "expo-constants";
@@ -451,8 +452,32 @@ export default function GroupInfoScreen() {
                 </Pressable>
                 <Pressable
                   onPress={() => {
+                    void shareViaWhatsApp(
+                      buildGroupInviteMessage(
+                        conversation.title || "Group Chat",
+                        conversation.inviteCode!,
+                      ),
+                    );
+                  }}
+                  accessibilityRole="button"
+                  style={[styles.actionRow, { borderBottomColor: colors.border }]}
+                >
+                  <Ionicons
+                    name="logo-whatsapp"
+                    size={20}
+                    color="#25D366"
+                  />
+                  <Text style={[styles.actionRowLabel, { color: colors.foreground }]}>
+                    Share invite via WhatsApp
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
                     void Share.share({
-                      message: `Join our group "${conversation.title || "Group Chat"}" on Eventis using invite code: ${conversation.inviteCode}`,
+                      message: buildGroupInviteMessage(
+                        conversation.title || "Group Chat",
+                        conversation.inviteCode!,
+                      ),
                     }).catch(() => {});
                   }}
                   accessibilityRole="button"
@@ -464,7 +489,7 @@ export default function GroupInfoScreen() {
                     color={colors.primary}
                   />
                   <Text style={[styles.actionRowLabel, { color: colors.foreground }]}>
-                    Share invite code
+                    Share invite link
                   </Text>
                 </Pressable>
               </>

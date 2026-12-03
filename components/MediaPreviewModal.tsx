@@ -15,6 +15,7 @@ import {
 
 import { ChatVideoBubble } from "@/components/ChatVideoBubble";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
+import { CoverImageCropper } from "@/components/media/CoverImageCropper";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useChatColors } from "@/hooks/useChatColors";
 
@@ -47,6 +48,7 @@ export function MediaPreviewModal({
   accentColor,
   onAddMore,
   onRemoveItem,
+  onUpdateItem,
   onSend,
   onClose,
 }: {
@@ -58,6 +60,7 @@ export function MediaPreviewModal({
   accentColor?: string;
   onAddMore?: () => void;
   onRemoveItem: (index: number) => void;
+  onUpdateItem?: (index: number, next: PreviewMediaItem) => void;
   onSend: (caption: string) => void;
   onClose: () => void;
 }) {
@@ -66,6 +69,7 @@ export function MediaPreviewModal({
   const accent = accentColor ?? colors.primary;
   const [activeIndex, setActiveIndex] = useState(0);
   const [caption, setCaption] = useState(initialCaption);
+  const [cropping, setCropping] = useState(false);
 
   useEffect(() => {
     if (visible) {
@@ -117,18 +121,35 @@ export function MediaPreviewModal({
             <View />
           )}
 
-          <Pressable
-            onPress={() => onRemoveItem(activeIndex)}
-            disabled={sending}
-            accessibilityRole="button"
-            accessibilityLabel="Remove this item"
-            style={({ pressed }) => [
-              styles.topCircleBtn,
-              { opacity: pressed ? 0.72 : 1 },
-            ]}
-          >
-            <Ionicons name="trash-outline" size={20} color="#FFFFFF" />
-          </Pressable>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            {current?.kind === "image" && onUpdateItem ? (
+              <Pressable
+                onPress={() => setCropping(true)}
+                disabled={sending}
+                accessibilityRole="button"
+                accessibilityLabel="Crop photo"
+                style={({ pressed }) => [
+                  styles.topCircleBtn,
+                  { opacity: pressed ? 0.72 : 1 },
+                ]}
+              >
+                <Ionicons name="crop-outline" size={20} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
+
+            <Pressable
+              onPress={() => onRemoveItem(activeIndex)}
+              disabled={sending}
+              accessibilityRole="button"
+              accessibilityLabel="Remove this item"
+              style={({ pressed }) => [
+                styles.topCircleBtn,
+                { opacity: pressed ? 0.72 : 1 },
+              ]}
+            >
+              <Ionicons name="trash-outline" size={20} color="#FFFFFF" />
+            </Pressable>
+          </View>
         </View>
 
         {/* Full-screen media stage */}
@@ -269,6 +290,29 @@ export function MediaPreviewModal({
             </View>
           </View>
         </KeyboardAvoidingView>
+
+        <CoverImageCropper
+          visible={cropping && current?.kind === "image"}
+          imageUri={current?.kind === "image" ? current.uri : null}
+          imageWidth={current?.width ?? 0}
+          imageHeight={current?.height ?? 0}
+          aspect={[4, 5]}
+          title="Crop photo"
+          accentColor={accent}
+          filePrefix="chat-photo"
+          onCancel={() => setCropping(false)}
+          onConfirm={(cropped) => {
+            if (current && onUpdateItem) {
+              onUpdateItem(activeIndex, {
+                ...current,
+                uri: cropped.uri,
+                mimeType: cropped.mimeType,
+                fileName: cropped.fileName,
+              });
+            }
+            setCropping(false);
+          }}
+        />
       </View>
     </Modal>
   );

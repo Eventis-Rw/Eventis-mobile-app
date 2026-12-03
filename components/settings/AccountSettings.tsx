@@ -9,6 +9,7 @@ import { useAuth, type AccountType, type User } from "@/context/AuthContext";
 import { useColors } from "@/hooks/useColors";
 import { useOrganiserAccess } from "@/hooks/useOrganiserAccess";
 import type { AccountCapabilities } from "@/utils/accountCapabilities";
+import { buildEventisInviteMessage, shareEventisAppLink, shareViaWhatsApp } from "@/utils/inviteShare";
 
 function subscriptionSublabel(subscription: User["organiserSubscription"]): string {
   if (!subscription) return "No active plan — subscribe to keep posting";
@@ -119,6 +120,18 @@ export function AccountSettings({ capabilities }: { capabilities: AccountCapabil
           onPress={() => openOrganiserFlow()}
         />
       ) : null}
+      <SettingsRow
+        icon="logo-whatsapp"
+        label="Invite friends via WhatsApp"
+        sublabel="Share Eventis directly on WhatsApp"
+        onPress={() => void shareViaWhatsApp(buildEventisInviteMessage())}
+      />
+      <SettingsRow
+        icon="share-social-outline"
+        label="Share Eventis app link"
+        sublabel="Send the Eventis link via any app"
+        onPress={() => void shareEventisAppLink()}
+      />
     </SettingsGroup>
   );
 }

@@ -23,6 +23,7 @@ import {
   View,
 } from "react-native";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
+import { mainTabBarHeight } from "@/constants/tabLayout";
 
 import { CategoryPill } from "@/components/CategoryPill";
 import { EventCard } from "@/components/EventCard";
@@ -539,21 +540,28 @@ export default function HomeScreen() {
           />
         ) : null}
         {!user ? (
-          <View style={[styles.headerRow, { gap: 8 }]}>
-            <Pressable
-              onPress={openSearch}
-              accessibilityRole="button"
-              accessibilityLabel="Search events"
-              style={[styles.guestSearchPill, { backgroundColor: colors.card, borderColor: colors.border }]}
-            >
-              <Ionicons name="search-outline" size={16} color={colors.mutedForeground} />
-              <Text numberOfLines={1} style={[styles.guestSearchText, { color: colors.mutedForeground }]}>
-                Search events
+          <View style={styles.headerRow}>
+            <View style={styles.guestBrandRow}>
+              <Text style={[styles.guestBrandText, { color: colors.foreground }]}>
+                Eventis
               </Text>
-            </Pressable>
-            <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-              <Pressable onPress={() => requireAccount("login")} accessibilityRole="button" style={[styles.guestLogin, { backgroundColor: colors.card, borderColor: colors.border }]}><Text style={[styles.guestLoginText, { color: colors.foreground }]}>Log in</Text></Pressable>
-              <Pressable onPress={() => requireAccount("continue")} style={[styles.guestJoin, { backgroundColor: colors.primary }]} accessibilityRole="button"><Text style={styles.guestJoinText}>Sign up</Text></Pressable>
+              <View style={[styles.guestBrandDot, { backgroundColor: colors.primary }]} />
+            </View>
+            <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+              <Pressable
+                onPress={() => requireAccount("login")}
+                accessibilityRole="button"
+                style={[styles.guestLogin, { backgroundColor: colors.card, borderColor: colors.border }]}
+              >
+                <Text style={[styles.guestLoginText, { color: colors.foreground }]}>Log in</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => requireAccount("continue")}
+                style={[styles.guestJoin, { backgroundColor: colors.primary }]}
+                accessibilityRole="button"
+              >
+                <Text style={styles.guestJoinText}>Sign up</Text>
+              </Pressable>
             </View>
           </View>
         ) : (
@@ -721,6 +729,57 @@ export default function HomeScreen() {
                 </Pressable>
               </View>
             ) : null}
+            {/* Dedicated Landing Page Search Bar */}
+            <View style={styles.landingSearchWrap}>
+              <Pressable
+                onPress={openSearch}
+                accessibilityRole="button"
+                accessibilityLabel="Search events, artists, and venues"
+                style={({ pressed }) => [
+                  styles.landingSearchBar,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: isDark ? "rgba(255, 255, 255, 0.12)" : colors.border,
+                    opacity: pressed ? 0.85 : 1,
+                    transform: [{ scale: pressed ? 0.99 : 1 }],
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.landingSearchIconBadge,
+                    { backgroundColor: `${colors.primary}18` },
+                  ]}
+                >
+                  <Ionicons name="search" size={16} color={colors.primary} />
+                </View>
+                <View style={styles.landingSearchCopy}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.landingSearchTitle, { color: colors.foreground }]}
+                  >
+                    Search events, venues, organisers…
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.landingSearchChip,
+                    {
+                      backgroundColor: isDark
+                        ? "rgba(255, 255, 255, 0.08)"
+                        : colors.secondary,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="options-outline"
+                    size={15}
+                    color={colors.mutedForeground}
+                  />
+                </View>
+              </Pressable>
+            </View>
+
             {user ? <StoriesBar user={user} onOpenBecomeOrganizer={handleOrganizerPress} /> : null}
             {renderBody()}
           </>
@@ -747,7 +806,7 @@ export default function HomeScreen() {
           styles.scrollContent,
           {
             paddingTop: headerHeight,
-            paddingBottom: Platform.OS === "web" ? 104 : 116,
+            paddingBottom: mainTabBarHeight(insets.bottom) + 20,
           },
         ]}
         showsVerticalScrollIndicator={false}
@@ -915,6 +974,65 @@ function StateMessage({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+  },
+  guestBrandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  guestBrandText: {
+    fontSize: 20,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.6,
+  },
+  guestBrandDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    marginTop: 6,
+  },
+  landingSearchWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 6,
+  },
+  landingSearchBar: {
+    height: 48,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingLeft: 8,
+    paddingRight: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  landingSearchIconBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  landingSearchCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  landingSearchTitle: {
+    fontSize: 13.5,
+    fontFamily: "Inter_500Medium",
+    opacity: 0.72,
+  },
+  landingSearchChip: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
   },
   guestSearchPill: {
     flex: 1,

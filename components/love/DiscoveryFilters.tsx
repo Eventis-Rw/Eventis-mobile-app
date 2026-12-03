@@ -31,13 +31,11 @@ export interface FilterOption {
   subtitle?: string;
 }
 
-/** Gender, age, presence, area, and country filters for the FindLove Home grid. */
+/** Minimal gender and age filters for the FindLove Home grid. */
 export function DiscoveryFilters({
   filters,
   onChange,
   onOpenAgeRange,
-  onOpenArea,
-  onOpenCountry,
   hasActiveFilters,
   onClear,
 }: {
@@ -45,19 +43,12 @@ export function DiscoveryFilters({
   onChange: (next: Filters) => void;
   /** Opens the age-range sheet. */
   onOpenAgeRange: () => void;
-  /** Opens the area / neighbourhood picker sheet. */
   onOpenArea?: () => void;
-  /** Opens the country picker sheet. */
   onOpenCountry?: () => void;
   hasActiveFilters?: boolean;
   onClear?: () => void;
 }) {
   const ageSet = !isAnyAgeRange(filters.ageRange);
-  const onlineOnly = filters.presence === "online";
-  const recentOnly = filters.presence === "recent";
-  const selectedCountryLabel = filters.country
-    ? `${countryFlag(filters.country)} ${countryName(filters.country) ?? filters.country}`.trim()
-    : "Country";
 
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
@@ -76,44 +67,6 @@ export function DiscoveryFilters({
         onPress={onOpenAgeRange}
         trailingIcon="chevron-down"
       />
-
-      <Chip
-        label="Online"
-        icon="ellipse"
-        iconSize={8}
-        selected={onlineOnly}
-        onPress={() => onChange({ ...filters, presence: onlineOnly ? "any" : "online" })}
-      />
-
-      <Chip
-        label="Active today"
-        icon="time-outline"
-        iconSize={13}
-        selected={recentOnly}
-        onPress={() => onChange({ ...filters, presence: recentOnly ? "any" : "recent" })}
-      />
-
-      {onOpenArea ? (
-        <Chip
-          label={filters.neighborhood ? filters.neighborhood : "Any area"}
-          icon="location-outline"
-          iconSize={13}
-          selected={Boolean(filters.neighborhood)}
-          onPress={onOpenArea}
-          trailingIcon="chevron-down"
-        />
-      ) : null}
-
-      {onOpenCountry ? (
-        <Chip
-          label={selectedCountryLabel}
-          icon={filters.country ? undefined : "globe-outline"}
-          iconSize={13}
-          selected={Boolean(filters.country)}
-          onPress={onOpenCountry}
-          trailingIcon="chevron-down"
-        />
-      ) : null}
 
       {hasActiveFilters && onClear ? (
         <Chip

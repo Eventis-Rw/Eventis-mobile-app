@@ -8,7 +8,6 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Animated,
   ColorValue,
-  Easing,
   Modal,
   Platform,
   Pressable,
@@ -105,26 +104,26 @@ function TabIcon({
                 borderColor: focused
                   ? resolvedActiveColor
                   : isDark
-                  ? "rgba(255, 255, 255, 0.30)"
-                  : "rgba(0, 0, 0, 0.24)",
+                  ? "rgba(255, 255, 255, 0.28)"
+                  : "rgba(15, 23, 42, 0.20)",
                 backgroundColor: focused
-                  ? `${resolvedActiveColor}1F`
+                  ? `${resolvedActiveColor}24`
                   : isDark
-                  ? "rgba(255, 255, 255, 0.08)"
-                  : "rgba(0, 0, 0, 0.05)",
+                  ? "rgba(255, 255, 255, 0.09)"
+                  : "rgba(15, 23, 42, 0.05)",
               },
             ]}
           >
             <Ionicons
               name="add"
-              size={18}
+              size={19}
               color={focused ? resolvedActiveColor : colors.foreground}
             />
           </View>
         ) : (
           <Ionicons
             name={focused ? activeIcon : inactiveIcon}
-            size={22}
+            size={21}
             color={resolvedTint}
           />
         )}
@@ -161,117 +160,6 @@ function TabIcon({
           {label}
         </Text>
       ) : null}
-    </Animated.View>
-  );
-}
-
-function LiveTabIcon({
-  color,
-  focused,
-  isDisabled = false,
-}: {
-  color: ColorValue;
-  focused: boolean;
-  isDisabled?: boolean;
-}) {
-  const colors = useColors();
-  const pulseAnim = useRef(new Animated.Value(1)).current;
-  const pulseOpacity = useRef(new Animated.Value(0.7)).current;
-  const scaleAnim = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    if (isDisabled) return;
-    const pulse = Animated.loop(
-      Animated.sequence([
-        Animated.parallel([
-          Animated.timing(pulseAnim, {
-            toValue: 2.2,
-            duration: 1300,
-            easing: Easing.out(Easing.ease),
-            useNativeDriver: USE_NATIVE_DRIVER,
-          }),
-          Animated.timing(pulseOpacity, {
-            toValue: 0,
-            duration: 1300,
-            easing: Easing.out(Easing.ease),
-            useNativeDriver: USE_NATIVE_DRIVER,
-          }),
-        ]),
-        Animated.parallel([
-          Animated.timing(pulseAnim, {
-            toValue: 1,
-            duration: 0,
-            useNativeDriver: USE_NATIVE_DRIVER,
-          }),
-          Animated.timing(pulseOpacity, {
-            toValue: 0.7,
-            duration: 200,
-            useNativeDriver: USE_NATIVE_DRIVER,
-          }),
-        ]),
-      ])
-    );
-    pulse.start();
-    return () => pulse.stop();
-  }, [isDisabled, pulseAnim, pulseOpacity]);
-
-  useEffect(() => {
-    if (focused) {
-      Animated.sequence([
-        Animated.timing(scaleAnim, {
-          toValue: 1.14,
-          duration: 100,
-          useNativeDriver: USE_NATIVE_DRIVER,
-        }),
-        Animated.spring(scaleAnim, {
-          toValue: 1,
-          friction: 4,
-          tension: 40,
-          useNativeDriver: USE_NATIVE_DRIVER,
-        }),
-      ]).start();
-    }
-  }, [focused, scaleAnim]);
-
-  if (isDisabled) {
-    return (
-      <View style={[styles.iconSlot, styles.labelledSlot, styles.disabledSlot]}>
-        <Ionicons name="videocam-outline" size={22} color={colors.disabled} />
-        <Text numberOfLines={1} style={[styles.iconLabel, { color: colors.disabled }]}>Live</Text>
-      </View>
-    );
-  }
-
-  return (
-    <Animated.View
-      style={[
-        styles.iconSlot,
-        styles.labelledSlot,
-        { transform: [{ scale: scaleAnim }] },
-      ]}
-    >
-      <Ionicons
-        name={focused ? "videocam" : "videocam-outline"}
-        size={22}
-        color={focused ? "#EF4444" : (typeof color === "string" ? color : colors.mutedForeground)}
-      />
-      <Text numberOfLines={1} style={[styles.iconLabel, { color: focused ? "#EF4444" : color }]}>Live</Text>
-      {/* Sleek LIVE micro-badge with pulsing beacon */}
-      <View style={[styles.liveMicroBadge, styles.liveMicroBadgeLabelled]}>
-        <View style={styles.livePulseContainer}>
-          <Animated.View
-            style={[
-              styles.livePulsePing,
-              {
-                transform: [{ scale: pulseAnim }],
-                opacity: pulseOpacity,
-              },
-            ]}
-          />
-          <View style={styles.livePulseCore} />
-        </View>
-        <Text style={styles.liveMicroText}>LIVE</Text>
-      </View>
     </Animated.View>
   );
 }
@@ -435,10 +323,16 @@ function FloatingPillTabBar({
                 style={({ pressed }) => [
                   styles.pillTabButton,
                   isCompact && styles.pillTabButtonCompact,
+                  focused &&
+                    !isCompact && {
+                      backgroundColor: isDark
+                        ? `${activeTint}22`
+                        : `${activeTint}14`,
+                    },
                   pressed && {
                     backgroundColor: isDark
-                      ? "rgba(255, 255, 255, 0.08)"
-                      : "rgba(0, 0, 0, 0.05)",
+                      ? "rgba(255, 255, 255, 0.10)"
+                      : "rgba(15, 23, 42, 0.06)",
                     transform: [{ scale: 0.94 }],
                   },
                 ]}
@@ -446,7 +340,7 @@ function FloatingPillTabBar({
                 {options.tabBarIcon?.({
                   focused,
                   color: tint,
-                  size: 22,
+                  size: 21,
                 })}
               </Pressable>
             );
@@ -471,7 +365,7 @@ function TabLayoutInner() {
   const colors = useColors();
   const insets = useAppSafeAreaInsets();
   const isWeb = Platform.OS === "web";
-  const bottomOffset = isWeb ? 14 : Math.max(insets.bottom - 4, 12);
+  const bottomOffset = isWeb ? 14 : Math.max(insets.bottom, 12);
   return (
     <>
       <Tabs
@@ -751,20 +645,20 @@ const styles = StyleSheet.create({
   floatingPillFull: {
     width: "100%",
     maxWidth: 440,
-    height: 68,
+    height: 64,
   },
   floatingPillCompact: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
+    width: 62,
+    height: 62,
+    borderRadius: 31,
   },
   floatingPillRow: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 7,
-    gap: 2,
+    paddingHorizontal: 6,
+    gap: 3,
   },
   floatingPillRowCompact: {
     paddingHorizontal: 0,
@@ -772,16 +666,16 @@ const styles = StyleSheet.create({
   },
   pillTabButton: {
     flex: 1,
-    height: 54,
+    height: 50,
     borderRadius: 999,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 2,
+    paddingHorizontal: 4,
   },
   pillTabButtonCompact: {
-    width: 66,
-    height: 66,
-    borderRadius: 33,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     paddingHorizontal: 0,
   },
   pillBlurClip: {
@@ -828,9 +722,9 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   createSquircle: {
-    width: 28,
+    width: 30,
     height: 24,
-    borderRadius: 8,
+    borderRadius: 9,
     borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center",
