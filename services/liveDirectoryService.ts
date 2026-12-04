@@ -123,6 +123,7 @@ async function request<T>(
       throw new ApiError(
         response.status,
         data.message || "Live is unavailable. Try again.",
+        typeof data.code === "string" ? data.code : undefined,
       );
     return data as T;
   } catch (error) {

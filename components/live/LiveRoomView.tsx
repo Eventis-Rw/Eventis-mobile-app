@@ -15,6 +15,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -101,6 +102,7 @@ export function LiveRoomView({
   broadcast,
 }: Props) {
   const insets = useAppSafeAreaInsets();
+  const router = useRouter();
   const { events } = useEvents();
   const { height } = useWindowDimensions();
   const [chatVisible, setChatVisible] = useState(true);
@@ -120,7 +122,7 @@ export function LiveRoomView({
     events.find((e) => e.id === room.eventId) ??
     (linkedEvent && linkedEvent.id === room.eventId ? linkedEvent : undefined);
   const host = person.id === room.host.id;
-  const ended = !!room.endedAt || room.endsAt <= now;
+  const ended = !!room.endedAt;
   const blocked = room.blockedIds.includes(person.id);
   const guest = room.guests.some((p) => p.id === person.id);
   const requested = room.requests.some((p) => p.id === person.id);
@@ -179,7 +181,7 @@ export function LiveRoomView({
       setError(e instanceof Error ? e.message : "Couldn't send your like. Try again."),
     );
   };
-  const remaining = Math.max(0, Math.ceil((room.endsAt - now) / 1000));
+  const elapsed = Math.max(0, Math.floor((now - room.startedAt) / 1000));
   const received = state.transactions
     .filter((t) => t.roomId === room.id)
     .reduce((n, t) => n + t.coins, 0);
@@ -314,8 +316,9 @@ export function LiveRoomView({
                   </Text>
                 </View>
                 <Text style={ui.timer}>
-                  {Math.floor(remaining / 60)}:
-                  {String(remaining % 60).padStart(2, "0")}
+                  {elapsed >= 3600
+                    ? `${Math.floor(elapsed / 3600)}:${String(Math.floor((elapsed % 3600) / 60)).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`
+                    : `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`}
                 </Text>
               </View>
             </View>
@@ -674,7 +677,8 @@ export function LiveRoomView({
                     person,
                     () => {
                       setPanel(null);
-                      if (!host) onClose();
+                      onClose();
+                      router.replace("/(tabs)" as any);
                     },
                   )
                 }
@@ -876,14 +880,6 @@ export function LiveRoomView({
           {panel === "recharge" ? (
             <LiveRecharge
               balance={liveBalance(state, person.id)}
-              onCredited={(pack, paymentId) =>
-                act(person, {
-                  type: "topUp",
-                  paymentId,
-                  coins: pack.coins,
-                  priceRwf: pack.priceRwf,
-                })
-              }
               onDone={() => setPanel("gifts")}
             />
           ) : null}

@@ -20,6 +20,8 @@ export function useDevicePush(userId?: string) {
         router.push(
           data.conversationId ? "/love/(tabs)/messages" : "/love/notifications",
         );
+      } else if (data.type === "live_host_request") {
+        router.push("/(tabs)/live");
       } else if (typeof data.conversationId === "string") {
         router.navigate({
           pathname: "/chat/[id]",

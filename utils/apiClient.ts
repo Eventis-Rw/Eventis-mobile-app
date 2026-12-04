@@ -67,7 +67,8 @@ export async function clearToken(): Promise<void> {
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
-    message: string
+    message: string,
+    public readonly code?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -237,6 +238,10 @@ async function toApiError(response: Response): Promise<ApiError> {
   try {
     const body = (await response.json()) as any;
     if (body) {
+      // Structured app error codes (e.g. "LIVE_HOST_REQUEST_PENDING") let callers
+      // distinguish cases that share an HTTP status instead of string-matching messages.
+      const code = typeof body.code === "string" && !body.code.includes("too_small") ? body.code : undefined;
+
       // 1. Check body.fields (e.g. { title: ["too_small"], userIds: [...] })
       if (body.fields && typeof body.fields === "object") {
         const fieldMsgs: string[] = [];
@@ -255,7 +260,7 @@ async function toApiError(response: Response): Promise<ApiError> {
           }
         }
         if (fieldMsgs.length > 0) {
-          return new ApiError(response.status, fieldMsgs.join(". "));
+          return new ApiError(response.status, fieldMsgs.join(". "), code);
         }
       }
 
@@ -273,13 +278,13 @@ async function toApiError(response: Response): Promise<ApiError> {
           }
         }
         if (issueMsgs.length > 0) {
-          return new ApiError(response.status, issueMsgs.join(". "));
+          return new ApiError(response.status, issueMsgs.join(". "), code);
         }
       }
 
       // 3. Check body.message
       if (typeof body.message === "string") {
-        return new ApiError(response.status, humanizeValidationText(body.message));
+        return new ApiError(response.status, humanizeValidationText(body.message), code);
       } else if (Array.isArray(body.message)) {
         const msgs = body.message
           .map((m: any) => {
@@ -292,16 +297,19 @@ async function toApiError(response: Response): Promise<ApiError> {
           })
           .filter(Boolean);
         if (msgs.length > 0) {
-          return new ApiError(response.status, msgs.join(". "));
+          return new ApiError(response.status, msgs.join(". "), code);
         }
       }
 
       // 4. Check body.error or body.code
       if (typeof body.error === "string") {
-        return new ApiError(response.status, humanizeValidationText(body.error));
+        return new ApiError(response.status, humanizeValidationText(body.error), code);
       }
       if (typeof body.code === "string" && body.code.includes("too_small")) {
-        return new ApiError(response.status, humanizeValidationText(body.code));
+        return new ApiError(response.status, humanizeValidationText(body.code), code);
+      }
+      if (code) {
+        return new ApiError(response.status, message, code);
       }
     }
   } catch {

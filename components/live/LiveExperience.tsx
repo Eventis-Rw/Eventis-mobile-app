@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAuth } from "@/context/AuthContext";
@@ -7,7 +7,7 @@ import { useTheme } from "@/context/ThemeContext";
 import { useLiveDemo } from "@/hooks/useLiveDemo";
 import { useLiveDirectory } from "@/hooks/useLiveDirectory";
 import { useOrganiserEvents } from "@/hooks/useOrganiserEvents";
-import { LIVE_STARTING_COINS, liveBalance } from "@/services/liveState";
+import { getLiveWallet } from "@/services/liveCoinsService";
 import { LiveBroadcastEntry } from "./LiveBroadcastEntry";
 import { LiveRecharge } from "./LiveCoins";
 import { LiveDiscovery } from "./LiveDiscovery";
@@ -25,6 +25,19 @@ export default function LiveScreen() {
   const [walletOpen, setWalletOpen] = useState(false);
 
   const demo = useLiveDemo(user?.id ?? "guest");
+  const [balance, setBalance] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    getLiveWallet()
+      .then((wallet) => {
+        if (active) setBalance(Number(wallet.balance) || 0);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   if (!user) {
     return (
@@ -46,8 +59,6 @@ export default function LiveScreen() {
     name: user.organisation?.name ?? user.username,
     avatar: user.organisation?.logoUrl ?? user.avatarUrl,
   };
-
-  const balance = demo.state ? liveBalance(demo.state, user.id) : LIVE_STARTING_COINS;
 
   const close = () => {
     setHosting(false);
@@ -150,14 +161,6 @@ export default function LiveScreen() {
 
             <LiveRecharge
               balance={balance}
-              onCredited={async (pack, paymentId) => {
-                await demo.act(person, {
-                  type: "topUp",
-                  paymentId,
-                  coins: pack.coins,
-                  priceRwf: pack.priceRwf,
-                });
-              }}
               onDone={() => setWalletOpen(false)}
             />
           </View>

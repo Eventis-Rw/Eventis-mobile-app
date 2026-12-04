@@ -213,7 +213,7 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
     const apply = (actor: LivePerson, action: LiveAction) => {
       if (action.type === "gift" && !session.sample)
         throw new Error(
-          "Gifts remain in the local demo until a shared wallet is connected.",
+          "You need coins to send gifts. Coin purchases open soon — you'll be able to top up with MTN or Airtel Mobile Money.",
         );
       if (action.type === "settings")
         action = { ...action, giftsEnabled: false };
@@ -372,21 +372,9 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
       setNow(Date.now());
       if (!rtc || rtc.state !== ConnectionState.Connected) return;
       if (coordinates()) {
-        if (
-          Date.now() >= modelRef.current.endsAt &&
-          !modelRef.current.endedAt
-        ) {
-          update({ ...modelRef.current, endedAt: Date.now() });
-          void broadcast()
-            .finally(() => {
-              if (session.listing && session.controlToken)
-                void liveDirectoryApi
-                  .end(session.listing.id, session.controlToken)
-                  .catch(() => {});
-              void disconnect();
-            })
-            .catch(fail);
-        }
+        // Live sessions have no fixed time limit — they run until the host ends
+        // them. `endsAt` is only a backend keep-alive deadline (extended by the
+        // heartbeat below), never a product-level cap.
       } else {
         if (session.sample || rtc.remoteParticipants.has(session.hostId)) hostMissingAt = 0;
         else {

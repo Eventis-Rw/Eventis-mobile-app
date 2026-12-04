@@ -1,41 +1,45 @@
 import { api } from "@/utils/apiClient";
 
-export const USE_LIVE_PAYMENTS_API = process.env.EXPO_PUBLIC_USE_LIVE_PAYMENTS_API === "true";
+export type LiveCoinCatalogPackage = {
+  id: string;
+  name: string;
+  coins: number;
+  priceMinor: string;
+  currency: string;
+  badge: string | null;
+};
+export type LiveCoinPackagesResponse = {
+  purchaseEnabled: boolean;
+  currency: string;
+  packages: LiveCoinCatalogPackage[];
+};
+export type LiveGiftCatalogItem = {
+  id: string;
+  name: string;
+  emoji: string | null;
+  iconUrl: string | null;
+  coinCost: number;
+  animationKey: string | null;
+};
+export type LiveWallet = { balance: string; currency: string };
 
-export const LIVE_COIN_PACKAGES = [
-  { id: "live_coins_70", coins: 70, priceRwf: 1_000 },
-  { id: "live_coins_350", coins: 350, priceRwf: 5_000 },
-  { id: "live_coins_700", coins: 700, priceRwf: 10_000, popular: true },
-  { id: "live_coins_1400", coins: 1_400, priceRwf: 20_000 },
-  { id: "live_coins_3500", coins: 3_500, priceRwf: 50_000 },
-  { id: "live_coins_7000", coins: 7_000, priceRwf: 100_000 },
-] as const;
-export type LiveCoinPackage = (typeof LIVE_COIN_PACKAGES)[number];
+export function getLiveCoinPackages(): Promise<LiveCoinPackagesResponse> {
+  return api.get<LiveCoinPackagesResponse>("/api/v1/live/coins/packages");
+}
 
-export type LivePaymentMethod = "mtn_momo" | "airtel_money";
-export const LIVE_PAYMENT_METHODS: { id: LivePaymentMethod; label: string; ussd: string; color: string; prefixes: string[] }[] = [
-  { id: "mtn_momo", label: "MTN MoMo", ussd: "*182#", color: "#FACC15", prefixes: ["78", "79"] },
-  { id: "airtel_money", label: "Airtel Money", ussd: "*500#", color: "#EF4444", prefixes: ["72", "73"] },
-];
+export function getLiveGifts(): Promise<{ gifts: LiveGiftCatalogItem[] }> {
+  return api.get<{ gifts: LiveGiftCatalogItem[] }>("/api/v1/live/gifts");
+}
+
+export function getLiveWallet(): Promise<LiveWallet> {
+  return api.get<LiveWallet>("/api/v1/live/coins/wallet");
+}
 
 export type LiveCoinCheckoutResult =
   | { status: "succeeded"; paymentId: string }
   | { status: "pending"; paymentId: string }
   | { status: "failed"; message: string }
   | { status: "cancelled" };
-
-export const formatRwf = (amount: number) => `RWF ${amount.toLocaleString("en-US")}`;
-
-export function rwandaMobileNumber(input: string, method: LivePaymentMethod): { phone?: string; error?: string } {
-  const digits = input.replace(/\D/g, "").replace(/^250/, "").replace(/^0/, "");
-  if (!/^7\d{8}$/.test(digits)) return { error: "Enter a Rwandan mobile number, e.g. 078 123 4567." };
-  const expected = LIVE_PAYMENT_METHODS.find((m) => m.id === method)!;
-  if (!expected.prefixes.includes(digits.slice(0, 2))) {
-    const other = LIVE_PAYMENT_METHODS.find((m) => m.prefixes.includes(digits.slice(0, 2)));
-    return { error: other ? `This looks like an ${other.label} number. Switch to ${other.label} or use another number.` : "This number isn't on MTN or Airtel." };
-  }
-  return { phone: `+250${digits}` };
-}
 
 const POLL_MS = 3000;
 const POLL_LIMIT_MS = 2 * 60 * 1000;
@@ -57,16 +61,16 @@ function settle(payment: ReturnType<typeof readPayment>): LiveCoinCheckoutResult
   return { status: "failed", message: payment.message ?? "The payment did not go through. Please try again." };
 }
 
-// POST /api/v1/live/coins/checkout { packageId, paymentMethod, payerPhone } -> { paymentId, status }
-// GET  /api/v1/live/coins/payments/:paymentId -> { status, message? }
-// The server owns prices and credits the wallet only after the provider confirms.
-export async function buyLiveCoins(input: { pack: LiveCoinPackage; paymentMethod: LivePaymentMethod; payerPhone: string }): Promise<LiveCoinCheckoutResult> {
-  if (!USE_LIVE_PAYMENTS_API) {
-    throw new Error("Live coin purchases are not available yet.");
-  }
+/**
+ * Calls the real checkout endpoint. While coin purchases aren't live yet the
+ * server always answers 503 LIVE_PURCHASES_UNAVAILABLE, which surfaces here
+ * as a thrown ApiError — nothing in this module fabricates a successful
+ * payment or credits a wallet.
+ */
+export async function buyLiveCoins(input: { packageId: string; paymentMethod: string; payerPhone: string }): Promise<LiveCoinCheckoutResult> {
   let payment = readPayment(
     await api.post<unknown>("/api/v1/live/coins/checkout", {
-      packageId: input.pack.id,
+      packageId: input.packageId,
       paymentMethod: input.paymentMethod,
       payerPhone: input.payerPhone,
     }),
