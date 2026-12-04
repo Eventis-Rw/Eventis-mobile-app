@@ -103,6 +103,7 @@ export function CallOverlay({
   const [addedThisSession, setAddedThisSession] = useState(0);
   const [directoryResults, setDirectoryResults] = useState<ChatContact[]>([]);
   const [searchingDirectory, setSearchingDirectory] = useState(false);
+  const [selfExpanded, setSelfExpanded] = useState(false);
 
   const acceptPulse = useRef(new Animated.Value(1)).current;
   const ringPulse = useRef(new Animated.Value(0)).current;
@@ -147,6 +148,7 @@ export function CallOverlay({
   useEffect(() => {
     if (!call) {
       setMinimized(false);
+      setSelfExpanded(false);
       miniBaseY.current = 0;
       miniOffsetY.setValue(0);
       setAddSheetOpen(false);
@@ -159,9 +161,14 @@ export function CallOverlay({
 
   useEffect(() => {
     setMinimized(false);
+    setSelfExpanded(false);
     miniBaseY.current = 0;
     miniOffsetY.setValue(0);
   }, [call?.id, miniOffsetY]);
+
+  useEffect(() => {
+    if (!cameraEnabled) setSelfExpanded(false);
+  }, [cameraEnabled]);
 
   useEffect(() => {
     if (isIncoming) setMinimized(false);
@@ -379,11 +386,15 @@ export function CallOverlay({
   const peerRinging = Boolean(call.peerRinging);
   const connected = !ringing && call.connectionState === "connected";
 
-  const showDirectVideo =
+  const hasRemoteVideo =
     !isGroup &&
     video &&
     connected &&
     remoteStream?.getVideoTracks?.().length > 0;
+  const hasLocalVideo =
+    !isGroup && video && cameraEnabled && Boolean(localStream || call.isPreview);
+  const showSelfFullScreen = selfExpanded && hasLocalVideo;
+  const showDirectVideo = hasRemoteVideo || showSelfFullScreen;
   const showGroupStage = isGroup && !incoming && displayedParticipants.length > 0;
   const showAmbientPhoto = Boolean(avatar && !showDirectVideo && !showGroupStage);
 
@@ -701,14 +712,46 @@ export function CallOverlay({
           />
         )}
 
-        {/* Full-screen remote video for 1-on-1 video calls */}
-        {showDirectVideo && (
+        {/* Full-screen video for 1-on-1 video calls (remote or expanded self preview) */}
+        {showSelfFullScreen ? (
+          localStream ? (
+            <CallMediaView
+              stream={localStream}
+              local
+              isPip={false}
+              facingMode={facingMode}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : (
+            <LinearGradient
+              colors={
+                facingMode === "user"
+                  ? ["#27272A", "#18181B", "#09090B"]
+                  : ["#14532D", "#18181B", "#09090B"]
+              }
+              style={[
+                StyleSheet.absoluteFill,
+                { alignItems: "center", justifyContent: "center", gap: 8 },
+              ]}
+            >
+              <Ionicons
+                name={facingMode === "user" ? "person" : "image-outline"}
+                size={56}
+                color="rgba(255,255,255,0.85)"
+              />
+              <Text style={[callStyles.pipPreviewLabel, { fontSize: 15 }]}>
+                {facingMode === "user" ? "Your front camera" : "Your back camera"}
+              </Text>
+            </LinearGradient>
+          )
+        ) : hasRemoteVideo ? (
           <CallMediaView
             stream={remoteStream}
+            isPip={false}
             facingMode={facingMode}
             style={StyleSheet.absoluteFill}
           />
-        )}
+        ) : null}
 
         {/* Top & bottom readability scrims when video is live */}
         {showDirectVideo ? (
@@ -923,12 +966,16 @@ export function CallOverlay({
             </View>
           ) : null}
 
-          {/* Floating Local Camera PiP on 1-on-1 Video Calls */}
-          {!isGroup && video && cameraEnabled && (localStream || call.isPreview) ? (
+          {/* Floating PiP on 1-on-1 Video Calls — tap to swap your video full-screen ↔ caller video */}
+          {hasLocalVideo ? (
             <Pressable
-              onPress={() => void flipCamera()}
+              onPress={() => setSelfExpanded((prev) => !prev)}
               accessibilityRole="button"
-              accessibilityLabel="Flip camera"
+              accessibilityLabel={
+                showSelfFullScreen
+                  ? `Switch back to ${call.peerName}'s video`
+                  : "View your video full screen"
+              }
               style={[
                 callStyles.pipContainer,
                 {
@@ -939,10 +986,66 @@ export function CallOverlay({
                 },
               ]}
             >
-              {localStream ? (
+              {showSelfFullScreen ? (
+                hasRemoteVideo ? (
+                  <CallMediaView
+                    stream={remoteStream}
+                    isPip
+                    facingMode={facingMode}
+                    style={StyleSheet.absoluteFill}
+                  />
+                ) : (
+                  <LinearGradient
+                    colors={["#1E293B", "#0F172A"]}
+                    style={callStyles.pipPreviewPlaceholder}
+                  >
+                    {avatar ? (
+                      <Image
+                        source={{ uri: avatar }}
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 22,
+                          marginBottom: 4,
+                        }}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 22,
+                          backgroundColor: brandAccent,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          marginBottom: 4,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: "#FFFFFF",
+                            fontSize: 16,
+                            fontFamily: "Inter_700Bold",
+                          }}
+                        >
+                          {initials}
+                        </Text>
+                      </View>
+                    )}
+                    <Text
+                      numberOfLines={1}
+                      style={callStyles.pipPreviewLabel}
+                    >
+                      {call.peerName}
+                    </Text>
+                  </LinearGradient>
+                )
+              ) : localStream ? (
                 <CallMediaView
                   stream={localStream}
                   local
+                  isPip
                   facingMode={facingMode}
                   style={StyleSheet.absoluteFill}
                 />
@@ -961,14 +1064,18 @@ export function CallOverlay({
                     color="rgba(255,255,255,0.85)"
                   />
                   <Text style={callStyles.pipPreviewLabel}>
-                    {facingMode === "user" ? "Front cam" : "Back cam"}
+                    {facingMode === "user" ? "You (Front)" : "You (Back)"}
                   </Text>
                 </LinearGradient>
               )}
               <View style={callStyles.pipFlipBadge}>
                 <Ionicons
-                  name="camera-reverse-outline"
-                  size={14}
+                  name={
+                    showSelfFullScreen
+                      ? "contract-outline"
+                      : "expand-outline"
+                  }
+                  size={13}
                   color="#FFFFFF"
                 />
               </View>
@@ -2804,11 +2911,13 @@ const callStyles = StyleSheet.create({
 function CallMediaView({
   stream,
   local = false,
+  isPip = false,
   facingMode = "user",
   style,
 }: {
   stream: any;
   local?: boolean;
+  isPip?: boolean;
   facingMode?: CameraFacingMode;
   style?: any;
 }) {
@@ -2827,7 +2936,7 @@ function CallMediaView({
     <RTCView
       streamURL={stream?.toURL?.()}
       mirror={local && facingMode === "user"}
-      zOrder={local ? 1 : 0}
+      zOrder={isPip ? 1 : 0}
       objectFit="cover"
       style={style}
     />

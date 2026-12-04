@@ -9,6 +9,7 @@ import Animated, { FadeIn } from "react-native-reanimated";
 
 import { OrganiserAtmosphere } from "@/components/OrganiserAtmosphere";
 import { OrganiserFlowHeader } from "@/components/OrganiserFlowHeader";
+import { CoverImageCropper } from "@/components/media/CoverImageCropper";
 import { LoveScreenShell } from "@/components/love/LoveScreenShell";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import { Section } from "@/components/love/LoveProfileForm";
@@ -291,12 +292,19 @@ function ManualMembershipCheckout() {
     }
   };
 
+  const [receiptCropSource, setReceiptCropSource] = useState<{
+    uri: string;
+    width: number;
+    height: number;
+  } | null>(null);
+
   const chooseFromGallery = async () => {
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.8 });
-      if (!result.canceled) {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.85 });
+      if (!result.canceled && result.assets[0]) {
         setPhotoError(null);
-        setReceiptUri(result.assets[0].uri);
+        const asset = result.assets[0];
+        setReceiptCropSource({ uri: asset.uri, width: asset.width ?? 0, height: asset.height ?? 0 });
       }
     } catch {
       setPhotoError("We couldn't open your photos. Check photo permissions and try again.");
@@ -310,10 +318,11 @@ function ManualMembershipCheckout() {
         setPhotoError("Allow camera access to photograph your payment screenshot, or choose one from your photos.");
         return;
       }
-      const result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.8 });
-      if (!result.canceled) {
+      const result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.85 });
+      if (!result.canceled && result.assets[0]) {
         setPhotoError(null);
-        setReceiptUri(result.assets[0].uri);
+        const asset = result.assets[0];
+        setReceiptCropSource({ uri: asset.uri, width: asset.width ?? 0, height: asset.height ?? 0 });
       }
     } catch {
       setPhotoError("We couldn't open the camera. Try choosing a photo instead.");
@@ -806,6 +815,21 @@ function ManualMembershipCheckout() {
               </Pressable>
             </Pressable>
           </Modal>
+          <CoverImageCropper
+            visible={!!receiptCropSource}
+            imageUri={receiptCropSource?.uri ?? null}
+            imageWidth={receiptCropSource?.width ?? 0}
+            imageHeight={receiptCropSource?.height ?? 0}
+            aspect={[3, 4]}
+            title="Crop receipt"
+            accentColor={colors.primary}
+            filePrefix="receipt"
+            onCancel={() => setReceiptCropSource(null)}
+            onConfirm={(cropped) => {
+              setReceiptUri(cropped.uri);
+              setReceiptCropSource(null);
+            }}
+          />
         </ScrollView>
       </View>
     );

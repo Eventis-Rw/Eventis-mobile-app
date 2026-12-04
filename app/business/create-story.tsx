@@ -23,6 +23,7 @@ import {
 } from "react-native";
 
 import { KeyboardStickyView } from "@/components/KeyboardCompat";
+import { CoverImageCropper } from "@/components/media/CoverImageCropper";
 import { PortalScreenHeader } from "@/components/PortalScreenHeader";
 import { STORY_BACKGROUNDS, StoryCanvas, type StoryOverlay } from "@/components/StoryCanvas";
 import { StoryVideo } from "@/components/StoryVideo";
@@ -259,6 +260,11 @@ export default function CreateStoryScreen() {
   const [activeStickerTab, setActiveStickerTab] = useState<"ALL" | "INTERACTIVE" | "VIBES" | "EMOJIS">("ALL");
   const [draggingLayer, setDraggingLayer] = useState(false);
   const [dragOverTrash, setDragOverTrash] = useState(false);
+  const [cropTarget, setCropTarget] = useState<
+    | { mode: "add"; fileName?: string; mimeType?: string; source: { uri: string; width: number; height: number } }
+    | { mode: "edit"; draftIndex: number; source: { uri: string; width: number; height: number } }
+    | null
+  >(null);
   const trashScale = useRef(new Animated.Value(1)).current;
   const lastTrashHaptic = useRef(0);
 
@@ -498,7 +504,23 @@ export default function CreateStoryScreen() {
         ? await ImagePicker.launchCameraAsync(options)
         : await ImagePicker.launchImageLibraryAsync(options);
       if (result.canceled || !result.assets.length) return;
-      const additions: Draft[] = result.assets.slice(0, room).map((asset) => ({
+      const pickedAssets = result.assets.slice(0, room);
+      // For a single photo (camera or gallery), open the 9:16 story image cropper immediately.
+      if (pickedAssets.length === 1 && pickedAssets[0].type !== "video") {
+        const asset = pickedAssets[0];
+        setCropTarget({
+          mode: "add",
+          fileName: asset.fileName ?? undefined,
+          mimeType: asset.mimeType ?? undefined,
+          source: {
+            uri: asset.uri,
+            width: asset.width ?? 0,
+            height: asset.height ?? 0,
+          },
+        });
+        return;
+      }
+      const additions: Draft[] = pickedAssets.map((asset) => ({
         key: newId("item"),
         image: asset.type === "video" ? undefined : { uri: asset.uri },
         videoUri: asset.type === "video" ? asset.uri : undefined,
@@ -731,6 +753,55 @@ export default function CreateStoryScreen() {
     </View>
   ) : null;
 
+  const storyCropperModal = (
+    <CoverImageCropper
+      visible={Boolean(cropTarget)}
+      imageUri={cropTarget?.source.uri ?? null}
+      imageWidth={cropTarget?.source.width ?? 0}
+      imageHeight={cropTarget?.source.height ?? 0}
+      aspect={[9, 16]}
+      title="Crop status photo"
+      filePrefix="story-crop"
+      onCancel={() => setCropTarget(null)}
+      onConfirm={(cropped) => {
+        const target = cropTarget;
+        setCropTarget(null);
+        if (!target) return;
+        if (target.mode === "add") {
+          const nextDraft: Draft = {
+            key: newId("item"),
+            image: { uri: cropped.uri },
+            mediaFileName: target.fileName ?? cropped.fileName ?? `story-${Date.now()}.jpg`,
+            mediaMimeType: cropped.mimeType || "image/jpeg",
+            backgroundIndex: 0,
+            fit: "cover",
+            overlays: [],
+            caption: "",
+          };
+          const kept = drafts.filter((draft) => !isEmpty(draft));
+          setDrafts([...kept, nextDraft]);
+          setIndex(kept.length);
+          setSelectedId(undefined);
+          setEditingTextId(undefined);
+        } else {
+          setDrafts((list) =>
+            list.map((draft, i) =>
+              i === target.draftIndex
+                ? {
+                    ...draft,
+                    image: { uri: cropped.uri },
+                    mediaMimeType: cropped.mimeType || "image/jpeg",
+                    fit: "cover",
+                  }
+                : draft,
+            ),
+          );
+        }
+        haptic();
+      }}
+    />
+  );
+
   /* ========================================================================= */
   /* PHASE 1: INSTAGRAM STORY CAMERA & STUDIO VIEWPORT                         */
   /* ========================================================================= */
@@ -956,6 +1027,7 @@ export default function CreateStoryScreen() {
         </Modal>
 
         {discardDialog}
+        {storyCropperModal}
       </View>
     );
   }
@@ -964,6 +1036,13 @@ export default function CreateStoryScreen() {
   /* PHASE 2: INSTAGRAM STORY EDITOR STUDIO (CANVAS & OVERLAYS)                */
   /* ========================================================================= */
   const mediaItem = hasMedia(current);
+  const currentImageUri =
+    current.image &&
+    typeof current.image === "object" &&
+    "uri" in current.image &&
+    typeof current.image.uri === "string"
+      ? current.image.uri
+      : undefined;
   const backgroundVisible = !mediaItem || current.fit === "contain";
 
   return (
@@ -1045,6 +1124,21 @@ export default function CreateStoryScreen() {
               label="Remove selected layer"
               color="#FF3B30"
               onPress={() => removeLayer(selected.id)}
+              disabled={publishing}
+            />
+          ) : null}
+
+          {currentImageUri && !current.videoUri ? (
+            <RoundIcon
+              icon="crop-outline"
+              label="Crop photo"
+              onPress={() => {
+                setCropTarget({
+                  mode: "edit",
+                  draftIndex: Math.min(index, drafts.length - 1),
+                  source: { uri: currentImageUri, width: 0, height: 0 },
+                });
+              }}
               disabled={publishing}
             />
           ) : null}
@@ -1590,6 +1684,7 @@ export default function CreateStoryScreen() {
       </Modal>
 
       {discardDialog}
+      {storyCropperModal}
     </View>
   );
 }

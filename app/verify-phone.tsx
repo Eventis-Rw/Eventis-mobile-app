@@ -86,7 +86,12 @@ export default function VerifyPhoneScreen() {
       setCodeKey((k) => k + 1);
       setStep("code");
     } catch (err) {
-      setError(describeProfileError(err, "We couldn't send a code. Check the number and try again."));
+      setError(
+        describeProfileError(
+          err,
+          "Phone verification is temporarily unavailable. Please try again later.",
+        ),
+      );
     } finally {
       setBusy(false);
     }

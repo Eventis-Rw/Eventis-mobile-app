@@ -1,14 +1,21 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { AppState, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "@/components/KeyboardCompat";
 import { Logo } from "@/components/Logo";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
+import {
+  clearPendingOtpSession,
+  extractOtpCodeFromText,
+  readPendingOtpSession,
+  savePendingOtpSession,
+} from "@/utils/otpSession";
 
 export default function EmailAuthScreen() {
   const { mode } = useLocalSearchParams<{ mode?: string }>();
@@ -28,6 +35,52 @@ export default function EmailAuthScreen() {
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const [error, setError] = useState("");
+  const initialClipboardRef = useRef<string | null>(null);
+
+  // Restore any active email OTP challenge after an OS background reload.
+  useEffect(() => {
+    let cancelled = false;
+    void readPendingOtpSession().then((saved) => {
+      if (cancelled || !saved || saved.route !== "email") return;
+      if ((saved.purpose === "register") !== registering) return;
+      setEmail(saved.email);
+      setSentEmail(saved.email);
+      if (saved.username) setUsername(saved.username);
+      setChallengeId(saved.challengeId);
+      setResendAt(saved.resendAt);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [registering]);
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    void Clipboard.getStringAsync()
+      .then((text) => {
+        initialClipboardRef.current = text;
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === "web" || !challengeId) return;
+    let lastState = AppState.currentState;
+    const sub = AppState.addEventListener("change", (nextState) => {
+      const becameActive = lastState !== "active" && nextState === "active";
+      lastState = nextState;
+      if (!becameActive) return;
+      setSeconds(Math.max(0, Math.ceil((resendAt - Date.now()) / 1000)));
+      void Clipboard.getStringAsync()
+        .then((clip) => {
+          if (!clip || clip === initialClipboardRef.current) return;
+          const detected = extractOtpCodeFromText(clip, 6);
+          if (detected) setCode(detected);
+        })
+        .catch(() => {});
+    });
+    return () => sub.remove();
+  }, [challengeId, resendAt]);
   useEffect(() => {
     const tick = () =>
       setSeconds(Math.max(0, Math.ceil((resendAt - Date.now()) / 1000)));
@@ -59,11 +112,20 @@ export default function EmailAuthScreen() {
         purpose: registering ? "register" : "login",
         ...(registering ? { username: username.trim() } : {}),
       });
+      const nextResendAt = Date.now() + challenge.retryAfterSeconds * 1000;
       setEmail(cleanEmail);
       setSentEmail(cleanEmail);
       setChallengeId(challenge.challengeId);
       setCode("");
-      setResendAt(Date.now() + challenge.retryAfterSeconds * 1000);
+      setResendAt(nextResendAt);
+      void savePendingOtpSession({
+        route: "email",
+        challengeId: challenge.challengeId,
+        email: cleanEmail,
+        purpose: registering ? "register" : "login",
+        username: registering ? username.trim() : undefined,
+        resendAt: nextResendAt,
+      });
     } catch (error) {
       setError(
         error instanceof Error ? error.message : "Unable to send your code.",
@@ -84,6 +146,7 @@ export default function EmailAuthScreen() {
     setBusy(true);
     try {
       await verifyEmailCode({ email, challengeId, code });
+      await clearPendingOtpSession();
     } catch (error) {
       setError(
         error instanceof Error ? error.message : "Unable to verify your code.",
@@ -129,7 +192,14 @@ export default function EmailAuthScreen() {
           disabled={busy}
           accessibilityRole="button"
           accessibilityLabel="Go back"
-          onPress={() => router.back()}
+          onPress={() => {
+            void clearPendingOtpSession();
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace("/auth/login");
+            }
+          }}
           hitSlop={12}
         >
           <Ionicons name="chevron-back" size={24} color={colors.foreground} />
@@ -255,6 +325,7 @@ export default function EmailAuthScreen() {
               accessibilityRole="button"
               disabled={busy}
               onPress={() => {
+                void clearPendingOtpSession();
                 setChallengeId(null);
                 setCode("");
                 setError("");

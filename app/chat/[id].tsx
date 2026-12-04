@@ -25,6 +25,7 @@ import {
   FlatList,
   Image,
   Keyboard,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -45,6 +46,13 @@ import ReanimatedSwipeable, {
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
 import { ChatActionSheet, type ChatAction } from "@/components/ChatActionSheet";
+import {
+  canDeleteForEveryone,
+  canEditMessage,
+  DELETE_FOR_EVERYONE_WINDOW_MS,
+  EDIT_MESSAGE_WINDOW_MS,
+  formatRemainingTimeWindow,
+} from "@/utils/messageActions";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { ChatEmojiPicker } from "@/components/ChatEmojiPicker";
 import { ChatEventCard } from "@/components/ChatEventCard";
@@ -534,6 +542,87 @@ function MessageBubble({
             {message.videoUri ? (
               <ChatVideoBubble uri={message.videoUri} />
             ) : null}
+            {message.fileUri ||
+            (message.attachmentMimeType &&
+              !message.imageUri &&
+              !message.audioUri &&
+              !message.videoUri &&
+              !message.attachmentMimeType.startsWith("image/") &&
+              !message.attachmentMimeType.startsWith("audio/") &&
+              !message.attachmentMimeType.startsWith("video/") &&
+              !summary.attachmentDeferred) ? (
+              <Pressable
+                onPress={() => {
+                  const uri = message.fileUri;
+                  if (!uri) return;
+                  if (Platform.OS === "web") {
+                    void Linking.openURL(uri).catch(() => {});
+                  } else {
+                    void Share.share({
+                      title: message.attachmentName || "Document",
+                      message: message.attachmentName || "Document",
+                      url: uri,
+                    }).catch(() => {
+                      void Linking.openURL(uri).catch(() => {});
+                    });
+                  }
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Open document ${message.attachmentName || "File"}`}
+                style={({ pressed }) => [
+                  styles.documentBubble,
+                  {
+                    backgroundColor: own
+                      ? "rgba(255,255,255,0.14)"
+                      : colors.secondary,
+                    borderColor: own ? "rgba(255,255,255,0.22)" : colors.border,
+                    opacity: pressed ? 0.78 : 1,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.documentBubbleIcon,
+                    {
+                      backgroundColor: own
+                        ? "rgba(255,255,255,0.2)"
+                        : `${colors.primary}18`,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="document-text-outline"
+                    size={20}
+                    color={own ? "#FFFFFF" : colors.primary}
+                  />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.documentBubbleName, { color: bubbleTextColor }]}
+                  >
+                    {message.attachmentName || "Document"}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.documentBubbleMeta, { color: bubbleMetaColor }]}
+                  >
+                    {message.attachmentSizeBytes
+                      ? `${
+                          message.attachmentSizeBytes >= 1024 * 1024
+                            ? `${(message.attachmentSizeBytes / (1024 * 1024)).toFixed(1)} MB`
+                            : `${Math.max(1, Math.round(message.attachmentSizeBytes / 1024))} KB`
+                        } · Tap to open`
+                      : "Tap to open"}
+                  </Text>
+                </View>
+                <Ionicons
+                  name="open-outline"
+                  size={15}
+                  color={bubbleMetaColor}
+                />
+              </Pressable>
+            ) : null}
             {groupCallInvite ? (
               <View style={styles.groupCallCard}>
                 <View style={styles.groupCallCardTop}>
@@ -587,6 +676,7 @@ function MessageBubble({
                 resolveName={resolveVoterName}
                 onVote={(pollOptionId) => onVotePoll(message.id, pollOptionId)}
                 onRetract={() => onRetractPollVote(message.id)}
+                onPrimary={own}
               />
             ) : null}
             <View style={styles.meta}>
@@ -1268,25 +1358,55 @@ export default function ConversationScreen() {
     });
   }
 
-  async function pickDocumentImage() {
+  async function pickDocumentFile() {
     setEmojiOpen(false);
     setAttachOpen(false);
     await run(async () => {
       const result = await DocumentPicker.getDocumentAsync({
-        type: "image/*",
+        type: "*/*",
         copyToCacheDirectory: true,
       });
       if (result.canceled) return;
       const asset = result.assets[0];
       if (!asset) return;
-      setPendingMediaItems([
-        {
-          kind: "image",
-          uri: asset.uri,
-          mimeType: asset.mimeType ?? "image/jpeg",
-          fileName: asset.name || `image-${Date.now()}.jpg`,
-        },
-      ]);
+      const mime = asset.mimeType || "application/octet-stream";
+      if (mime.startsWith("image/")) {
+        setPendingMediaItems([
+          {
+            kind: "image",
+            uri: asset.uri,
+            mimeType: mime,
+            fileName: asset.name || `image-${Date.now()}.jpg`,
+          },
+        ]);
+        return;
+      }
+      if (mime.startsWith("video/")) {
+        setPendingMediaItems([
+          {
+            kind: "video",
+            uri: asset.uri,
+            mimeType: mime,
+            fileName: asset.name || `video-${Date.now()}.mp4`,
+          },
+        ]);
+        return;
+      }
+      await chat.sendMessage(id, "", {
+        fileUri: asset.uri,
+        attachmentName: asset.name || `document-${Date.now()}.pdf`,
+        attachmentMimeType: mime,
+        attachmentSizeBytes: asset.size,
+        replyTo: reply
+          ? {
+              id: reply.id,
+              text: chatMessagePreview(reply),
+              direction: reply.direction,
+            }
+          : undefined,
+      });
+      setReply(null);
+      setNotice(`Sent ${asset.name || "document"}`);
     });
   }
 
@@ -1609,9 +1729,12 @@ export default function ConversationScreen() {
           label: "Reply",
           icon: "arrow-undo-outline",
           onPress: () => {
+            setEmojiOpen(false);
+            setAttachOpen(false);
+            setQuickReplyOpen(false);
             setReply(selected);
             setEditing(null);
-            input.current?.focus();
+            setTimeout(() => input.current?.focus(), 60);
           },
         },
         ...(selected.text
@@ -1646,37 +1769,72 @@ export default function ConversationScreen() {
               },
             ]
           : []),
-        ...(selected.direction === "outgoing" && selected.text
+        ...(selected.direction === "outgoing" &&
+        selected.text &&
+        canEditMessage(selected.sentAt)
           ? [
               {
-                label: "Edit message",
+                label: (() => {
+                  const left = formatRemainingTimeWindow(
+                    selected.sentAt,
+                    EDIT_MESSAGE_WINDOW_MS,
+                  );
+                  return left ? `Edit message (${left})` : "Edit message";
+                })(),
                 icon: "pencil-outline" as const,
                 onPress: () => {
+                  setEmojiOpen(false);
+                  setAttachOpen(false);
+                  setQuickReplyOpen(false);
                   setEditing(selected);
                   setReply(null);
                   setComposer(selected.text);
-                  input.current?.focus();
+                  setTimeout(() => input.current?.focus(), 60);
                 },
               },
             ]
           : []),
-        ...(chat.isDemoMode || selected.direction === "outgoing"
+        ...(selected.direction === "outgoing" &&
+        !chat.isDemoMode &&
+        canDeleteForEveryone(selected.sentAt)
           ? [
               {
-                label: chat.isDemoMode ? "Delete for me" : "Delete message",
+                label: (() => {
+                  const left = formatRemainingTimeWindow(
+                    selected.sentAt,
+                    DELETE_FOR_EVERYONE_WINDOW_MS,
+                  );
+                  return left
+                    ? `Delete for everyone (${left})`
+                    : "Delete for everyone";
+                })(),
                 icon: "trash-outline" as const,
                 destructive: true,
                 onPress: () =>
                   setConfirm({
-                    title: "Delete this message?",
-                    description: chat.isDemoMode
-                      ? "This removes it from your local conversation only."
-                      : "This deletes the message for everyone in the chat.",
+                    title: "Delete for everyone?",
+                    description:
+                      "This permanently deletes the message for everyone in the chat.",
                     action: () => chat.deleteMessage(id, selected.id),
                   }),
               },
             ]
           : []),
+        {
+          label: "Delete for me",
+          icon: "eye-off-outline" as const,
+          destructive: true,
+          onPress: () =>
+            setConfirm({
+              title: "Delete for you?",
+              description:
+                "This removes the message from your chat on this device only.",
+              action: () =>
+                chat.isDemoMode
+                  ? chat.deleteMessage(id, selected.id)
+                  : chat.deleteMessageForMe(id, selected.id),
+            }),
+        },
         {
           label: "Report message",
           icon: "flag-outline",
@@ -2022,7 +2180,7 @@ export default function ConversationScreen() {
           behavior="padding"
           automaticOffset={Platform.OS !== "web"}
         >
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
             <FlatList
               ref={list}
               style={{ flex: 1 }}
@@ -2042,9 +2200,12 @@ export default function ConversationScreen() {
                   highlighted={item.id === highlightedId}
                   replyEnabled={!contact.blocked && item.status !== "pending"}
                   onReply={message => {
+                    setEmojiOpen(false);
+                    setAttachOpen(false);
+                    setQuickReplyOpen(false);
                     setReply(message);
                     setEditing(null);
-                    input.current?.focus();
+                    setTimeout(() => input.current?.focus(), 60);
                   }}
                   onActions={message => {
                     if (message.status !== "pending") setSelected(message);
@@ -2441,6 +2602,7 @@ export default function ConversationScreen() {
                   onFocus={() => {
                     if (attachOpen) setAttachOpen(false);
                     if (quickReplyOpen) setQuickReplyOpen(false);
+                    if (emojiOpen) setEmojiOpen(false);
                   }}
                   onSelectionChange={(event) =>
                     setComposerSelection(event.nativeEvent.selection)
@@ -2565,7 +2727,7 @@ export default function ConversationScreen() {
                 icon: "document-text" as const,
                 iconColor: "#FFFFFF",
                 iconBg: "#6366F1",
-                onPress: () => void pickDocumentImage(),
+                onPress: () => void pickDocumentFile(),
               },
               {
                 label: "Event",
@@ -2632,6 +2794,11 @@ export default function ConversationScreen() {
             onRemoveItem={(removeIndex) => {
               setPendingMediaItems((current) =>
                 current.filter((_, idx) => idx !== removeIndex),
+              );
+            }}
+            onUpdateItem={(itemIndex, nextItem) => {
+              setPendingMediaItems((current) =>
+                current.map((item, idx) => (idx === itemIndex ? nextItem : item)),
               );
             }}
             onSend={(captionText) => void sendPendingMedia(captionText)}
@@ -3740,5 +3907,33 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
+  },
+  documentBubble: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minWidth: 196,
+    maxWidth: 260,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginBottom: 4,
+  },
+  documentBubbleIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  documentBubbleName: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+  },
+  documentBubbleMeta: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+    marginTop: 1,
   },
 });

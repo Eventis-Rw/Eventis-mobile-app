@@ -36,6 +36,13 @@ import {
 } from "@/utils/findLoveChat";
 import { LOVE_REQUEST_MESSAGE_MAX, messagesLeft } from "@/utils/findLoveConnections";
 import { presenceLabel } from "@/utils/findLoveDiscovery";
+import {
+  canDeleteForEveryone,
+  canEditMessage,
+  DELETE_FOR_EVERYONE_WINDOW_MS,
+  EDIT_MESSAGE_WINDOW_MS,
+  formatRemainingTimeWindow,
+} from "@/utils/messageActions";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import {
   RecordingPresets,
@@ -168,11 +175,7 @@ function LoveMessageBubble({
         leftThreshold={32}
         overshootLeft={false}
         overshootRight={false}
-        renderLeftActions={() => (
-          <View style={styles.swipeReply}>
-            <Ionicons name="return-up-back" size={18} color={colors.primary} />
-          </View>
-        )}
+        renderLeftActions={() => <View style={styles.swipeReply} />}
         onSwipeableOpen={() => {
           swipeRef.current?.close();
           if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -431,13 +434,14 @@ export default function LoveChatScreen() {
   const insets = useAppSafeAreaInsets();
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const { viewport, measureViewport, bottomInset } = useChatBottomInset(keyboardVisible);
-  const { isLoading, getProfileById, getConnectionStatus } = useLoveProfiles();
+  const { isLoading, getProfileById, getConnectionStatus, unconnect } = useLoveProfiles();
   const { recordMessage, recordConnection } = useFindLoveDemo();
   const {
     threads,
     sendMessage: saveMessage,
     editMessage,
     deleteMessage,
+    deleteMessageForMe,
     markRead,
     watchChat,
     reactToMessage,
@@ -462,8 +466,13 @@ export default function LoveChatScreen() {
   const [reply, setReply] = useState<LoveChatMessage | null>(null);
   const [editing, setEditing] = useState<LoveChatMessage | null>(null);
   const [selectedMessage, setSelectedMessage] = useState<LoveChatMessage | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<LoveChatMessage | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    message: LoveChatMessage;
+    scope: "everyone" | "me";
+  } | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [unconnectOpen, setUnconnectOpen] = useState(false);
+  const [unconnectBusy, setUnconnectBusy] = useState(false);
   const [pendingMedia, setPendingMedia] = useState<PendingMedia | null>(null);
   const [pendingMediaItems, setPendingMediaItems] = useState<PreviewMediaItem[]>([]);
   const [sendingPreviewMedia, setSendingPreviewMedia] = useState(false);
@@ -984,12 +993,31 @@ export default function LoveChatScreen() {
     if (!deleteTarget || deleteBusy) return;
     setDeleteBusy(true);
     try {
-      await deleteMessage(chatProfile.id, deleteTarget.id);
+      if (deleteTarget.scope === "everyone") {
+        await deleteMessage(chatProfile.id, deleteTarget.message.id);
+      } else {
+        await deleteMessageForMe(chatProfile.id, deleteTarget.message.id);
+      }
       setDeleteTarget(null);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not delete message.");
     } finally {
       setDeleteBusy(false);
+    }
+  };
+
+  const confirmUnconnect = async () => {
+    if (unconnectBusy) return;
+    setUnconnectBusy(true);
+    try {
+      const ok = await unconnect(chatProfile.id);
+      setUnconnectOpen(false);
+      if (ok) {
+        setNotice(`Disconnected from ${chatProfile.username}`);
+        router.back();
+      }
+    } finally {
+      setUnconnectBusy(false);
     }
   };
 
@@ -1010,6 +1038,9 @@ export default function LoveChatScreen() {
         onPress: () => {
           setSelectedMessage(null);
           setEditing(null);
+          setEmojiOpen(false);
+          setAttachOpen(false);
+          setQuickReplyOpen(false);
           setReply(target);
           setTimeout(() => inputRef.current?.focus(), 60);
         },
@@ -1028,13 +1059,17 @@ export default function LoveChatScreen() {
       });
     }
 
-    if (target.own && target.kind === "text" && connected) {
+    if (target.own && target.kind === "text" && connected && canEditMessage(target.sentAt)) {
+      const leftLabel = formatRemainingTimeWindow(target.sentAt, EDIT_MESSAGE_WINDOW_MS);
       actions.push({
-        label: "Edit message",
+        label: leftLabel ? `Edit message (${leftLabel})` : "Edit message",
         icon: "create-outline",
         onPress: () => {
           setSelectedMessage(null);
           setReply(null);
+          setEmojiOpen(false);
+          setAttachOpen(false);
+          setQuickReplyOpen(false);
           setEditing(target);
           setComposer(target.text);
           setTimeout(() => inputRef.current?.focus(), 60);
@@ -1042,17 +1077,28 @@ export default function LoveChatScreen() {
       });
     }
 
-    if (target.own) {
+    if (target.own && canDeleteForEveryone(target.sentAt)) {
+      const leftLabel = formatRemainingTimeWindow(target.sentAt, DELETE_FOR_EVERYONE_WINDOW_MS);
       actions.push({
-        label: "Delete message",
+        label: leftLabel ? `Delete for everyone (${leftLabel})` : "Delete for everyone",
         icon: "trash-outline",
         destructive: true,
         onPress: () => {
           setSelectedMessage(null);
-          setDeleteTarget(target);
+          setDeleteTarget({ message: target, scope: "everyone" });
         },
       });
     }
+
+    actions.push({
+      label: "Delete for me",
+      icon: "eye-off-outline",
+      destructive: true,
+      onPress: () => {
+        setSelectedMessage(null);
+        setDeleteTarget({ message: target, scope: "me" });
+      },
+    });
 
     return actions;
   }, [selectedMessage, connected]);
@@ -1258,7 +1304,7 @@ export default function LoveChatScreen() {
         behavior="padding"
         automaticOffset={Platform.OS !== "web"}
       >
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
           <FlatList
             ref={listRef}
             data={messages}
@@ -1396,7 +1442,7 @@ export default function LoveChatScreen() {
               { backgroundColor: colors.card, borderColor: colors.border },
             ]}
           >
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
               <Text style={[styles.contextTitle, { color: colors.primary }]}>
                 {editing ? "Editing message" : `Replying to ${reply?.own ? "yourself" : profile.username}`}
               </Text>
@@ -1425,7 +1471,7 @@ export default function LoveChatScreen() {
         {connected && pendingMedia ? (
           <View style={[styles.pendingMediaBar, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <Image source={{ uri: pendingMedia.uri }} style={styles.pendingThumb} resizeMode="cover" />
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
               <Text style={[styles.pendingTitle, { color: colors.foreground }]}>
                 {pendingMedia.kind === "video" ? "Video ready to send" : "Photo ready to send"}
               </Text>
@@ -1604,6 +1650,7 @@ export default function LoveChatScreen() {
                 }}
                 onFocus={() => {
                   if (attachOpen) setAttachOpen(false);
+                  if (emojiOpen) setEmojiOpen(false);
                   if (quickReplyOpen) setQuickReplyOpen(false);
                 }}
                 placeholder={
@@ -1744,6 +1791,11 @@ export default function LoveChatScreen() {
               current.filter((_, idx) => idx !== removeIndex),
             );
           }}
+          onUpdateItem={(itemIndex, nextItem) => {
+            setPendingMediaItems((current) =>
+              current.map((item, idx) => (idx === itemIndex ? nextItem : item)),
+            );
+          }}
           onSend={(captionText) => void sendPendingMedia(captionText)}
           onClose={() => {
             if (!sendingPreviewMedia) setPendingMediaItems([]);
@@ -1831,6 +1883,19 @@ export default function LoveChatScreen() {
               setTimeout(() => void startCall("VIDEO"), 120);
             },
           },
+          ...(connected
+            ? [
+                {
+                  label: "Unconnect",
+                  icon: "person-remove-outline" as const,
+                  destructive: true,
+                  onPress: () => {
+                    setHeaderMenuOpen(false);
+                    setUnconnectOpen(true);
+                  },
+                },
+              ]
+            : []),
         ]}
         onClose={() => setHeaderMenuOpen(false)}
       />
@@ -1863,14 +1928,38 @@ export default function LoveChatScreen() {
       {/* Delete Confirmation Dialog */}
       <ChatConfirmDialog
         visible={!!deleteTarget}
-        title="Delete message?"
-        description="This removes the message from the conversation."
-        confirmLabel={deleteBusy ? "Deleting…" : "Delete"}
+        title={deleteTarget?.scope === "everyone" ? "Delete for everyone?" : "Delete for you?"}
+        description={
+          deleteTarget?.scope === "everyone"
+            ? "This permanently deletes the message for everyone in this chat."
+            : "This hides the message from your chat on this device only."
+        }
+        confirmLabel={
+          deleteBusy
+            ? "Deleting…"
+            : deleteTarget?.scope === "everyone"
+            ? "Delete for everyone"
+            : "Delete for me"
+        }
         destructive
         busy={deleteBusy}
         onConfirm={() => void confirmDeleteMessage()}
         onClose={() => {
           if (!deleteBusy) setDeleteTarget(null);
+        }}
+      />
+
+      {/* Unconnect Confirmation Dialog */}
+      <ChatConfirmDialog
+        visible={unconnectOpen}
+        title={`Unconnect from ${profile.username}?`}
+        description={`You and ${profile.username} will no longer be connected on FindLove.`}
+        confirmLabel={unconnectBusy ? "Unconnecting…" : "Unconnect"}
+        destructive
+        busy={unconnectBusy}
+        onConfirm={() => void confirmUnconnect()}
+        onClose={() => {
+          if (!unconnectBusy) setUnconnectOpen(false);
         }}
       />
 
@@ -2055,7 +2144,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     fontSize: 11.5,
   },
-  swipeReply: { width: 44, alignItems: "center", justifyContent: "center" },
+  swipeReply: { width: 28 },
   messageRow: { flexDirection: "row" },
   ownRow: { justifyContent: "flex-end" },
   otherRow: { justifyContent: "flex-start" },
@@ -2063,15 +2152,14 @@ const styles = StyleSheet.create({
   bubble: { maxWidth: "100%", borderRadius: 18, paddingHorizontal: 13, paddingVertical: 9 },
   mediaBubble: { paddingHorizontal: 7, paddingTop: 7, paddingBottom: 8 },
   quote: {
-    borderLeftWidth: 3,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 8,
-    marginBottom: 6,
-    minWidth: 110,
+    borderLeftWidth: 2.5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    marginBottom: 4,
   },
-  quoteAuthor: { fontSize: 11.5, fontFamily: "Inter_700Bold" },
-  quoteText: { fontSize: 12.5, fontFamily: "Inter_400Regular", marginTop: 1 },
+  quoteAuthor: { fontSize: 11, fontFamily: "Inter_700Bold" },
+  quoteText: { fontSize: 11.5, lineHeight: 15, fontFamily: "Inter_400Regular", marginTop: 1 },
   messageText: { fontSize: 15, lineHeight: 21, fontFamily: "Inter_400Regular" },
   mediaCaption: { marginTop: 6, paddingHorizontal: 4 },
   messageImage: { width: 220, height: 185, borderRadius: 12, maxWidth: "100%" },
@@ -2097,17 +2185,17 @@ const styles = StyleSheet.create({
   },
   composerContext: {
     marginHorizontal: 12,
-    marginBottom: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
+    marginBottom: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 8,
   },
-  contextTitle: { fontSize: 12, fontFamily: "Inter_700Bold" },
-  contextBody: { fontSize: 12.5, fontFamily: "Inter_400Regular", marginTop: 1 },
+  contextTitle: { fontSize: 11, fontFamily: "Inter_700Bold" },
+  contextBody: { fontSize: 11.5, fontFamily: "Inter_400Regular", marginTop: 0 },
   pendingMediaBar: {
     marginHorizontal: 12,
     marginBottom: 6,

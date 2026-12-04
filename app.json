@@ -22,7 +22,9 @@
         "NSPhotoLibraryAddUsageDescription": "Allow Eventis to save photos and event tickets to your photo library.",
         "LSApplicationQueriesSchemes": [
           "tel",
-          "mailto"
+          "mailto",
+          "whatsapp",
+          "sms"
         ]
       },
       "privacyManifests": {

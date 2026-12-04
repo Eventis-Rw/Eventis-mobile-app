@@ -3,6 +3,7 @@ import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Modal,
   Pressable,
   StyleSheet,
@@ -38,9 +39,13 @@ export interface CoverImageCropResult {
 export interface CoverImageCropperProps {
   visible: boolean;
   imageUri: string | null;
-  imageWidth: number;
-  imageHeight: number;
+  imageWidth?: number;
+  imageHeight?: number;
   aspect?: [number, number];
+  circular?: boolean;
+  title?: string;
+  accentColor?: string;
+  filePrefix?: string;
   onCancel: () => void;
   onConfirm: (result: CoverImageCropResult) => void;
 }
@@ -48,17 +53,50 @@ export interface CoverImageCropperProps {
 export function CoverImageCropper({
   visible,
   imageUri,
-  imageWidth,
-  imageHeight,
+  imageWidth = 0,
+  imageHeight = 0,
   aspect = [4, 5],
+  circular = false,
+  title = "Crop Photo",
+  accentColor,
+  filePrefix = "cropped",
   onCancel,
   onConfirm,
 }: CoverImageCropperProps) {
   const colors = useOrganiserColors();
+  const activeAccent = accentColor ?? colors.primary;
   const insets = useAppSafeAreaInsets();
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const [processing, setProcessing] = useState(false);
   const [cropError, setCropError] = useState<string | null>(null);
+  const [resolvedDims, setResolvedDims] = useState<{ w: number; h: number }>({
+    w: imageWidth,
+    h: imageHeight,
+  });
+
+  useEffect(() => {
+    if (!visible || !imageUri) return;
+    if (imageWidth > 0 && imageHeight > 0) {
+      setResolvedDims({ w: imageWidth, h: imageHeight });
+      return;
+    }
+    let active = true;
+    Image.getSize(
+      imageUri,
+      (w, h) => {
+        if (active && w > 0 && h > 0) setResolvedDims({ w, h });
+      },
+      () => {
+        if (active) setResolvedDims({ w: 1080, h: 1080 });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [visible, imageUri, imageWidth, imageHeight]);
+
+  const effectiveWidth = resolvedDims.w || imageWidth || 1080;
+  const effectiveHeight = resolvedDims.h || imageHeight || 1080;
 
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
@@ -71,22 +109,32 @@ export function CoverImageCropper({
 
   const layout = useMemo(() => {
     const availableWidth = winWidth - 48;
-    const availableHeight = winHeight * 0.6;
+    const availableHeight = winHeight * 0.62;
     let frameWidth = availableWidth;
     let frameHeight = frameWidth / aspectRatio;
     if (frameHeight > availableHeight) {
       frameHeight = availableHeight;
       frameWidth = frameHeight * aspectRatio;
     }
-    const safeImageWidth = imageWidth || 1;
-    const safeImageHeight = imageHeight || 1;
+    const safeImageWidth = Math.max(1, effectiveWidth);
+    const safeImageHeight = Math.max(1, effectiveHeight);
     const baseScale = Math.max(frameWidth / safeImageWidth, frameHeight / safeImageHeight);
     const baseDisplayWidth = safeImageWidth * baseScale;
     const baseDisplayHeight = safeImageHeight * baseScale;
-    const outputHeight = aspectRatio <= 1 ? OUTPUT_LONG_EDGE : Math.round(OUTPUT_LONG_EDGE * aspectRatio);
-    const outputWidth = aspectRatio <= 1 ? Math.round(OUTPUT_LONG_EDGE * aspectRatio) : OUTPUT_LONG_EDGE;
-    return { frameWidth, frameHeight, baseScale, baseDisplayWidth, baseDisplayHeight, outputWidth, outputHeight };
-  }, [winWidth, winHeight, aspectRatio, imageWidth, imageHeight]);
+    const outputHeight =
+      aspectRatio <= 1 ? OUTPUT_LONG_EDGE : Math.round(OUTPUT_LONG_EDGE / aspectRatio);
+    const outputWidth =
+      aspectRatio <= 1 ? Math.round(OUTPUT_LONG_EDGE * aspectRatio) : OUTPUT_LONG_EDGE;
+    return {
+      frameWidth,
+      frameHeight,
+      baseScale,
+      baseDisplayWidth,
+      baseDisplayHeight,
+      outputWidth,
+      outputHeight,
+    };
+  }, [winWidth, winHeight, aspectRatio, effectiveWidth, effectiveHeight]);
 
   useEffect(() => {
     if (!visible) return;
@@ -141,33 +189,39 @@ export function CoverImageCropper({
     if (!imageUri || processing) return;
     setProcessing(true);
     setCropError(null);
+    let context: ReturnType<typeof ImageManipulator.manipulate> | undefined;
     try {
       const displayScale = layout.baseScale * zoom.value;
-      const cropWidth = layout.frameWidth / displayScale;
-      const cropHeight = layout.frameHeight / displayScale;
-      const centerX = imageWidth / 2 - translateX.value / displayScale;
-      const centerY = imageHeight / 2 - translateY.value / displayScale;
-      const originX = Math.max(0, Math.min(centerX - cropWidth / 2, imageWidth - cropWidth));
-      const originY = Math.max(0, Math.min(centerY - cropHeight / 2, imageHeight - cropHeight));
+      const cropWidth = Math.min(effectiveWidth, layout.frameWidth / displayScale);
+      const cropHeight = Math.min(effectiveHeight, layout.frameHeight / displayScale);
+      const centerX = effectiveWidth / 2 - translateX.value / displayScale;
+      const centerY = effectiveHeight / 2 - translateY.value / displayScale;
+      const originX = Math.max(0, Math.min(centerX - cropWidth / 2, effectiveWidth - cropWidth));
+      const originY = Math.max(0, Math.min(centerY - cropHeight / 2, effectiveHeight - cropHeight));
 
-      const context = ImageManipulator.manipulate(imageUri);
+      context = ImageManipulator.manipulate(imageUri);
       context.crop({
         originX: Math.round(originX),
         originY: Math.round(originY),
-        width: Math.round(cropWidth),
-        height: Math.round(cropHeight),
+        width: Math.max(1, Math.round(cropWidth)),
+        height: Math.max(1, Math.round(cropHeight)),
       });
       context.resize({ width: layout.outputWidth, height: layout.outputHeight });
       const rendered = await context.renderAsync();
-      const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.92 });
-      onConfirm({
-        uri: saved.uri,
-        mimeType: "image/jpeg",
-        fileName: `event-cover-${Date.now()}.jpg`,
-      });
+      try {
+        const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.92 });
+        onConfirm({
+          uri: saved.uri,
+          mimeType: "image/jpeg",
+          fileName: `${filePrefix}-${Date.now()}.jpg`,
+        });
+      } finally {
+        rendered.release?.();
+      }
     } catch {
       setCropError("We couldn't crop that photo. Try repositioning it or choose another.");
     } finally {
+      context?.release?.();
       setProcessing(false);
     }
   }
@@ -180,12 +234,12 @@ export function CoverImageCropper({
             <Pressable onPress={onCancel} disabled={processing} hitSlop={10} accessibilityRole="button" accessibilityLabel="Cancel">
               <Text style={styles.headerAction}>Cancel</Text>
             </Pressable>
-            <Text style={styles.headerTitle}>Move &amp; Zoom</Text>
+            <Text style={styles.headerTitle}>{title}</Text>
             <Pressable onPress={handleConfirm} disabled={processing || !imageUri} hitSlop={10} accessibilityRole="button" accessibilityLabel="Use photo">
               {processing ? (
-                <ActivityIndicator color={colors.primary} />
+                <ActivityIndicator color={activeAccent} />
               ) : (
-                <Text style={[styles.headerAction, { color: colors.primary, fontFamily: "Inter_700Bold" }]}>Use Photo</Text>
+                <Text style={[styles.headerAction, { color: activeAccent, fontFamily: "Inter_700Bold" }]}>Use Photo</Text>
               )}
             </Pressable>
           </View>
@@ -196,7 +250,13 @@ export function CoverImageCropper({
                 <View
                   style={[
                     styles.frame,
-                    { width: layout.frameWidth, height: layout.frameHeight },
+                    {
+                      width: layout.frameWidth,
+                      height: layout.frameHeight,
+                      borderRadius: circular ? layout.frameWidth / 2 : 12,
+                      borderWidth: 1.5,
+                      borderColor: "rgba(255,255,255,0.45)",
+                    },
                   ]}
                 >
                   <Animated.Image

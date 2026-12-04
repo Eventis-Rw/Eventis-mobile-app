@@ -11,6 +11,8 @@ import Animated, {
   withSequence,
   withTiming,
 } from "react-native-reanimated";
+import { getToken } from "@/utils/apiClient";
+import { readPendingOtpSession } from "@/utils/otpSession";
 
 export default function AppEntryScreen() {
   const router = useRouter();
@@ -23,6 +25,36 @@ export default function AppEntryScreen() {
   const navigateNext = useCallback(async () => {
     if (hasNavigated.current) return;
     hasNavigated.current = true;
+
+    try {
+      const [token, pendingOtp] = await Promise.all([
+        getToken().catch(() => null),
+        readPendingOtpSession(),
+      ]);
+      if (!token && pendingOtp) {
+        if (pendingOtp.route === "email") {
+          router.replace({
+            pathname: "/auth/email",
+            params: { mode: pendingOtp.purpose === "register" ? "register" : "login" },
+          } as any);
+          return;
+        }
+        router.replace({
+          pathname: "/auth/otp",
+          params: {
+            email: pendingOtp.email,
+            challengeId: pendingOtp.challengeId,
+            purpose: pendingOtp.purpose,
+            ...(pendingOtp.username ? { username: pendingOtp.username } : {}),
+            ...(pendingOtp.fullName ? { fullName: pendingOtp.fullName } : {}),
+            ...(pendingOtp.phone ? { phone: pendingOtp.phone } : {}),
+          },
+        } as any);
+        return;
+      }
+    } catch {
+      // Fall through to home tabs.
+    }
 
     router.replace("/(tabs)");
   }, [router]);

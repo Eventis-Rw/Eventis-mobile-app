@@ -208,6 +208,15 @@ function humanizeValidationText(raw: string, fieldHint?: string): string {
   const lower = text.toLowerCase();
   const field = (fieldHint || "").toLowerCase();
 
+  // Never surface raw backend route paths or framework errors (e.g. "Cannot POST /api/v1/me/phone/verification")
+  if (
+    /^cannot\s+(get|post|put|patch|delete|head|options)\s+\//i.test(text) ||
+    /\/api\/v\d+\//i.test(text) ||
+    /\b(econnrefused|enoent|sqlstate|prisma|unexpected token <)\b/i.test(text)
+  ) {
+    return "This service is temporarily unavailable. Please try again later.";
+  }
+
   if (lower.includes("too_small") || lower.includes("too small") || lower.includes("must contain at least") || lower.includes("is too short")) {
     if (field.includes("title") || field.includes("name") || lower.includes("character") || lower.includes("string")) {
       return "Group name must be at least 3 characters.";

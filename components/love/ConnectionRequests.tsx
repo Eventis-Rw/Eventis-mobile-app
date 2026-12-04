@@ -170,7 +170,6 @@ export function ConnectionRequestList({
                   ) : null}
                   {theirReply?.kind === "text" ? (
                     <View style={[styles.reply, { backgroundColor: colors.glass, borderColor: colors.border }]}>
-                      <Ionicons name="return-down-forward-outline" size={13} color={colors.primary} />
                       <Text style={[styles.replyText, { color: colors.foreground }]} numberOfLines={2}>{theirReply.text}</Text>
                     </View>
                   ) : null}
@@ -199,7 +198,7 @@ export function ConnectionRequestList({
                 </View>
               ) : (
                 <View style={styles.actions}>
-                  <ActionButton label="Cancel connection" icon="close-circle-outline" kind="danger" onPress={() => void run(profile, cancel)} />
+                  <ActionButton label="Cancel connection" icon="close-circle-outline" kind="danger" onPress={() => setCancelFor(profile)} />
                 </View>
               )}
             </View>

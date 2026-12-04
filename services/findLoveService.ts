@@ -12,10 +12,12 @@ import {
   type MyLoveProfileInput,
 } from "@/constants/loveProfiles";
 import {
+  apiCancelConnection,
   apiConnections,
   apiDiscover,
   apiFetchAgeVerification,
   apiFetchMyProfile,
+  apiRemoveConnection,
   apiRequestConnection,
   apiRespondToConnection,
   apiSaveMyProfile,
@@ -132,8 +134,24 @@ function normalizeConnectionStatus(value: unknown): LoveConnectionStatus {
  * and expiry); otherwise the server's accountType. Unknown means Public.
  */
 function readAccountType(source: Record<string, unknown>): LoveAccountType {
-  if (source.membership && typeof source.membership === "object") return activeAccountType(normalizeMembership(source.membership));
-  return source.accountType === "private" || source.visibility === "private" ? "private" : "public";
+  if (source.membership && typeof source.membership === "object") {
+    return activeAccountType(normalizeMembership(source.membership));
+  }
+  const candidates = [
+    source.accountType,
+    source.account_type,
+    source.visibility,
+    source.privacy,
+    source.membershipTier,
+    source.membership_tier,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim().toLowerCase() === "private") {
+      return "private";
+    }
+  }
+  if (source.isPrivate === true || source.is_private === true) return "private";
+  return "public";
 }
 
 function optionalString(value: unknown): string | undefined {
@@ -371,8 +389,17 @@ export async function cancelLoveConnection(profileId: string): Promise<void> {
     await setDemoConnection(profileId, "none");
     return;
   }
-  // The backend has no "withdraw a pending request" endpoint yet.
-  throw new Error("Withdrawing a request isn't available yet.");
+  await apiCancelConnection(profileId);
+}
+
+/** Disconnect / unconnect from an already connected FindLove member. */
+export async function removeLoveConnection(profileId: string): Promise<void> {
+  if (!USE_FINDLOVE_API) {
+    await wait(300);
+    await setDemoConnection(profileId, "none");
+    return;
+  }
+  await apiRemoveConnection(profileId);
 }
 
 // ---- The member's own profile ------------------------------------------------

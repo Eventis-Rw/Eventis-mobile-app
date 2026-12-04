@@ -3,7 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import type { LoveConnectionStatus, LoveMembership, MyLoveProfileInput } from "@/constants/loveProfiles";
 import { FINDLOVE_LEGAL_VERSION } from "@/constants/findLoveLegal";
-import { api } from "@/utils/apiClient";
+import { api, ApiError } from "@/utils/apiClient";
 import { isAnyAgeRange, LOVE_AGE_RANGE_MAX, LOVE_AGE_RANGE_MIN, type LoveAgeRange } from "@/utils/findLoveAgeRange";
 import {
   MAX_AUTOMATIC_ATTEMPTS,
@@ -343,6 +343,24 @@ export async function apiSaveMyProfile(userId: string, input: MyLoveProfileInput
 
 // ---- Discover and connections ------------------------------------------------------
 
+function resolveRawAccountType(row: Record<string, unknown>): "private" | "public" {
+  const candidates = [
+    row.accountType,
+    row.account_type,
+    row.visibility,
+    row.privacy,
+    row.membershipTier,
+    row.membership_tier,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim().toLowerCase() === "private") {
+      return "private";
+    }
+  }
+  if (row.isPrivate === true || row.is_private === true) return "private";
+  return "public";
+}
+
 function toLooseProfile(row: Record<string, unknown>): Record<string, unknown> {
   const [imageUrl = "", backgroundImageUrl = "", ...extraPhotos] = photoSlotsOf(row);
   const postImageUrls = extraPhotos.filter(Boolean).slice(0, 2);
@@ -357,7 +375,7 @@ function toLooseProfile(row: Record<string, unknown>): Record<string, unknown> {
     neighborhood: row.neighborhood || undefined,
     // Discovery only includes profiles whose age verification is approved.
     verified: true,
-    accountType: "public",
+    accountType: resolveRawAccountType(row),
   };
 }
 
@@ -445,6 +463,55 @@ export async function apiRespondToConnection(profileId: string, accept: boolean)
   });
   if (reply?.connection) connectionByProfileId.set(profileId, reply.connection);
   return reply?.connection ? statusOf(reply.connection) : accept ? "connected" : "none";
+}
+
+async function resolveConnectionForProfile(profileId: string): Promise<ApiConnection | undefined> {
+  const cached = connectionByProfileId.get(profileId);
+  if (cached) return cached;
+  await apiConnections().catch(() => []);
+  return connectionByProfileId.get(profileId);
+}
+
+/** Withdraw an outgoing pending connection request. */
+export async function apiCancelConnection(profileId: string): Promise<void> {
+  const existing = await resolveConnectionForProfile(profileId);
+  if (!existing) throw new Error("That request is no longer pending. Pull to refresh.");
+  const url = `${BASE}/connections/${encodeURIComponent(existing.id)}`;
+  try {
+    await api.delete(url);
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 400)) {
+      try {
+        await api.patch(url, { status: "REMOVED" });
+      } catch (patchErr) {
+        if (patchErr instanceof ApiError && patchErr.status === 400) {
+          await api.patch(url, { status: "DECLINED" });
+        } else {
+          throw patchErr;
+        }
+      }
+    } else {
+      throw err;
+    }
+  }
+  connectionByProfileId.delete(profileId);
+}
+
+/** Unconnect / remove an accepted connection. */
+export async function apiRemoveConnection(profileId: string): Promise<void> {
+  const existing = await resolveConnectionForProfile(profileId);
+  if (!existing) throw new Error("This connection was already removed. Pull to refresh.");
+  const url = `${BASE}/connections/${encodeURIComponent(existing.id)}`;
+  try {
+    await api.patch(url, { status: "REMOVED" });
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 400)) {
+      await api.delete(url);
+    } else {
+      throw err;
+    }
+  }
+  connectionByProfileId.delete(profileId);
 }
 
 // ---- Chats ---------------------------------------------------------------------

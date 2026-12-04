@@ -63,8 +63,10 @@ export default function ForwardMessageScreen() {
         audioDurationMs: media.audioDurationMs,
         videoUri: media.videoUri,
         videoDurationMs: media.videoDurationMs,
+        fileUri: media.fileUri,
         attachmentName: message.attachmentName,
         attachmentMimeType: message.attachmentMimeType,
+        attachmentSizeBytes: message.attachmentSizeBytes,
         attachmentWidth: message.attachmentWidth,
         attachmentHeight: message.attachmentHeight,
       });

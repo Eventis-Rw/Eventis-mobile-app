@@ -26,6 +26,10 @@ interface LoveProfileCardProps {
   onOpen: () => void;
   /** Send a connection request, or accept one they sent first. */
   onConnect: () => void;
+  /** Cancel an outgoing pending request. */
+  onCancelPending?: () => void;
+  /** Unconnect from an accepted connection. */
+  onUnconnect?: () => void;
   /** Opens the chat: free chat once connected, one message with the request before that. */
   onMessage: () => void;
 }
@@ -62,6 +66,8 @@ function LoveProfileCardComponent({
   slideshowTick = 0,
   onOpen,
   onConnect,
+  onCancelPending,
+  onUnconnect,
   onMessage,
 }: LoveProfileCardProps) {
   const colors = useColors();
@@ -232,7 +238,15 @@ function LoveProfileCardComponent({
 
   function handleConnect(event: GestureResponderEvent) {
     event.stopPropagation();
-    if (!isPending && !isConnected) onConnect();
+    if (isPending) {
+      onCancelPending?.();
+      return;
+    }
+    if (isConnected) {
+      onUnconnect?.();
+      return;
+    }
+    onConnect();
   }
 
   function handleMessage(event: GestureResponderEvent) {
@@ -389,15 +403,19 @@ function LoveProfileCardComponent({
         <View style={styles.actions}>
           <Pressable
             onPress={handleConnect}
-            disabled={isPending || isConnected}
+            disabled={(isPending && !onCancelPending) || (isConnected && !onUnconnect)}
             hitSlop={4}
             accessibilityRole="button"
             accessibilityLabel={
-              isPending || isConnected
-                ? `${status.label} with ${profile.username}`
+              isPending
+                ? `Cancel pending request to ${profile.username}`
+                : isConnected
+                ? `Unconnect from ${profile.username}`
                 : `${status.label} ${profile.username}`
             }
-            accessibilityState={{ disabled: isPending || isConnected }}
+            accessibilityState={{
+              disabled: (isPending && !onCancelPending) || (isConnected && !onUnconnect),
+            }}
             style={({ pressed }) => [
               styles.statusButton,
               {

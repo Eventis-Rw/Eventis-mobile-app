@@ -133,8 +133,10 @@ export interface ChatMessage {
   audioDurationMs?: number;
   videoUri?: string;
   videoDurationMs?: number;
+  fileUri?: string;
   attachmentName?: string;
   attachmentMimeType?: string;
+  attachmentSizeBytes?: number;
   attachmentError?: string;
   attachmentDeferred?: boolean;
   attachmentWidth?: number;
@@ -163,8 +165,10 @@ export interface SendMessageOptions {
   audioDurationMs?: number;
   videoUri?: string;
   videoDurationMs?: number;
+  fileUri?: string;
   attachmentName?: string;
   attachmentMimeType?: string;
+  attachmentSizeBytes?: number;
   attachmentWidth?: number;
   attachmentHeight?: number;
   callInfo?: ChatMessage["callInfo"];
@@ -178,6 +182,8 @@ export function chatMessagePreview(
     | "imageUri"
     | "audioUri"
     | "videoUri"
+    | "fileUri"
+    | "attachmentName"
     | "attachmentMimeType"
     | "callInfo"
     | "storyReply"
@@ -217,9 +223,11 @@ export function chatMessagePreview(
   if (message.audioUri) return "Voice message";
   if (message.videoUri) return "Video";
   if (message.imageUri) return "Photo";
+  if (message.fileUri) return `📄 ${message.attachmentName || "Document"}`;
   if (message.attachmentMimeType?.startsWith("audio/")) return "Voice message";
   if (message.attachmentMimeType?.startsWith("video/")) return "Video";
   if (message.attachmentMimeType?.startsWith("image/")) return "Photo";
+  if (message.attachmentMimeType) return `📄 ${message.attachmentName || "Document"}`;
   return "Message";
 }
 

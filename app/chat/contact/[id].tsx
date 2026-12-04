@@ -351,36 +351,38 @@ export default function ContactDetails() {
             </Text>
           </Pressable>
         ) : (
-          <Pressable
-            onPress={() => void run(() => chat.inviteContact(contact.id))}
-            disabled={contact.invited}
-            accessibilityRole="button"
-            style={[styles.row, { borderBottomColor: colors.border }]}
-          >
-            <Ionicons
-              name={
-                contact.invited
-                  ? "checkmark-circle-outline"
-                  : "person-add-outline"
-              }
-              size={21}
-              color={contact.invited ? colors.mutedForeground : colors.primary}
-            />
-            <Text
-              style={[
-                styles.rowLabel,
-                {
-                  color: contact.invited
-                    ? colors.mutedForeground
-                    : colors.foreground,
-                },
-              ]}
+          <>
+            <Pressable
+              onPress={() => void run(() => chat.inviteContact(contact.id, "whatsapp"))}
+              accessibilityRole="button"
+              style={[styles.row, { borderBottomColor: colors.border }]}
             >
-              {contact.invited
-                ? "Invitation ready to share"
-                : "Invite to Eventis"}
-            </Text>
-          </Pressable>
+              <Ionicons
+                name="logo-whatsapp"
+                size={21}
+                color="#25D366"
+              />
+              <Text style={[styles.rowLabel, { color: colors.foreground }]}>
+                {contact.invited
+                  ? "Invite again via WhatsApp"
+                  : "Invite via WhatsApp"}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void run(() => chat.inviteContact(contact.id, "share"))}
+              accessibilityRole="button"
+              style={[styles.row, { borderBottomColor: colors.border }]}
+            >
+              <Ionicons
+                name="share-social-outline"
+                size={21}
+                color={colors.primary}
+              />
+              <Text style={[styles.rowLabel, { color: colors.foreground }]}>
+                Share Eventis link
+              </Text>
+            </Pressable>
+          </>
         )}
 
         {conversation ? (

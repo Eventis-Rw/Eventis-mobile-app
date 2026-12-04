@@ -17,16 +17,25 @@ import { useColors } from "@/hooks/useColors";
 
 interface OTPInputProps {
   length?: number;
+  value?: string;
   onComplete: (code: string) => void;
   error?: boolean;
 }
 
-export function OTPInput({ length = OTP_LENGTH, onComplete, error }: OTPInputProps) {
+export function OTPInput({ length = OTP_LENGTH, value, onComplete, error }: OTPInputProps) {
   const colors = useColors();
   const [otp, setOtp] = useState<string[]>(Array(length).fill(""));
   const [focused, setFocused] = useState(-1);
   const inputs = useRef<(ComponentRef<typeof TextInput> | null)[]>([]);
   const shakeValue = useSharedValue(0);
+
+  React.useEffect(() => {
+    if (!value) return;
+    const digits = value.replace(/[^0-9]/g, "").slice(0, length);
+    if (digits.length === length) {
+      setOtp(digits.split(""));
+    }
+  }, [length, value]);
 
   const shakeStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: shakeValue.value }],
@@ -138,7 +147,8 @@ export function OTPInput({ length = OTP_LENGTH, onComplete, error }: OTPInputPro
                 accessibilityLabel={`Verification digit ${i + 1} of ${length}`}
                 selectTextOnFocus
                 textContentType="oneTimeCode"
-                autoComplete={Platform.OS === "android" ? "sms-otp" : "one-time-code"}
+                autoComplete="one-time-code"
+                importantForAutofill="yes"
                 caretHidden
               />
             </View>

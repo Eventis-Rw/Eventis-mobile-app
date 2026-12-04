@@ -8,6 +8,7 @@ import {
   cancelLoveConnection,
   fetchLoveProfiles,
   MembershipRequiredError,
+  removeLoveConnection,
   requestLoveConnection,
   respondToLoveConnection,
 } from "@/services/findLoveService";
@@ -30,6 +31,8 @@ interface LoveProfilesContextValue {
   respondToRequest: (id: string, accept: boolean) => Promise<boolean>;
   /** Withdraw a request this member sent. False if it failed (error is set). */
   cancelRequest: (id: string) => Promise<boolean>;
+  /** Disconnect from an already connected member. False if it failed (error is set). */
+  unconnect: (id: string) => Promise<boolean>;
 }
 
 const LoveProfilesContext = createContext<LoveProfilesContextValue | null>(null);
@@ -153,6 +156,20 @@ export function LoveProfilesProvider({ children }: { children: React.ReactNode }
     }
   }, [refreshProfiles, setStatus, canInteract]);
 
+  const unconnect = useCallback(async (id: string) => {
+    if (!canInteract) return false;
+    setError(null);
+    try {
+      await removeLoveConnection(id);
+      setStatus(id, "none");
+      return true;
+    } catch (err) {
+      setError(describeError(err, "We couldn't unconnect right now. Please try again."));
+      void refreshProfiles();
+      return false;
+    }
+  }, [refreshProfiles, setStatus, canInteract]);
+
   const value = useMemo(
     () => ({
       profiles: visibleProfiles,
@@ -165,6 +182,7 @@ export function LoveProfilesProvider({ children }: { children: React.ReactNode }
       sendConnectionRequest,
       respondToRequest,
       cancelRequest,
+      unconnect,
     }),
     [
       visibleProfiles,
@@ -177,6 +195,7 @@ export function LoveProfilesProvider({ children }: { children: React.ReactNode }
       sendConnectionRequest,
       respondToRequest,
       cancelRequest,
+      unconnect,
     ],
   );
 

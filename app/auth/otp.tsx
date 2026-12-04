@@ -1,10 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Platform,
   Pressable,
   StyleSheet,
@@ -21,6 +23,12 @@ import { useAuth } from "@/context/AuthContext";
 import { recordEventisTermsAcceptance } from "@/services/legalAcceptanceService";
 import { useTheme } from "@/context/ThemeContext";
 import { useColors } from "@/hooks/useColors";
+import {
+  clearPendingOtpSession,
+  extractOtpCodeFromText,
+  readPendingOtpSession,
+  savePendingOtpSession,
+} from "@/utils/otpSession";
 
 export default function OTPScreen() {
   const colors = useColors();
@@ -53,23 +61,81 @@ export default function OTPScreen() {
     user,
   } = useAuth();
 
+  const [resolvedEmail, setResolvedEmail] = useState(email || "");
+  const [resolvedPurpose, setResolvedPurpose] = useState<
+    "login" | "register" | "payment" | "chat"
+  >(purpose || "login");
+  const [resolvedUsername, setResolvedUsername] = useState(username || "");
+  const [resolvedFullName, setResolvedFullName] = useState(fullName || "");
+  const [resolvedPhone, setResolvedPhone] = useState(phone || "");
   const [challengeId, setChallengeId] = useState(initialChallengeId || "");
+  const [resendAt, setResendAt] = useState(() => Date.now() + 60_000);
   const [error, setError] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [countdown, setCountdown] = useState(60);
   const [canResend, setCanResend] = useState(false);
   const [resending, setResending] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [detectedCode, setDetectedCode] = useState<string | null>(null);
+  const [autoFilledCode, setAutoFilledCode] = useState<string | undefined>(undefined);
   const isCompleting = useRef(false);
+  const initialClipboardRef = useRef<string | null>(null);
+  const lastAutoSubmittedRef = useRef<string | null>(null);
 
+  // Persist active OTP session and restore it if the OS reloaded the app while switching to the email app.
   useEffect(() => {
-    if (countdown > 0) {
-      const timer = setInterval(() => setCountdown((c) => c - 1), 1000);
-      return () => clearInterval(timer);
-    } else {
-      setCanResend(true);
+    let cancelled = false;
+    if (initialChallengeId && email) {
+      const nextResendAt = Date.now() + 60_000;
+      setResendAt(nextResendAt);
+      void savePendingOtpSession({
+        route: "otp",
+        challengeId: initialChallengeId,
+        email,
+        purpose: purpose || "login",
+        username,
+        fullName,
+        phone,
+        resendAt: nextResendAt,
+      });
+      return;
     }
-  }, [countdown]);
+    void readPendingOtpSession().then((saved) => {
+      if (cancelled || !saved) return;
+      setChallengeId((curr) => curr || saved.challengeId);
+      setResolvedEmail((curr) => curr || saved.email);
+      setResolvedPurpose(saved.purpose);
+      if (saved.username) setResolvedUsername((curr) => curr || saved.username || "");
+      if (saved.fullName) setResolvedFullName((curr) => curr || saved.fullName || "");
+      if (saved.phone) setResolvedPhone((curr) => curr || saved.phone || "");
+      if (saved.resendAt > 0) setResendAt(saved.resendAt);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [email, fullName, initialChallengeId, phone, purpose, username]);
+
+  // Wall-clock countdown so backgrounding to the email app keeps timer accurate.
+  useEffect(() => {
+    const syncTimer = () => {
+      const remaining = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
+      setCountdown(remaining);
+      setCanResend(remaining <= 0);
+    };
+    syncTimer();
+    const timer = setInterval(syncTimer, 1000);
+    return () => clearInterval(timer);
+  }, [resendAt]);
+
+  // Snapshot clipboard on mount so we only auto-detect codes copied while in the email app.
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    void Clipboard.getStringAsync()
+      .then((text) => {
+        initialClipboardRef.current = text;
+      })
+      .catch(() => {});
+  }, []);
 
   const handleResend = useCallback(async () => {
     if (!canResend || resending) return;
@@ -77,18 +143,28 @@ export default function OTPScreen() {
     setErrorMessage("");
     setResending(true);
     try {
-      if (email) {
+      if (resolvedEmail) {
         const resp = await sendEmailCode({
-          email,
-          purpose: purpose === "register" ? "register" : "login",
-          username: username || fullName,
+          email: resolvedEmail,
+          purpose: resolvedPurpose === "register" ? "register" : "login",
+          username: resolvedUsername || resolvedFullName,
         });
+        const nextResendAt = Date.now() + (resp.retryAfterSeconds || 60) * 1000;
         setChallengeId(resp.challengeId);
-        setCountdown(resp.retryAfterSeconds || 60);
+        setResendAt(nextResendAt);
         setCanResend(false);
+        void savePendingOtpSession({
+          route: "otp",
+          challengeId: resp.challengeId,
+          email: resolvedEmail,
+          purpose: resolvedPurpose,
+          username: resolvedUsername || undefined,
+          fullName: resolvedFullName || undefined,
+          phone: resolvedPhone || undefined,
+          resendAt: nextResendAt,
+        });
       } else {
-        // Fallback for non-email flow
-        setCountdown(60);
+        setResendAt(Date.now() + 60_000);
         setCanResend(false);
       }
     } catch (err) {
@@ -97,7 +173,7 @@ export default function OTPScreen() {
     } finally {
       setResending(false);
     }
-  }, [canResend, email, fullName, purpose, resending, sendEmailCode, username]);
+  }, [canResend, resending, resolvedEmail, resolvedFullName, resolvedPhone, resolvedPurpose, resolvedUsername, sendEmailCode]);
 
   const handleComplete = useCallback(
     async (code: string) => {
@@ -108,20 +184,28 @@ export default function OTPScreen() {
       setErrorMessage("");
 
       try {
-        if (email) {
+        if (resolvedEmail) {
+          const activeChallengeId = challengeId || initialChallengeId;
+          if (!activeChallengeId && !DEMO_AUTH) {
+            throw new Error("Your verification session expired. Tap Resend code for a new one.");
+          }
           await verifyEmailCode({
-            email,
-            challengeId: challengeId || initialChallengeId || "demo_email_challenge",
+            email: resolvedEmail,
+            challengeId: activeChallengeId || "demo_email_challenge",
             code,
           });
           // The register screen only reaches this point after its terms checkbox is ticked.
-          if (purpose === "register") await recordEventisTermsAcceptance();
+          if (resolvedPurpose === "register") await recordEventisTermsAcceptance();
         } else if (DEMO_AUTH) {
-          await signInWithPhoneSession(phone || user?.phone || "+250 7XX XXX XXX", fullName || username);
-        } else if (!(await verifyOTP(code, phone, fullName || username))) {
+          await signInWithPhoneSession(
+            resolvedPhone || user?.phone || "+250 7XX XXX XXX",
+            resolvedFullName || resolvedUsername,
+          );
+        } else if (!(await verifyOTP(code, resolvedPhone, resolvedFullName || resolvedUsername))) {
           throw new Error("Invalid verification code");
         }
 
+        await clearPendingOtpSession();
         clearOTPContext();
         if (Platform.OS !== "web") {
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -139,11 +223,56 @@ export default function OTPScreen() {
         setVerifying(false);
       }
     },
-    [challengeId, clearOTPContext, email, fullName, initialChallengeId, phone, router, signInWithPhoneSession, user?.phone, username, verifyEmailCode, verifyOTP]
+    [
+      challengeId,
+      clearOTPContext,
+      initialChallengeId,
+      resolvedEmail,
+      resolvedFullName,
+      resolvedPhone,
+      resolvedPurpose,
+      resolvedUsername,
+      router,
+      signInWithPhoneSession,
+      user?.phone,
+      verifyEmailCode,
+      verifyOTP,
+    ]
   );
 
+  // Detect copied OTP automatically when returning from the email app.
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    let lastState = AppState.currentState;
+    const sub = AppState.addEventListener("change", (nextState) => {
+      const becameActive = lastState !== "active" && nextState === "active";
+      lastState = nextState;
+      if (!becameActive) return;
+
+      const remaining = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
+      setCountdown(remaining);
+      setCanResend(remaining <= 0);
+
+      void Clipboard.getStringAsync()
+        .then((clip) => {
+          if (!clip || clip === initialClipboardRef.current) return;
+          const code = extractOtpCodeFromText(clip, OTP_LENGTH);
+          if (!code || code === lastAutoSubmittedRef.current) return;
+          setDetectedCode(code);
+          // Auto-fill and submit immediately if the user copied a fresh 6-digit code while in their email app.
+          if (!isCompleting.current) {
+            lastAutoSubmittedRef.current = code;
+            setAutoFilledCode(code);
+            void handleComplete(code);
+          }
+        })
+        .catch(() => {});
+    });
+    return () => sub.remove();
+  }, [handleComplete, resendAt]);
+
   const isDark = scheme === "dark";
-  const displayContact = email || phone || user?.email || user?.phone || "your account email";
+  const displayContact = resolvedEmail || resolvedPhone || user?.email || user?.phone || "your account email";
 
   return (
     <View style={[styles.root, { backgroundColor: isDark ? "#000000" : colors.background }]}>
@@ -161,7 +290,14 @@ export default function OTPScreen() {
       {/* Top Header */}
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            void clearPendingOtpSession();
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace("/auth/login");
+            }
+          }}
           hitSlop={12}
           style={({ pressed }) => [
             styles.backBtn,
@@ -213,7 +349,36 @@ export default function OTPScreen() {
           entering={Platform.OS !== "web" ? FadeInDown.delay(180).duration(500).springify() : undefined}
           style={styles.otpSection}
         >
-          <OTPInput length={OTP_LENGTH} onComplete={handleComplete} error={error} />
+          <OTPInput
+            length={OTP_LENGTH}
+            value={autoFilledCode}
+            onComplete={handleComplete}
+            error={error}
+          />
+
+          {detectedCode && !verifying ? (
+            <Pressable
+              onPress={() => {
+                setAutoFilledCode(detectedCode);
+                void handleComplete(detectedCode);
+              }}
+              style={[
+                styles.contactPill,
+                {
+                  marginTop: 12,
+                  backgroundColor: isDark ? "rgba(0, 163, 255, 0.14)" : "rgba(2, 132, 199, 0.1)",
+                  borderColor: "#00A3FF",
+                },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Paste detected code ${detectedCode}`}
+            >
+              <Ionicons name="clipboard-outline" size={14} color="#00A3FF" />
+              <Text style={[styles.contactText, { color: "#00A3FF" }]}>
+                Use copied code {detectedCode}
+              </Text>
+            </Pressable>
+          ) : null}
 
           {verifying ? (
             <View style={styles.verifyingRow}>

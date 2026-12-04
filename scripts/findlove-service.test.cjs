@@ -270,8 +270,11 @@ test("real mode: request message, accept, decline and cancel use the API", async
   assert.deepEqual(apiCalls[1], ["PATCH", "/api/v1/findlove/connections/c3", { status: "DECLINED" }]);
 
   await assert.rejects(real.respondToLoveConnection("unknown", true), /no longer waiting/);
-  // The backend has no endpoint to withdraw a request yet.
-  await assert.rejects(real.cancelLoveConnection("p1"), /isn't available yet/);
+  // Cancelling a pending connection calls DELETE /connections/:id (and falls back to PATCH REMOVED).
+  apiCalls = [];
+  apiHandler = async () => ({ ok: true });
+  await real.cancelLoveConnection("p2");
+  assert.deepEqual(apiCalls[0], ["DELETE", "/api/v1/findlove/connections/c2"]);
   assertOnlyLocalExtras();
 });
 

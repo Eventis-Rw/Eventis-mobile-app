@@ -17,6 +17,7 @@ import {
 
 import { DateOfBirthPicker } from "@/components/love/DateOfBirthPicker";
 import { LoveScreenShell } from "@/components/love/LoveScreenShell";
+import { CoverImageCropper } from "@/components/media/CoverImageCropper";
 import { InlineError, SectionState } from "@/components/profile/ProfileSection";
 import { useAuth } from "@/context/AuthContext";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
@@ -446,6 +447,7 @@ function CompactPhotoSlot({
   onError: (message: string) => void;
 }) {
   const colors = useColors();
+  const [cropSource, setCropSource] = useState<{ uri: string; width: number; height: number } | null>(null);
 
   const takePhoto = async () => {
     try {
@@ -458,7 +460,10 @@ function CompactPhotoSlot({
         mediaTypes: ["images"],
         quality: 0.85,
       });
-      if (!result.canceled) onPicked(result.assets[0].uri);
+      if (!result.canceled && result.assets[0]) {
+        const asset = result.assets[0];
+        setCropSource({ uri: asset.uri, width: asset.width ?? 0, height: asset.height ?? 0 });
+      }
     } catch {
       onError("Couldn't open camera. Try gallery instead.");
     }
@@ -470,7 +475,10 @@ function CompactPhotoSlot({
         mediaTypes: ["images"],
         quality: 0.85,
       });
-      if (!result.canceled) onPicked(result.assets[0].uri);
+      if (!result.canceled && result.assets[0]) {
+        const asset = result.assets[0];
+        setCropSource({ uri: asset.uri, width: asset.width ?? 0, height: asset.height ?? 0 });
+      }
     } catch {
       onError("Couldn't open photos. Check permissions and try again.");
     }
@@ -554,6 +562,21 @@ function CompactPhotoSlot({
           <Text style={[styles.miniBtnText, { color: colors.foreground }]}>Gallery</Text>
         </Pressable>
       </View>
+      <CoverImageCropper
+        visible={!!cropSource}
+        imageUri={cropSource?.uri ?? null}
+        imageWidth={cropSource?.width ?? 0}
+        imageHeight={cropSource?.height ?? 0}
+        aspect={[4, 3]}
+        title={`Crop ${label}`}
+        accentColor={colors.primary}
+        filePrefix="id-doc"
+        onCancel={() => setCropSource(null)}
+        onConfirm={(cropped) => {
+          onPicked(cropped.uri);
+          setCropSource(null);
+        }}
+      />
     </View>
   );
 }

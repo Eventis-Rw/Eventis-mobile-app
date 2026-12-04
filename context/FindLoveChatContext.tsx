@@ -1,5 +1,11 @@
 import { API_BASE, api, getToken } from "@/utils/apiClient";
 import { appendLocalFile } from "@/utils/formDataFile";
+import {
+  canDeleteForEveryone,
+  canEditMessage,
+  hideMessageForMe,
+  readHiddenMessageIds,
+} from "@/utils/messageActions";
 import { replaceReaction, subscribeMessageReactions, type MessageReaction } from "@/utils/messageReactions";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
@@ -42,6 +48,7 @@ interface FindLoveChatContextValue {
   sendMessage: (profileId: string, content: LoveChatContent, options?: SendLoveMessageOptions) => Promise<void>;
   editMessage: (profileId: string, messageId: string, text: string) => Promise<void>;
   deleteMessage: (profileId: string, messageId: string) => Promise<void>;
+  deleteMessageForMe: (profileId: string, messageId: string) => Promise<void>;
   /**
    * Keeps the message another member sent with their request in the chat, at
    * the start, once. Safe to call again. (The server does this itself in API mode.)
@@ -222,13 +229,40 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
     };
   }, [userId, refreshChats]);
 
+  const hiddenMessageIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let active = true;
+    void readHiddenMessageIds("findlove", userId).then((ids) => {
+      if (!active) return;
+      hiddenMessageIdsRef.current = ids;
+      if (ids.size > 0) {
+        setThreads((current) => {
+          const next: LoveChatThreads = {};
+          for (const [profileId, thread] of Object.entries(current)) {
+            next[profileId] = {
+              ...thread,
+              messages: thread.messages.filter((m) => !ids.has(m.id)),
+            };
+          }
+          return next;
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [userId]);
+
   const loadChat = useCallback(async (profileId: string) => {
     const reply = await apiChatMessages(profileId);
     const otherReadMs = reply.otherReadAt ? Date.parse(reply.otherReadAt) : Number.NEGATIVE_INFINITY;
+    const hidden = hiddenMessageIdsRef.current;
     setThreads((current) => {
       const existing = current[profileId];
+      const visibleItems = reply.items.filter((item) => !hidden.has(item.id));
       const serverIds = new Set(reply.items.flatMap((message) => [message.id, message.clientMessageId ?? ""]));
-      const mapped = reply.items.map((item) => {
+      const mapped = visibleItems.map((item) => {
         const base = toChatMessage(item);
         const extra = localExtrasByMsgId.current.get(item.id);
         const read = base.own && Date.parse(base.sentAt) <= otherReadMs;
@@ -241,11 +275,14 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
       });
       // Preserve session media messages not echoed by the text-only endpoint.
       const mediaOnly = (mediaMessagesByProfile.current.get(profileId) ?? []).filter(
-        (m) => !serverIds.has(m.id),
+        (m) => !serverIds.has(m.id) && !hidden.has(m.id),
       );
       // Messages still on their way to the server stay at the end.
       const sending = (existing?.messages ?? []).filter(
-        (message) => message.id.startsWith("local-") && !serverIds.has(message.id.slice("local-".length)),
+        (message) =>
+          message.id.startsWith("local-") &&
+          !serverIds.has(message.id.slice("local-".length)) &&
+          !hidden.has(message.id),
       );
       const merged = [...mapped, ...mediaOnly].sort(
         (a, b) => Date.parse(a.sentAt) - Date.parse(b.sentAt),
@@ -443,6 +480,10 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
       const trimmed = text.trim();
       if (!trimmed) throw new Error("Enter a message.");
       if (!userId) throw new Error("Complete age verification and any required payment first.");
+      const target = threads[profileId]?.messages.find((m) => m.id === messageId);
+      if (target && !canEditMessage(target.sentAt)) {
+        throw new Error("Messages can only be edited within 15 minutes of sending.");
+      }
       const editedAt = new Date().toISOString();
       if (USE_FINDLOVE_API) {
         await api.patch(`/api/v1/chat/messages/${encodeURIComponent(messageId)}`, { content: trimmed });
@@ -465,15 +506,44 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
         };
       });
     },
-    [update, userId],
+    [threads, update, userId],
   );
 
   const deleteMessage = useCallback(
     async (profileId: string, messageId: string) => {
       if (!userId) throw new Error("Complete age verification and any required payment first.");
+      const target = threads[profileId]?.messages.find((m) => m.id === messageId);
+      if (target && !canDeleteForEveryone(target.sentAt)) {
+        throw new Error("Messages can only be deleted for everyone within 1 hour of sending.");
+      }
       if (USE_FINDLOVE_API && !messageId.startsWith("local-")) {
         await api.delete(`/api/v1/chat/messages/${encodeURIComponent(messageId)}`);
       }
+      const mediaList = mediaMessagesByProfile.current.get(profileId);
+      if (mediaList) {
+        mediaMessagesByProfile.current.set(
+          profileId,
+          mediaList.filter((m) => m.id !== messageId),
+        );
+      }
+      update((current) => {
+        const thread = current[profileId];
+        if (!thread) return current;
+        return {
+          ...current,
+          [profileId]: {
+            ...thread,
+            messages: thread.messages.filter((message) => message.id !== messageId),
+          },
+        };
+      });
+    },
+    [threads, update, userId],
+  );
+
+  const deleteMessageForMe = useCallback(
+    async (profileId: string, messageId: string) => {
+      hiddenMessageIdsRef.current = await hideMessageForMe("findlove", userId, messageId);
       const mediaList = mediaMessagesByProfile.current.get(profileId);
       if (mediaList) {
         mediaMessagesByProfile.current.set(
@@ -767,6 +837,7 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
       sendMessage,
       editMessage,
       deleteMessage,
+      deleteMessageForMe,
       keepRequestMessage,
       markRead,
       watchChat,
@@ -783,6 +854,7 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
       sendMessage,
       editMessage,
       deleteMessage,
+      deleteMessageForMe,
       keepRequestMessage,
       markRead,
       watchChat,

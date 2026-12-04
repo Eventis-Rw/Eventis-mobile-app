@@ -231,7 +231,127 @@ export default function SearchScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      {/* Main Content Area sharing the feed with top header */}
+      {/* Sticky Top Search & Category Header */}
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: insets.top + 8,
+            backgroundColor: colors.background,
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: colors.border,
+          },
+        ]}
+      >
+        <View style={styles.searchBarRow}>
+          <Pressable
+            onPress={handleBack}
+            style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
+            <Ionicons name="chevron-back" size={20} color={colors.foreground} />
+          </Pressable>
+
+          <View style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Ionicons name="search" size={17} color={colors.primary} />
+            <TextInput
+              ref={inputRef}
+              style={[styles.input, { color: colors.foreground }]}
+              placeholder={showSavedOnly ? "Search saved events..." : "Search events, artists, venues..."}
+              placeholderTextColor={colors.mutedForeground}
+              value={query}
+              onChangeText={setQuery}
+              onSubmitEditing={handleSearchSubmit}
+              returnKeyType="search"
+              autoCapitalize="none"
+              autoFocus
+            />
+            {query.length > 0 && (
+              <Pressable
+                onPress={() => setQuery("")}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+              >
+                <Ionicons name="close-circle" size={18} color={colors.mutedForeground} />
+              </Pressable>
+            )}
+          </View>
+
+          {/* Saved Posts Filter */}
+          <Pressable
+            onPress={() => { if (requireAccount("save")) setShowSavedOnly((s) => !s); }}
+            style={[
+              styles.viewToggleBtn,
+              {
+                backgroundColor: showSavedOnly ? `${colors.primary}22` : colors.card,
+                borderColor: showSavedOnly ? colors.primary : colors.border,
+              },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={showSavedOnly ? "Show all explore events" : "Show saved events"}
+          >
+            <Ionicons
+              name={showSavedOnly ? "bookmark" : "bookmark-outline"}
+              size={18}
+              color={showSavedOnly ? colors.primary : colors.foreground}
+            />
+            {savedCount > 0 && !showSavedOnly && (
+              <View style={[styles.savedBadgeDot, { backgroundColor: colors.primary }]} />
+            )}
+          </Pressable>
+        </View>
+
+        {/* Category Filter Scroll */}
+        <ScrollView
+          ref={categoryScrollRef}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.categoryScroll}
+          contentContainerStyle={styles.categoryRow}
+        >
+          {uniqueCategories.map((cat) => (
+            <View
+              key={cat}
+              onLayout={(e) => {
+                categoryLayouts.current[cat] = {
+                  x: e.nativeEvent.layout.x,
+                  width: e.nativeEvent.layout.width,
+                };
+              }}
+            >
+              <CategoryPill
+                category={cat}
+                isSelected={selectedCategory === cat}
+                onPress={handleSelectCategory}
+              />
+            </View>
+          ))}
+        </ScrollView>
+
+        {/* Saved Events Status Banner */}
+        {showSavedOnly && (
+          <View style={styles.savedBannerRow}>
+            <View style={styles.savedBannerLeft}>
+              <Ionicons name="bookmark" size={14} color={colors.primary} />
+              <Text style={[styles.savedBannerText, { color: colors.foreground }]}>
+                Saved events ({results.length})
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => setShowSavedOnly(false)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Show all explore events"
+            >
+              <Text style={[styles.savedBannerClear, { color: colors.primary }]}>Show all</Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+
+      {/* Main Content Area */}
       <FlatList
         numColumns={3}
         columnWrapperStyle={styles.gridRow}
@@ -243,127 +363,11 @@ export default function SearchScreen() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.listContainer,
-          { paddingBottom: insets.bottom + 90 },
+          { paddingTop: 10, paddingBottom: insets.bottom + 90 },
         ]}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
           <>
-            {/* Top Search & Category Header integrated directly in the feed (no line dividers) */}
-            <View
-              style={[
-                styles.header,
-                {
-                  paddingTop: insets.top + 6,
-                },
-              ]}
-            >
-              <View style={styles.searchBarRow}>
-                <Pressable
-                  onPress={handleBack}
-                  style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Go back"
-                >
-                  <Ionicons name="chevron-back" size={20} color={colors.foreground} />
-                </Pressable>
-
-                <View style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                  <Ionicons name="search-outline" size={18} color={colors.mutedForeground} />
-                  <TextInput
-                    ref={inputRef}
-                    style={[styles.input, { color: colors.foreground }]}
-                    placeholder={showSavedOnly ? "Search saved events..." : "Search events, artists, venues..."}
-                    placeholderTextColor={colors.mutedForeground}
-                    value={query}
-                    onChangeText={setQuery}
-                    onSubmitEditing={handleSearchSubmit}
-                    returnKeyType="search"
-                    autoCapitalize="none"
-                    autoFocus={false}
-                  />
-                  {query.length > 0 && (
-                    <Pressable
-                      onPress={() => setQuery("")}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel="Clear search"
-                    >
-                      <Ionicons name="close-circle" size={18} color={colors.mutedForeground} />
-                    </Pressable>
-                  )}
-                </View>
-
-                {/* Saved Posts Filter (like Instagram Saved) */}
-                <Pressable
-                  onPress={() => { if (requireAccount("save")) setShowSavedOnly((s) => !s); }}
-                  style={[
-                    styles.viewToggleBtn,
-                    {
-                      backgroundColor: showSavedOnly ? `${colors.primary}22` : colors.card,
-                      borderColor: showSavedOnly ? colors.primary : colors.border,
-                    },
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel={showSavedOnly ? "Show all explore events" : "Show saved events"}
-                >
-                  <Ionicons
-                    name={showSavedOnly ? "bookmark" : "bookmark-outline"}
-                    size={18}
-                    color={showSavedOnly ? colors.primary : colors.foreground}
-                  />
-                  {savedCount > 0 && !showSavedOnly && (
-                    <View style={[styles.savedBadgeDot, { backgroundColor: colors.primary }]} />
-                  )}
-                </Pressable>
-              </View>
-
-              {/* Category Filter Scroll */}
-              <ScrollView
-                ref={categoryScrollRef}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.categoryScroll}
-                contentContainerStyle={styles.categoryRow}
-              >
-                {uniqueCategories.map((cat) => (
-                  <View
-                    key={cat}
-                    onLayout={(e) => {
-                      categoryLayouts.current[cat] = {
-                        x: e.nativeEvent.layout.x,
-                        width: e.nativeEvent.layout.width,
-                      };
-                    }}
-                  >
-                    <CategoryPill
-                      category={cat}
-                      isSelected={selectedCategory === cat}
-                      onPress={handleSelectCategory}
-                    />
-                  </View>
-                ))}
-              </ScrollView>
-
-              {/* Saved Events Status Banner */}
-              {showSavedOnly && (
-                <View style={styles.savedBannerRow}>
-                  <View style={styles.savedBannerLeft}>
-                    <Ionicons name="bookmark" size={14} color={colors.primary} />
-                    <Text style={[styles.savedBannerText, { color: colors.foreground }]}>
-                      Saved events ({results.length})
-                    </Text>
-                  </View>
-                  <Pressable
-                    onPress={() => setShowSavedOnly(false)}
-                    hitSlop={8}
-                    accessibilityRole="button"
-                    accessibilityLabel="Show all explore events"
-                  >
-                    <Text style={[styles.savedBannerClear, { color: colors.primary }]}>Show all</Text>
-                  </Pressable>
-                </View>
-              )}
-            </View>
 
             {/* Recent Searches (Instagram Pattern) */}
             {!hasActiveQuery && filteredRecentSearches.length > 0 && selectedCategory === "All" && (
