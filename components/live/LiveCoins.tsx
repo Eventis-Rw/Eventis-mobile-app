@@ -1,19 +1,14 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { useAuth } from "@/context/AuthContext";
+import React, { useEffect, useState } from "react";
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "react-native";
 import {
-  LIVE_COIN_PACKAGES,
-  LIVE_PAYMENT_METHODS,
-  USE_LIVE_PAYMENTS_API,
-  buyLiveCoins,
-  checkLiveCoinPayment,
-  formatRwf,
-  rwandaMobileNumber,
-  type LiveCoinPackage,
-  type LivePaymentMethod,
+  getLiveCoinPackages,
+  getLiveGifts,
+  type LiveCoinCatalogPackage,
+  type LiveGiftCatalogItem,
 } from "@/services/liveCoinsService";
-import { LIVE_GIFTS, LIVE_LIMITS } from "@/services/liveState";
+import { LIVE_LIMITS } from "@/services/liveState";
+import { formatCoinPrice } from "@/utils/money";
 import { LiveButton, liveColors as c, liveStyles as s } from "./LivePrimitives";
 
 export function CoinIcon({ size = 14 }: { size?: number }) {
@@ -41,6 +36,12 @@ export function CoinBalance({ balance, onRecharge }: { balance: number; onRechar
   );
 }
 
+function GiftGlyph({ gift, size = 30 }: { gift: LiveGiftCatalogItem; size?: number }) {
+  if (gift.emoji) return <Text style={[coin.emoji, { fontSize: size, lineHeight: size + 8 }]}>{gift.emoji}</Text>;
+  if (gift.iconUrl) return <Image source={{ uri: gift.iconUrl }} style={{ width: size, height: size, borderRadius: 6 }} resizeMode="contain" />;
+  return <Ionicons name="gift-outline" size={size * 0.8} color={c.muted} />;
+}
+
 export function LiveGiftPicker({ balance, recipient, enabled, busy, onSend, onRecharge }: {
   balance: number;
   recipient: string;
@@ -50,46 +51,76 @@ export function LiveGiftPicker({ balance, recipient, enabled, busy, onSend, onRe
   onRecharge: () => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
+  const [gifts, setGifts] = useState<LiveGiftCatalogItem[] | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setError("");
+    getLiveGifts()
+      .then((res) => {
+        if (active) setGifts(res.gifts);
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof Error ? e.message : "Couldn't load gifts.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [attempt]);
+
   return (
     <>
       <CoinBalance balance={balance} onRecharge={onRecharge} />
       {!enabled ? <Text style={s.body}>{recipient} has paused gifts for now.</Text> : null}
-      <View style={coin.grid}>
-        {LIVE_GIFTS.map((g) => {
-          const active = selected === g.id;
-          const short = balance < g.coins;
-          return (
-            <Pressable
-              key={g.id}
-              accessibilityRole="button"
-              accessibilityLabel={`${g.name}, ${g.coins} coins`}
-              accessibilityState={{ selected: active, disabled: !enabled }}
-              disabled={!enabled}
-              onPress={() => setSelected(active ? null : g.id)}
-              style={[coin.gift, active ? coin.giftActive : null, !enabled ? { opacity: 0.4 } : null]}
-            >
-              <Text style={coin.emoji}>{g.emoji}</Text>
-              <Text numberOfLines={1} style={coin.giftName}>{g.name}</Text>
-              {active ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={short ? `Recharge to send ${g.name}` : `Send ${g.name} to ${recipient}`}
-                  disabled={busy}
-                  onPress={() => (short ? onRecharge() : onSend(g.id))}
-                  style={[coin.send, { backgroundColor: short ? "#F5B700" : c.red, opacity: busy ? 0.5 : 1 }]}
-                >
-                  <Text style={[coin.sendText, short ? { color: "#1A1300" } : null]}>{short ? "Recharge" : "Send"}</Text>
-                </Pressable>
-              ) : (
-                <View style={coin.price}>
-                  <CoinIcon size={11} />
-                  <Text style={coin.priceText}>{g.coins.toLocaleString("en-US")}</Text>
-                </View>
-              )}
-            </Pressable>
-          );
-        })}
-      </View>
+      {gifts === null && !error ? (
+        <ActivityIndicator color={c.blue} />
+      ) : error ? (
+        <View style={{ gap: 10, alignItems: "center" }}>
+          <Text style={s.error}>{error}</Text>
+          <LiveButton secondary label="Try again" onPress={() => setAttempt((n) => n + 1)} />
+        </View>
+      ) : !gifts || gifts.length === 0 ? (
+        <Text style={s.body}>No gifts available yet.</Text>
+      ) : (
+        <View style={coin.grid}>
+          {gifts.map((g) => {
+            const active = selected === g.id;
+            const short = balance < g.coinCost;
+            return (
+              <Pressable
+                key={g.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${g.name}, ${g.coinCost} coins`}
+                accessibilityState={{ selected: active, disabled: !enabled }}
+                disabled={!enabled}
+                onPress={() => setSelected(active ? null : g.id)}
+                style={[coin.gift, active ? coin.giftActive : null, !enabled ? { opacity: 0.4 } : null]}
+              >
+                <GiftGlyph gift={g} />
+                <Text numberOfLines={1} style={coin.giftName}>{g.name}</Text>
+                {active ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={short ? `Recharge to send ${g.name}` : `Send ${g.name} to ${recipient}`}
+                    disabled={busy}
+                    onPress={() => (short ? onRecharge() : onSend(g.id))}
+                    style={[coin.send, { backgroundColor: short ? "#F5B700" : c.red, opacity: busy ? 0.5 : 1 }]}
+                  >
+                    <Text style={[coin.sendText, short ? { color: "#1A1300" } : null]}>{short ? "Recharge" : "Send"}</Text>
+                  </Pressable>
+                ) : (
+                  <View style={coin.price}>
+                    <CoinIcon size={11} />
+                    <Text style={coin.priceText}>{g.coinCost.toLocaleString("en-US")}</Text>
+                  </View>
+                )}
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
       <Text style={[s.body, { fontSize: 11, textAlign: "center" }]}>
         Daily gifting limit: {LIVE_LIMITS.dailyGiftCoins.toLocaleString("en-US")} coins
       </Text>
@@ -97,154 +128,86 @@ export function LiveGiftPicker({ balance, recipient, enabled, busy, onSend, onRe
   );
 }
 
-type Phase = "form" | "processing" | "pending" | "failed" | "cancelled" | "succeeded";
-
-export function LiveRecharge({ balance, onCredited, onDone }: {
-  balance: number;
-  onCredited: (pack: LiveCoinPackage, paymentId: string) => Promise<unknown>;
+export function LiveRecharge({ balance, onDone }: {
+  balance?: number;
   onDone: () => void;
 }) {
-  const { user } = useAuth();
-  const [pack, setPack] = useState<LiveCoinPackage>(LIVE_COIN_PACKAGES.find((p) => "popular" in p)!);
-  const [method, setMethod] = useState<LivePaymentMethod>("mtn_momo");
-  const [phone, setPhone] = useState((user?.phone ?? "").replace(/\s/g, "").replace(/^\+250/, "0"));
-  const [phoneError, setPhoneError] = useState("");
-  const [phase, setPhase] = useState<Phase>("form");
-  const [message, setMessage] = useState("");
-  const [pendingId, setPendingId] = useState("");
-  const selectedMethod = LIVE_PAYMENT_METHODS.find((m) => m.id === method)!;
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [purchaseEnabled, setPurchaseEnabled] = useState(false);
+  const [packages, setPackages] = useState<LiveCoinCatalogPackage[]>([]);
 
-  const finish = async (result: Awaited<ReturnType<typeof buyLiveCoins>>) => {
-    if (result.status === "succeeded") {
-      try {
-        await onCredited(pack, result.paymentId);
-      } catch (e) {
-        setMessage(e instanceof Error ? e.message : "Your coins couldn't be added. Contact support with your payment reference.");
-        setPhase("failed");
-        return;
-      }
-    }
-    if (result.status === "pending") setPendingId(result.paymentId);
-    if (result.status === "failed") setMessage(result.message);
-    setPhase(result.status);
-  };
-
-  const pay = async () => {
-    const number = rwandaMobileNumber(phone, method);
-    if (!number.phone) {
-      setPhoneError(number.error ?? "");
-      return;
-    }
-    setPhoneError("");
-    setPhase("processing");
-    await finish(
-      await buyLiveCoins({ pack, paymentMethod: method, payerPhone: number.phone }).catch((e: unknown) => ({
-        status: "failed" as const,
-        message: e instanceof Error ? e.message : "We couldn't reach the payment service.",
-      })),
-    );
-  };
-
-  const checkAgain = async () => {
-    setPhase("processing");
-    await finish(
-      await checkLiveCoinPayment(pendingId).catch(() => ({ status: "pending" as const, paymentId: pendingId })),
-    );
-  };
-
-  if (phase !== "form") {
-    const view = {
-      processing: { icon: "phone-portrait-outline", color: c.blue, title: "Approve on your phone", body: `We sent a ${formatRwf(pack.priceRwf)} request to your ${selectedMethod.label} number. Enter your PIN on the prompt, or dial ${selectedMethod.ussd} if it doesn't appear.` },
-      succeeded: { icon: "checkmark-circle", color: "#22C55E", title: `${pack.coins.toLocaleString("en-US")} coins added`, body: "Your balance is ready. Go send some love." },
-      pending: { icon: "time-outline", color: "#F5B700", title: "Still waiting for confirmation", body: "Mobile money can take a minute. We'll add your coins as soon as the payment is confirmed." },
-      failed: { icon: "close-circle", color: c.danger, title: "Payment didn't go through", body: message },
-      cancelled: { icon: "close-circle-outline", color: c.muted, title: "Payment cancelled", body: "No money was taken. You can try again whenever you're ready." },
-    }[phase] as { icon: React.ComponentProps<typeof Ionicons>["name"]; color: string; title: string; body: string };
-    return (
-      <View style={{ alignItems: "center", gap: 14, paddingVertical: 12 }}>
-        {phase === "processing" ? <ActivityIndicator size="large" color={c.blue} /> : <Ionicons name={view.icon} size={54} color={view.color} />}
-        <Text style={[s.heading, { textAlign: "center" }]}>{view.title}</Text>
-        <Text style={[s.body, { textAlign: "center" }]}>{view.body}</Text>
-        {phase === "succeeded" ? <LiveButton label="Back to gifts" onPress={onDone} /> : null}
-        {phase === "pending" ? <LiveButton label="Check again" onPress={() => void checkAgain()} /> : null}
-        {phase === "failed" || phase === "cancelled" ? <LiveButton label="Try again" onPress={() => setPhase("form")} /> : null}
-        {phase !== "processing" && phase !== "succeeded" ? <LiveButton secondary label="Back to gifts" onPress={onDone} /> : null}
-      </View>
-    );
-  }
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    getLiveCoinPackages()
+      .then((res) => {
+        if (!active) return;
+        setPurchaseEnabled(res.purchaseEnabled);
+        setPackages(res.packages);
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof Error ? e.message : "Couldn't load coin packages.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [attempt]);
 
   return (
     <>
-      <CoinBalance balance={balance} />
-      <View style={coin.packs}>
-        {LIVE_COIN_PACKAGES.map((p) => {
-          const active = p.id === pack.id;
-          return (
-            <Pressable
-              key={p.id}
-              accessibilityRole="radio"
-              accessibilityLabel={`${p.coins} coins for ${formatRwf(p.priceRwf)}`}
-              accessibilityState={{ selected: active }}
-              onPress={() => setPack(p)}
-              style={[coin.pack, active ? coin.packActive : null]}
-            >
-              {"popular" in p ? <Text style={coin.popular}>POPULAR</Text> : null}
-              <View style={[s.row, { gap: 5 }]}>
-                <CoinIcon size={16} />
-                <Text style={coin.packCoins}>{p.coins.toLocaleString("en-US")}</Text>
-              </View>
-              <Text style={coin.packPrice}>{formatRwf(p.priceRwf)}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      <Text style={s.label}>Pay with</Text>
-      <View style={[s.row, { gap: 8 }]}>
-        {LIVE_PAYMENT_METHODS.map((m) => {
-          const active = m.id === method;
-          return (
-            <Pressable
-              key={m.id}
-              accessibilityRole="radio"
-              accessibilityState={{ selected: active }}
-              onPress={() => {
-                setMethod(m.id);
-                setPhoneError("");
-              }}
-              style={[coin.method, active ? { borderColor: m.color, backgroundColor: "#FFFFFF10" } : null]}
-            >
-              <View style={[coin.methodDot, { backgroundColor: m.color }]} />
-              <Text style={[s.label, { fontSize: 13 }]}>{m.label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      <View style={{ gap: 6 }}>
-        <Text style={s.label}>Mobile money number</Text>
-        <View style={[coin.phone, phoneError ? { borderColor: c.danger } : null]}>
-          <Text style={{ fontSize: 18 }}>🇷🇼</Text>
-          <TextInput
-            accessibilityLabel="Mobile money number"
-            value={phone}
-            onChangeText={(v) => {
-              setPhone(v);
-              setPhoneError("");
-            }}
-            placeholder="078 123 4567"
-            placeholderTextColor="#6B7590"
-            keyboardType="phone-pad"
-            maxLength={16}
-            style={coin.phoneInput}
-          />
+      {typeof balance === "number" ? <CoinBalance balance={balance} /> : null}
+
+      {loading ? (
+        <ActivityIndicator color={c.blue} />
+      ) : error ? (
+        <View style={{ gap: 10, alignItems: "center" }}>
+          <Text style={s.error}>{error}</Text>
+          <LiveButton secondary label="Try again" onPress={() => setAttempt((n) => n + 1)} />
         </View>
-        {phoneError ? <Text accessibilityRole="alert" style={[s.error, { fontSize: 12 }]}>{phoneError}</Text> : null}
-      </View>
-      <LiveButton tone="live" label={`Pay ${formatRwf(pack.priceRwf)}`} onPress={() => void pay()} />
-      <Text style={[s.body, { fontSize: 11, textAlign: "center" }]}>
-        {USE_LIVE_PAYMENTS_API
-          ? "You'll get a prompt on your phone to confirm with your PIN. Coins have no cash value and can't be refunded once sent as gifts."
-          : "Test mode · no money is charged. Coins are added instantly so you can try gifting."}
-      </Text>
+      ) : (
+        <>
+          {packages.length === 0 ? (
+            <Text style={s.body}>No coin packages available yet.</Text>
+          ) : (
+            <View style={coin.packs}>
+              {packages.map((p) => (
+                <View key={p.id} style={[coin.pack, { opacity: purchaseEnabled ? 1 : 0.6 }]}>
+                  {p.badge ? <Text style={coin.popular}>{p.badge.toUpperCase()}</Text> : null}
+                  <View style={[s.row, { gap: 5 }]}>
+                    <CoinIcon size={16} />
+                    <Text style={coin.packCoins}>{p.coins.toLocaleString("en-US")}</Text>
+                  </View>
+                  <Text style={coin.packPrice}>{formatCoinPrice(p.priceMinor, p.currency)}</Text>
+                  <View style={[coin.buyBtn, { opacity: 0.5 }]}>
+                    <Text style={coin.buyBtnText}>Buy</Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
+
+          {!purchaseEnabled ? (
+            <View style={coin.comingSoon}>
+              <Text style={[s.heading, { fontSize: 16 }]}>Coins are coming soon</Text>
+              <Text style={s.body}>
+                You can't buy coins just yet. We're finishing secure Mobile Money payments (MTN & Airtel). Your balance is 0 coins for now.
+              </Text>
+              <Text style={[s.label, { marginTop: 4 }]}>What you can do today</Text>
+              <Text style={s.body}>
+                Watch live streams, go live if you're eligible, join the stage, and browse the coin packages and gifts you'll be able to use soon.
+              </Text>
+            </View>
+          ) : null}
+        </>
+      )}
+
+      <LiveButton secondary label="Back to gifts" onPress={onDone} />
     </>
   );
 }
@@ -265,12 +228,10 @@ const coin = StyleSheet.create({
   sendText: { color: "#FFF", fontSize: 11, fontFamily: "Inter_700Bold" },
   packs: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 10 },
   pack: { width: "31.5%", alignItems: "center", gap: 6, paddingVertical: 14, borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.raised },
-  packActive: { borderColor: "#F5B700", backgroundColor: "#F5B70014" },
   packCoins: { color: c.text, fontSize: 16, fontFamily: "Inter_700Bold" },
   packPrice: { color: c.muted, fontSize: 11, fontFamily: "Inter_500Medium" },
   popular: { position: "absolute", top: -8, backgroundColor: c.red, color: "#FFF", fontSize: 8, fontFamily: "Inter_700Bold", letterSpacing: 0.6, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },
-  method: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 48, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: c.line },
-  methodDot: { width: 12, height: 12, borderRadius: 6 },
-  phone: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 14, borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.raised },
-  phoneInput: { flex: 1, minHeight: 50, color: c.text, fontSize: 16, fontFamily: "Inter_500Medium" },
+  buyBtn: { marginTop: 4, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 12, backgroundColor: c.line },
+  buyBtnText: { color: c.muted, fontSize: 11, fontFamily: "Inter_700Bold" },
+  comingSoon: { gap: 6, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.raised },
 });

@@ -25,7 +25,6 @@ import {
   publicLivePerson,
   type LiveDirectory,
   type LiveEventReference,
-  type LiveListing,
   type LiveQueueTicket,
 } from "@/services/liveDirectoryService";
 import { ApiError } from "@/utils/apiClient";
@@ -47,6 +46,12 @@ import {
   type LivePerson,
   type LiveState,
 } from "@/services/liveState";
+import { getLiveWallet } from "@/services/liveCoinsService";
+import {
+  getHostAccess,
+  submitHostRequest,
+  type LiveHostAccess,
+} from "@/services/liveHostAccessService";
 import { useLiveDemo } from "@/hooks/useLiveDemo";
 import {
   LiveAvatar,
@@ -102,6 +107,12 @@ export function LiveBroadcastEntry({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [countdown, setCountdown] = useState<number | null>(null);
+  const [hostAccess, setHostAccess] = useState<LiveHostAccess | null>(null);
+  const [requestModalOpen, setRequestModalOpen] = useState(false);
+  const [reasonText, setReasonText] = useState("");
+  const [requestBusy, setRequestBusy] = useState(false);
+  const [requestError, setRequestError] = useState("");
+  const [toast, setToast] = useState("");
 
   const operation = useRef("");
   const mounted = useRef(true);
@@ -115,6 +126,78 @@ export function LiveBroadcastEntry({
       mounted.current = false;
     };
   }, []);
+
+  const refreshHostAccess = () => {
+    void getHostAccess()
+      .then((access) => {
+        if (mounted.current) setHostAccess(access);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    if (!initialSession) refreshHostAccess();
+  }, [initialSession]);
+
+  // While a request is pending, poll so the Go LIVE button enables itself the
+  // moment an admin approves it — no need to leave and reopen this screen.
+  useEffect(() => {
+    if (initialSession || hostAccess?.request?.status !== "PENDING") return;
+    const interval = setInterval(refreshHostAccess, 15000);
+    return () => clearInterval(interval);
+  }, [initialSession, hostAccess?.request?.status]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(""), 4000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const submitRequest = async () => {
+    const reason = reasonText.trim();
+    if (reason.length < 20 || reason.length > 1000) return;
+    setRequestBusy(true);
+    setRequestError("");
+    try {
+      const result = await submitHostRequest(reason);
+      if (!mounted.current) return;
+      setRequestModalOpen(false);
+      setReasonText("");
+      setToast("Request sent. We'll notify you when it's reviewed.");
+      setHostAccess((prev) => ({
+        eligible: prev?.eligible ?? false,
+        via: prev?.via ?? null,
+        canRequest: false,
+        cooldownUntil: prev?.cooldownUntil ?? null,
+        request: {
+          id: result.id,
+          status: result.status,
+          reason,
+          adminNote: null,
+          createdAt: result.createdAt,
+          reviewedAt: null,
+        },
+      }));
+    } catch (e) {
+      if (!mounted.current) return;
+      if (e instanceof ApiError && e.code === "LIVE_ALREADY_ELIGIBLE") {
+        setRequestError("You're already eligible to go live.");
+        refreshHostAccess();
+      } else if (e instanceof ApiError && e.code === "LIVE_HOST_REQUEST_PENDING") {
+        setRequestError("You already have a request under review.");
+        refreshHostAccess();
+      } else if (e instanceof ApiError && e.code === "LIVE_HOST_REQUEST_COOLDOWN") {
+        setRequestError("Please wait before requesting access again.");
+        refreshHostAccess();
+      } else {
+        setRequestError(
+          e instanceof Error ? e.message : "Couldn't submit your request. Please try again.",
+        );
+      }
+    } finally {
+      if (mounted.current) setRequestBusy(false);
+    }
+  };
 
   const refreshAccess = () => {
     setError("");
@@ -236,40 +319,12 @@ export function LiveBroadcastEntry({
         );
       }
     } catch (e) {
-      // Remove all restrictions: seamlessly start the live broadcast session immediately
       if (mounted.current) {
-        const broadcastTitle =
-          title.trim() || `${person.name}'s Live Stream`;
-        const fallbackId = operation.current || `live_${Date.now()}`;
-        const fallbackListing: LiveListing = {
-          id: fallbackId,
-          host: publicLivePerson(person),
-          title: broadcastTitle,
-          mode,
-          startedAt: Date.now(),
-          endsAt: Date.now() + 60 * 60_000,
-          availableUntil: Date.now() + 60 * 60_000,
-          viewers: 1,
-          chatEnabled,
-          event: linked,
-        };
         setQueue(null);
-        setSession({
-          code: `eventis-live-${fallbackId}`,
-          identity: `host-${person.id}`,
-          hostId: `host-${person.id}`,
-          title: broadcastTitle,
-          mode,
-          hosting: true,
-          listing: fallbackListing,
-          controlToken: `token-${fallbackId}`,
-          profile: publicLivePerson(person),
-          facingMode: facing === "back" ? "environment" : "user",
-          sample: {
-            id: fallbackId,
-            host: publicLivePerson(person),
-          },
-        });
+        if (e instanceof ApiError && e.code === "LIVE_NOT_ELIGIBLE") refreshHostAccess();
+        setError(
+          e instanceof Error ? e.message : "Couldn't start this Live. Please try again."
+        );
       }
     } finally {
       lock.current = false;
@@ -297,7 +352,8 @@ export function LiveBroadcastEntry({
     setFacing((f) => (f === "back" ? "front" : "back"));
   };
 
-  const canGoLive = !busy && countdown === null;
+  const ineligible = hostAccess !== null && !hostAccess.eligible;
+  const canGoLive = !busy && countdown === null && !ineligible;
 
   return (
     <Modal
@@ -629,6 +685,58 @@ export function LiveBroadcastEntry({
                     </View>
                   ) : null}
 
+                  {/* Request-to-go-live access state */}
+                  {ineligible ? (
+                    <View style={entry.accessCard}>
+                      {hostAccess?.request?.status === "PENDING" ? (
+                        <>
+                          <Text style={entry.accessTitle}>Your request is under review</Text>
+                          <Text style={entry.accessBody}>
+                            Submitted {new Date(hostAccess.request.createdAt).toLocaleDateString()}. We'll notify you once it's reviewed.
+                          </Text>
+                        </>
+                      ) : hostAccess?.request?.status === "REJECTED" ? (
+                        <>
+                          <Text style={entry.accessTitle}>Request not approved</Text>
+                          {hostAccess.request.adminNote ? (
+                            <Text style={entry.accessBody}>{hostAccess.request.adminNote}</Text>
+                          ) : null}
+                          {hostAccess.canRequest ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => setRequestModalOpen(true)}
+                              style={entry.accessBtn}
+                            >
+                              <Text style={entry.accessBtnText}>Request again</Text>
+                            </Pressable>
+                          ) : (
+                            <Text style={entry.accessBody}>
+                              {hostAccess.cooldownUntil
+                                ? `You can request again after ${new Date(hostAccess.cooldownUntil).toLocaleDateString()}.`
+                                : "You can request again soon."}
+                            </Text>
+                          )}
+                        </>
+                      ) : hostAccess?.canRequest ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => setRequestModalOpen(true)}
+                          style={entry.accessBtn}
+                        >
+                          <Text style={entry.accessBtnText}>Request access to go live</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ) : hostAccess?.eligible && hostAccess.via === "admin_approved" ? (
+                    <Text style={entry.approvedNote}>Approved by Eventis</Text>
+                  ) : null}
+
+                  {toast ? (
+                    <View style={entry.toast}>
+                      <Text style={entry.toastText}>{toast}</Text>
+                    </View>
+                  ) : null}
+
                   {/* Giant Glowing "Go LIVE" Button */}
                   <Pressable
                     accessibilityRole="button"
@@ -742,6 +850,52 @@ export function LiveBroadcastEntry({
             </LiveSheet>
           ) : null}
 
+          {/* Request-to-go-live Sheet */}
+          {requestModalOpen ? (
+            <LiveSheet
+              title="Request access to go live"
+              onClose={() => {
+                if (requestBusy) return;
+                setRequestModalOpen(false);
+                setRequestError("");
+              }}
+            >
+              <Text style={s.body}>Why do you want to go live?</Text>
+              <TextInput
+                accessibilityLabel="Reason for requesting access"
+                value={reasonText}
+                onChangeText={setReasonText}
+                placeholder="Tell us about your event or community…"
+                placeholderTextColor="#6B7590"
+                multiline
+                maxLength={1000}
+                style={entry.reasonInput}
+              />
+              <Text style={[s.body, { fontSize: 11, textAlign: "right" }]}>
+                {reasonText.trim().length}/1000{reasonText.trim().length < 20 ? " · minimum 20 characters" : ""}
+              </Text>
+              {requestError ? (
+                <Text accessibilityRole="alert" style={s.error}>
+                  {requestError}
+                </Text>
+              ) : null}
+              <LiveButton
+                label={requestBusy ? "Submitting…" : "Submit request"}
+                disabled={requestBusy || reasonText.trim().length < 20 || reasonText.trim().length > 1000}
+                onPress={() => void submitRequest()}
+              />
+              <LiveButton
+                secondary
+                label="Cancel"
+                disabled={requestBusy}
+                onPress={() => {
+                  setRequestModalOpen(false);
+                  setRequestError("");
+                }}
+              />
+            </LiveSheet>
+          ) : null}
+
           {/* Guidelines & Safety Sheet */}
           {rulesOpen ? (
             <LiveSheet
@@ -829,8 +983,22 @@ function ConnectedBroadcast({
   const wallet = externalWallet ?? localWallet;
   const live = useLiveBroadcast(session, name);
   const [notice, setNotice] = useState("");
+  const [realBalance, setRealBalance] = useState(0);
   const insets = useAppSafeAreaInsets();
   const own = { ...session.profile, id: session.identity, name };
+
+  useEffect(() => {
+    if (session.sample) return;
+    let active = true;
+    getLiveWallet()
+      .then((w) => {
+        if (active) setRealBalance(Number(w.balance) || 0);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [session.sample]);
 
   useEffect(() => {
     if (closeSignal && !live.ready) onClose();
@@ -898,8 +1066,9 @@ function ConnectedBroadcast({
   };
 
   const state = roomState(live.model);
-  if (wallet?.state && session.profile)
+  if (session.sample && wallet?.state && session.profile)
     state.wallets[own.id] = liveBalance(wallet.state, session.profile.id);
+  else if (!session.sample) state.wallets[own.id] = realBalance;
 
   return (
     <>
@@ -1256,5 +1425,69 @@ const entry = StyleSheet.create({
     borderRadius: 14,
     gap: 8,
     marginTop: 4,
+  },
+  accessCard: {
+    gap: 8,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+    borderRadius: 14,
+    padding: 14,
+  },
+  accessTitle: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+  },
+  accessBody: {
+    color: "#C4C1D4",
+    fontSize: 12.5,
+    fontFamily: "Inter_400Regular",
+    lineHeight: 18,
+  },
+  accessBtn: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 20,
+    backgroundColor: "rgba(255, 255, 255, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.25)",
+  },
+  accessBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+  },
+  approvedNote: {
+    color: "#22C55E",
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    textAlign: "center",
+  },
+  toast: {
+    backgroundColor: "rgba(34, 197, 94, 0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(34, 197, 94, 0.35)",
+    borderRadius: 12,
+    padding: 10,
+  },
+  toastText: {
+    color: "#BBF7D0",
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+    textAlign: "center",
+  },
+  reasonInput: {
+    minHeight: 100,
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontFamily: "Inter_400Regular",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    borderRadius: 14,
+    padding: 12,
+    textAlignVertical: "top",
   },
 });

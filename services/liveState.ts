@@ -50,16 +50,6 @@ export type LiveState = {
   purchases?: LivePurchase[];
 };
 export const liveBalance = (state: LiveState, userId: string) => state.wallets[userId] ?? LIVE_STARTING_COINS;
-export type LiveFacts = { views: number; publishedEvents: number; joinedAt: number; verifiedOrganizer: boolean; suspended: boolean; safetyApproved: boolean };
-export function liveEligibility(facts: LiveFacts, now = Date.now()) {
-  const checks = [
-    { label: "500 genuine event views", met: facts.views >= 500, value: `${facts.views} / 500` },
-    { label: "Account at least 7 days old", met: Number.isFinite(facts.joinedAt) && now - facts.joinedAt >= 7 * 86400000 },
-    { label: "One published event", met: facts.publishedEvents > 0 },
-    { label: "Account safety approved", met: facts.safetyApproved && !facts.suspended },
-  ];
-  return { checks, eligible: !facts.suspended && facts.safetyApproved && (facts.verifiedOrganizer || checks.every(c => c.met)) };
-}
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
 const id = () => `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 const ensure = (ok: unknown, message: string) => { if (!ok) throw new Error(message); };

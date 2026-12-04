@@ -7,7 +7,6 @@ import {
 } from "@/services/liveDirectoryService";
 import {
   watchSession,
-  sampleBroadcastSession,
   type BroadcastSession,
 } from "@/services/liveBroadcastProtocol";
 import type { useLiveDemo } from "@/hooks/useLiveDemo";
@@ -42,16 +41,10 @@ export function LiveWatchEntry({
       })
       .catch((e) => {
         if (!disposed) {
-          try {
-            const sample = sampleBroadcastSession(id, person, liveRequestId());
-            setSession(sample);
-            return;
-          } catch {
-            setError(
-              e instanceof Error ? e.message : "This Live is unavailable.",
-            );
-            setUnavailable(e instanceof ApiError && e.status === 404);
-          }
+          setError(
+            e instanceof Error ? e.message : "This Live is unavailable.",
+          );
+          setUnavailable(e instanceof ApiError && e.status === 404);
         }
       });
     return () => {

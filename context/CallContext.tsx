@@ -443,7 +443,6 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     void Notifications.setNotificationChannelAsync("incoming_calls", {
       name: "Incoming Calls",
       importance: Notifications.AndroidImportance.MAX,
-      sound: "default",
       vibrationPattern: [0, 650, 850, 650],
       enableVibrate: true,
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
