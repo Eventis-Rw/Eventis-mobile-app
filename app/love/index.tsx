@@ -7,12 +7,14 @@ import { LoveScreenShell } from "@/components/love/LoveScreenShell";
 import { SectionState } from "@/components/profile/ProfileSection";
 import { useAuth } from "@/context/AuthContext";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
+import { useColors } from "@/hooks/useColors";
 import { claimFindLoveIntro } from "@/services/findLoveIntro";
 import { loveOnboardingRoute } from "@/utils/findLoveOnboarding";
 
 /** The welcome page stays visible to people who haven't created a FindLove profile. */
 export default function LoveIndex() {
   const router = useRouter();
+  const colors = useColors();
   const { user } = useAuth();
   const { myProfile, onboardingStep, status, error, reload } = useMyLoveProfile();
   const [intro, setIntro] = useState<{ userId: string; show: boolean; done: boolean } | null>(null);
@@ -42,7 +44,7 @@ export default function LoveIndex() {
     </LoveScreenShell>;
   }
   if (intro?.userId === accountId && intro?.show && !intro.done) {
-    return <View style={{ flex: 1, backgroundColor: "#000000" }}><FindLoveSplash onDone={() => setIntro(current => current ? { ...current, done: true } : current)} /></View>;
+    return <View style={{ flex: 1, backgroundColor: colors.background }}><FindLoveSplash onDone={() => setIntro(current => current ? { ...current, done: true } : current)} /></View>;
   }
   return <LoveScreenShell title="FindLove" onBack={() => router.replace("/(tabs)")}>
     <SectionState kind="loading" message="Opening FindLove…" />

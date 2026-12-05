@@ -1,6 +1,7 @@
 import { ChatActionSheet } from "@/components/ChatActionSheet";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { ChatEmojiPicker } from "@/components/ChatEmojiPicker";
+import { ChatEventCard } from "@/components/ChatEventCard";
 import { ChatPopupMenu, type ChatMenuAnchor } from "@/components/ChatPopupMenu";
 import { ChatQuickReplyPanel } from "@/components/ChatQuickReplyPanel";
 import { ChatVideoBubble } from "@/components/ChatVideoBubble";
@@ -43,6 +44,10 @@ import {
   EDIT_MESSAGE_WINDOW_MS,
   formatRemainingTimeWindow,
 } from "@/utils/messageActions";
+import {
+  extractSharedEventId,
+  stripSharedEventBoilerplate,
+} from "@/utils/shareEvent";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import {
   RecordingPresets,
@@ -131,7 +136,15 @@ function LoveMessageBubble({
   const swipeRef = useRef<SwipeableMethods>(null);
   const parsed = item.kind === "text" ? parseRichMessageContent(item.text) : null;
   const callInfo = parsed?.callInfo;
-  const displayText = parsed ? parsed.text : "";
+  const rawDisplayText = parsed ? parsed.text : "";
+  const sharedEventId = useMemo(
+    () => (item.kind === "text" && !callInfo ? extractSharedEventId(rawDisplayText) : null),
+    [item.kind, callInfo, rawDisplayText],
+  );
+  const displayText = useMemo(
+    () => (sharedEventId ? stripSharedEventBoilerplate(rawDisplayText) : rawDisplayText),
+    [sharedEventId, rawDisplayText],
+  );
   const plain = item.kind === "document";
   const isMedia = item.kind === "image" || item.kind === "video";
   const newDay = startsNewDay(item, previous);
@@ -344,7 +357,14 @@ function LoveMessageBubble({
                   </Pressable>
                 );
               })() : item.kind === "text" ? (
-                <Text style={[styles.messageText, { color: textColor }]}>{displayText}</Text>
+                <>
+                  {displayText ? (
+                    <Text style={[styles.messageText, { color: textColor }]}>{displayText}</Text>
+                  ) : null}
+                  {sharedEventId ? (
+                    <ChatEventCard eventId={sharedEventId} onPrimary={ownOnDark} />
+                  ) : null}
+                </>
               ) : item.kind === "image" ? (
                 <View>
                   <Image source={{ uri: item.uri }} style={styles.messageImage} resizeMode="cover" />
@@ -1757,10 +1777,23 @@ export default function LoveChatScreen() {
               onPress: () => void attachDocument(),
             },
             {
+              label: "Event",
+              icon: "calendar",
+              iconColor: "#FFFFFF",
+              iconBg: "#F59E0B",
+              onPress: () => {
+                setAttachOpen(false);
+                router.push({
+                  pathname: "/chat/share-event",
+                  params: { loveProfileId: profile.id },
+                } as never);
+              },
+            },
+            {
               label: "Quick Reply",
               icon: "flash",
               iconColor: "#FFFFFF",
-              iconBg: "#F59E0B",
+              iconBg: "#0EA5E9",
               onPress: () => {
                 setAttachOpen(false);
                 setEmojiOpen(false);

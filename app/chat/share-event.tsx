@@ -15,16 +15,24 @@ import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { formatEventLocation } from "@/constants/eventPresentation";
 import type { Event } from "@/constants/events";
 import { useChat } from "@/context/ChatContext";
-import { useChatColors } from "@/hooks/useChatColors";
+import { useFindLoveChatOptional } from "@/context/FindLoveChatContext";
+import { useChatColors, useFindLoveChatColors } from "@/hooks/useChatColors";
 import { useEvents } from "@/context/EventsContext";
 import { eventShareText } from "@/utils/shareEvent";
 
 export default function ShareEventScreen() {
-  const { conversationId } = useLocalSearchParams<{ conversationId: string }>();
+  const { conversationId, loveProfileId } = useLocalSearchParams<{
+    conversationId?: string;
+    loveProfileId?: string;
+  }>();
+  const isLoveChat = Boolean(loveProfileId);
   const router = useRouter();
   const insets = useAppSafeAreaInsets();
-  const colors = useChatColors();
+  const eventisColors = useChatColors();
+  const loveColors = useFindLoveChatColors();
+  const colors = isLoveChat ? loveColors : eventisColors;
   const chat = useChat();
+  const findLoveChat = useFindLoveChatOptional();
   const { events, isLoading, error: loadError } = useEvents();
   const [query, setQuery] = useState("");
   const [sendingId, setSendingId] = useState<string | null>(null);
@@ -41,18 +49,32 @@ export default function ShareEventScreen() {
   }, [events, query]);
 
   const back = () =>
-    router.canGoBack() ? router.back() : router.replace("/chat");
+    router.canGoBack()
+      ? router.back()
+      : router.replace((isLoveChat ? "/love/(tabs)/messages" : "/chat") as any);
 
   async function share(event: Event) {
-    if (!conversationId || sendingId) return;
+    if ((!conversationId && !loveProfileId) || sendingId) return;
     setSendingId(event.id);
     setError("");
     try {
-      await chat.sendMessage(conversationId, eventShareText(event));
-      router.dismissTo({
-        pathname: "/chat/[id]",
-        params: { id: conversationId },
-      });
+      if (loveProfileId) {
+        if (!findLoveChat) throw new Error("FindLove chat is unavailable.");
+        await findLoveChat.sendMessage(loveProfileId, {
+          kind: "text",
+          text: eventShareText(event),
+        });
+        router.dismissTo({
+          pathname: "/love/chat/[id]",
+          params: { id: loveProfileId },
+        } as any);
+      } else if (conversationId) {
+        await chat.sendMessage(conversationId, eventShareText(event));
+        router.dismissTo({
+          pathname: "/chat/[id]",
+          params: { id: conversationId },
+        });
+      }
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not share this event.",

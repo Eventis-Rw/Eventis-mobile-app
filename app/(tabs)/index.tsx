@@ -540,14 +540,19 @@ export default function HomeScreen() {
           />
         ) : null}
         {!user ? (
-          <View style={styles.headerRow}>
-            <View style={styles.guestBrandRow}>
-              <Text style={[styles.guestBrandText, { color: colors.foreground }]}>
-                Eventis
+          <View style={[styles.headerRow, { gap: 8 }]}>
+            <Pressable
+              onPress={openSearch}
+              accessibilityRole="button"
+              accessibilityLabel="Search events"
+              style={[styles.guestSearchPill, { backgroundColor: colors.card, borderColor: colors.border }]}
+            >
+              <Ionicons name="search-outline" size={16} color={colors.mutedForeground} />
+              <Text numberOfLines={1} style={[styles.guestSearchText, { color: colors.mutedForeground }]}>
+                Search events
               </Text>
-              <View style={[styles.guestBrandDot, { backgroundColor: colors.primary }]} />
-            </View>
-            <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            </Pressable>
+            <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
               <Pressable
                 onPress={() => requireAccount("login")}
                 accessibilityRole="button"
@@ -729,56 +734,42 @@ export default function HomeScreen() {
                 </Pressable>
               </View>
             ) : null}
-            {/* Dedicated Landing Page Search Bar */}
-            <View style={styles.landingSearchWrap}>
-              <Pressable
-                onPress={openSearch}
-                accessibilityRole="button"
-                accessibilityLabel="Search events, artists, and venues"
-                style={({ pressed }) => [
-                  styles.landingSearchBar,
-                  {
-                    backgroundColor: colors.card,
-                    borderColor: isDark ? "rgba(255, 255, 255, 0.12)" : colors.border,
-                    opacity: pressed ? 0.85 : 1,
-                    transform: [{ scale: pressed ? 0.99 : 1 }],
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.landingSearchIconBadge,
-                    { backgroundColor: `${colors.primary}18` },
-                  ]}
-                >
-                  <Ionicons name="search" size={16} color={colors.primary} />
-                </View>
-                <View style={styles.landingSearchCopy}>
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.landingSearchTitle, { color: colors.foreground }]}
-                  >
-                    Search events, venues, organisers…
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    styles.landingSearchChip,
+            {/* Dedicated Landing Page Search Bar (signed-in users; guests have Search in top bar) */}
+            {user ? (
+              <View style={styles.landingSearchWrap}>
+                <Pressable
+                  onPress={openSearch}
+                  accessibilityRole="button"
+                  accessibilityLabel="Search events, artists, and venues"
+                  style={({ pressed }) => [
+                    styles.landingSearchBar,
                     {
-                      backgroundColor: isDark
-                        ? "rgba(255, 255, 255, 0.08)"
-                        : colors.secondary,
+                      backgroundColor: colors.card,
+                      borderColor: isDark ? "rgba(255, 255, 255, 0.12)" : colors.border,
+                      opacity: pressed ? 0.85 : 1,
+                      transform: [{ scale: pressed ? 0.99 : 1 }],
                     },
                   ]}
                 >
-                  <Ionicons
-                    name="options-outline"
-                    size={15}
-                    color={colors.mutedForeground}
-                  />
-                </View>
-              </Pressable>
-            </View>
+                  <View
+                    style={[
+                      styles.landingSearchIconBadge,
+                      { backgroundColor: `${colors.primary}18` },
+                    ]}
+                  >
+                    <Ionicons name="search" size={16} color={colors.primary} />
+                  </View>
+                  <View style={styles.landingSearchCopy}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.landingSearchTitle, { color: colors.foreground }]}
+                    >
+                      Search events, venues, organisers…
+                    </Text>
+                  </View>
+                </Pressable>
+              </View>
+            ) : null}
 
             {user ? <StoriesBar user={user} onOpenBecomeOrganizer={handleOrganizerPress} /> : null}
             {renderBody()}
@@ -1001,7 +992,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
     paddingLeft: 8,
-    paddingRight: 8,
+    paddingRight: 16,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
@@ -1026,13 +1017,6 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontFamily: "Inter_500Medium",
     opacity: 0.72,
-  },
-  landingSearchChip: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
   },
   guestSearchPill: {
     flex: 1,

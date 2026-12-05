@@ -876,3 +876,7 @@ export function useFindLoveChat() {
   if (!context) throw new Error("useFindLoveChat must be used within FindLoveChatProvider");
   return context;
 }
+
+export function useFindLoveChatOptional() {
+  return useContext(FindLoveChatContext);
+}

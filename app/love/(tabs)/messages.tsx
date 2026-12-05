@@ -10,6 +10,8 @@ import { useLoveProfilesState } from "@/context/LoveProfilesContext";
 import { ConnectionRequestList } from "@/components/love/ConnectionRequests";
 import { LoveHeader } from "@/components/love/LoveHeader";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
+import { mainTabBarHeight } from "@/constants/tabLayout";
+import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import { formatInboxTime, loveMessagePreview, summarizeConversations, type LoveChatMessage } from "@/utils/findLoveChat";
 import { presenceOf } from "@/utils/findLoveDiscovery";
@@ -28,6 +30,7 @@ export default function LoveInboxScreen() {
   const { tab, at } = useLocalSearchParams<{ tab?: string; at?: string }>();
   const router = useRouter();
   const colors = useColors();
+  const insets = useAppSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<InboxTab>(tabFromParam(tab));
   const { connections, sentRequests, receivedRequests } = useFindLoveDemo();
   const { refreshProfiles } = useLoveProfilesState();
@@ -81,7 +84,13 @@ export default function LoveInboxScreen() {
         })}
       </View>
 
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: 30 }]} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: mainTabBarHeight(insets.bottom) + 24 },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         {activeTab === "connections" ? (
           <>
             {chatError ? (

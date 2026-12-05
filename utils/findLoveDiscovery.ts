@@ -26,6 +26,8 @@ export interface DiscoverableProfile {
   username: string;
   bio: string;
   interests: string[];
+  relationshipGoal?: string;
+  verified?: boolean;
 }
 
 /**
@@ -68,6 +70,12 @@ export interface DiscoveryFilters {
   country?: string;
   /** One of LOVE_NEIGHBORHOODS (or a member's city/area), or undefined for anywhere. */
   neighborhood?: string;
+  /** Selected relationship goal (e.g. "Long-term relationship"), or undefined for any. */
+  relationshipGoal?: string;
+  /** Selected interest tag (e.g. "Concerts"), or undefined for any. */
+  interest?: string;
+  /** When true, only show verified members. */
+  verifiedOnly?: boolean;
   /**
    * Undefined for any age. Profiles carry no ages, so filterProfiles ignores
    * this; the server does the age search (fetchLoveProfileIdsInAgeRange).
@@ -90,6 +98,9 @@ export function activeFilterCount(filters: DiscoveryFilters, defaults: Discovery
     (filters.presence !== "any" ? 1 : 0) +
     (filters.country ? 1 : 0) +
     (filters.neighborhood ? 1 : 0) +
+    (filters.relationshipGoal ? 1 : 0) +
+    (filters.interest ? 1 : 0) +
+    (filters.verifiedOnly ? 1 : 0) +
     (sameAgeRange(filters.ageRange, defaults.ageRange) ? 0 : 1)
   );
 }
@@ -109,6 +120,23 @@ export function filterProfiles<T extends DiscoverableProfile>(profiles: T[], fil
       if (filters.presence === "recent" && presence === "away") return false;
       if (filters.country && profile.country !== filters.country) return false;
       if (filters.neighborhood && profile.neighborhood !== filters.neighborhood && profile.city !== filters.neighborhood) {
+        return false;
+      }
+      if (
+        filters.relationshipGoal &&
+        (profile.relationshipGoal ?? "").trim().toLowerCase() !== filters.relationshipGoal.trim().toLowerCase()
+      ) {
+        return false;
+      }
+      if (
+        filters.interest &&
+        !profile.interests.some(
+          (item) => item.trim().toLowerCase() === filters.interest!.trim().toLowerCase(),
+        )
+      ) {
+        return false;
+      }
+      if (filters.verifiedOnly && !profile.verified) {
         return false;
       }
       if (!query) return true;

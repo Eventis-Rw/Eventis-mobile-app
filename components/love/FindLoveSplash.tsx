@@ -12,6 +12,8 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { useColors } from "@/hooks/useColors";
+
 /** Duration of the FindLove splash animation (2 seconds). */
 export const FINDLOVE_SPLASH_MS = 2000;
 
@@ -23,6 +25,7 @@ export const FINDLOVE_SPLASH_MS = 2000;
  * 4. Completes in exactly 2.0 seconds. Tapping anywhere immediately skips.
  */
 export function FindLoveSplash({ onDone }: { onDone: () => void }) {
+  const colors = useColors();
   const heartScale = useSharedValue(1);
   const heartOpacity = useSharedValue(1);
   const colorMorph = useSharedValue(0); // 0 = Blue, 1 = Pink
@@ -101,7 +104,10 @@ export function FindLoveSplash({ onDone }: { onDone: () => void }) {
   }));
 
   return (
-    <Animated.View exiting={FadeOut.duration(200)} style={[styles.root, containerStyle]}>
+    <Animated.View
+      exiting={FadeOut.duration(200)}
+      style={[styles.root, { backgroundColor: colors.background }, containerStyle]}
+    >
       <Pressable
         onPress={finish}
         style={StyleSheet.absoluteFill}
@@ -133,7 +139,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "#000000",
     alignItems: "center",
     justifyContent: "center",
     zIndex: 999,

@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 import React, { useMemo, useState } from "react";
 import {
   FlatList,
@@ -16,14 +17,8 @@ import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import { formatAgeRange, isAnyAgeRange } from "@/utils/findLoveAgeRange";
-import type { DiscoveryFilters as Filters, GenderFilter } from "@/utils/findLoveDiscovery";
-import { countryFlag, countryName } from "@/utils/findLoveProfile";
-
-const GENDERS: { value: GenderFilter; label: string }[] = [
-  { value: "All", label: "All" },
-  { value: "Woman", label: "Women" },
-  { value: "Man", label: "Men" },
-];
+import { activeFilterCount, type DiscoveryFilters as Filters } from "@/utils/findLoveDiscovery";
+import { countryName } from "@/utils/findLoveProfile";
 
 export interface FilterOption {
   value: string;
@@ -31,11 +26,45 @@ export interface FilterOption {
   subtitle?: string;
 }
 
-/** Minimal gender and age filters for the FindLove Home grid. */
+function selectionHaptic() {
+  if (Platform.OS !== "web") {
+    void Haptics.selectionAsync().catch(() => {});
+  }
+}
+
+const SHORT_GOAL_CHIP: Record<string, string> = {
+  "Long-term relationship": "Long-term",
+  Marriage: "Marriage",
+  "Something casual": "Casual",
+  "New friends": "Friends",
+  "Still figuring it out": "Open",
+};
+
+interface ChipDef {
+  key: string;
+  label: string;
+  selected: boolean;
+  icon?: React.ComponentProps<typeof Ionicons>["name"];
+  iconSize?: number;
+  trailingIcon?: React.ComponentProps<typeof Ionicons>["name"];
+  onPress: () => void;
+  onClearOne?: () => void;
+}
+
+/**
+ * Polished, ordered discovery filters for the FindLove Home grid:
+ * - Active filters float to the front with a 1-tap × clear icon.
+ * - Clean leading "Clear (N)" pill whenever filters are active so users never have to scroll to reset.
+ * - Ordered browsing order: All -> Online -> Recent -> Age -> Goal -> Country -> Area -> Interests -> Verified.
+ */
 export function DiscoveryFilters({
   filters,
   onChange,
   onOpenAgeRange,
+  onOpenGoal,
+  onOpenCountry,
+  onOpenArea,
+  onOpenInterest,
   hasActiveFilters,
   onClear,
 }: {
@@ -43,41 +72,199 @@ export function DiscoveryFilters({
   onChange: (next: Filters) => void;
   /** Opens the age-range sheet. */
   onOpenAgeRange: () => void;
-  onOpenArea?: () => void;
+  /** Opens the relationship-goal sheet. */
+  onOpenGoal?: () => void;
+  /** Opens the country sheet. */
   onOpenCountry?: () => void;
+  /** Opens the area/city sheet. */
+  onOpenArea?: () => void;
+  /** Opens the interest sheet. */
+  onOpenInterest?: () => void;
   hasActiveFilters?: boolean;
   onClear?: () => void;
 }) {
   const ageSet = !isAnyAgeRange(filters.ageRange);
+  const countryLabel = filters.country
+    ? countryName(filters.country) ?? filters.country
+    : "Country";
+  const goalLabel = filters.relationshipGoal
+    ? SHORT_GOAL_CHIP[filters.relationshipGoal] ?? filters.relationshipGoal
+    : "Goal";
+  const allActive = !hasActiveFilters;
+  const activeCount = activeFilterCount(filters);
+
+  const items: ChipDef[] = [
+    {
+      key: "online",
+      label: "Online",
+      icon: "ellipse",
+      iconSize: 8,
+      selected: filters.presence === "online",
+      onPress: () =>
+        onChange({
+          ...filters,
+          presence: filters.presence === "online" ? "any" : "online",
+        }),
+    },
+    {
+      key: "recent",
+      label: "Recent",
+      icon: "time-outline",
+      iconSize: 13,
+      selected: filters.presence === "recent",
+      onPress: () =>
+        onChange({
+          ...filters,
+          presence: filters.presence === "recent" ? "any" : "recent",
+        }),
+    },
+    {
+      key: "age",
+      label: ageSet ? formatAgeRange(filters.ageRange) : "Age",
+      icon: "calendar-outline",
+      iconSize: 13,
+      selected: ageSet,
+      trailingIcon: ageSet ? undefined : "chevron-down",
+      onPress: onOpenAgeRange,
+      onClearOne: ageSet ? () => onChange({ ...filters, ageRange: undefined }) : undefined,
+    },
+    ...(onOpenGoal
+      ? [
+          {
+            key: "goal",
+            label: goalLabel,
+            icon: "heart-outline" as const,
+            iconSize: 13,
+            selected: Boolean(filters.relationshipGoal),
+            trailingIcon: filters.relationshipGoal ? undefined : ("chevron-down" as const),
+            onPress: onOpenGoal,
+            onClearOne: filters.relationshipGoal
+              ? () => onChange({ ...filters, relationshipGoal: undefined })
+              : undefined,
+          },
+        ]
+      : []),
+    ...(onOpenCountry
+      ? [
+          {
+            key: "country",
+            label: countryLabel,
+            icon: "globe-outline" as const,
+            iconSize: 13,
+            selected: Boolean(filters.country),
+            trailingIcon: filters.country ? undefined : ("chevron-down" as const),
+            onPress: onOpenCountry,
+            onClearOne: filters.country
+              ? () => onChange({ ...filters, country: undefined, neighborhood: undefined })
+              : undefined,
+          },
+        ]
+      : []),
+    ...(onOpenArea
+      ? [
+          {
+            key: "area",
+            label: filters.neighborhood || "Area",
+            icon: "location-outline" as const,
+            iconSize: 13,
+            selected: Boolean(filters.neighborhood),
+            trailingIcon: filters.neighborhood ? undefined : ("chevron-down" as const),
+            onPress: onOpenArea,
+            onClearOne: filters.neighborhood
+              ? () => onChange({ ...filters, neighborhood: undefined })
+              : undefined,
+          },
+        ]
+      : []),
+    ...(onOpenInterest
+      ? [
+          {
+            key: "interest",
+            label: filters.interest || "Interests",
+            icon: "sparkles-outline" as const,
+            iconSize: 13,
+            selected: Boolean(filters.interest),
+            trailingIcon: filters.interest ? undefined : ("chevron-down" as const),
+            onPress: onOpenInterest,
+            onClearOne: filters.interest
+              ? () => onChange({ ...filters, interest: undefined })
+              : undefined,
+          },
+        ]
+      : []),
+    {
+      key: "verified",
+      label: "Verified",
+      icon: "checkmark-circle-outline",
+      iconSize: 14,
+      selected: Boolean(filters.verifiedOnly),
+      onPress: () =>
+        onChange({
+          ...filters,
+          verifiedOnly: !filters.verifiedOnly,
+        }),
+    },
+  ];
+
+  // Float selected filters to the front (keeping their relative order) so active filters stay visible without scrolling.
+  const orderedItems = [
+    ...items.filter((item) => item.selected),
+    ...items.filter((item) => !item.selected),
+  ];
 
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
-      {GENDERS.map(({ value, label }) => (
-        <Chip
-          key={value}
-          label={label}
-          selected={filters.gender === value}
-          onPress={() => onChange({ ...filters, gender: value })}
-        />
-      ))}
-
-      <Chip
-        label={ageSet ? `Age ${formatAgeRange(filters.ageRange)}` : "Any age"}
-        selected={ageSet}
-        onPress={onOpenAgeRange}
-        trailingIcon="chevron-down"
-      />
-
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.row}
+    >
+      {/* 1. Leading All / Clear button */}
       {hasActiveFilters && onClear ? (
         <Chip
-          label="Reset"
-          icon="close-circle-outline"
+          label={activeCount > 1 ? `Clear (${activeCount})` : "Clear"}
+          icon="close-circle"
           iconSize={14}
           selected={false}
           subtle
-          onPress={onClear}
+          onPress={() => {
+            selectionHaptic();
+            onClear();
+          }}
         />
-      ) : null}
+      ) : (
+        <Chip
+          label="All"
+          selected={allActive}
+          onPress={() => {
+            selectionHaptic();
+            onClear?.();
+          }}
+        />
+      )}
+
+      {/* 2. Ordered filter chips (active filters first) */}
+      {orderedItems.map((item) => (
+        <Chip
+          key={item.key}
+          label={item.label}
+          icon={item.icon}
+          iconSize={item.iconSize}
+          trailingIcon={item.trailingIcon}
+          selected={item.selected}
+          onPress={() => {
+            selectionHaptic();
+            item.onPress();
+          }}
+          onClearOne={
+            item.onClearOne
+              ? () => {
+                  selectionHaptic();
+                  item.onClearOne?.();
+                }
+              : undefined
+          }
+        />
+      ))}
     </ScrollView>
   );
 }
@@ -87,6 +274,7 @@ function Chip({
   selected,
   subtle,
   onPress,
+  onClearOne,
   icon,
   iconSize = 9,
   trailingIcon,
@@ -95,6 +283,7 @@ function Chip({
   selected: boolean;
   subtle?: boolean;
   onPress: () => void;
+  onClearOne?: () => void;
   icon?: React.ComponentProps<typeof Ionicons>["name"];
   iconSize?: number;
   trailingIcon?: React.ComponentProps<typeof Ionicons>["name"];
@@ -113,26 +302,58 @@ function Chip({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityState={{ selected }}
-      style={[
+      style={({ pressed }) => [
         styles.chip,
         {
-          backgroundColor: selected ? colors.primary : subtle ? colors.secondary : colors.card,
-          borderColor: selected ? colors.primary : subtle ? colors.secondary : colors.border,
+          backgroundColor: selected
+            ? colors.primary
+            : subtle
+              ? `${colors.primary}16`
+              : colors.card,
+          borderColor: selected
+            ? colors.primary
+            : subtle
+              ? `${colors.primary}38`
+              : colors.border,
+          transform: [{ scale: pressed ? 0.95 : 1 }],
         },
       ]}
     >
       {icon ? <Ionicons name={icon} size={iconSize} color={iconColor} /> : null}
-      <Text style={[styles.chipText, { color: selected ? "#FFFFFF" : subtle ? colors.primary : colors.foreground }]}>
+      <Text
+        numberOfLines={1}
+        style={[
+          styles.chipText,
+          { color: selected ? "#FFFFFF" : subtle ? colors.primary : colors.foreground },
+        ]}
+      >
         {label}
       </Text>
-      {trailingIcon ? (
-        <Ionicons name={trailingIcon} size={14} color={selected ? "#FFFFFF" : colors.mutedForeground} />
+      {onClearOne ? (
+        <Pressable
+          onPress={(e) => {
+            e.stopPropagation();
+            onClearOne();
+          }}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={`Clear ${label} filter`}
+          style={styles.chipClearHit}
+        >
+          <Ionicons name="close" size={13} color="#FFFFFF" />
+        </Pressable>
+      ) : trailingIcon ? (
+        <Ionicons
+          name={trailingIcon}
+          size={13}
+          color={selected ? "#FFFFFF" : colors.mutedForeground}
+        />
       ) : null}
     </Pressable>
   );
 }
 
-/** Searchable bottom sheet picker for Area / Country filters on FindLove Home. */
+/** Searchable bottom sheet picker for Goal / Country / Area / Interest filters on FindLove Home. */
 export function FilterChoiceSheet({
   visible,
   title,
@@ -167,6 +388,7 @@ export function FilterChoiceSheet({
   }, [options, search]);
 
   const pick = (value: string | undefined) => {
+    selectionHaptic();
     setSearch("");
     onSelect(value);
     onClose();
@@ -201,48 +423,64 @@ export function FilterChoiceSheet({
             {
               backgroundColor: colors.background,
               borderColor: colors.border,
-              paddingBottom: insets.bottom + 14,
+              paddingBottom: insets.bottom + 16,
             },
           ]}
         >
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
           <View style={styles.sheetHeader}>
             <Text style={[styles.sheetTitle, { color: colors.foreground }]}>{title}</Text>
-            <Pressable
-              onPress={() => {
-                setSearch("");
-                onClose();
-              }}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel={`Close ${title}`}
-            >
-              <Ionicons name="close" size={22} color={colors.mutedForeground} />
-            </Pressable>
+            <View style={styles.sheetHeaderRight}>
+              {selected ? (
+                <Pressable
+                  onPress={() => pick(undefined)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  style={[styles.sheetClearPill, { backgroundColor: `${colors.primary}16` }]}
+                >
+                  <Text style={[styles.sheetClearText, { color: colors.primary }]}>Clear</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={() => {
+                  setSearch("");
+                  onClose();
+                }}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel={`Close ${title}`}
+                style={[styles.sheetCloseBtn, { backgroundColor: colors.secondary }]}
+              >
+                <Ionicons name="close" size={18} color={colors.foreground} />
+              </Pressable>
+            </View>
           </View>
 
-          <View style={[styles.searchBox, { backgroundColor: colors.input, borderColor: colors.border }]}>
-            <Ionicons name="search-outline" size={18} color={colors.mutedForeground} />
-            <TextInput
-              value={search}
-              onChangeText={setSearch}
-              placeholder={placeholder}
-              placeholderTextColor={colors.mutedForeground}
-              style={[styles.searchInput, { color: colors.foreground }]}
-              autoCorrect={false}
-              returnKeyType="search"
-            />
-            {search ? (
-              <Pressable onPress={() => setSearch("")} hitSlop={8}>
-                <Ionicons name="close-circle" size={18} color={colors.mutedForeground} />
-              </Pressable>
-            ) : null}
-          </View>
+          {options.length > 6 ? (
+            <View style={[styles.searchBox, { backgroundColor: colors.input, borderColor: colors.border }]}>
+              <Ionicons name="search-outline" size={17} color={colors.mutedForeground} />
+              <TextInput
+                value={search}
+                onChangeText={setSearch}
+                placeholder={placeholder}
+                placeholderTextColor={colors.mutedForeground}
+                style={[styles.searchInput, { color: colors.foreground }]}
+                autoCorrect={false}
+                returnKeyType="search"
+              />
+              {search ? (
+                <Pressable onPress={() => setSearch("")} hitSlop={8}>
+                  <Ionicons name="close-circle" size={18} color={colors.mutedForeground} />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
 
           <FlatList
             data={[{ value: "", label: anyLabel }, ...filtered]}
             keyExtractor={(item) => item.value || "__any__"}
             keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
             style={styles.optionList}
             renderItem={({ item }) => {
               const isAny = item.value === "";
@@ -263,22 +501,41 @@ export function FilterChoiceSheet({
                   accessibilityRole="button"
                   accessibilityState={{ selected: isSelected }}
                 >
-                  <View style={styles.optionCopy}>
-                    <Text
-                      style={[
-                        styles.optionLabel,
-                        { color: isSelected ? colors.primary : colors.foreground },
-                      ]}
-                    >
-                      {item.label}
-                    </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.optionLabel,
+                      { color: isSelected ? colors.primary : colors.foreground },
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
+                  <View style={styles.optionTrailing}>
                     {item.subtitle ? (
-                      <Text style={[styles.optionSub, { color: colors.mutedForeground }]}>
-                        {item.subtitle}
-                      </Text>
+                      <View
+                        style={[
+                          styles.optionCountPill,
+                          {
+                            backgroundColor: isSelected
+                              ? `${colors.primary}22`
+                              : colors.secondary,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.optionCountText,
+                            { color: isSelected ? colors.primary : colors.mutedForeground },
+                          ]}
+                        >
+                          {item.subtitle}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {isSelected ? (
+                      <Ionicons name="checkmark-circle" size={19} color={colors.primary} />
                     ) : null}
                   </View>
-                  {isSelected ? <Ionicons name="checkmark-circle" size={20} color={colors.primary} /> : null}
                 </Pressable>
               );
             }}
@@ -293,36 +550,50 @@ export function FilterChoiceSheet({
 }
 
 const styles = StyleSheet.create({
-  row: { gap: 8, paddingVertical: 8, alignItems: "center" },
+  row: { gap: 7, paddingVertical: 8, alignItems: "center" },
   chip: {
-    height: 34,
-    paddingHorizontal: 13,
-    borderRadius: 99,
+    height: 35,
+    maxWidth: 160,
+    paddingHorizontal: 12,
+    borderRadius: 999,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
   },
-  chipText: { fontSize: 12.5, fontFamily: "Inter_600SemiBold" },
+  chipText: { fontSize: 12.5, fontFamily: "Inter_600SemiBold", flexShrink: 1 },
+  chipClearHit: {
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    backgroundColor: "rgba(255,255,255,0.22)",
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: 1,
+  },
   modalRoot: { flex: 1, justifyContent: "flex-end" },
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)" },
+  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)" },
   sheet: {
     maxHeight: "72%",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     borderTopWidth: 1,
     paddingHorizontal: 20,
     paddingTop: 10,
-    gap: 10,
+    gap: 12,
   },
   handle: { alignSelf: "center", width: 40, height: 4, borderRadius: 2, marginBottom: 2 },
-  sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  sheetTitle: { fontSize: 18, fontFamily: "Inter_700Bold" },
+  sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  sheetHeaderRight: { flexDirection: "row", alignItems: "center", gap: 8 },
+  sheetTitle: { fontSize: 19, fontFamily: "Inter_700Bold", letterSpacing: -0.3 },
+  sheetClearPill: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999 },
+  sheetClearText: { fontSize: 12.5, fontFamily: "Inter_700Bold" },
+  sheetCloseBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   searchBox: {
     height: 44,
-    borderRadius: 12,
+    borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
@@ -331,16 +602,17 @@ const styles = StyleSheet.create({
   optionList: { maxHeight: 360 },
   optionRow: {
     minHeight: 46,
-    borderRadius: 12,
+    borderRadius: 14,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 9,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
   },
-  optionCopy: { flex: 1 },
-  optionLabel: { fontSize: 14.5, fontFamily: "Inter_600SemiBold" },
-  optionSub: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 1 },
+  optionLabel: { flex: 1, fontSize: 14.5, fontFamily: "Inter_600SemiBold" },
+  optionTrailing: { flexDirection: "row", alignItems: "center", gap: 8 },
+  optionCountPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
+  optionCountText: { fontSize: 11.5, fontFamily: "Inter_600SemiBold" },
   emptyOptions: { textAlign: "center", paddingVertical: 24, fontSize: 13.5, fontFamily: "Inter_400Regular" },
 });

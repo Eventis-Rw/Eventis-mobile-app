@@ -20,6 +20,7 @@ import { LoveScreenShell } from "@/components/love/LoveScreenShell";
 import { CoverImageCropper } from "@/components/media/CoverImageCropper";
 import { InlineError, SectionState } from "@/components/profile/ProfileSection";
 import { useAuth } from "@/context/AuthContext";
+import { useFindLovePasscode } from "@/context/FindLovePasscodeContext";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { useColors } from "@/hooks/useColors";
 import { describeError } from "@/services/organiserService";
@@ -60,6 +61,7 @@ export default function VerifyAgeScreen() {
   const router = useRouter();
   const { from } = useLocalSearchParams<{ from?: string }>();
   const { user } = useAuth();
+  const { hasPasscode, hasSeenSetupPrompt, isLoading: passcodeLoading } = useFindLovePasscode();
   const {
     myProfile,
     onboardingStep,
@@ -89,10 +91,14 @@ export default function VerifyAgeScreen() {
   }, [sending]);
 
   useEffect(() => {
-    if (from !== "interaction" && status === "ready" && isAgeVerified(verification)) {
-      router.replace(loveOnboardingRoute(onboardingStep) as any);
+    if (from !== "interaction" && status === "ready" && !passcodeLoading && isAgeVerified(verification)) {
+      if (!hasPasscode && !hasSeenSetupPrompt) {
+        router.replace("/love/passcode?mode=setup" as any);
+      } else {
+        router.replace(loveOnboardingRoute(onboardingStep) as any);
+      }
     }
-  }, [from, status, verification, onboardingStep, router]);
+  }, [from, status, passcodeLoading, hasPasscode, hasSeenSetupPrompt, verification, onboardingStep, router]);
 
   const leave = () => {
     if (from === "interaction") {
@@ -104,8 +110,12 @@ export default function VerifyAgeScreen() {
     else router.back();
   };
 
-  // Verified: on to the profile, unless the member already has one.
+  // Verified: offer 6-digit privacy passcode once, then continue to profile or Home.
   const continueAfterVerified = () => {
+    if (!hasPasscode && !hasSeenSetupPrompt) {
+      router.replace("/love/passcode?mode=setup" as any);
+      return;
+    }
     if (from === "interaction" && onboardingStep === "complete") { leave(); return; }
     router.replace(loveOnboardingRoute(onboardingStep) as any);
   };

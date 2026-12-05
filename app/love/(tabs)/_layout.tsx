@@ -1,7 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
 import { Redirect, Tabs } from "expo-router";
-import React from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { type BottomTabBarProps } from "expo-router/tabs";
+import React, { useEffect, useRef, useState } from "react";
+import { Animated, Image, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { FindLoveIntro } from "@/components/love/FindLoveIntro";
 import { LoveHeader, useExitFindLove } from "@/components/love/LoveHeader";
@@ -10,12 +12,13 @@ import { useAuth } from "@/context/AuthContext";
 import { useFindLoveChat } from "@/context/FindLoveChatContext";
 import { useFindLoveDemo } from "@/context/FindLoveDemoContext";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
+import { useTheme } from "@/context/ThemeContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
-
 import { loveOnboardingRoute } from "@/utils/findLoveOnboarding";
 
 type IconName = keyof typeof Ionicons.glyphMap;
+const USE_NATIVE_DRIVER = Platform.OS !== "web";
 
 // Verified members can browse. Interaction routes check membership separately.
 export default function FindLoveTabsLayout() {
@@ -56,31 +59,289 @@ const TABS: { name: string; title: string; icon: IconName; activeIcon: IconName 
   { name: "me", title: "Me", icon: "person-circle-outline", activeIcon: "person-circle" },
 ];
 
+function LoveTabIcon({
+  focused,
+  icon,
+  activeIcon,
+  color,
+  label,
+  badgeCount,
+  avatarUrl,
+}: {
+  focused: boolean;
+  icon: IconName;
+  activeIcon: IconName;
+  color: string;
+  label: string;
+  badgeCount?: number;
+  avatarUrl?: string;
+}) {
+  const colors = useColors();
+  const { scheme } = useTheme();
+  const isDark = scheme === "dark";
+  const scaleAnim = useRef(new Animated.Value(1)).current;
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const showAvatar = Boolean(avatarUrl && failedAvatarUrl !== avatarUrl);
+
+  useEffect(() => {
+    if (focused) {
+      Animated.sequence([
+        Animated.timing(scaleAnim, {
+          toValue: 1.12,
+          duration: 95,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.spring(scaleAnim, {
+          toValue: 1,
+          friction: 5,
+          tension: 50,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+      ]).start();
+    }
+  }, [focused, scaleAnim]);
+
+  return (
+    <Animated.View style={[styles.iconSlot, { transform: [{ scale: scaleAnim }] }]}>
+      <View style={styles.iconBox}>
+        {showAvatar ? (
+          <View
+            style={[
+              styles.avatarRing,
+              {
+                borderColor: focused
+                  ? colors.primary
+                  : isDark
+                    ? "rgba(255, 255, 255, 0.24)"
+                    : "rgba(15, 23, 42, 0.16)",
+              },
+            ]}
+          >
+            <Image
+              source={{ uri: avatarUrl }}
+              style={styles.tabAvatar}
+              onError={() => setFailedAvatarUrl(avatarUrl ?? null)}
+              accessibilityIgnoresInvertColors
+            />
+          </View>
+        ) : (
+          <Ionicons name={focused ? activeIcon : icon} size={21} color={color} />
+        )}
+        {badgeCount !== undefined && badgeCount > 0 ? (
+          <View
+            style={[
+              styles.tabBadge,
+              {
+                backgroundColor: colors.primary,
+                borderColor: isDark ? "#121216" : "#FFFFFF",
+              },
+            ]}
+          >
+            <Text style={styles.tabBadgeText}>
+              {badgeCount > 99 ? "99+" : badgeCount}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.85}
+        style={[
+          styles.iconLabel,
+          focused && styles.iconLabelActive,
+          { color },
+        ]}
+      >
+        {label}
+      </Text>
+    </Animated.View>
+  );
+}
+
+function FloatingLoveTabBar({
+  state,
+  descriptors,
+  emitter,
+  navigateToTab,
+  bottomOffset,
+  inboxCount,
+  meAvatarUrl,
+}: BottomTabBarProps & {
+  bottomOffset: number;
+  inboxCount: number;
+  meAvatarUrl?: string;
+}) {
+  const colors = useColors();
+  const { scheme } = useTheme();
+  const isDark = scheme === "dark";
+  const isIOS = Platform.OS === "ios";
+  const isWeb = Platform.OS === "web";
+
+  const focusedRoute = state.routes[state.index];
+  const focusedStyle = focusedRoute
+    ? StyleSheet.flatten(descriptors[focusedRoute.key]?.options?.tabBarStyle)
+    : undefined;
+  if (focusedStyle?.display === "none") {
+    return null;
+  }
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[styles.floatingTabBarHost, { bottom: bottomOffset }]}
+    >
+      <View
+        style={[
+          styles.floatingPill,
+          {
+            backgroundColor: isIOS
+              ? "transparent"
+              : isDark
+                ? "rgba(20, 20, 24, 0.95)"
+                : "rgba(255, 255, 255, 0.95)",
+            borderColor: isDark
+              ? "rgba(255, 255, 255, 0.16)"
+              : "rgba(0, 0, 0, 0.08)",
+            shadowOpacity: isDark ? 0.45 : 0.14,
+          },
+        ]}
+      >
+        {isIOS ? (
+          <View pointerEvents="none" style={styles.pillBlurClip}>
+            <BlurView
+              intensity={88}
+              tint={isDark ? "dark" : "light"}
+              style={StyleSheet.absoluteFill}
+            />
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backgroundColor: isDark
+                    ? "rgba(18, 18, 22, 0.46)"
+                    : "rgba(255, 255, 255, 0.62)",
+                },
+              ]}
+            />
+          </View>
+        ) : isWeb ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.pillBlurClip,
+              {
+                backgroundColor: colors.glass,
+                backdropFilter: "blur(20px)",
+                WebkitBackdropFilter: "blur(20px)",
+              } as any,
+            ]}
+          />
+        ) : null}
+
+        <View role="tablist" style={styles.floatingPillRow}>
+          {state.routes.map((route) => {
+            const tab = TABS.find((item) => item.name === route.name);
+            if (!tab) return null;
+            const descriptor = descriptors[route.key];
+            const options = descriptor?.options ?? {};
+            const focused = focusedRoute?.key === route.key;
+            const tint = focused ? colors.primary : colors.mutedForeground;
+            const label =
+              options.tabBarAccessibilityLabel ??
+              (typeof options.title === "string" ? options.title : tab.title);
+
+            const handlePress = () => {
+              const event = emitter.emit({
+                type: "tabPress",
+                target: route.key,
+                canPreventDefault: true,
+              });
+              if (!focused && !event.defaultPrevented) {
+                navigateToTab(route.key);
+              }
+            };
+
+            const handleLongPress = () => {
+              emitter.emit({
+                type: "tabLongPress",
+                target: route.key,
+              });
+            };
+
+            return (
+              <Pressable
+                key={route.key}
+                onPress={handlePress}
+                onLongPress={handleLongPress}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: focused }}
+                accessibilityLabel={label}
+                testID={options.tabBarButtonTestID}
+                style={({ pressed }) => [
+                  styles.pillTabButton,
+                  focused && {
+                    backgroundColor: isDark
+                      ? `${colors.primary}24`
+                      : `${colors.primary}14`,
+                  },
+                  pressed && {
+                    backgroundColor: isDark
+                      ? "rgba(255, 255, 255, 0.10)"
+                      : "rgba(15, 23, 42, 0.06)",
+                    transform: [{ scale: 0.94 }],
+                  },
+                ]}
+              >
+                <LoveTabIcon
+                  focused={focused}
+                  icon={tab.icon}
+                  activeIcon={tab.activeIcon}
+                  color={tint}
+                  label={tab.title}
+                  badgeCount={tab.name === "messages" ? inboxCount : undefined}
+                  avatarUrl={tab.name === "me" ? meAvatarUrl : undefined}
+                />
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    </View>
+  );
+}
+
 function LoveTabs() {
   const colors = useColors();
   const exit = useExitFindLove();
+  const { user } = useAuth();
+  const { myProfile } = useMyLoveProfile();
   const { totalUnread } = useFindLoveChat();
   // Unread messages plus requests waiting for an answer.
   const inboxCount = totalUnread + useFindLoveDemo().receivedRequests.length;
+  const meAvatarUrl = myProfile?.photoUrls?.[0] || user?.avatarUrl || undefined;
   const insets = useAppSafeAreaInsets();
   const isWeb = Platform.OS === "web";
+  const bottomOffset = isWeb ? 14 : Math.max(insets.bottom, 12);
+
   return (
     <Tabs
       backBehavior="firstRoute"
+      safeAreaInsets={{ ...insets, bottom: 0 }}
+      tabBar={(props) => (
+        <FloatingLoveTabBar
+          {...props}
+          bottomOffset={bottomOffset}
+          inboxCount={inboxCount}
+          meAvatarUrl={meAvatarUrl}
+        />
+      )}
       screenOptions={{
         headerShown: false,
         sceneStyle: { backgroundColor: colors.background },
+        tabBarShowLabel: false,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.mutedForeground,
-        tabBarLabelStyle: styles.label,
-        tabBarStyle: {
-          backgroundColor: colors.background,
-          borderTopWidth: StyleSheet.hairlineWidth,
-          borderTopColor: colors.border,
-          height: isWeb ? 64 : 58 + insets.bottom,
-          paddingBottom: isWeb ? 8 : Math.max(insets.bottom - 4, 6),
-          paddingTop: 6,
-        },
       }}
     >
       {TABS.map((tab) => (
@@ -100,9 +361,6 @@ function LoveTabs() {
           }
           options={{
             title: tab.title,
-            tabBarBadge: tab.name === "messages" && inboxCount > 0 ? (inboxCount > 99 ? "99+" : inboxCount) : undefined,
-            tabBarBadgeStyle: { backgroundColor: colors.primary, color: "#FFFFFF", fontSize: 10 },
-            tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? tab.activeIcon : tab.icon} size={23} color={typeof color === "string" ? color : colors.mutedForeground} />,
           }}
         />
       ))}
@@ -113,5 +371,100 @@ function LoveTabs() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   gateState: { flex: 1, paddingHorizontal: 16, paddingTop: 24 },
-  label: { fontSize: 11, fontFamily: "Inter_600SemiBold" },
+  floatingTabBarHost: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    zIndex: 20,
+    alignItems: "center",
+  },
+  floatingPill: {
+    width: "100%",
+    maxWidth: 440,
+    height: 64,
+    borderRadius: 999,
+    borderWidth: 1,
+    elevation: 14,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowRadius: 22,
+  },
+  pillBlurClip: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 999,
+    overflow: "hidden",
+  },
+  floatingPillRow: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 6,
+    gap: 3,
+  },
+  pillTabButton: {
+    flex: 1,
+    height: 50,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+  },
+  iconSlot: {
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  iconBox: {
+    width: 28,
+    height: 26,
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  avatarRing: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  tabAvatar: {
+    width: "100%",
+    height: "100%",
+  },
+  iconLabel: {
+    fontSize: 10.5,
+    fontFamily: "Inter_500Medium",
+    marginTop: 2,
+    lineHeight: 13,
+    textAlign: "center",
+  },
+  iconLabelActive: {
+    fontFamily: "Inter_700Bold",
+  },
+  tabBadge: {
+    position: "absolute",
+    top: -3,
+    right: -8,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 8.5,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+    borderWidth: 1.5,
+  },
+  tabBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 9,
+    fontFamily: "Inter_700Bold",
+    lineHeight: 11,
+    textAlign: "center",
+  },
 });

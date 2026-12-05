@@ -16,7 +16,9 @@ import Animated, { FadeInDown } from "react-native-reanimated";
 
 import { useExitFindLove } from "@/components/love/LoveHeader";
 import { useAuth } from "@/context/AuthContext";
+import { useTheme } from "@/context/ThemeContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
+import { useColors } from "@/hooks/useColors";
 import { loveOnboardingRoute } from "@/utils/findLoveOnboarding";
 import { describeError } from "@/services/organiserService";
 import { InlineError } from "@/components/profile/ProfileSection";
@@ -24,12 +26,16 @@ import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 
 export const FINDLOVE_ONBOARDING_KEY = "@findlove_onboarding_seen_v1";
 
-// Minimalist line art downloaded from Pinterest, rendered in glowing white on dark theme
-const heroArt = require("@/assets/images/findlove-onboarding-dark.png");
+// Transparent white line-art PNG (tinted dynamically on native) + light fallback for web
+const heroArtTransparent = require("@/assets/images/findlove-onboarding-dark.png");
+const heroArtLightWeb = require("@/assets/images/findlove-onboarding.jpg");
 
 export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => void } = {}) {
   const router = useRouter();
   const exit = useExitFindLove();
+  const colors = useColors();
+  const { scheme } = useTheme();
+  const isDark = scheme === "dark";
   useFocusEffect(useCallback(() => {
     if (Platform.OS === "web") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => { exit(); return true; });
@@ -73,17 +79,27 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
   };
 
   const handleExitToEventis = exit;
+  const useLightWebArt = !isDark && Platform.OS === "web";
 
   return (
-    <View style={styles.root}>
-      {/* Subtle brand ambient lighting in center & top */}
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      {/* Subtle ambient tint matched to the active light/dark phone theme */}
       <LinearGradient
-        colors={[
-          "rgba(0, 163, 255, 0.08)",
-          "rgba(255, 45, 85, 0.12)",
-          "rgba(0, 0, 0, 0.6)",
-          "#000000",
-        ]}
+        colors={
+          isDark
+            ? [
+                "rgba(0, 163, 255, 0.08)",
+                "rgba(255, 45, 85, 0.12)",
+                "rgba(0, 0, 0, 0.6)",
+                colors.background,
+              ]
+            : [
+                "rgba(219, 39, 119, 0.09)",
+                "rgba(2, 132, 199, 0.04)",
+                colors.background,
+                colors.background,
+              ]
+        }
         locations={[0, 0.35, 0.7, 1]}
         style={StyleSheet.absoluteFill}
       />
@@ -95,8 +111,12 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
           style={styles.artFrame}
         >
           <Image
-            source={heroArt}
-            style={styles.artImage}
+            source={useLightWebArt ? heroArtLightWeb : heroArtTransparent}
+            style={[
+              styles.artImage,
+              !isDark && Platform.OS !== "web" && { tintColor: colors.foreground },
+              useLightWebArt && ({ mixBlendMode: "multiply" } as any),
+            ]}
             resizeMode="contain"
             accessibilityLabel="Two lovers line art illustration"
           />
@@ -108,12 +128,22 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
         <Pressable
           onPress={handleExitToEventis}
           hitSlop={12}
-          style={styles.backEventisBtn}
+          style={[
+            styles.backEventisBtn,
+            {
+              backgroundColor: isDark
+                ? "rgba(0, 0, 0, 0.55)"
+                : colors.surface,
+              borderColor: isDark
+                ? "rgba(255, 255, 255, 0.2)"
+                : "rgba(10, 16, 34, 0.12)",
+            },
+          ]}
           accessibilityRole="button"
           accessibilityLabel="Back to Eventis"
         >
-          <Ionicons name="chevron-back" size={17} color="#FFFFFF" />
-          <Text style={styles.backEventisText}>Eventis</Text>
+          <Ionicons name="chevron-back" size={17} color={colors.foreground} />
+          <Text style={[styles.backEventisText, { color: colors.foreground }]}>Eventis</Text>
         </Pressable>
       </View>
 
@@ -128,8 +158,19 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
           entering={Platform.OS !== "web" ? FadeInDown.delay(100).duration(450) : undefined}
           style={styles.textBlock}
         >
-          <Text style={styles.title}>{returning ? "Welcome back to FindLove." : "Find love where moments happen."}</Text>
-          <Text style={styles.subtitle}>
+          <Text style={[styles.title, { color: colors.foreground }]}>
+            {returning ? "Welcome back to FindLove." : "Find love where moments happen."}
+          </Text>
+          <Text
+            style={[
+              styles.subtitle,
+              {
+                color: isDark
+                  ? "rgba(255, 255, 255, 0.82)"
+                  : colors.mutedForeground,
+              },
+            ]}
+          >
             {returning ? "Log in with your Eventis account to return to your FindLove profile." : "Connect with people who share your vibe at concerts, festivals, and nights out."}
           </Text>
         </Animated.View>
@@ -145,13 +186,18 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
             disabled={opening || (!!user && sessionStatus !== "signed_out" && sessionStatus !== "error" && status !== "ready")}
             style={({ pressed }) => [
               styles.primaryBtn,
-              { opacity: pressed ? 0.88 : 1 },
+              {
+                backgroundColor: colors.primary,
+                opacity: pressed ? 0.88 : 1,
+              },
             ]}
             accessibilityRole="button"
             accessibilityLabel={actionLabel}
             accessibilityState={{ busy: opening }}
           >
-            <Text style={styles.primaryBtnText}>{opening ? "Logging in…" : actionLabel}</Text>
+            <Text style={[styles.primaryBtnText, { color: colors.primaryForeground }]}>
+              {opening ? "Logging in…" : actionLabel}
+            </Text>
           </Pressable>
 
         </Animated.View>
@@ -163,7 +209,6 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: "#000000",
   },
   topRow: {
     position: "absolute",
@@ -183,12 +228,9 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     paddingHorizontal: 14,
     borderRadius: 20,
-    backgroundColor: "rgba(0, 0, 0, 0.55)",
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.2)",
   },
   backEventisText: {
-    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_600SemiBold",
   },
@@ -218,14 +260,12 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   title: {
-    color: "#FFFFFF",
     fontSize: 34,
     lineHeight: 40,
     fontFamily: "Inter_700Bold",
     letterSpacing: -0.8,
   },
   subtitle: {
-    color: "rgba(255, 255, 255, 0.82)",
     fontSize: 15,
     lineHeight: 22,
     fontFamily: "Inter_400Regular",
@@ -236,12 +276,10 @@ const styles = StyleSheet.create({
   primaryBtn: {
     height: 52,
     borderRadius: 26,
-    backgroundColor: "#FF2D55",
     alignItems: "center",
     justifyContent: "center",
   },
   primaryBtnText: {
-    color: "#FFFFFF",
     fontSize: 16,
     fontFamily: "Inter_700Bold",
   },
@@ -250,7 +288,6 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   secondaryBtnText: {
-    color: "rgba(255, 255, 255, 0.72)",
     fontSize: 14,
     fontFamily: "Inter_500Medium",
   },

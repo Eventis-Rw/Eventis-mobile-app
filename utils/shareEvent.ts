@@ -5,7 +5,7 @@ import { formatEventLocation } from "@/constants/eventPresentation";
 import type { Event } from "@/constants/events";
 
 /** Matches the event link shareEvent()/eventShareText() embed in a message, wherever it falls in the text. */
-export const EVENT_SHARE_LINK_REGEX = /https?:\/\/eventis\.app\/event\/([0-9a-f-]{36})/i;
+export const EVENT_SHARE_LINK_REGEX = /https?:\/\/eventis\.app\/event\/([a-zA-Z0-9_-]+)/i;
 
 export function extractSharedEventId(text: string): string | null {
   return EVENT_SHARE_LINK_REGEX.exec(text)?.[1] ?? null;

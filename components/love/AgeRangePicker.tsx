@@ -1,8 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect, useMemo, useState } from "react";
+import * as Haptics from "expo-haptics";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Keyboard,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -17,6 +19,7 @@ import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import {
   ANY_LOVE_AGE_RANGE,
+  formatAgeBound,
   formatAgeRange,
   isAnyAgeRange,
   LOVE_AGE_RANGE_MAX,
@@ -37,12 +40,22 @@ const AGE_PRESETS: { label: string; range: LoveAgeRange | undefined }[] = [
   { label: "50+", range: { min: 50, max: LOVE_AGE_RANGE_MAX } },
 ];
 
+const SCALE_TICKS = [18, 30, 45, 60, 70] as const;
+const THUMB_SIZE = 26;
+const TOTAL_SPAN = LOVE_AGE_RANGE_MAX - LOVE_AGE_RANGE_MIN;
+
 type ParsedInput =
   | { ok: true; range: LoveAgeRange | undefined }
   | { ok: false; error: string; suggested?: LoveAgeRange };
 
 function clampAge(n: number, low: number, high: number): number {
   return Math.min(Math.max(n, low), high);
+}
+
+function tickHaptic() {
+  if (Platform.OS !== "web") {
+    void Haptics.selectionAsync().catch(() => {});
+  }
 }
 
 /**
@@ -120,7 +133,178 @@ function parseAgeInputs(minText: string, maxText: string): ParsedInput {
 }
 
 /**
- * Editable From / To age inputs + steppers + quick presets.
+ * Interactive dual-thumb visual range bar for picking 18–70+ with a minimum 5-year span.
+ */
+function DualAgeSlider({
+  min,
+  max,
+  disabled,
+  onChange,
+}: {
+  min: number;
+  max: number;
+  disabled?: boolean;
+  onChange: (next: LoveAgeRange) => void;
+}) {
+  const colors = useColors();
+  const [trackWidth, setTrackWidth] = useState(0);
+  const [dragging, setDragging] = useState<"min" | "max" | null>(null);
+
+  const rangeRef = useRef({ min, max });
+  rangeRef.current = { min, max };
+  const trackWidthRef = useRef(trackWidth);
+  trackWidthRef.current = trackWidth;
+  const startValRef = useRef(min);
+  const lastEmittedRef = useRef({ min, max });
+
+  const emitIfChanged = useCallback(
+    (nextMin: number, nextMax: number) => {
+      if (
+        nextMin === lastEmittedRef.current.min &&
+        nextMax === lastEmittedRef.current.max
+      ) {
+        return;
+      }
+      lastEmittedRef.current = { min: nextMin, max: nextMax };
+      tickHaptic();
+      onChange({ min: nextMin, max: nextMax });
+    },
+    [onChange],
+  );
+
+  const minPan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => !disabled,
+        onMoveShouldSetPanResponder: () => !disabled,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: () => {
+          Keyboard.dismiss();
+          startValRef.current = rangeRef.current.min;
+          lastEmittedRef.current = { ...rangeRef.current };
+          setDragging("min");
+        },
+        onPanResponderMove: (_, gesture) => {
+          const usable = Math.max(1, trackWidthRef.current - THUMB_SIZE);
+          const deltaYears = Math.round((gesture.dx / usable) * TOTAL_SPAN);
+          const nextMin = clampAge(
+            startValRef.current + deltaYears,
+            LOVE_AGE_RANGE_MIN,
+            rangeRef.current.max - LOVE_AGE_RANGE_MIN_SPAN,
+          );
+          emitIfChanged(nextMin, rangeRef.current.max);
+        },
+        onPanResponderRelease: () => setDragging(null),
+        onPanResponderTerminate: () => setDragging(null),
+      }),
+    [disabled, emitIfChanged],
+  );
+
+  const maxPan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => !disabled,
+        onMoveShouldSetPanResponder: () => !disabled,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: () => {
+          Keyboard.dismiss();
+          startValRef.current = rangeRef.current.max;
+          lastEmittedRef.current = { ...rangeRef.current };
+          setDragging("max");
+        },
+        onPanResponderMove: (_, gesture) => {
+          const usable = Math.max(1, trackWidthRef.current - THUMB_SIZE);
+          const deltaYears = Math.round((gesture.dx / usable) * TOTAL_SPAN);
+          const nextMax = clampAge(
+            startValRef.current + deltaYears,
+            rangeRef.current.min + LOVE_AGE_RANGE_MIN_SPAN,
+            LOVE_AGE_RANGE_MAX,
+          );
+          emitIfChanged(rangeRef.current.min, nextMax);
+        },
+        onPanResponderRelease: () => setDragging(null),
+        onPanResponderTerminate: () => setDragging(null),
+      }),
+    [disabled, emitIfChanged],
+  );
+
+  const usableWidth = Math.max(0, trackWidth - THUMB_SIZE);
+  const minFraction = (min - LOVE_AGE_RANGE_MIN) / TOTAL_SPAN;
+  const maxFraction = (max - LOVE_AGE_RANGE_MIN) / TOTAL_SPAN;
+  const minLeft = minFraction * usableWidth;
+  const maxLeft = maxFraction * usableWidth;
+
+  return (
+    <View style={styles.sliderWrap}>
+      <View
+        style={styles.sliderTrackHost}
+        onLayout={(e) => {
+          const w = e.nativeEvent.layout.width;
+          if (w > 0 && Math.abs(w - trackWidth) > 1) setTrackWidth(w);
+        }}
+      >
+        <View style={[styles.sliderTrackBg, { backgroundColor: colors.secondary }]} />
+        {trackWidth > 0 ? (
+          <>
+            <View
+              style={[
+                styles.sliderTrackFill,
+                {
+                  left: minLeft + THUMB_SIZE / 2,
+                  width: Math.max(0, maxLeft - minLeft),
+                  backgroundColor: colors.primary,
+                },
+              ]}
+            />
+            <View
+              {...minPan.panHandlers}
+              accessibilityRole="adjustable"
+              accessibilityLabel={`Minimum age ${min}`}
+              style={[
+                styles.sliderThumb,
+                {
+                  left: minLeft,
+                  backgroundColor: "#FFFFFF",
+                  borderColor: colors.primary,
+                  transform: [{ scale: dragging === "min" ? 1.16 : 1 }],
+                },
+              ]}
+            >
+              <View style={[styles.sliderThumbCore, { backgroundColor: colors.primary }]} />
+            </View>
+            <View
+              {...maxPan.panHandlers}
+              accessibilityRole="adjustable"
+              accessibilityLabel={`Maximum age ${formatAgeBound(max)}`}
+              style={[
+                styles.sliderThumb,
+                {
+                  left: maxLeft,
+                  backgroundColor: "#FFFFFF",
+                  borderColor: colors.primary,
+                  transform: [{ scale: dragging === "max" ? 1.16 : 1 }],
+                },
+              ]}
+            >
+              <View style={[styles.sliderThumbCore, { backgroundColor: colors.primary }]} />
+            </View>
+          </>
+        ) : null}
+      </View>
+
+      <View style={styles.scaleRow}>
+        {SCALE_TICKS.map((tick) => (
+          <Text key={tick} style={[styles.scaleTick, { color: colors.mutedForeground }]}>
+            {tick >= LOVE_AGE_RANGE_MAX ? `${tick}+` : String(tick)}
+          </Text>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Tactile dual-thumb slider + quick presets + compact Min / Max stepper cards.
  * `value` undefined means any age. The two ends always stay at least
  * LOVE_AGE_RANGE_MIN_SPAN (5) years apart.
  */
@@ -145,7 +329,7 @@ export function AgeRangePicker({
   const [maxFocused, setMaxFocused] = useState(false);
   const [touched, setTouched] = useState(false);
 
-  // Sync text inputs when external value changes (e.g. stepper, preset, reset, saved shortcut),
+  // Sync text inputs when external value changes (e.g. slider, stepper, preset, reset),
   // without clobbering the field currently being typed into.
   useEffect(() => {
     if (!minFocused) setMinText(String(range.min));
@@ -158,18 +342,22 @@ export function AgeRangePicker({
     onDraftStateChange?.(parsed);
   }, [parsed, onDraftStateChange]);
 
-  const applyRange = (next: LoveAgeRange | undefined) => {
-    const normalized = isAnyAgeRange(next) ? undefined : next;
-    const effective = normalized ?? ANY_LOVE_AGE_RANGE;
-    setMinText(String(effective.min));
-    setMaxText(String(effective.max));
-    setTouched(false);
-    onChange(normalized);
-  };
+  const applyRange = useCallback(
+    (next: LoveAgeRange | undefined) => {
+      const normalized = isAnyAgeRange(next) ? undefined : next;
+      const effective = normalized ?? ANY_LOVE_AGE_RANGE;
+      setMinText(String(effective.min));
+      setMaxText(String(effective.max));
+      setTouched(false);
+      onChange(normalized);
+    },
+    [onChange],
+  );
 
   const updateStep = (end: "min" | "max", step: number) => {
     const base = parsed.ok ? (parsed.range ?? ANY_LOVE_AGE_RANGE) : range;
     const next = stepAgeRange(base, end, step);
+    tickHaptic();
     applyRange(next);
   };
 
@@ -201,21 +389,56 @@ export function AgeRangePicker({
     }
   };
 
-  // Show validation feedback once user blurs an invalid entry, or once they have entered a 2-digit invalid value.
   const showInlineError = !parsed.ok && (touched || (minText.length === 2 && maxText.length === 2));
+  const isCustom = !isAnyAgeRange(value) || minText !== String(LOVE_AGE_RANGE_MIN) || maxText !== String(LOVE_AGE_RANGE_MAX);
+  const displayRange = parsed.ok ? parsed.range : value;
 
   return (
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, opacity: disabled ? 0.6 : 1 }]}>
-      <View style={styles.summaryRow}>
-        <Text style={[styles.summary, { color: colors.foreground }]}>
-          {parsed.ok ? formatAgeRange(parsed.range) : "Enter valid ages"}
-        </Text>
-        {!isAnyAgeRange(value) || minText !== String(LOVE_AGE_RANGE_MIN) || maxText !== String(LOVE_AGE_RANGE_MAX) ? (
-          <Pressable onPress={() => applyRange(undefined)} disabled={disabled} hitSlop={8} accessibilityRole="button">
+      {/* Hero age range readout */}
+      <View style={styles.heroRow}>
+        <View style={styles.heroLeft}>
+          <View style={[styles.heroIconWrap, { backgroundColor: `${colors.primary}1A` }]}>
+            <Ionicons name="calendar-outline" size={18} color={colors.primary} />
+          </View>
+          <View>
+            <Text style={[styles.heroValue, { color: colors.foreground }]}>
+              {parsed.ok
+                ? isAnyAgeRange(displayRange)
+                  ? "Any age"
+                  : `${formatAgeRange(displayRange)} yrs`
+                : "Adjust range"}
+            </Text>
+            <Text style={[styles.heroSub, { color: colors.mutedForeground }]}>
+              {isAnyAgeRange(displayRange)
+                ? `Everyone ${LOVE_AGE_RANGE_MIN} to ${LOVE_AGE_RANGE_MAX}+`
+                : `Min ${LOVE_AGE_RANGE_MIN_SPAN}-year span`}
+            </Text>
+          </View>
+        </View>
+        {isCustom ? (
+          <Pressable
+            onPress={() => {
+              tickHaptic();
+              applyRange(undefined);
+            }}
+            disabled={disabled}
+            hitSlop={8}
+            accessibilityRole="button"
+            style={[styles.resetPill, { backgroundColor: `${colors.primary}16` }]}
+          >
             <Text style={[styles.reset, { color: colors.primary }]}>Any age</Text>
           </Pressable>
         ) : null}
       </View>
+
+      {/* Interactive Dual-Thumb Slider */}
+      <DualAgeSlider
+        min={range.min}
+        max={range.max}
+        disabled={disabled}
+        onChange={(next) => applyRange(next)}
+      />
 
       {/* Quick 1-tap age presets */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.presetsRow}>
@@ -226,6 +449,7 @@ export function AgeRangePicker({
               key={preset.label}
               onPress={() => {
                 Keyboard.dismiss();
+                tickHaptic();
                 applyRange(preset.range);
               }}
               disabled={disabled}
@@ -245,35 +469,38 @@ export function AgeRangePicker({
         })}
       </ScrollView>
 
-      <AgeInputStepper
-        label="From"
-        text={minText}
-        suffix=""
-        placeholder={String(LOVE_AGE_RANGE_MIN)}
-        focused={minFocused}
-        disabled={disabled}
-        canDown={!disabled && range.min > LOVE_AGE_RANGE_MIN}
-        canUp={!disabled && range.min < LOVE_AGE_RANGE_MAX - LOVE_AGE_RANGE_MIN_SPAN}
-        onChangeText={(t) => handleTextChange("min", t)}
-        onFocus={() => setMinFocused(true)}
-        onBlur={() => handleBlur("min")}
-        onStep={(step) => updateStep("min", step)}
-      />
+      {/* Side-by-side Min / Max precision stepper cards */}
+      <View style={styles.stepperGrid}>
+        <AgeInputCard
+          label="Min age"
+          text={minText}
+          suffix=""
+          placeholder={String(LOVE_AGE_RANGE_MIN)}
+          focused={minFocused}
+          disabled={disabled}
+          canDown={!disabled && range.min > LOVE_AGE_RANGE_MIN}
+          canUp={!disabled && range.min < LOVE_AGE_RANGE_MAX - LOVE_AGE_RANGE_MIN_SPAN}
+          onChangeText={(t) => handleTextChange("min", t)}
+          onFocus={() => setMinFocused(true)}
+          onBlur={() => handleBlur("min")}
+          onStep={(step) => updateStep("min", step)}
+        />
 
-      <AgeInputStepper
-        label="To"
-        text={maxText}
-        suffix={!maxFocused && Number(maxText) >= LOVE_AGE_RANGE_MAX ? "+" : ""}
-        placeholder={`${LOVE_AGE_RANGE_MAX}+`}
-        focused={maxFocused}
-        disabled={disabled}
-        canDown={!disabled && range.max > LOVE_AGE_RANGE_MIN + LOVE_AGE_RANGE_MIN_SPAN}
-        canUp={!disabled && range.max < LOVE_AGE_RANGE_MAX}
-        onChangeText={(t) => handleTextChange("max", t)}
-        onFocus={() => setMaxFocused(true)}
-        onBlur={() => handleBlur("max")}
-        onStep={(step) => updateStep("max", step)}
-      />
+        <AgeInputCard
+          label="Max age"
+          text={maxText}
+          suffix={!maxFocused && Number(maxText) >= LOVE_AGE_RANGE_MAX ? "+" : ""}
+          placeholder={`${LOVE_AGE_RANGE_MAX}+`}
+          focused={maxFocused}
+          disabled={disabled}
+          canDown={!disabled && range.max > LOVE_AGE_RANGE_MIN + LOVE_AGE_RANGE_MIN_SPAN}
+          canUp={!disabled && range.max < LOVE_AGE_RANGE_MAX}
+          onChangeText={(t) => handleTextChange("max", t)}
+          onFocus={() => setMaxFocused(true)}
+          onBlur={() => handleBlur("max")}
+          onStep={(step) => updateStep("max", step)}
+        />
+      </View>
 
       {showInlineError ? (
         <View style={[styles.errorBox, { backgroundColor: `${colors.destructive}14`, borderColor: `${colors.destructive}40` }]}>
@@ -297,16 +524,12 @@ export function AgeRangePicker({
             ) : null}
           </View>
         </View>
-      ) : (
-        <Text style={[styles.note, { color: colors.mutedForeground }]}>
-          Type ages ({LOVE_AGE_RANGE_MIN}–{LOVE_AGE_RANGE_MAX}+) or tap + / −. Minimum {LOVE_AGE_RANGE_MIN_SPAN}-year span.
-        </Text>
-      )}
+      ) : null}
     </View>
   );
 }
 
-function AgeInputStepper({
+function AgeInputCard({
   label,
   text,
   suffix,
@@ -344,53 +567,59 @@ function AgeInputStepper({
       hitSlop={4}
       style={({ pressed }) => [
         styles.stepBtn,
-        { borderColor: colors.border, backgroundColor: colors.secondary, opacity: !enabled ? 0.35 : pressed ? 0.7 : 1 },
+        {
+          borderColor: colors.border,
+          backgroundColor: colors.card,
+          opacity: !enabled ? 0.32 : pressed ? 0.7 : 1,
+        },
       ]}
       accessibilityRole="button"
-      accessibilityLabel={`${step < 0 ? "Lower" : "Raise"} ${label.toLowerCase()} age`}
+      accessibilityLabel={`${step < 0 ? "Lower" : "Raise"} ${label.toLowerCase()}`}
     >
-      <Ionicons name={step < 0 ? "remove" : "add"} size={18} color={colors.foreground} />
+      <Ionicons name={step < 0 ? "remove" : "add"} size={16} color={colors.foreground} />
     </Pressable>
   );
 
   return (
-    <View style={styles.stepRow}>
+    <View
+      style={[
+        styles.inputCard,
+        {
+          backgroundColor: colors.secondary,
+          borderColor: focused ? colors.primary : colors.border,
+        },
+      ]}
+    >
       <Text style={[styles.stepLabel, { color: colors.mutedForeground }]}>{label}</Text>
-      {button(-1, canDown)}
-      <View
-        style={[
-          styles.inputWrap,
-          {
-            backgroundColor: colors.input,
-            borderColor: focused ? colors.primary : colors.border,
-          },
-        ]}
-      >
-        <TextInput
-          value={text}
-          onChangeText={onChangeText}
-          onFocus={onFocus}
-          onBlur={onBlur}
-          editable={!disabled}
-          keyboardType="number-pad"
-          returnKeyType="done"
-          maxLength={2}
-          selectTextOnFocus
-          placeholder={placeholder}
-          placeholderTextColor={colors.mutedForeground}
-          accessibilityLabel={`${label} age`}
-          style={[styles.ageInput, { color: colors.foreground }]}
-        />
-        {suffix ? <Text style={[styles.inputSuffix, { color: colors.mutedForeground }]}>{suffix}</Text> : null}
+      <View style={styles.stepControls}>
+        {button(-1, canDown)}
+        <View style={styles.inputValWrap}>
+          <TextInput
+            value={text}
+            onChangeText={onChangeText}
+            onFocus={onFocus}
+            onBlur={onBlur}
+            editable={!disabled}
+            keyboardType="number-pad"
+            returnKeyType="done"
+            maxLength={2}
+            selectTextOnFocus
+            placeholder={placeholder}
+            placeholderTextColor={colors.mutedForeground}
+            accessibilityLabel={label}
+            style={[styles.ageInput, { color: colors.foreground }]}
+          />
+          {suffix ? <Text style={[styles.inputSuffix, { color: colors.mutedForeground }]}>{suffix}</Text> : null}
+        </View>
+        {button(1, canUp)}
       </View>
-      {button(1, canUp)}
     </View>
   );
 }
 
 /**
- * Home's age filter: a bottom sheet over the grid. Changes apply on "Show
- * people", so the grid isn't searched again on every tap.
+ * Home's age filter: a sleek bottom sheet over the grid. Changes apply on "Show
+ * people", so the grid isn't searched again on every drag/tap.
  */
 export function AgeRangeSheet({
   visible,
@@ -440,12 +669,23 @@ export function AgeRangeSheet({
         automaticOffset={Platform.OS !== "web"}
       >
         <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
-        <View style={[styles.sheet, { backgroundColor: colors.background, borderColor: colors.border, paddingBottom: insets.bottom + 16 }]}>
+        <View style={[styles.sheet, { backgroundColor: colors.background, borderColor: colors.border, paddingBottom: insets.bottom + 18 }]}>
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
           <View style={styles.sheetHeader}>
-            <Text style={[styles.sheetTitle, { color: colors.foreground }]}>Age range</Text>
-            <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close age filter">
-              <Ionicons name="close" size={22} color={colors.mutedForeground} />
+            <View>
+              <Text style={[styles.sheetTitle, { color: colors.foreground }]}>Age range</Text>
+              <Text style={[styles.sheetSubtitle, { color: colors.mutedForeground }]}>
+                Drag the slider, pick a preset, or type exact ages
+              </Text>
+            </View>
+            <Pressable
+              onPress={onClose}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Close age filter"
+              style={[styles.closeBtn, { backgroundColor: colors.secondary }]}
+            >
+              <Ionicons name="close" size={18} color={colors.foreground} />
             </Pressable>
           </View>
           <AgeRangePicker
@@ -465,6 +705,7 @@ export function AgeRangeSheet({
           {showSavedShortcut ? (
             <Pressable
               onPress={() => {
+                tickHaptic();
                 setDraft(saved);
                 setSubmitError(null);
               }}
@@ -472,7 +713,8 @@ export function AgeRangeSheet({
               accessibilityRole="button"
               style={styles.savedLink}
             >
-              <Text style={[styles.reset, { color: colors.primary }]}>Use my preference ({formatAgeRange(saved)})</Text>
+              <Ionicons name="sparkles-outline" size={14} color={colors.primary} />
+              <Text style={[styles.reset, { color: colors.primary }]}>Use my saved preference ({formatAgeRange(saved)})</Text>
             </Pressable>
           ) : null}
           <Pressable
@@ -487,7 +729,7 @@ export function AgeRangeSheet({
             accessibilityRole="button"
           >
             <Text style={styles.applyText}>
-              {draftState.ok ? `Show people (${formatAgeRange(draftState.range)})` : "Enter a valid age range"}
+              {draftState.ok ? `Show people · ${formatAgeRange(draftState.range)}` : "Enter a valid age range"}
             </Text>
           </Pressable>
         </View>
@@ -498,37 +740,91 @@ export function AgeRangeSheet({
 
 const styles = StyleSheet.create({
   modalRoot: { flex: 1, justifyContent: "flex-end" },
-  card: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 12 },
-  summaryRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  summary: { fontSize: 17, fontFamily: "Inter_700Bold" },
-  reset: { fontSize: 13, fontFamily: "Inter_700Bold" },
+  card: { borderRadius: 20, borderWidth: 1, padding: 16, gap: 14 },
+  heroRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  heroLeft: { flexDirection: "row", alignItems: "center", gap: 10, flex: 1 },
+  heroIconWrap: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center" },
+  heroValue: { fontSize: 20, fontFamily: "Inter_700Bold", letterSpacing: -0.4 },
+  heroSub: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 1 },
+  resetPill: { paddingHorizontal: 11, paddingVertical: 6, borderRadius: 99 },
+  reset: { fontSize: 12.5, fontFamily: "Inter_700Bold" },
+  sliderWrap: { gap: 4, paddingTop: 4 },
+  sliderTrackHost: {
+    height: 36,
+    justifyContent: "center",
+    position: "relative",
+  },
+  sliderTrackBg: {
+    height: 6,
+    borderRadius: 3,
+    width: "100%",
+  },
+  sliderTrackFill: {
+    position: "absolute",
+    height: 6,
+    borderRadius: 3,
+  },
+  sliderThumb: {
+    position: "absolute",
+    width: THUMB_SIZE,
+    height: THUMB_SIZE,
+    borderRadius: THUMB_SIZE / 2,
+    borderWidth: 2.5,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.22,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+  sliderThumbCore: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  scaleRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingHorizontal: 4,
+  },
+  scaleTick: {
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+  },
   presetsRow: { gap: 7, paddingVertical: 2 },
   presetChip: {
-    height: 30,
-    paddingHorizontal: 11,
+    height: 32,
+    paddingHorizontal: 13,
     borderRadius: 99,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  presetText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
-  stepRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  stepLabel: { flex: 1, fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  stepBtn: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  inputWrap: {
-    width: 72,
-    height: 42,
-    borderRadius: 12,
+  presetText: { fontSize: 12.5, fontFamily: "Inter_600SemiBold" },
+  stepperGrid: { flexDirection: "row", gap: 10 },
+  inputCard: {
+    flex: 1,
+    borderRadius: 14,
     borderWidth: 1.5,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    gap: 8,
+    alignItems: "center",
+  },
+  stepLabel: { fontSize: 11.5, fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 0.5 },
+  stepControls: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", width: "100%", gap: 6 },
+  stepBtn: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  inputValWrap: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 8,
   },
   ageInput: {
-    minWidth: 32,
+    minWidth: 28,
     textAlign: "center",
-    fontSize: 17,
+    fontSize: 18,
     fontFamily: "Inter_700Bold",
     paddingVertical: 0,
   },
@@ -548,13 +844,14 @@ const styles = StyleSheet.create({
   suggestBtn: { alignSelf: "flex-start" },
   suggestText: { fontSize: 12.5, fontFamily: "Inter_700Bold" },
   submitError: { fontSize: 12.5, fontFamily: "Inter_600SemiBold" },
-  note: { fontSize: 12, lineHeight: 17, fontFamily: "Inter_400Regular" },
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)" },
-  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: 1, paddingHorizontal: 20, paddingTop: 10, gap: 12 },
+  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)" },
+  sheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: 1, paddingHorizontal: 20, paddingTop: 10, gap: 14 },
   handle: { alignSelf: "center", width: 40, height: 4, borderRadius: 2, marginBottom: 2 },
-  sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  sheetTitle: { fontSize: 18, fontFamily: "Inter_700Bold" },
-  savedLink: { alignSelf: "flex-start" },
-  apply: { minHeight: 50, borderRadius: 14, alignItems: "center", justifyContent: "center", marginTop: 4 },
-  applyText: { color: "#FFFFFF", fontSize: 15.5, fontFamily: "Inter_600SemiBold" },
+  sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  sheetTitle: { fontSize: 20, fontFamily: "Inter_700Bold", letterSpacing: -0.3 },
+  sheetSubtitle: { fontSize: 12.5, fontFamily: "Inter_400Regular", marginTop: 2 },
+  closeBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  savedLink: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" },
+  apply: { minHeight: 52, borderRadius: 999, alignItems: "center", justifyContent: "center", marginTop: 2 },
+  applyText: { color: "#FFFFFF", fontSize: 15.5, fontFamily: "Inter_700Bold" },
 });
