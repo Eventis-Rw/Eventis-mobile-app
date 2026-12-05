@@ -15,7 +15,16 @@ import { AppState, Linking, Platform, Share } from "react-native";
 import { io, type Socket } from "socket.io-client";
 
 import { useAuth } from "@/context/AuthContext";
-import { createApiChatService } from "@/services/apiChatService";
+import { createApiChatService, resolveAvatarUrl } from "@/services/apiChatService";
+import {
+  mapApiChatList,
+  type ApiChatListPayload,
+  type ChatListEntry,
+  type CreateChatListInput,
+  type ResolvedChatList,
+  type UpdateChatListEntryInput,
+  type UpsertChatListEntryInput,
+} from "@/utils/chatLists";
 import {
   chatMessagePreview,
   chatService,
@@ -141,6 +150,26 @@ interface ChatContextValue {
     pollOptionId: string,
   ) => Promise<void>;
   retractPollVote: (conversationId: string, messageId: string) => Promise<void>;
+  createList: (
+    conversationId: string,
+    input: CreateChatListInput,
+  ) => Promise<void>;
+  upsertMyListEntry: (
+    conversationId: string,
+    list: ResolvedChatList,
+    input: UpsertChatListEntryInput,
+  ) => Promise<void>;
+  updateListEntry: (
+    conversationId: string,
+    list: ResolvedChatList,
+    entry: ChatListEntry,
+    patch: UpdateChatListEntryInput,
+  ) => Promise<void>;
+  removeListEntry: (
+    conversationId: string,
+    list: ResolvedChatList,
+    entry: ChatListEntry,
+  ) => Promise<void>;
   clearConversation: (
     conversationId: string,
     remove?: boolean,
@@ -173,7 +202,7 @@ interface ChatContextValue {
   setActiveConversation: (id: string | null) => void;
   inviteContact: (
     contactId: string,
-    channel?: "whatsapp" | "share" | "sms",
+    channel?: "share" | "whatsapp" | "sms",
   ) => Promise<void>;
   updateContactName: (contactId: string, name: string) => Promise<void>;
   updateContact: (
@@ -839,6 +868,83 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     },
     [loadMessages],
   );
+
+  const applyUpdatedListMessage = useCallback(
+    async (conversationId: string, updated: ChatMessage | undefined) => {
+      if (updated?.list) {
+        const apply = (items: ChatMessage[]) =>
+          items.map((item) =>
+            item.id === updated.id ? { ...item, list: updated.list } : item,
+          );
+        setMessagesByConversation((current) => ({
+          ...current,
+          [conversationId]: apply(current[conversationId] ?? []),
+        }));
+        setAllMessages(apply);
+        return;
+      }
+      await Promise.all([loadMessages(conversationId), refresh()]);
+    },
+    [loadMessages, refresh],
+  );
+
+  const createList = useCallback(
+    async (conversationId: string, input: CreateChatListInput) => {
+      await serviceRef.current.createList(conversationId, input);
+      await Promise.all([loadMessages(conversationId), refresh()]);
+    },
+    [loadMessages, refresh],
+  );
+
+  const upsertMyListEntry = useCallback(
+    async (
+      conversationId: string,
+      list: ResolvedChatList,
+      input: UpsertChatListEntryInput,
+    ) => {
+      const updated = await serviceRef.current.upsertMyListEntry(
+        conversationId,
+        list,
+        input,
+      );
+      await applyUpdatedListMessage(conversationId, updated);
+    },
+    [applyUpdatedListMessage],
+  );
+
+  const updateListEntry = useCallback(
+    async (
+      conversationId: string,
+      list: ResolvedChatList,
+      entry: ChatListEntry,
+      patch: UpdateChatListEntryInput,
+    ) => {
+      const updated = await serviceRef.current.updateListEntry(
+        conversationId,
+        list,
+        entry,
+        patch,
+      );
+      await applyUpdatedListMessage(conversationId, updated);
+    },
+    [applyUpdatedListMessage],
+  );
+
+  const removeListEntry = useCallback(
+    async (
+      conversationId: string,
+      list: ResolvedChatList,
+      entry: ChatListEntry,
+    ) => {
+      const updated = await serviceRef.current.removeListEntry(
+        conversationId,
+        list,
+        entry,
+      );
+      await applyUpdatedListMessage(conversationId, updated);
+    },
+    [applyUpdatedListMessage],
+  );
   const clearConversation = useCallback(
     async (conversationId: string, remove = false) => {
       await serviceRef.current.clearConversation(conversationId, remove);
@@ -894,7 +1000,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   );
 
   const inviteContact = useCallback(
-    async (contactId: string, channel: "whatsapp" | "share" | "sms" = "whatsapp") => {
+    async (contactId: string, channel: "share" | "whatsapp" | "sms" = "share") => {
       const contact = await serviceRef.current.inviteContact(contactId);
       setContacts((current) =>
         current.map((item) => (item.id === contactId ? contact : item)),
@@ -925,7 +1031,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // Fall through to native share sheet below.
         }
-        await Share.share({ message, url: link }).catch(() => undefined);
+        await Share.share({ title: "Invite to Eventis", message, url: link }).catch(() => undefined);
         return;
       }
 
@@ -936,7 +1042,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         if (opened) return;
       }
 
-      await Share.share({ message, url: link }).catch(() => undefined);
+      await Share.share({
+        title: "Invite to Eventis",
+        message,
+        url: link,
+      }).catch(() => undefined);
     },
     [],
   );
@@ -1299,6 +1409,40 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           ? { ...current, [update.conversationId]: apply(current[update.conversationId]) } : current);
         publishMessageReactionUpdate(update);
       });
+      client.on(
+        "chat:list:updated",
+        (payload: {
+          conversationId?: string;
+          messageId?: string;
+          list?: ApiChatListPayload;
+        }) => {
+          if (cancelled || !payload?.conversationId || !payload?.messageId || !payload?.list) {
+            return;
+          }
+          const mapped = mapApiChatList(
+            payload.list,
+            payload.messageId,
+            resolveAvatarUrl,
+          );
+          const apply = (items: ChatMessage[]) =>
+            items.map((item) =>
+              item.id === payload.messageId && !item.deleted
+                ? { ...item, list: mapped }
+                : item,
+            );
+          setAllMessages(apply);
+          setMessagesByConversation((current) =>
+            current[payload.conversationId!]
+              ? {
+                  ...current,
+                  [payload.conversationId!]: apply(
+                    current[payload.conversationId!],
+                  ),
+                }
+              : current,
+          );
+        },
+      );
       client.on("chat:activity", (raw: IncomingRealtimeActivity) => applyActivityEvent(raw));
       client.on("chat:typing", (raw: IncomingRealtimeActivity) => applyActivityEvent(raw));
       client.on("chat:recording", (raw: IncomingRealtimeActivity) =>
@@ -1403,6 +1547,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       createPoll,
       votePoll,
       retractPollVote,
+      createList,
+      upsertMyListEntry,
+      updateListEntry,
+      removeListEntry,
       clearConversation,
       setMuted,
       setBlocked,
@@ -1466,6 +1614,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       createPoll,
       votePoll,
       retractPollVote,
+      createList,
+      upsertMyListEntry,
+      updateListEntry,
+      removeListEntry,
       clearConversation,
       setMuted,
       setBlocked,

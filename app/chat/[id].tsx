@@ -56,7 +56,22 @@ import {
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { ChatEmojiPicker } from "@/components/ChatEmojiPicker";
 import { ChatEventCard } from "@/components/ChatEventCard";
+import { ChatListCard } from "@/components/ChatListCard";
+import { ChatListSheetModal } from "@/components/ChatListSheetModal";
+import { CreateChatListModal } from "@/components/CreateChatListModal";
 import { ChatPollBubble } from "@/components/ChatPollBubble";
+import {
+  formatChatListSummaryText,
+  formatListAmount,
+  isChatListMessage,
+  nextToggleStatus,
+  resolveChatLists,
+  statusLabelForMode,
+  stripChatListTags,
+  type ChatListEntry,
+  type ChatListEntryStatus,
+  type ResolvedChatList,
+} from "@/utils/chatLists";
 import { ChatQuickReplyPanel } from "@/components/ChatQuickReplyPanel";
 import {
   ChatPopupMenu,
@@ -126,9 +141,16 @@ function MessageBubble({
   onCallBack,
   onJoinGroupCall,
   yourUserId,
+  yourDisplayName,
+  yourAvatarUrl,
   resolveVoterName,
   onVotePoll,
   onRetractPollVote,
+  resolvedList,
+  listBusy,
+  onQuickToggleListStatus,
+  onInlineSaveListEntry,
+  onOpenListSheet,
 }: {
   message: ChatMessage;
   previous?: ChatMessage;
@@ -144,9 +166,28 @@ function MessageBubble({
   onCallBack?: (type: "VOICE" | "VIDEO") => void;
   onJoinGroupCall?: (invite: GroupCallInvite) => void;
   yourUserId: string | undefined;
+  yourDisplayName?: string;
+  yourAvatarUrl?: string;
   resolveVoterName: (userId: string) => string;
   onVotePoll: (messageId: string, pollOptionId: string) => void;
   onRetractPollVote: (messageId: string) => void;
+  resolvedList?: ResolvedChatList;
+  listBusy?: boolean;
+  onQuickToggleListStatus?: (list: ResolvedChatList, entry: ChatListEntry) => void;
+  onInlineSaveListEntry?: (
+    list: ResolvedChatList,
+    payload: {
+      entryId: string;
+      name: string;
+      avatarUrl?: string;
+      amount?: number;
+      status: ChatListEntryStatus;
+    },
+  ) => Promise<void>;
+  onOpenListSheet?: (
+    list: ResolvedChatList,
+    action?: { mode: "view" | "add" | "edit"; entry?: ChatListEntry },
+  ) => void;
 }) {
   const colors = useChatColors();
   const [attempt, setAttempt] = useState(0);
@@ -164,10 +205,18 @@ function MessageBubble({
   const resolved = media?.id === summary.id ? media.fields : undefined;
   const message = resolved ? { ...summary, ...resolved } : summary;
   const sharedEventId = useMemo(() => extractSharedEventId(message.text), [message.text]);
-  const displayMessageText = useMemo(
-    () => (sharedEventId ? stripSharedEventBoilerplate(message.text) : message.text),
-    [message.text, sharedEventId],
-  );
+  const effectiveList = useMemo(() => {
+    if (resolvedList) return resolvedList;
+    if (message.list) return message.list;
+    if (isChatListMessage(message.text)) {
+      return resolveChatLists([message]).listsByMessageId[message.id];
+    }
+    return undefined;
+  }, [message, resolvedList]);
+  const displayMessageText = useMemo(() => {
+    const base = sharedEventId ? stripSharedEventBoilerplate(message.text) : message.text;
+    return stripChatListTags(base);
+  }, [message.text, sharedEventId]);
   const groupCallInvite = useMemo(() => parseGroupCallInvite(message.text), [message.text]);
   const showActions = () => onActions(message);
   const swipe = useRef<SwipeableMethods>(null);
@@ -511,7 +560,7 @@ function MessageBubble({
                     { color: own ? "rgba(255,255,255,0.9)" : colors.foreground },
                   ]}
                 >
-                  {message.replyTo.text || "Attachment"}
+                  {stripChatListTags(message.replyTo.text) || "Attachment"}
                 </Text>
               </View>
             ) : null}
@@ -661,6 +710,25 @@ function MessageBubble({
                   </Pressable>
                 ) : null}
               </View>
+            ) : effectiveList ? (
+              <ChatListCard
+                list={effectiveList}
+                currentUserId={yourUserId}
+                currentUserName={yourDisplayName}
+                currentUserAvatarUrl={yourAvatarUrl}
+                resolveAvatar={(uid) =>
+                  uid ? resolveSender?.(uid)?.avatarUrl || undefined : undefined
+                }
+                onPrimary={own}
+                busy={listBusy}
+                onQuickToggleStatus={(entry) =>
+                  onQuickToggleListStatus?.(effectiveList, entry)
+                }
+                onInlineSave={async (payload) => {
+                  await onInlineSaveListEntry?.(effectiveList, payload);
+                }}
+                onOpenSheet={(action) => onOpenListSheet?.(effectiveList, action)}
+              />
             ) : displayMessageText && !message.callInfo ? (
               <Text style={[styles.messageText, { color: bubbleTextColor }]}>
                 {displayMessageText}
@@ -1029,16 +1097,123 @@ export default function ConversationScreen() {
   const [query, setQuery] = useState("");
   const [matchIndex, setMatchIndex] = useState(0);
   const [focusedMessageId, setFocusedMessageId] = useState(messageId);
-  const messages = useMemo(() => [...allMessages].reverse(), [allMessages]);
-  const matches = useMemo(
-    () =>
-      query.trim()
-        ? messages.filter((message) =>
-            message.text.toLowerCase().includes(query.trim().toLowerCase()),
-          )
-        : [],
-    [messages, query],
+  const [listSheetState, setListSheetState] = useState<{
+    listId: string;
+    mode: "view" | "add" | "edit";
+    entry?: ChatListEntry | null;
+  } | null>(null);
+  const [createListOpen, setCreateListOpen] = useState(false);
+  const [listBannerDismissedId, setListBannerDismissedId] = useState<string | null>(null);
+  const [listBusy, setListBusy] = useState(false);
+
+  const {
+    listsByMessageId,
+    listsById,
+    latestActiveList,
+    visibleMessages,
+  } = useMemo(() => resolveChatLists(allMessages), [allMessages]);
+
+  const activeSheetList = listSheetState
+    ? listsById[listSheetState.listId] ?? null
+    : null;
+  const yourDisplayName = user?.username?.trim() || "You";
+  const yourAvatarUrl = user?.avatarUrl || undefined;
+  const resolveMemberAvatar = useCallback(
+    (uid?: string) => {
+      if (!uid) return undefined;
+      if (yourUserId && uid === yourUserId) return yourAvatarUrl;
+      return chat.getContact(uid)?.avatarUrl || undefined;
+    },
+    [chat, yourAvatarUrl, yourUserId],
   );
+
+  const runListAction = useCallback(
+    async (task: () => Promise<void>) => {
+      if (!id || listBusy) return;
+      setListBusy(true);
+      try {
+        await task();
+      } catch (cause) {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not update the list. Please try again.",
+        );
+      } finally {
+        setListBusy(false);
+      }
+    },
+    [id, listBusy],
+  );
+
+  const handleQuickToggleListStatus = useCallback(
+    (targetList: ResolvedChatList, entry: ChatListEntry) => {
+      const nextStatus = nextToggleStatus(entry.status);
+      void runListAction(() =>
+        chat.updateListEntry(id, targetList, entry, {
+          status: nextStatus,
+          actorName: yourDisplayName,
+        }),
+      );
+    },
+    [chat, id, runListAction, yourDisplayName],
+  );
+
+  const handleInlineSaveListEntry = useCallback(
+    async (
+      targetList: ResolvedChatList,
+      payload: {
+        entryId: string;
+        name: string;
+        avatarUrl?: string;
+        amount?: number;
+        status: ChatListEntryStatus;
+      },
+    ) => {
+      await runListAction(() =>
+        chat.upsertMyListEntry(id, targetList, {
+          entryId: payload.entryId,
+          name: payload.name,
+          avatarUrl: payload.avatarUrl || yourAvatarUrl,
+          amount: payload.amount,
+          status: payload.status,
+          userId: yourUserId,
+          actorName: yourDisplayName,
+        }),
+      );
+    },
+    [chat, id, runListAction, yourAvatarUrl, yourDisplayName, yourUserId],
+  );
+
+  const handleOpenListSheet = useCallback(
+    (
+      targetList: ResolvedChatList,
+      action?: { mode: "view" | "add" | "edit"; entry?: ChatListEntry },
+    ) => {
+      setListSheetState({
+        listId: targetList.id,
+        mode: action?.mode ?? "view",
+        entry: action?.entry ?? null,
+      });
+    },
+    [],
+  );
+
+  const messages = useMemo(() => [...visibleMessages].reverse(), [visibleMessages]);
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    return messages.filter((message) => {
+      const clean = stripChatListTags(message.text).toLowerCase();
+      if (clean.includes(q)) return true;
+      const listData = listsByMessageId[message.id];
+      if (!listData) return false;
+      return (
+        listData.title.toLowerCase().includes(q) ||
+        listData.entries.some((e) => e.name.toLowerCase().includes(q))
+      );
+    });
+  }, [listsByMessageId, messages, query]);
   const highlightedId = query.trim()
     ? matches[Math.min(matchIndex, Math.max(0, matches.length - 1))]?.id
     : focusedMessageId;
@@ -1265,7 +1440,11 @@ export default function ConversationScreen() {
           attachmentWidth: media?.width,
           attachmentHeight: media?.height,
           replyTo: reply
-            ? { id: reply.id, text: reply.text, direction: reply.direction }
+            ? {
+                id: reply.id,
+                text: chatMessagePreview(reply),
+                direction: reply.direction,
+              }
             : undefined,
         });
     } catch (cause) {
@@ -1723,8 +1902,25 @@ export default function ConversationScreen() {
     }
   }
 
+  const selectedList = selected
+    ? listsByMessageId[selected.id] ?? selected.list
+    : undefined;
+  const selectedCopyableText = selected
+    ? selectedList
+      ? formatChatListSummaryText(selectedList)
+      : stripChatListTags(selected.text)
+    : "";
   const messageActions: ChatAction[] = selected
     ? [
+        ...(selectedList
+          ? [
+              {
+                label: "Open list",
+                icon: "list-outline" as const,
+                onPress: () => handleOpenListSheet(selectedList, { mode: "view" }),
+              },
+            ]
+          : []),
         {
           label: "Reply",
           icon: "arrow-undo-outline",
@@ -1737,15 +1933,15 @@ export default function ConversationScreen() {
             setTimeout(() => input.current?.focus(), 60);
           },
         },
-        ...(selected.text
+        ...(selectedCopyableText
           ? [
               {
-                label: "Copy text",
+                label: selectedList ? "Copy list summary" : "Copy text",
                 icon: "copy-outline" as const,
                 onPress: () =>
                   void run(async () => {
-                    await Clipboard.setStringAsync(selected.text);
-                    setNotice("Message copied");
+                    await Clipboard.setStringAsync(selectedCopyableText);
+                    setNotice(selectedList ? "List summary copied" : "Message copied");
                   }),
               },
             ]
@@ -1759,18 +1955,20 @@ export default function ConversationScreen() {
               params: { conversationId: id, messageId: selected.id },
             } as never),
         },
-        ...(selected.text
+        ...(selectedCopyableText
           ? [
               {
-                label: "Share text",
+                label: selectedList ? "Share list summary" : "Share text",
                 icon: "share-outline" as const,
                 onPress: () =>
-                  void run(() => Share.share({ message: selected.text })),
+                  void run(() => Share.share({ message: selectedCopyableText })),
               },
             ]
           : []),
         ...(selected.direction === "outgoing" &&
         selected.text &&
+        !selectedList &&
+        !isChatListMessage(selected.text) &&
         canEditMessage(selected.sentAt)
           ? [
               {
@@ -2164,6 +2362,76 @@ export default function ConversationScreen() {
             </Pressable>
           </View>
         ) : null}
+        {latestActiveList && listBannerDismissedId !== latestActiveList.id ? (
+          <View
+            style={[
+              styles.activeListBanner,
+              {
+                backgroundColor: colors.card,
+                borderBottomColor: colors.border,
+              },
+            ]}
+          >
+            <Pressable
+              onPress={() => handleOpenListSheet(latestActiveList, { mode: "view" })}
+              style={styles.activeListBannerMain}
+              accessibilityRole="button"
+              accessibilityLabel={`Open active list ${latestActiveList.title}`}
+            >
+              <View
+                style={[
+                  styles.activeListBannerIcon,
+                  { backgroundColor: `${colors.primary}18` },
+                ]}
+              >
+                <Ionicons
+                  name={
+                    latestActiveList.mode === "contribution"
+                      ? "wallet-outline"
+                      : latestActiveList.mode === "attendance"
+                        ? "people-outline"
+                        : "checkbox-outline"
+                  }
+                  size={15}
+                  color={colors.primary}
+                />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.activeListBannerTitle, { color: colors.foreground }]}
+                >
+                  {latestActiveList.title}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.activeListBannerSub, { color: colors.mutedForeground }]}
+                >
+                  {latestActiveList.mode === "contribution"
+                    ? `${formatListAmount(latestActiveList.totalCollected, latestActiveList.currency) || `0 ${latestActiveList.currency}`} collected${latestActiveList.remainingBalance > 0 ? ` · ${formatListAmount(latestActiveList.remainingBalance, latestActiveList.currency)} left` : ""} · ${latestActiveList.paidCount} paid`
+                    : `${latestActiveList.paidCount} ${statusLabelForMode(latestActiveList.mode, "paid").toLowerCase()} · ${latestActiveList.pendingCount} ${statusLabelForMode(latestActiveList.mode, "pending").toLowerCase()}`}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.activeListBannerPill,
+                  { backgroundColor: colors.primary },
+                ]}
+              >
+                <Text style={styles.activeListBannerPillText}>Open</Text>
+              </View>
+            </Pressable>
+            <Pressable
+              onPress={() => setListBannerDismissedId(latestActiveList.id)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Hide active list banner"
+              style={styles.activeListBannerClose}
+            >
+              <Ionicons name="close" size={16} color={colors.mutedForeground} />
+            </Pressable>
+          </View>
+        ) : null}
         {notice ? (
           <Text
             accessibilityLiveRegion="polite"
@@ -2215,9 +2483,16 @@ export default function ConversationScreen() {
                   onCallBack={startCall}
                   onJoinGroupCall={joinGroupCallInvite}
                   yourUserId={yourUserId}
+                  yourDisplayName={yourDisplayName}
+                  yourAvatarUrl={yourAvatarUrl}
                   resolveVoterName={resolveVoterName}
                   onVotePoll={votePollOption}
                   onRetractPollVote={retractPollVote}
+                  resolvedList={listsByMessageId[item.id]}
+                  listBusy={listBusy}
+                  onQuickToggleListStatus={handleQuickToggleListStatus}
+                  onInlineSaveListEntry={handleInlineSaveListEntry}
+                  onOpenListSheet={handleOpenListSheet}
                 />
               )}
               ListFooterComponent={
@@ -2752,6 +3027,16 @@ export default function ConversationScreen() {
                   } as never),
               },
               {
+                label: "List",
+                icon: "checkbox" as const,
+                iconColor: "#FFFFFF",
+                iconBg: "#14B8A6",
+                onPress: () => {
+                  setAttachOpen(false);
+                  setCreateListOpen(true);
+                },
+              },
+              {
                 label: "Quick Reply",
                 icon: "flash" as const,
                 iconColor: "#FFFFFF",
@@ -2989,6 +3274,63 @@ export default function ConversationScreen() {
           },
         ]}
         onClose={() => setMenu(false)}
+      />
+      <CreateChatListModal
+        visible={createListOpen}
+        currentUserId={yourUserId}
+        currentUserName={yourDisplayName}
+        currentUserAvatarUrl={yourAvatarUrl}
+        onClose={() => setCreateListOpen(false)}
+        onCreate={async (input) => {
+          if (!id) return;
+          await chat.createList(id, input);
+        }}
+      />
+      <ChatListSheetModal
+        visible={Boolean(activeSheetList)}
+        list={activeSheetList}
+        currentUserId={yourUserId}
+        currentUserName={yourDisplayName}
+        currentUserAvatarUrl={yourAvatarUrl}
+        resolveAvatar={resolveMemberAvatar}
+        initialMode={listSheetState?.mode ?? "view"}
+        initialEntry={listSheetState?.entry ?? null}
+        busy={listBusy}
+        onClose={() => setListSheetState(null)}
+        onUpsertEntry={async (payload) => {
+          if (!activeSheetList) return;
+          await runListAction(() =>
+            chat.upsertMyListEntry(id, activeSheetList, {
+              entryId: payload.entryId,
+              name: payload.name,
+              avatarUrl: payload.avatarUrl,
+              amount: payload.amount,
+              status: payload.status,
+              note: payload.note,
+              userId:
+                payload.name.trim().toLowerCase() ===
+                yourDisplayName.trim().toLowerCase()
+                  ? yourUserId
+                  : undefined,
+              actorName: yourDisplayName,
+            }),
+          );
+        }}
+        onToggleStatus={async (entry, nextStatus: ChatListEntryStatus) => {
+          if (!activeSheetList) return;
+          await runListAction(() =>
+            chat.updateListEntry(id, activeSheetList, entry, {
+              status: nextStatus,
+              actorName: yourDisplayName,
+            }),
+          );
+        }}
+        onRemoveEntry={async (entry) => {
+          if (!activeSheetList) return;
+          await runListAction(() =>
+            chat.removeListEntry(id, activeSheetList, entry),
+          );
+        }}
       />
       <ChatConfirmDialog
         visible={Boolean(confirm)}
@@ -3325,6 +3667,55 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   notice: { fontSize: 12, padding: 12 },
+  activeListBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingLeft: 12,
+    paddingRight: 8,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 6,
+  },
+  activeListBannerMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+  },
+  activeListBannerIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  activeListBannerTitle: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+  },
+  activeListBannerSub: {
+    fontSize: 11.5,
+    fontFamily: "Inter_500Medium",
+    marginTop: 1,
+  },
+  activeListBannerPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  activeListBannerPillText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+  },
+  activeListBannerClose: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   messages: { flexGrow: 1, paddingHorizontal: 10, paddingVertical: 6 },
   latest: {
     position: "absolute",

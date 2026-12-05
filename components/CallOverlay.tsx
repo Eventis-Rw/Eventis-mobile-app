@@ -20,6 +20,7 @@ import {
   View,
 } from "react-native";
 
+import { ScreenShareViewer } from "@/components/call/ScreenShareViewer";
 import { BroadcastVideo } from "@/components/live/BroadcastVideo";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
@@ -54,6 +55,9 @@ export function CallOverlay({
   cameraEnabled,
   speakerEnabled,
   facingMode,
+  isScreenSharing,
+  remoteScreenSharing,
+  canShareScreen,
   groupRoom,
   groupParticipants,
   groupRevision,
@@ -67,6 +71,8 @@ export function CallOverlay({
   toggleCamera,
   toggleSpeaker,
   flipCamera,
+  toggleScreenShare,
+  stopScreenShare,
   setPreviewStage,
 }: CallContextValue) {
   const insets = useAppSafeAreaInsets();
@@ -104,10 +110,18 @@ export function CallOverlay({
   const [directoryResults, setDirectoryResults] = useState<ChatContact[]>([]);
   const [searchingDirectory, setSearchingDirectory] = useState(false);
   const [selfExpanded, setSelfExpanded] = useState(false);
+  const [sharePromptOpen, setSharePromptOpen] = useState(false);
+  const [screenChromeHidden, setScreenChromeHidden] = useState(false);
+  const [screenFitMode, setScreenFitMode] = useState<"contain" | "cover">("contain");
+  const [screenZoom, setScreenZoom] = useState(1);
+  const [screenZoomResetSignal, setScreenZoomResetSignal] = useState(0);
+  const [groupScreenExpanded, setGroupScreenExpanded] = useState(false);
 
   const acceptPulse = useRef(new Animated.Value(1)).current;
   const ringPulse = useRef(new Animated.Value(0)).current;
+  const sharePulse = useRef(new Animated.Value(1)).current;
   const miniOffsetY = useRef(new Animated.Value(0)).current;
+  const prevScreenSharingRef = useRef(false);
   const miniBaseY = useRef(0);
   const miniDragBoundsRef = useRef({ min: -48, max: 360 });
   miniDragBoundsRef.current = {
@@ -149,6 +163,11 @@ export function CallOverlay({
     if (!call) {
       setMinimized(false);
       setSelfExpanded(false);
+      setSharePromptOpen(false);
+      setScreenChromeHidden(false);
+      setScreenFitMode("contain");
+      setScreenZoom(1);
+      setGroupScreenExpanded(false);
       miniBaseY.current = 0;
       miniOffsetY.setValue(0);
       setAddSheetOpen(false);
@@ -162,13 +181,62 @@ export function CallOverlay({
   useEffect(() => {
     setMinimized(false);
     setSelfExpanded(false);
+    setSharePromptOpen(false);
+    setScreenChromeHidden(false);
+    setScreenFitMode("contain");
+    setScreenZoom(1);
+    setGroupScreenExpanded(false);
     miniBaseY.current = 0;
     miniOffsetY.setValue(0);
   }, [call?.id, miniOffsetY]);
 
   useEffect(() => {
-    if (!cameraEnabled) setSelfExpanded(false);
-  }, [cameraEnabled]);
+    if (!cameraEnabled || isScreenSharing) setSelfExpanded(false);
+  }, [cameraEnabled, isScreenSharing]);
+
+  const anyScreenShareActive = Boolean(
+    isScreenSharing ||
+      remoteScreenSharing ||
+      groupParticipants.some((p) => p.hasScreenShare),
+  );
+
+  useEffect(() => {
+    if (!anyScreenShareActive) {
+      setScreenChromeHidden(false);
+      setScreenFitMode("contain");
+      setScreenZoom(1);
+      setGroupScreenExpanded(false);
+      sharePulse.setValue(1);
+      return;
+    }
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(sharePulse, {
+          toValue: 0.35,
+          duration: 850,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(sharePulse, {
+          toValue: 1,
+          duration: 850,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [anyScreenShareActive, sharePulse]);
+
+  // Auto-minimize the call overlay when local screen sharing starts so the user can show their app/screen freely.
+  useEffect(() => {
+    if (isScreenSharing && !prevScreenSharingRef.current && call && !isIncoming) {
+      setAddSheetOpen(false);
+      setMinimized(true);
+    }
+    prevScreenSharingRef.current = isScreenSharing;
+  }, [call, isIncoming, isScreenSharing]);
 
   useEffect(() => {
     if (isIncoming) setMinimized(false);
@@ -388,17 +456,41 @@ export function CallOverlay({
 
   const hasRemoteVideo =
     !isGroup &&
-    video &&
     connected &&
-    remoteStream?.getVideoTracks?.().length > 0;
+    remoteStream?.getVideoTracks?.().length > 0 &&
+    (video || remoteScreenSharing);
   const hasLocalVideo =
-    !isGroup && video && cameraEnabled && Boolean(localStream || call.isPreview);
+    !isGroup &&
+    video &&
+    cameraEnabled &&
+    !isScreenSharing &&
+    Boolean(localStream || call.isPreview);
   const showSelfFullScreen = selfExpanded && hasLocalVideo;
   const showDirectVideo = hasRemoteVideo || showSelfFullScreen;
   const showGroupStage = isGroup && !incoming && displayedParticipants.length > 0;
-  const showAmbientPhoto = Boolean(avatar && !showDirectVideo && !showGroupStage);
+  const activeGroupScreenSharer = showGroupStage
+    ? displayedParticipants.find((p) => p.hasScreenShare)
+    : undefined;
+  const showExpandedGroupScreen = Boolean(
+    groupScreenExpanded &&
+      activeGroupScreenSharer &&
+      !activeGroupScreenSharer.isLocal &&
+      activeGroupScreenSharer.participant,
+  );
+  const viewingDirectRemoteScreen = Boolean(
+    hasRemoteVideo && remoteScreenSharing && !showSelfFullScreen,
+  );
+  const viewingZoomableScreen =
+    viewingDirectRemoteScreen || showExpandedGroupScreen;
+  const activeScreenSharerName = showExpandedGroupScreen
+    ? activeGroupScreenSharer?.name || "Participant"
+    : call.peerName;
+  const hideChromeForScreen = viewingZoomableScreen && screenChromeHidden;
+  const showAmbientPhoto = Boolean(
+    avatar && !showDirectVideo && !showGroupStage && !isScreenSharing,
+  );
 
-  const onMedia = showDirectVideo;
+  const onMedia = showDirectVideo || showExpandedGroupScreen;
   const heroFg = onMedia || isDark ? "#FFFFFF" : colors.foreground;
   const heroMuted = onMedia
     ? "rgba(255,255,255,0.85)"
@@ -464,11 +556,15 @@ export function CallOverlay({
       : brandAccent;
 
   const canFlipCamera =
+    !isScreenSharing &&
     video &&
     cameraEnabled &&
     (Boolean(localStream) || Boolean(groupRoom) || Boolean(call.isPreview));
   const canAddPeople =
     !incoming && !isFindLove && (!chat.isDemoMode || Boolean(call.isPreview));
+  const showShareInDock = canShareScreen && !incoming;
+  // Keep dock to <= 5 spacious buttons: on video calls with Share visible, "Add" remains in the top-right header.
+  const showAddInDock = canAddPeople && !(video && showShareInDock);
 
   const handleInvitePerson = async (contact: ChatContact) => {
     if (addBusyId) return;
@@ -533,9 +629,11 @@ export function CallOverlay({
                 backgroundColor: isDark
                   ? "rgba(18, 24, 34, 0.96)"
                   : "rgba(15, 23, 42, 0.94)",
-                borderColor: connected
-                  ? "rgba(34, 197, 94, 0.45)"
-                  : `${brandAccent}66`,
+                borderColor: isScreenSharing
+                  ? brandAccent
+                  : connected
+                    ? "rgba(34, 197, 94, 0.45)"
+                    : `${brandAccent}66`,
               },
             ]}
           >
@@ -590,7 +688,29 @@ export function CallOverlay({
                   {call.peerName}
                 </Text>
                 <View style={callStyles.minimizedMetaRow}>
-                  {connected && !call.error && call.connectedAt ? (
+                  {isScreenSharing ? (
+                    <>
+                      <Animated.View
+                        style={[
+                          callStyles.livePulseDot,
+                          { opacity: sharePulse },
+                        ]}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[callStyles.minimizedStatus, { color: "#38BDF8" }]}
+                      >
+                        Sharing
+                      </Text>
+                      {connected && call.connectedAt ? (
+                        <CallDuration
+                          start={call.connectedAt}
+                          compact
+                          color="rgba(255,255,255,0.72)"
+                        />
+                      ) : null}
+                    </>
+                  ) : connected && !call.error && call.connectedAt ? (
                     <CallDuration
                       start={call.connectedAt}
                       compact
@@ -613,6 +733,20 @@ export function CallOverlay({
             </Pressable>
 
             <View style={callStyles.minimizedActions}>
+              {isScreenSharing ? (
+                <Pressable
+                  onPress={() => void stopScreenShare()}
+                  accessibilityRole="button"
+                  accessibilityLabel="Stop sharing screen"
+                  style={({ pressed }) => [
+                    callStyles.minimizedStopShareBtn,
+                    { opacity: pressed ? 0.78 : 1 },
+                  ]}
+                >
+                  <Ionicons name="stop-circle-outline" size={14} color="#FFFFFF" />
+                  <Text style={callStyles.minimizedStopShareText}>Stop</Text>
+                </Pressable>
+              ) : null}
               <Pressable
                 onPress={toggleMute}
                 disabled={ringing && !localStream && !groupRoom && !call.isPreview}
@@ -744,17 +878,49 @@ export function CallOverlay({
               </Text>
             </LinearGradient>
           )
+        ) : showExpandedGroupScreen && activeGroupScreenSharer?.participant ? (
+          <ScreenShareViewer
+            resetKey={`${call.id}-${activeGroupScreenSharer.id}-group`}
+            resetSignal={screenZoomResetSignal}
+            onToggleChrome={() => setScreenChromeHidden((prev) => !prev)}
+            onZoomChange={setScreenZoom}
+          >
+            <BroadcastVideo
+              participant={activeGroupScreenSharer.participant}
+              revision={groupRevision}
+              source="screen_share"
+              objectFit={screenFitMode}
+            />
+          </ScreenShareViewer>
         ) : hasRemoteVideo ? (
-          <CallMediaView
-            stream={remoteStream}
-            isPip={false}
-            facingMode={facingMode}
-            style={StyleSheet.absoluteFill}
-          />
+          remoteScreenSharing ? (
+            <ScreenShareViewer
+              resetKey={`${call.id}-direct-screen`}
+              resetSignal={screenZoomResetSignal}
+              onToggleChrome={() => setScreenChromeHidden((prev) => !prev)}
+              onZoomChange={setScreenZoom}
+            >
+              <CallMediaView
+                stream={remoteStream}
+                isPip={false}
+                objectFit={screenFitMode}
+                facingMode={facingMode}
+                style={StyleSheet.absoluteFill}
+              />
+            </ScreenShareViewer>
+          ) : (
+            <CallMediaView
+              stream={remoteStream}
+              isPip={false}
+              objectFit="cover"
+              facingMode={facingMode}
+              style={StyleSheet.absoluteFill}
+            />
+          )
         ) : null}
 
-        {/* Top & bottom readability scrims when video is live */}
-        {showDirectVideo ? (
+        {/* Top & bottom readability scrims when video is live (hidden in cinema fullscreen mode) */}
+        {(showDirectVideo || showExpandedGroupScreen) && !hideChromeForScreen ? (
           <>
             <LinearGradient
               colors={["rgba(0,0,0,0.72)", "transparent"]}
@@ -770,6 +936,7 @@ export function CallOverlay({
         ) : null}
 
         <View
+          pointerEvents="box-none"
           style={[
             callStyles.layout,
             {
@@ -778,7 +945,8 @@ export function CallOverlay({
             },
           ]}
         >
-          {/* Unified WhatsApp-Style Top Header: Minimize | Name & Live Status | Add */}
+          {/* Unified WhatsApp-Style Top Header (hidden during cinema fullscreen viewing) */}
+          {!hideChromeForScreen ? (
           <View style={callStyles.unifiedHeaderRow}>
             {!incoming ? (
               <Pressable
@@ -921,6 +1089,69 @@ export function CallOverlay({
               <View style={callStyles.topHeaderSpacer} />
             )}
           </View>
+          ) : (
+            <View style={callStyles.cinemaTopRow} pointerEvents="box-none">
+              <View style={callStyles.screenShareBadge}>
+                <Animated.View
+                  style={[callStyles.livePulseDot, { opacity: sharePulse }]}
+                />
+                <Text style={callStyles.screenShareBadgeText} numberOfLines={1}>
+                  {activeScreenSharerName}
+                </Text>
+              </View>
+              <View style={callStyles.cinemaTopControls}>
+                {screenZoom > 1.05 ? (
+                  <Pressable
+                    onPress={() => setScreenZoomResetSignal((n) => n + 1)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Reset zoom"
+                    style={callStyles.screenControlPill}
+                  >
+                    <Text style={callStyles.screenControlPillText}>
+                      {screenZoom.toFixed(1)}× · Reset
+                    </Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  onPress={() =>
+                    setScreenFitMode((m) => (m === "contain" ? "cover" : "contain"))
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    screenFitMode === "contain" ? "Fill screen" : "Fit screen"
+                  }
+                  style={callStyles.screenControlPill}
+                >
+                  <Ionicons
+                    name={
+                      screenFitMode === "contain"
+                        ? "expand-outline"
+                        : "contract-outline"
+                    }
+                    size={13}
+                    color="#FFFFFF"
+                  />
+                  <Text style={callStyles.screenControlPillText}>
+                    {screenFitMode === "contain" ? "Fill" : "Fit"}
+                  </Text>
+                </Pressable>
+                {showExpandedGroupScreen ? (
+                  <Pressable
+                    onPress={() => {
+                      setGroupScreenExpanded(false);
+                      setScreenChromeHidden(false);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Exit full-screen presentation"
+                    style={callStyles.screenControlPill}
+                  >
+                    <Ionicons name="grid-outline" size={13} color="#FFFFFF" />
+                    <Text style={callStyles.screenControlPillText}>Grid</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          )}
 
           {/* Expo Go UI Preview state switcher (never shown in real APK / TestFlight builds) */}
           {call.isPreview && setPreviewStage ? (
@@ -1082,13 +1313,183 @@ export function CallOverlay({
             </Pressable>
           ) : null}
 
-          {/* Center Stage: Group Grid OR Centered Circular Caller Avatar */}
-          {showGroupStage ? (
+          {/* Screen sharing status & viewer controls bar (1-on-1 or expanded group screen) */}
+          {!hideChromeForScreen &&
+          (viewingZoomableScreen || (isScreenSharing && showDirectVideo)) ? (
+            <View style={callStyles.screenBannerRow} pointerEvents="box-none">
+              {viewingZoomableScreen ? (
+                <View style={callStyles.screenShareBadge}>
+                  <Animated.View
+                    style={[callStyles.livePulseDot, { opacity: sharePulse }]}
+                  />
+                  <Ionicons name="desktop-outline" size={13} color="#38BDF8" />
+                  <Text style={callStyles.screenShareBadgeText} numberOfLines={1}>
+                    {activeScreenSharerName} is sharing
+                  </Text>
+                </View>
+              ) : null}
+
+              {viewingZoomableScreen && screenZoom > 1.05 ? (
+                <Pressable
+                  onPress={() => setScreenZoomResetSignal((n) => n + 1)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Reset screen zoom"
+                  style={callStyles.screenControlPill}
+                >
+                  <Ionicons name="search-outline" size={12} color="#38BDF8" />
+                  <Text style={callStyles.screenControlPillText}>
+                    {screenZoom.toFixed(1)}× · Reset
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              {viewingZoomableScreen ? (
+                <Pressable
+                  onPress={() =>
+                    setScreenFitMode((m) => (m === "contain" ? "cover" : "contain"))
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    screenFitMode === "contain" ? "Fill screen" : "Fit full screen"
+                  }
+                  style={callStyles.screenControlPill}
+                >
+                  <Ionicons
+                    name={
+                      screenFitMode === "contain"
+                        ? "expand-outline"
+                        : "contract-outline"
+                    }
+                    size={13}
+                    color="#FFFFFF"
+                  />
+                  <Text style={callStyles.screenControlPillText}>
+                    {screenFitMode === "contain" ? "Fill" : "Fit"}
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              {showExpandedGroupScreen ? (
+                <Pressable
+                  onPress={() => {
+                    setGroupScreenExpanded(false);
+                    setScreenChromeHidden(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Back to group grid"
+                  style={callStyles.screenControlPill}
+                >
+                  <Ionicons name="grid-outline" size={13} color="#FFFFFF" />
+                  <Text style={callStyles.screenControlPillText}>Grid</Text>
+                </Pressable>
+              ) : null}
+
+              {isScreenSharing && showDirectVideo ? (
+                <Pressable
+                  onPress={() => void stopScreenShare()}
+                  accessibilityRole="button"
+                  accessibilityLabel="Stop sharing screen"
+                  style={({ pressed }) => [
+                    callStyles.screenShareStopPill,
+                    { opacity: pressed ? 0.8 : 1 },
+                  ]}
+                >
+                  <Ionicons name="stop-circle-outline" size={14} color="#FFFFFF" />
+                  <Text style={callStyles.screenShareStopPillText}>
+                    Sharing · Stop
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+
+          {/* Center Stage: Group Grid OR Sharing Card OR Centered Circular Caller Avatar */}
+          {showGroupStage && !showExpandedGroupScreen ? (
             <ScrollView
               style={callStyles.groupScroll}
               contentContainerStyle={callStyles.groupGridContent}
               showsVerticalScrollIndicator={false}
             >
+              {activeGroupScreenSharer ? (
+                <View
+                  style={[
+                    callStyles.groupScreenStage,
+                    {
+                      maxWidth: gridMaxWidth,
+                      height: activeGroupScreenSharer.isLocal
+                        ? 172
+                        : Math.round(Math.min(340, Math.max(210, stageHeight * 0.54))),
+                      borderColor: `${brandAccent}66`,
+                    },
+                  ]}
+                >
+                  {activeGroupScreenSharer.isLocal ? (
+                    <View style={callStyles.selfShareCardInner}>
+                      <View
+                        style={[
+                          callStyles.selfShareIconRing,
+                          { backgroundColor: `${brandAccent}24`, borderColor: `${brandAccent}55` },
+                        ]}
+                      >
+                        <Ionicons name="desktop-outline" size={24} color={brandAccent} />
+                      </View>
+                      <View style={callStyles.selfShareLiveRow}>
+                        <Animated.View
+                          style={[callStyles.livePulseDot, { opacity: sharePulse }]}
+                        />
+                        <Text style={callStyles.selfShareTitle}>
+                          You’re sharing your screen
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={() => void stopScreenShare()}
+                        accessibilityRole="button"
+                        accessibilityLabel="Stop sharing screen"
+                        style={({ pressed }) => [
+                          callStyles.selfShareStopBtn,
+                          { opacity: pressed ? 0.82 : 1 },
+                        ]}
+                      >
+                        <Ionicons name="stop-circle-outline" size={16} color="#FFFFFF" />
+                        <Text style={callStyles.selfShareStopText}>Stop sharing</Text>
+                      </Pressable>
+                    </View>
+                  ) : activeGroupScreenSharer.participant ? (
+                    <>
+                      <BroadcastVideo
+                        participant={activeGroupScreenSharer.participant}
+                        revision={groupRevision}
+                        source="screen_share"
+                        objectFit="contain"
+                      />
+                      <View style={callStyles.groupScreenStageBadge}>
+                        <Animated.View
+                          style={[callStyles.livePulseDot, { opacity: sharePulse }]}
+                        />
+                        <Text style={callStyles.screenShareBadgeText} numberOfLines={1}>
+                          {activeGroupScreenSharer.name} is sharing
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={() => {
+                          setGroupScreenExpanded(true);
+                          setScreenChromeHidden(false);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Expand ${activeGroupScreenSharer.name}'s shared screen`}
+                        style={({ pressed }) => [
+                          callStyles.groupScreenExpandBtn,
+                          { opacity: pressed ? 0.78 : 1 },
+                        ]}
+                      >
+                        <Ionicons name="expand-outline" size={14} color="#FFFFFF" />
+                        <Text style={callStyles.screenControlPillText}>Full screen</Text>
+                      </Pressable>
+                    </>
+                  ) : null}
+                </View>
+              ) : null}
+
               <View style={[callStyles.groupGrid, { maxWidth: gridMaxWidth }]}>
                 {displayedParticipants.map((member, index) => {
                   const total = displayedParticipants.length;
@@ -1160,7 +1561,94 @@ export function CallOverlay({
                 </View>
               ) : null}
             </ScrollView>
-          ) : !showDirectVideo ? (
+          ) : isScreenSharing && !showDirectVideo ? (
+            <View style={callStyles.hero}>
+              <View
+                style={[
+                  callStyles.selfShareCard,
+                  {
+                    backgroundColor: isDark
+                      ? "rgba(24, 24, 27, 0.86)"
+                      : "rgba(255, 255, 255, 0.92)",
+                    borderColor: `${brandAccent}55`,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    callStyles.selfShareIconRing,
+                    {
+                      backgroundColor: `${brandAccent}20`,
+                      borderColor: `${brandAccent}55`,
+                    },
+                  ]}
+                >
+                  <Ionicons name="desktop-outline" size={30} color={brandAccent} />
+                </View>
+                <Text
+                  style={[
+                    callStyles.selfShareTitle,
+                    { color: colors.foreground },
+                  ]}
+                >
+                  You’re sharing your screen
+                </Text>
+                <Text
+                  style={[
+                    callStyles.selfShareSub,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  Everything on your display is visible to {call.peerName}. Minimize to switch apps.
+                </Text>
+                <View style={callStyles.selfShareBtnRow}>
+                  <Pressable
+                    onPress={() => setMinimized(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Minimize call while sharing screen"
+                    style={({ pressed }) => [
+                      callStyles.selfShareMinBtn,
+                      {
+                        backgroundColor: colors.secondary,
+                        borderColor: colors.border,
+                        opacity: pressed ? 0.78 : 1,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name="chevron-down"
+                      size={16}
+                      color={colors.foreground}
+                    />
+                    <Text
+                      style={[
+                        callStyles.selfShareMinText,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      Minimize
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void stopScreenShare()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Stop sharing screen"
+                    style={({ pressed }) => [
+                      callStyles.selfShareStopBtn,
+                      { opacity: pressed ? 0.82 : 1 },
+                    ]}
+                  >
+                    <Ionicons
+                      name="stop-circle-outline"
+                      size={16}
+                      color="#FFFFFF"
+                    />
+                    <Text style={callStyles.selfShareStopText}>Stop sharing</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          ) : !showDirectVideo && !showExpandedGroupScreen ? (
             <View style={callStyles.hero}>
               <View
                 style={[
@@ -1231,10 +1719,11 @@ export function CallOverlay({
               </View>
             </View>
           ) : (
-            <View style={{ flex: 1 }} />
+            <View style={{ flex: 1 }} pointerEvents="none" />
           )}
 
-          {/* Bottom Control Dock */}
+          {/* Bottom Control Dock (hidden in distraction-free cinema fullscreen mode) */}
+          {!hideChromeForScreen ? (
           <View style={callStyles.dockWrap}>
             {incoming ? (
               <View style={callStyles.incomingDock}>
@@ -1361,7 +1850,33 @@ export function CallOverlay({
                     />
                   ) : null}
 
-                  {canAddPeople ? (
+                  {showShareInDock ? (
+                    <CallUtilityButton
+                      label={isScreenSharing ? "Stop share" : "Share"}
+                      icon={
+                        isScreenSharing
+                          ? "stop-circle-outline"
+                          : "desktop-outline"
+                      }
+                      active={isScreenSharing}
+                      idleBg={utilIdleBg}
+                      idleBorder={utilIdleBorder}
+                      idleIcon={utilIdleIcon}
+                      activeBg={brandAccent}
+                      activeIcon="#FFFFFF"
+                      labelColor={dockFg}
+                      disabled={!connected && !call.isPreview}
+                      onPress={() => {
+                        if (isScreenSharing) {
+                          void stopScreenShare();
+                        } else {
+                          setSharePromptOpen(true);
+                        }
+                      }}
+                    />
+                  ) : null}
+
+                  {showAddInDock ? (
                     <CallUtilityButton
                       label="Add"
                       icon="person-add-outline"
@@ -1415,7 +1930,146 @@ export function CallOverlay({
               </View>
             )}
           </View>
+          ) : (
+            <View style={callStyles.cinemaBottomHintWrap} pointerEvents="none">
+              <Text style={callStyles.cinemaBottomHint}>
+                Pinch to zoom · Tap for controls
+              </Text>
+            </View>
+          )}
         </View>
+
+        {/* Screen Share Privacy Confirmation Sheet */}
+        {sharePromptOpen ? (
+          <View style={callStyles.addSheetOverlay}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setSharePromptOpen(false)}
+              accessibilityLabel="Cancel screen sharing"
+            />
+            <View
+              style={[
+                callStyles.shareSheetCard,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  paddingBottom: Math.max(insets.bottom, 16) + 14,
+                },
+              ]}
+            >
+              <View style={callStyles.addSheetHandle} />
+              <View
+                style={[
+                  callStyles.sharePromptIconRing,
+                  {
+                    backgroundColor: `${brandAccent}18`,
+                    borderColor: `${brandAccent}44`,
+                  },
+                ]}
+              >
+                <Ionicons name="desktop-outline" size={28} color={brandAccent} />
+              </View>
+              <Text
+                style={[callStyles.sharePromptTitle, { color: colors.foreground }]}
+              >
+                Share your screen
+              </Text>
+              <Text
+                style={[
+                  callStyles.sharePromptBody,
+                  { color: colors.mutedForeground },
+                ]}
+              >
+                Everything visible on your display—including notifications, messages, and passwords—will be shared with{" "}
+                {isGroup ? "everyone in this call" : call.peerName}.
+              </Text>
+              <View style={callStyles.sharePromptHints}>
+                <View
+                  style={[
+                    callStyles.shareHintRow,
+                    { backgroundColor: colors.secondary },
+                  ]}
+                >
+                  <Ionicons
+                    name="layers-outline"
+                    size={16}
+                    color={brandAccent}
+                  />
+                  <Text
+                    style={[
+                      callStyles.shareHintText,
+                      { color: colors.foreground },
+                    ]}
+                  >
+                    Call auto-minimizes so you can navigate freely
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    callStyles.shareHintRow,
+                    { backgroundColor: colors.secondary },
+                  ]}
+                >
+                  <Ionicons
+                    name="stop-circle-outline"
+                    size={16}
+                    color="#EF4444"
+                  />
+                  <Text
+                    style={[
+                      callStyles.shareHintText,
+                      { color: colors.foreground },
+                    ]}
+                  >
+                    Tap Stop anytime on the floating bar to end sharing
+                  </Text>
+                </View>
+              </View>
+              <View style={callStyles.sharePromptActions}>
+                <Pressable
+                  onPress={() => setSharePromptOpen(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel"
+                  style={({ pressed }) => [
+                    callStyles.shareCancelBtn,
+                    {
+                      backgroundColor: colors.secondary,
+                      borderColor: colors.border,
+                      opacity: pressed ? 0.78 : 1,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      callStyles.shareCancelText,
+                      { color: colors.foreground },
+                    ]}
+                  >
+                    Cancel
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setSharePromptOpen(false);
+                    void toggleScreenShare();
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Start sharing screen"
+                  style={({ pressed }) => [
+                    callStyles.shareStartBtn,
+                    {
+                      backgroundColor: brandAccent,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
+                >
+                  <Ionicons name="radio-outline" size={17} color="#FFFFFF" />
+                  <Text style={callStyles.shareStartText}>Start sharing</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        ) : null}
 
         {/* Sleek Add Participant Bottom Sheet */}
         {addSheetOpen ? (
@@ -2180,6 +2834,300 @@ const callStyles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  minimizedStopShareBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    height: 32,
+    paddingHorizontal: 11,
+    borderRadius: 16,
+    backgroundColor: "#EF4444",
+  },
+  minimizedStopShareText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+  },
+  livePulseDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: "#38BDF8",
+  },
+  cinemaTopRow: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  cinemaTopControls: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  cinemaBottomHintWrap: {
+    alignItems: "center",
+    paddingBottom: 4,
+  },
+  cinemaBottomHint: {
+    color: "rgba(255, 255, 255, 0.56)",
+    fontSize: 11.5,
+    fontFamily: "Inter_500Medium",
+    backgroundColor: "rgba(9, 9, 11, 0.55)",
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    overflow: "hidden",
+  },
+  screenControlPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(9, 9, 11, 0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.18)",
+  },
+  screenControlPillText: {
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  groupScreenExpandBtn: {
+    position: "absolute",
+    top: 10,
+    right: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(9, 9, 11, 0.76)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+  },
+  selfShareLiveRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  shareSheetCard: {
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    paddingHorizontal: 22,
+    paddingTop: 12,
+    alignItems: "center",
+    gap: 10,
+  },
+  sharePromptIconRing: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 4,
+  },
+  sharePromptTitle: {
+    fontSize: 19,
+    fontFamily: "Inter_700Bold",
+    textAlign: "center",
+  },
+  sharePromptBody: {
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontFamily: "Inter_400Regular",
+    textAlign: "center",
+    paddingHorizontal: 6,
+  },
+  sharePromptHints: {
+    width: "100%",
+    gap: 8,
+    marginTop: 4,
+  },
+  shareHintRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 14,
+  },
+  shareHintText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
+  },
+  sharePromptActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    width: "100%",
+    marginTop: 8,
+  },
+  shareCancelBtn: {
+    flex: 1,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  shareCancelText: {
+    fontSize: 14.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  shareStartBtn: {
+    flex: 1.4,
+    height: 48,
+    borderRadius: 24,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  shareStartText: {
+    color: "#FFFFFF",
+    fontSize: 14.5,
+    fontFamily: "Inter_700Bold",
+  },
+  screenBannerRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 8,
+  },
+  screenShareBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(9, 9, 11, 0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(56, 189, 248, 0.36)",
+  },
+  screenShareBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+  },
+  screenShareStopPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "#EF4444",
+  },
+  screenShareStopPillText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+  },
+  groupScreenStage: {
+    width: "100%",
+    borderRadius: 22,
+    overflow: "hidden",
+    backgroundColor: "#09090B",
+    borderWidth: 1,
+    marginBottom: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  groupScreenStageBadge: {
+    position: "absolute",
+    top: 10,
+    left: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(9, 9, 11, 0.74)",
+    borderWidth: 1,
+    borderColor: "rgba(56, 189, 248, 0.32)",
+  },
+  selfShareCard: {
+    width: "100%",
+    maxWidth: 320,
+    borderRadius: 26,
+    borderWidth: 1,
+    paddingHorizontal: 20,
+    paddingVertical: 22,
+    alignItems: "center",
+    gap: 10,
+  },
+  selfShareCardInner: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    paddingHorizontal: 16,
+  },
+  selfShareIconRing: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  selfShareTitle: {
+    color: "#FFFFFF",
+    fontSize: 17,
+    fontFamily: "Inter_700Bold",
+    textAlign: "center",
+  },
+  selfShareSub: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontFamily: "Inter_400Regular",
+    textAlign: "center",
+  },
+  selfShareBtnRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 4,
+  },
+  selfShareMinBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    height: 40,
+    paddingHorizontal: 15,
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  selfShareMinText: {
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  selfShareStopBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: 40,
+    paddingHorizontal: 16,
+    borderRadius: 20,
+    backgroundColor: "#EF4444",
+  },
+  selfShareStopText: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontFamily: "Inter_700Bold",
+  },
 
   screen: { flex: 1, backgroundColor: "#111113" },
   layout: { flex: 1, paddingHorizontal: 18, justifyContent: "space-between" },
@@ -2912,12 +3860,14 @@ function CallMediaView({
   stream,
   local = false,
   isPip = false,
+  objectFit = "cover",
   facingMode = "user",
   style,
 }: {
   stream: any;
   local?: boolean;
   isPip?: boolean;
+  objectFit?: "cover" | "contain";
   facingMode?: CameraFacingMode;
   style?: any;
 }) {
@@ -2926,6 +3876,7 @@ function CallMediaView({
       <WebCallVideo
         stream={stream}
         local={local}
+        objectFit={objectFit}
         facingMode={facingMode}
         style={style}
       />
@@ -2937,7 +3888,7 @@ function CallMediaView({
       streamURL={stream?.toURL?.()}
       mirror={local && facingMode === "user"}
       zOrder={isPip ? 1 : 0}
-      objectFit="cover"
+      objectFit={objectFit}
       style={style}
     />
   );
@@ -2946,11 +3897,13 @@ function CallMediaView({
 function WebCallVideo({
   stream,
   local,
+  objectFit = "cover",
   facingMode = "user",
   style,
 }: {
   stream: any;
   local: boolean;
+  objectFit?: "cover" | "contain";
   facingMode?: CameraFacingMode;
   style?: any;
 }) {
@@ -2969,7 +3922,7 @@ function WebCallVideo({
     style: {
       width: "100%",
       height: "100%",
-      objectFit: "cover",
+      objectFit,
       transform: local && facingMode === "user" ? "scaleX(-1)" : undefined,
       ...style,
     },

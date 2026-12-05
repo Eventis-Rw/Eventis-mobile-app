@@ -3,7 +3,15 @@ export function isGuestRoute(segments: readonly string[]): boolean {
   const [section, page] = segments;
   if (!section || ["auth", "invite", "legal", "onboarding", "presentation-splash", "search"].includes(section)) return true;
   if (section === "event") return segments.length === 2 && (page === "[id]" || /^[0-9a-f-]{36}$/i.test(page));
-  return section === "(tabs)" && (!page || page === "index");
+  return (
+    section === "(tabs)" &&
+    (!page ||
+      page === "index" ||
+      page === "chat-entry" ||
+      page === "create-entry" ||
+      page === "findlove" ||
+      page === "live")
+  );
 }
 
 export type AccountAction = "login" | "like" | "comment" | "share" | "save" | "chat" | "create" | "book" | "continue";

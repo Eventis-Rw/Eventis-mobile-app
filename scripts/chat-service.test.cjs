@@ -19,6 +19,11 @@ new Function("exports", ts.transpileModule(
   fs.readFileSync(path.join(__dirname, "../utils/messageReactions.ts"), "utf8"),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
 ).outputText)(reactionsModule);
+const chatListsModule = {};
+new Function("exports", ts.transpileModule(
+  fs.readFileSync(path.join(__dirname, "../utils/chatLists.ts"), "utf8"),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+).outputText)(chatListsModule);
 const source = fs.readFileSync(
   path.join(__dirname, "../services/chatService.ts"),
   "utf8",
@@ -34,6 +39,7 @@ const exportsObject = {};
 new Function("require", "exports", compiled)((name) => {
   if (name === "@react-native-async-storage/async-storage") return storage;
   if (name === "@/utils/messageReactions") return reactionsModule;
+  if (name === "@/utils/chatLists") return chatListsModule;
   throw new Error(`Unexpected dependency: ${name}`);
 }, exportsObject);
 const { MockChatService, serializeChatService } = exportsObject;

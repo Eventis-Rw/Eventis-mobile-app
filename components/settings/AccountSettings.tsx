@@ -121,16 +121,16 @@ export function AccountSettings({ capabilities }: { capabilities: AccountCapabil
         />
       ) : null}
       <SettingsRow
-        icon="logo-whatsapp"
-        label="Invite friends via WhatsApp"
-        sublabel="Share Eventis directly on WhatsApp"
-        onPress={() => void shareViaWhatsApp(buildEventisInviteMessage())}
+        icon="share-social-outline"
+        label="Invite friends to Eventis"
+        sublabel="Choose any app — WhatsApp, SMS, Instagram & more"
+        onPress={() => void shareEventisAppLink()}
       />
       <SettingsRow
-        icon="share-social-outline"
-        label="Share Eventis app link"
-        sublabel="Send the Eventis link via any app"
-        onPress={() => void shareEventisAppLink()}
+        icon="logo-whatsapp"
+        label="Invite via WhatsApp"
+        sublabel="Share Eventis directly on WhatsApp"
+        onPress={() => void shareViaWhatsApp(buildEventisInviteMessage())}
       />
     </SettingsGroup>
   );

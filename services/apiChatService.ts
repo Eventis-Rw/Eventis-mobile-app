@@ -2,7 +2,20 @@ import type { MessageReaction } from "@/utils/messageReactions";
 import { File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 
-import { API_BASE, api, getToken, refreshSession } from "@/utils/apiClient";
+import { ApiError, API_BASE, api, getToken, refreshSession } from "@/utils/apiClient";
+import {
+  createListEntryId,
+  createListId,
+  encodeChatListMessage,
+  encodeChatListOp,
+  mapApiChatList,
+  type ApiChatListPayload,
+  type ChatListEntry,
+  type CreateChatListInput,
+  type ResolvedChatList,
+  type UpdateChatListEntryInput,
+  type UpsertChatListEntryInput,
+} from "@/utils/chatLists";
 import {
   encodeCallLogContent,
   encodeStoryReplyContent,
@@ -96,6 +109,7 @@ interface ApiMessage {
   attachments: ApiAttachment[];
   receipts: ApiReceipt[];
   poll: ApiPoll | null;
+  list?: ApiChatListPayload | null;
 }
 
 interface ApiConversation {
@@ -213,6 +227,7 @@ function messagePreview(message: ApiMessage | null) {
     return cleaned || "Message";
   }
   if (message.type === "POLL") return `📊 ${message.poll?.question ?? "Poll"}`;
+  if (message.type === "LIST") return `📋 ${message.list?.title ?? "Contribution list"}`;
   if (message.type === "IMAGE") return "Photo";
   if (message.type === "VOICE") return "Voice message";
   if (message.attachments.some((item) => item.mimeType.startsWith("video/")))
@@ -758,6 +773,197 @@ export class ApiChatService implements ChatService {
     return this.mapMessage(message);
   }
 
+  private isListEndpointUnavailable(error: unknown): boolean {
+    if (error instanceof ApiError && [404, 405, 501].includes(error.status)) {
+      return true;
+    }
+    const msg = error instanceof Error ? error.message : String(error ?? "");
+    return /cannot (post|put|patch|delete) \/api\/v\d+\/chat\/|temporarily unavailable|not found/i.test(
+      msg,
+    );
+  }
+
+  async createList(
+    conversationId: string,
+    input: CreateChatListInput,
+  ): Promise<ChatMessage> {
+    const title = input.title.trim();
+    if (title.length < 2) throw new Error("Enter a list title.");
+    const currency = (input.currency || "RWF").toUpperCase();
+    const targetAmount =
+      input.targetAmount && input.targetAmount > 0
+        ? Math.round(input.targetAmount)
+        : undefined;
+    const selfAmount =
+      input.selfAmount && input.selfAmount > 0
+        ? Math.round(input.selfAmount)
+        : undefined;
+    const selfStatus = input.selfStatus === "paid" ? "PAID" : "PENDING";
+
+    try {
+      const message = await api.post<ApiMessage>(
+        `/api/v1/chat/conversations/${conversationId}/messages/list`,
+        {
+          title,
+          currency,
+          ...(targetAmount !== undefined ? { targetAmount } : {}),
+          includeSelf: Boolean(input.includeSelf),
+          ...(input.includeSelf && selfAmount !== undefined ? { selfAmount } : {}),
+          ...(input.includeSelf ? { selfStatus } : {}),
+        },
+      );
+      this.messageCache.set(message.id, message);
+      return this.mapMessage(message);
+    } catch (error) {
+      if (!this.isListEndpointUnavailable(error)) throw error;
+      // Graceful fallback until backend list endpoints are deployed.
+      const encoded = encodeChatListMessage({
+        id: createListId(),
+        title,
+        mode: "contribution",
+        currency,
+        targetAmount,
+        createdById: input.selfUserId || this.currentUserId(),
+        createdByName: input.selfName?.trim() || undefined,
+        initialEntries:
+          input.includeSelf && input.selfName?.trim()
+            ? [
+                {
+                  id: createListEntryId(),
+                  name: input.selfName.trim(),
+                  avatarUrl: input.selfAvatarUrl,
+                  amount: selfAmount,
+                  status: input.selfStatus || "pending",
+                  userId: input.selfUserId || this.currentUserId(),
+                },
+              ]
+            : [],
+      });
+      return this.sendMessage(conversationId, encoded);
+    }
+  }
+
+  async upsertMyListEntry(
+    conversationId: string,
+    list: ResolvedChatList,
+    input: UpsertChatListEntryInput,
+  ): Promise<ChatMessage> {
+    const isSelf = !input.userId || input.userId === this.currentUserId();
+    if (list.source === "api") {
+      try {
+        const body = {
+          ...(input.amount !== undefined ? { amount: Math.round(input.amount) } : {}),
+          status: input.status === "paid" ? "PAID" : "PENDING",
+          ...(input.note !== undefined ? { note: input.note.trim() || null } : {}),
+          ...(input.name?.trim() ? { displayName: input.name.trim() } : {}),
+        };
+        const message =
+          !isSelf && input.entryId && list.entries.some((e) => e.id === input.entryId)
+            ? await api.patch<ApiMessage>(
+                `/api/v1/chat/lists/${list.id}/entries/${input.entryId}`,
+                body,
+              )
+            : await api.put<ApiMessage>(
+                `/api/v1/chat/lists/${list.id}/entries/me`,
+                body,
+              );
+        this.messageCache.set(message.id, message);
+        return this.mapMessage(message);
+      } catch (error) {
+        if (!this.isListEndpointUnavailable(error)) throw error;
+      }
+    }
+
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "upsert",
+        entryId: input.entryId || createListEntryId(),
+        name: input.name?.trim() || input.actorName || "Member",
+        avatarUrl: input.avatarUrl,
+        amount: input.amount,
+        status: input.status,
+        note: input.note,
+        userId: input.userId,
+        actorName: input.actorName,
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async updateListEntry(
+    conversationId: string,
+    list: ResolvedChatList,
+    entry: ChatListEntry,
+    patch: UpdateChatListEntryInput,
+  ): Promise<ChatMessage> {
+    if (list.source === "api") {
+      try {
+        const message = await api.patch<ApiMessage>(
+          `/api/v1/chat/lists/${list.id}/entries/${entry.id}`,
+          {
+            ...(patch.amount !== undefined ? { amount: Math.round(patch.amount) } : {}),
+            ...(patch.status
+              ? { status: patch.status === "paid" ? "PAID" : "PENDING" }
+              : {}),
+            ...(patch.note !== undefined ? { note: patch.note.trim() || null } : {}),
+          },
+        );
+        this.messageCache.set(message.id, message);
+        return this.mapMessage(message);
+      } catch (error) {
+        if (!this.isListEndpointUnavailable(error)) throw error;
+      }
+    }
+
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: patch.amount !== undefined || patch.note !== undefined ? "upsert" : "status",
+        entryId: entry.id,
+        name: entry.name,
+        avatarUrl: entry.avatarUrl,
+        amount: patch.amount !== undefined ? patch.amount : entry.amount,
+        status: patch.status ?? entry.status,
+        note: patch.note !== undefined ? patch.note : entry.note,
+        userId: entry.userId,
+        actorName: patch.actorName,
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async removeListEntry(
+    conversationId: string,
+    list: ResolvedChatList,
+    entry: ChatListEntry,
+  ): Promise<ChatMessage> {
+    if (list.source === "api") {
+      try {
+        const message = await api.delete<ApiMessage>(
+          `/api/v1/chat/lists/${list.id}/entries/${entry.id}`,
+        );
+        this.messageCache.set(message.id, message);
+        return this.mapMessage(message);
+      } catch (error) {
+        if (!this.isListEndpointUnavailable(error)) throw error;
+      }
+    }
+
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "remove",
+        entryId: entry.id,
+        name: entry.name,
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
   async reactToMessage(_conversationId: string, messageId: string, emoji: string | null) {
     const result = await api.put<{ reactions: MessageReaction[] }>(
       `/api/v1/chat/messages/${encodeURIComponent(messageId)}/reaction`, { emoji },
@@ -1301,6 +1507,9 @@ export class ApiChatService implements ChatService {
           }
         : {}),
       ...(message.poll ? { poll: message.poll } : {}),
+      ...(message.list
+        ? { list: mapApiChatList(message.list, message.id, resolveAvatarUrl) }
+        : {}),
     };
     if (attachment) {
       if (deferAttachments) result.attachmentDeferred = true;

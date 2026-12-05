@@ -353,22 +353,6 @@ export default function ContactDetails() {
         ) : (
           <>
             <Pressable
-              onPress={() => void run(() => chat.inviteContact(contact.id, "whatsapp"))}
-              accessibilityRole="button"
-              style={[styles.row, { borderBottomColor: colors.border }]}
-            >
-              <Ionicons
-                name="logo-whatsapp"
-                size={21}
-                color="#25D366"
-              />
-              <Text style={[styles.rowLabel, { color: colors.foreground }]}>
-                {contact.invited
-                  ? "Invite again via WhatsApp"
-                  : "Invite via WhatsApp"}
-              </Text>
-            </Pressable>
-            <Pressable
               onPress={() => void run(() => chat.inviteContact(contact.id, "share"))}
               accessibilityRole="button"
               style={[styles.row, { borderBottomColor: colors.border }]}
@@ -379,9 +363,41 @@ export default function ContactDetails() {
                 color={colors.primary}
               />
               <Text style={[styles.rowLabel, { color: colors.foreground }]}>
-                Share Eventis link
+                {contact.invited
+                  ? "Invite again via any app"
+                  : "Invite to Eventis"}
               </Text>
             </Pressable>
+            <Pressable
+              onPress={() => void run(() => chat.inviteContact(contact.id, "whatsapp"))}
+              accessibilityRole="button"
+              style={[styles.row, { borderBottomColor: colors.border }]}
+            >
+              <Ionicons
+                name="logo-whatsapp"
+                size={21}
+                color="#25D366"
+              />
+              <Text style={[styles.rowLabel, { color: colors.foreground }]}>
+                Invite via WhatsApp
+              </Text>
+            </Pressable>
+            {contact.phone ? (
+              <Pressable
+                onPress={() => void run(() => chat.inviteContact(contact.id, "sms"))}
+                accessibilityRole="button"
+                style={[styles.row, { borderBottomColor: colors.border }]}
+              >
+                <Ionicons
+                  name="chatbox-outline"
+                  size={21}
+                  color={colors.primary}
+                />
+                <Text style={[styles.rowLabel, { color: colors.foreground }]}>
+                  Send via SMS
+                </Text>
+              </Pressable>
+            ) : null}
           </>
         )}
 
