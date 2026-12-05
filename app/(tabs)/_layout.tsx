@@ -182,7 +182,7 @@ function FloatingPillTabBar({
   bottomOffset,
   isSignedIn,
 }: BottomTabBarProps & { bottomOffset: number; isSignedIn: boolean }) {
-  const { progress, showChrome } = useChromeVisibility();
+  const { progress, isChromeHidden, showChrome } = useChromeVisibility();
   const { width: windowWidth } = useWindowDimensions();
   const colors = useColors();
   const { scheme } = useTheme();
@@ -190,10 +190,10 @@ function FloatingPillTabBar({
   const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
 
-  // Always bring the top bar back when switching tabs.
+  // Always bring the full bar back when switching tabs or signing in/out.
   useEffect(() => {
     showChrome();
-  }, [state.index, showChrome]);
+  }, [state.index, isSignedIn, showChrome]);
 
   const focusedRoute = state.routes[state.index];
   const focusedStyle = focusedRoute
@@ -204,149 +204,265 @@ function FloatingPillTabBar({
   }
 
   const visibleRoutes = state.routes.filter((route) => {
-    if (!isSignedIn) return route.name === "index";
     if (HIDDEN_TAB_NAMES.has(route.name)) return false;
     const itemStyle = StyleSheet.flatten(descriptors[route.key]?.options?.tabBarItemStyle);
     return itemStyle?.display !== "none";
   });
+  const homeRoute = visibleRoutes.find((route) => route.name === "index");
   const isCompact = visibleRoutes.length === 1;
-  // Glide the standalone Home circle from center to left (16px inset) when scrolling down.
+  // Guests collapse the full pill down to a bottom-left Home circle on scroll;
+  // signed-in users keep the full bottom tab bar pinned.
+  const canCollapseToHome = !isSignedIn && !isCompact && Boolean(homeRoute);
+
+  // Standalone Home circle shift (when only 1 tab exists).
   const compactLeftShift = Math.max(0, (windowWidth - 32 - 68) / 2);
   const compactTranslateX = progress.interpolate({
     inputRange: [0, 1],
     outputRange: [0, -compactLeftShift],
   });
 
+  // Full 5-tab pill smoothly folds down toward bottom-left when scrolling down.
+  const fullPillOpacity = progress.interpolate({
+    inputRange: [0, 0.55, 1],
+    outputRange: [1, 0, 0],
+  });
+  const fullPillScaleX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.86],
+  });
+  const fullPillScaleY = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.92],
+  });
+  const fullPillTranslateX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -24],
+  });
+
+  // Collapsed bottom-left floating Home circle pops in cleanly as the other tabs hide.
+  const collapsedHomeOpacity = progress.interpolate({
+    inputRange: [0, 0.35, 1],
+    outputRange: [0, 0, 1],
+  });
+  const collapsedHomeScale = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.76, 1],
+  });
+  const collapsedHomeTranslateX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [12, 0],
+  });
+
+  const pillSurfaceStyle = {
+    backgroundColor: isIOS
+      ? "transparent"
+      : isDark
+      ? "rgba(20, 20, 24, 0.95)"
+      : "rgba(255, 255, 255, 0.95)",
+    borderColor: isDark
+      ? "rgba(255, 255, 255, 0.16)"
+      : "rgba(0, 0, 0, 0.08)",
+    shadowOpacity: isDark ? 0.45 : 0.14,
+  };
+
+  const renderPillBackdrop = () =>
+    isIOS ? (
+      <View pointerEvents="none" style={styles.pillBlurClip}>
+        <BlurView
+          intensity={88}
+          tint={isDark ? "dark" : "light"}
+          style={StyleSheet.absoluteFill}
+        />
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor: isDark
+                ? "rgba(18, 18, 22, 0.46)"
+                : "rgba(255, 255, 255, 0.62)",
+            },
+          ]}
+        />
+      </View>
+    ) : isWeb ? (
+      <View
+        pointerEvents="none"
+        style={[
+          styles.pillBlurClip,
+          {
+            backgroundColor: colors.glass,
+            backdropFilter: "blur(20px)",
+            WebkitBackdropFilter: "blur(20px)",
+          } as any,
+        ]}
+      />
+    ) : null;
+
+  const homeFocused = homeRoute ? focusedRoute?.key === homeRoute.key : false;
+  const homeDescriptor = homeRoute ? descriptors[homeRoute.key] : undefined;
+  const homeOptions = homeDescriptor?.options ?? {};
+  const handleCollapsedHomePress = () => {
+    showChrome();
+    if (!homeRoute) return;
+    const event = emitter.emit({
+      type: "tabPress",
+      target: homeRoute.key,
+      canPreventDefault: true,
+    });
+    if (!homeFocused && !event.defaultPrevented) {
+      navigateToTab(homeRoute.key);
+    }
+  };
+
   return (
     <View
       pointerEvents="box-none"
       style={[styles.floatingTabBarHost, { bottom: bottomOffset }]}
     >
-      <Animated.View
-        style={[
-          styles.floatingPill,
-          isCompact ? styles.floatingPillCompact : styles.floatingPillFull,
-          isCompact && { transform: [{ translateX: compactTranslateX }] },
-          {
-            backgroundColor: isIOS
-              ? "transparent"
-              : isDark
-              ? "rgba(20, 20, 24, 0.95)"
-              : "rgba(255, 255, 255, 0.95)",
-            borderColor: isDark
-              ? "rgba(255, 255, 255, 0.16)"
-              : "rgba(0, 0, 0, 0.08)",
-            shadowOpacity: isDark ? 0.45 : 0.14,
-          },
-        ]}
-      >
-        {isIOS ? (
-          <View pointerEvents="none" style={styles.pillBlurClip}>
-            <BlurView
-              intensity={88}
-              tint={isDark ? "dark" : "light"}
-              style={StyleSheet.absoluteFill}
-            />
-            <View
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  backgroundColor: isDark
-                    ? "rgba(18, 18, 22, 0.46)"
-                    : "rgba(255, 255, 255, 0.62)",
-                },
-              ]}
-            />
-          </View>
-        ) : isWeb ? (
-          <View
-            pointerEvents="none"
-            style={[
-              styles.pillBlurClip,
-              {
-                backgroundColor: colors.glass,
-                backdropFilter: "blur(20px)",
-                WebkitBackdropFilter: "blur(20px)",
-              } as any,
-            ]}
-          />
-        ) : null}
-
-        <View
-          role="tablist"
+      <View pointerEvents="box-none" style={styles.floatingPillStage}>
+        <Animated.View
+          pointerEvents={canCollapseToHome && isChromeHidden ? "none" : "auto"}
+          accessibilityElementsHidden={canCollapseToHome && isChromeHidden}
+          importantForAccessibility={
+            canCollapseToHome && isChromeHidden ? "no-hide-descendants" : "auto"
+          }
           style={[
-            styles.floatingPillRow,
-            isCompact && styles.floatingPillRowCompact,
+            styles.floatingPill,
+            isCompact ? styles.floatingPillCompact : styles.floatingPillFull,
+            isCompact && { transform: [{ translateX: compactTranslateX }] },
+            canCollapseToHome && {
+              opacity: fullPillOpacity,
+              transform: [
+                { translateX: fullPillTranslateX },
+                { scaleX: fullPillScaleX },
+                { scaleY: fullPillScaleY },
+              ],
+            },
+            pillSurfaceStyle,
           ]}
         >
-          {visibleRoutes.map((route) => {
-            const descriptor = descriptors[route.key];
-            const options = descriptor?.options ?? {};
-            const focused = focusedRoute?.key === route.key;
-            const activeTint = isCompact
-              ? colors.foreground
-              : route.name === "live"
-              ? "#EF4444"
-              : colors.primary;
-            const tint = focused ? activeTint : colors.mutedForeground;
-            const label =
-              options.tabBarAccessibilityLabel ??
-              (typeof options.title === "string" ? options.title : route.name);
+          {renderPillBackdrop()}
 
-            const handlePress = () => {
-              const event = emitter.emit({
-                type: "tabPress",
-                target: route.key,
-                canPreventDefault: true,
-              });
-              if (!focused && !event.defaultPrevented) {
-                navigateToTab(route.key);
-              }
-            };
+          <View
+            role="tablist"
+            style={[
+              styles.floatingPillRow,
+              isCompact && styles.floatingPillRowCompact,
+            ]}
+          >
+            {visibleRoutes.map((route) => {
+              const descriptor = descriptors[route.key];
+              const options = descriptor?.options ?? {};
+              const focused = focusedRoute?.key === route.key;
+              const activeTint = isCompact
+                ? colors.foreground
+                : route.name === "live"
+                ? "#EF4444"
+                : colors.primary;
+              const tint = focused ? activeTint : colors.mutedForeground;
+              const label =
+                options.tabBarAccessibilityLabel ??
+                (typeof options.title === "string" ? options.title : route.name);
 
-            const handleLongPress = () => {
-              emitter.emit({
-                type: "tabLongPress",
-                target: route.key,
-              });
-            };
+              const handlePress = () => {
+                const event = emitter.emit({
+                  type: "tabPress",
+                  target: route.key,
+                  canPreventDefault: true,
+                });
+                if (!focused && !event.defaultPrevented) {
+                  navigateToTab(route.key);
+                }
+              };
 
-            return (
-              <Pressable
-                key={route.key}
-                onPress={handlePress}
-                onLongPress={handleLongPress}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: focused }}
-                accessibilityLabel={label}
-                testID={options.tabBarButtonTestID}
-                style={({ pressed }) => [
-                  styles.pillTabButton,
-                  isCompact && styles.pillTabButtonCompact,
-                  focused &&
-                    !isCompact && {
+              const handleLongPress = () => {
+                emitter.emit({
+                  type: "tabLongPress",
+                  target: route.key,
+                });
+              };
+
+              return (
+                <Pressable
+                  key={route.key}
+                  onPress={handlePress}
+                  onLongPress={handleLongPress}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: focused }}
+                  accessibilityLabel={label}
+                  testID={options.tabBarButtonTestID}
+                  style={({ pressed }) => [
+                    styles.pillTabButton,
+                    isCompact && styles.pillTabButtonCompact,
+                    focused &&
+                      !isCompact && {
+                        backgroundColor: isDark
+                          ? `${activeTint}22`
+                          : `${activeTint}14`,
+                      },
+                    pressed && {
                       backgroundColor: isDark
-                        ? `${activeTint}22`
-                        : `${activeTint}14`,
+                        ? "rgba(255, 255, 255, 0.10)"
+                        : "rgba(15, 23, 42, 0.06)",
+                      transform: [{ scale: 0.94 }],
                     },
-                  pressed && {
-                    backgroundColor: isDark
-                      ? "rgba(255, 255, 255, 0.10)"
-                      : "rgba(15, 23, 42, 0.06)",
-                    transform: [{ scale: 0.94 }],
-                  },
-                ]}
-              >
-                {options.tabBarIcon?.({
-                  focused,
-                  color: tint,
-                  size: 21,
-                })}
-              </Pressable>
-            );
-          })}
-        </View>
-      </Animated.View>
+                  ]}
+                >
+                  {options.tabBarIcon?.({
+                    focused,
+                    color: tint,
+                    size: 21,
+                  })}
+                </Pressable>
+              );
+            })}
+          </View>
+        </Animated.View>
+
+        {canCollapseToHome && homeRoute ? (
+          <Animated.View
+            pointerEvents={isChromeHidden ? "auto" : "none"}
+            accessibilityElementsHidden={!isChromeHidden}
+            importantForAccessibility={isChromeHidden ? "auto" : "no-hide-descendants"}
+            style={[
+              styles.floatingPill,
+              styles.floatingPillCompact,
+              styles.collapsedHomeAnchor,
+              pillSurfaceStyle,
+              {
+                opacity: collapsedHomeOpacity,
+                transform: [
+                  { translateX: collapsedHomeTranslateX },
+                  { scale: collapsedHomeScale },
+                ],
+              },
+            ]}
+          >
+            {renderPillBackdrop()}
+            <Pressable
+              onPress={handleCollapsedHomePress}
+              accessibilityRole="button"
+              accessibilityLabel="Home — tap to show navigation tabs"
+              style={({ pressed }) => [
+                styles.pillTabButton,
+                styles.pillTabButtonCompact,
+                pressed && {
+                  backgroundColor: isDark
+                    ? "rgba(255, 255, 255, 0.10)"
+                    : "rgba(15, 23, 42, 0.06)",
+                  transform: [{ scale: 0.92 }],
+                },
+              ]}
+            >
+              {homeOptions.tabBarIcon?.({
+                focused: homeFocused,
+                color: homeFocused ? colors.primary : colors.mutedForeground,
+                size: 21,
+              })}
+            </Pressable>
+          </Animated.View>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -404,8 +520,9 @@ function TabLayoutInner() {
           name="chat-entry"
           listeners={{
             tabPress: (event) => {
+              if (!user) return;
               event.preventDefault();
-              if (requireAccount("chat")) router.navigate("/chat");
+              router.navigate("/chat");
             },
           }}
           options={{
@@ -426,8 +543,8 @@ function TabLayoutInner() {
           name="create-entry"
           listeners={{
             tabPress: (event) => {
+              if (!user) return;
               event.preventDefault();
-              if (!requireAccount("create")) return;
               if (user?.isBusinessAccount || hasOrganiserAccess) {
                 setShowOrganizerSheet(true);
               } else {
@@ -453,8 +570,13 @@ function TabLayoutInner() {
           name="findlove"
           listeners={{
             tabPress: (event) => {
+              if (!FIND_LOVE_ENABLED) {
+                event.preventDefault();
+                return;
+              }
+              if (!user) return;
               event.preventDefault();
-              if (FIND_LOVE_ENABLED && requireAccount("continue")) router.push("/love" as any);
+              router.push("/love" as any);
             },
           }}
           options={{
@@ -483,7 +605,7 @@ function TabLayoutInner() {
           name="live"
           listeners={{
             tabPress: (event) => {
-              if (!LIVE_ENABLED || !requireAccount("continue")) event.preventDefault();
+              if (!LIVE_ENABLED) event.preventDefault();
             },
           }}
           options={{
@@ -633,6 +755,17 @@ const styles = StyleSheet.create({
     right: 16,
     zIndex: 20,
     alignItems: "center",
+  },
+  floatingPillStage: {
+    width: "100%",
+    maxWidth: 440,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  collapsedHomeAnchor: {
+    position: "absolute",
+    left: 0,
+    bottom: 1,
   },
   floatingPill: {
     borderRadius: 999,

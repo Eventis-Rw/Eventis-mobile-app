@@ -74,7 +74,8 @@
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
       ],
       "package": "com.nzizaprince5.mobile",
       "softwareKeyboardLayoutMode": "resize"
@@ -85,7 +86,15 @@
     "plugins": [
       "expo-router",
       "expo-apple-authentication",
-      "@livekit/react-native-expo-plugin",
+      [
+        "@livekit/react-native-expo-plugin",
+        {
+          "android": {
+            "audioType": "communication",
+            "enableScreenShareService": true
+          }
+        }
+      ],
       [
         "@config-plugins/react-native-webrtc",
         {

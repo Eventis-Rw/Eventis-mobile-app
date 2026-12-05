@@ -1,3 +1,15 @@
+import {
+  createListEntryId,
+  createListId,
+  encodeChatListMessage,
+  encodeChatListOp,
+  stripChatListTags,
+  type ChatListEntry,
+  type CreateChatListInput,
+  type ResolvedChatList,
+  type UpdateChatListEntryInput,
+  type UpsertChatListEntryInput,
+} from "@/utils/chatLists";
 import { replaceReaction, type MessageReaction } from "@/utils/messageReactions";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
@@ -142,6 +154,7 @@ export interface ChatMessage {
   attachmentWidth?: number;
   attachmentHeight?: number;
   poll?: ChatPoll;
+  list?: ResolvedChatList;
   callInfo?: {
     type: "VOICE" | "VIDEO";
     status: "MISSED" | "ENDED" | "REJECTED" | "CANCELLED";
@@ -188,6 +201,7 @@ export function chatMessagePreview(
     | "callInfo"
     | "storyReply"
     | "poll"
+    | "list"
   >,
 ) {
   if (message.callInfo?.status === "MISSED") {
@@ -213,12 +227,13 @@ export function chatMessagePreview(
     return `Replied to story: ${message.text || "Photo"}`;
   }
   if (message.poll) return `📊 ${message.poll.question}`;
+  if (message.list) return `📋 ${message.list.title}`;
   if (message.text) {
     const callInvite = /\[eventis-call:(VOICE|VIDEO):[a-zA-Z0-9_-]{6,96}\]/.exec(message.text);
     if (callInvite) {
       return callInvite[1] === "VIDEO" ? "🎥 Group video call" : "📞 Group voice call";
     }
-    return message.text;
+    return stripChatListTags(message.text);
   }
   if (message.audioUri) return "Voice message";
   if (message.videoUri) return "Video";
@@ -281,6 +296,26 @@ export interface ChatService {
   ): Promise<ChatMessage>;
   votePoll(messageId: string, pollOptionId: string): Promise<ChatMessage>;
   retractPollVote(messageId: string): Promise<ChatMessage>;
+  createList(
+    conversationId: string,
+    input: CreateChatListInput,
+  ): Promise<ChatMessage>;
+  upsertMyListEntry(
+    conversationId: string,
+    list: ResolvedChatList,
+    input: UpsertChatListEntryInput,
+  ): Promise<ChatMessage>;
+  updateListEntry(
+    conversationId: string,
+    list: ResolvedChatList,
+    entry: ChatListEntry,
+    patch: UpdateChatListEntryInput,
+  ): Promise<ChatMessage>;
+  removeListEntry(
+    conversationId: string,
+    list: ResolvedChatList,
+    entry: ChatListEntry,
+  ): Promise<ChatMessage>;
   clearConversation(conversationId: string, remove?: boolean): Promise<void>;
   setMuted(conversationId: string, muted: boolean): Promise<void>;
   setBlocked(contactId: string, blocked: boolean): Promise<void>;
@@ -1059,6 +1094,107 @@ export class MockChatService implements ChatService {
     );
     await this.persist({ ...state, messages });
     return { ...updated };
+  }
+
+  async createList(
+    conversationId: string,
+    input: CreateChatListInput,
+  ): Promise<ChatMessage> {
+    const title = input.title.trim();
+    if (title.length < 2) throw new Error("Enter a list title.");
+    const encoded = encodeChatListMessage({
+      id: createListId(),
+      title,
+      mode: "contribution",
+      currency: (input.currency || "RWF").toUpperCase(),
+      targetAmount:
+        input.targetAmount && input.targetAmount > 0
+          ? Math.round(input.targetAmount)
+          : undefined,
+      createdById: input.selfUserId || DEMO_SELF_ID,
+      createdByName: input.selfName?.trim() || "You",
+      initialEntries:
+        input.includeSelf && input.selfName?.trim()
+          ? [
+              {
+                id: createListEntryId(),
+                name: input.selfName.trim(),
+                avatarUrl: input.selfAvatarUrl,
+                amount:
+                  input.selfAmount && input.selfAmount > 0
+                    ? Math.round(input.selfAmount)
+                    : undefined,
+                status: input.selfStatus || "pending",
+                userId: input.selfUserId || DEMO_SELF_ID,
+              },
+            ]
+          : [],
+    });
+    return this.sendMessage(conversationId, encoded);
+  }
+
+  async upsertMyListEntry(
+    conversationId: string,
+    list: ResolvedChatList,
+    input: UpsertChatListEntryInput,
+  ): Promise<ChatMessage> {
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "upsert",
+        entryId: input.entryId || createListEntryId(),
+        name: input.name?.trim() || input.actorName || "You",
+        avatarUrl: input.avatarUrl,
+        amount: input.amount,
+        status: input.status,
+        note: input.note,
+        userId: input.userId || DEMO_SELF_ID,
+        actorName: input.actorName || "You",
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async updateListEntry(
+    conversationId: string,
+    list: ResolvedChatList,
+    entry: ChatListEntry,
+    patch: UpdateChatListEntryInput,
+  ): Promise<ChatMessage> {
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: patch.amount !== undefined || patch.note !== undefined ? "upsert" : "status",
+        entryId: entry.id,
+        name: entry.name,
+        avatarUrl: entry.avatarUrl,
+        amount: patch.amount !== undefined ? patch.amount : entry.amount,
+        status: patch.status ?? entry.status,
+        note: patch.note !== undefined ? patch.note : entry.note,
+        userId: entry.userId,
+        actorName: patch.actorName || "You",
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async removeListEntry(
+    conversationId: string,
+    list: ResolvedChatList,
+    entry: ChatListEntry,
+  ): Promise<ChatMessage> {
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "remove",
+        entryId: entry.id,
+        name: entry.name,
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
   }
 
   private updatePreview(

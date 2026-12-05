@@ -95,6 +95,8 @@ export type GroupCallParticipant = {
   isSpeaking: boolean;
   isMuted: boolean;
   hasVideo: boolean;
+  /** True when this participant is sharing their screen in a LiveKit room. */
+  hasScreenShare?: boolean;
   /** True while an added invitee's phone is ringing before they join the LiveKit room. */
   isRinging?: boolean;
   participant?: Participant;
@@ -120,6 +122,10 @@ export type CallContextValue = {
   cameraEnabled: boolean;
   speakerEnabled: boolean;
   facingMode: CameraFacingMode;
+  isScreenSharing: boolean;
+  screenShareStream: any;
+  remoteScreenSharing: boolean;
+  canShareScreen: boolean;
   groupRoom: Room | null;
   groupParticipants: GroupCallParticipant[];
   groupRevision: number;
@@ -152,6 +158,8 @@ export type CallContextValue = {
   toggleCamera: () => Promise<void>;
   toggleSpeaker: () => Promise<void>;
   flipCamera: () => Promise<void>;
+  toggleScreenShare: () => Promise<void>;
+  stopScreenShare: () => Promise<void>;
   setPreviewStage?: (stage: "calling" | "ringing" | "incoming" | "connected" | "group") => void;
 };
 
@@ -308,7 +316,9 @@ function buildGroupParticipants(
   ];
   return list.map((p) => {
     const cam = p.getTrackPublication(Track.Source.Camera);
+    const screen = p.getTrackPublication(Track.Source.ScreenShare);
     const hasVideo = Boolean(cam?.track && !cam.isMuted);
+    const hasScreenShare = Boolean(screen?.track && !screen.isMuted);
     const isMuted = !p.isMicrophoneEnabled;
     const id = p.identity || (p.isLocal ? "me" : "guest");
     return {
@@ -321,6 +331,7 @@ function buildGroupParticipants(
       isSpeaking: !isMuted && p.isSpeaking,
       isMuted,
       hasVideo,
+      hasScreenShare,
       participant: p,
     };
   });
@@ -350,6 +361,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const [cameraEnabled, setCameraEnabled] = useState(true);
   const [speakerEnabled, setSpeakerEnabled] = useState(false);
   const [facingMode, setFacingMode] = useState<CameraFacingMode>("user");
+  const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [screenShareStream, setScreenShareStream] = useState<any>(null);
+  const [remoteScreenSharing, setRemoteScreenSharing] = useState(false);
   const [groupRoom, setGroupRoom] = useState<Room | null>(null);
   const [groupParticipants, setGroupParticipants] = useState<
     GroupCallParticipant[]
@@ -367,6 +381,11 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const detachWebAudioRef = useRef<(() => void) | null>(null);
   const facingRef = useRef<CameraFacingMode>("user");
   const flippingRef = useRef(false);
+  const isScreenSharingRef = useRef(false);
+  const screenShareBusyRef = useRef(false);
+  const screenStreamRef = useRef<any>(null);
+  const savedCameraTrackRef = useRef<any>(null);
+  const savedVideoSenderRef = useRef<any>(null);
   const previewTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const pendingSignals = useRef<Record<string, any>[]>([]);
   const callKitCallIdRef = useRef<string | null>(null);
@@ -498,6 +517,18 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   );
 
   const cleanupPeerOnly = useCallback(() => {
+    for (const track of screenStreamRef.current?.getTracks?.() ?? []) {
+      try {
+        track.stop();
+      } catch {}
+    }
+    screenStreamRef.current = null;
+    savedCameraTrackRef.current = null;
+    savedVideoSenderRef.current = null;
+    isScreenSharingRef.current = false;
+    setIsScreenSharing(false);
+    setScreenShareStream(null);
+    setRemoteScreenSharing(false);
     peerRef.current?.close?.();
     peerRef.current = null;
     for (const track of localRef.current?.getTracks?.() ?? []) {
@@ -541,6 +572,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     setMuted(false);
     setCameraEnabled(true);
     setSpeakerEnabled(false);
+    isScreenSharingRef.current = false;
+    setIsScreenSharing(false);
+    setScreenShareStream(null);
+    setRemoteScreenSharing(false);
     facingRef.current = "user";
     setFacingMode("user");
     setInvitedNames([]);
@@ -577,7 +612,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       room.on(RoomEvent.TrackMuted, refresh);
       room.on(RoomEvent.TrackUnmuted, refresh);
       room.on(RoomEvent.LocalTrackPublished, refresh);
-      room.on(RoomEvent.LocalTrackUnpublished, refresh);
+      room.on(RoomEvent.LocalTrackUnpublished, (pub) => {
+        if (pub.source === Track.Source.ScreenShare) {
+          isScreenSharingRef.current = false;
+          setIsScreenSharing(false);
+          setScreenShareStream(null);
+        }
+        refresh();
+      });
       room.on(RoomEvent.ActiveSpeakersChanged, refresh);
       room.on(RoomEvent.Disconnected, () => {
         if (groupRoomRef.current === room) {
@@ -684,9 +726,28 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      if (signal.type === "screen_share") {
+        setRemoteScreenSharing(Boolean(signal.active));
+        return;
+      }
+
       const peer = peerRef.current;
       if (!peer) {
         pendingSignals.current.push(signal);
+        return;
+      }
+      if (signal.type === "renegotiate_offer" && signal.description) {
+        await peer.setRemoteDescription(signal.description);
+        const answer = await peer.createAnswer();
+        await peer.setLocalDescription(answer);
+        await sendSignal(active.id, {
+          type: "renegotiate_answer",
+          description: peer.localDescription,
+        });
+        return;
+      }
+      if (signal.type === "renegotiate_answer" && signal.description) {
+        await peer.setRemoteDescription(signal.description);
         return;
       }
       if (
@@ -767,11 +828,25 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       for (const track of stream.getTracks()) peer.addTrack(track, stream);
       peer.ontrack = (event: any) => {
         const incoming = event.streams?.[0];
-        if (incoming) {
+        const track = event.track;
+        if (MediaStreamClass && remoteRef.current) {
+          const existingTracks: any[] = remoteRef.current.getTracks?.() ?? [];
+          const incomingTracks: any[] = incoming?.getTracks?.() ?? (track ? [track] : []);
+          const byId = new Map<string, any>();
+          for (const t of existingTracks) {
+            if (t?.readyState !== "ended") byId.set(t.id, t);
+          }
+          for (const t of incomingTracks) {
+            if (t && t.readyState !== "ended") byId.set(t.id, t);
+          }
+          const merged = new MediaStreamClass([...byId.values()]);
+          remoteRef.current = merged;
+          setRemoteStream(merged);
+        } else if (incoming) {
           remoteRef.current = incoming;
           setRemoteStream(incoming);
-        } else if (remoteRef.current) {
-          remoteRef.current.addTrack(event.track);
+        } else if (remoteRef.current && track) {
+          remoteRef.current.addTrack(track);
           setRemoteStream(remoteRef.current);
         }
       };
@@ -1416,6 +1491,13 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       }
       return;
     }
+    if (isScreenSharingRef.current) {
+      if (savedCameraTrackRef.current) {
+        savedCameraTrackRef.current.enabled = next;
+      }
+      setCameraEnabled(next);
+      return;
+    }
     const stream = localRef.current;
     if (!stream) return;
     const track = stream.getVideoTracks?.()[0];
@@ -1424,6 +1506,209 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     setCameraEnabled(next);
   }, [cameraEnabled, syncGroupRoom]);
 
+  const stopScreenShare = useCallback(async () => {
+    if (!isScreenSharingRef.current) return;
+    const active = callRef.current;
+
+    if (active?.isPreview) {
+      isScreenSharingRef.current = false;
+      setIsScreenSharing(false);
+      setScreenShareStream(null);
+      setGroupParticipants((list) =>
+        list.map((p) => (p.isLocal ? { ...p, hasScreenShare: false } : p)),
+      );
+      return;
+    }
+
+    const room = groupRoomRef.current;
+    if (room) {
+      try {
+        await room.localParticipant.setScreenShareEnabled(false);
+      } catch {
+        // Ignore stop errors if already unpublished.
+      }
+      isScreenSharingRef.current = false;
+      setIsScreenSharing(false);
+      setScreenShareStream(null);
+      syncGroupRoom(room);
+      return;
+    }
+
+    const screenStream = screenStreamRef.current;
+    screenStreamRef.current = null;
+    for (const track of screenStream?.getTracks?.() ?? []) {
+      try {
+        track.onended = null;
+        track.stop();
+      } catch {}
+    }
+
+    const peer = peerRef.current;
+    if (peer) {
+      const senders = peer.getSenders?.() ?? [];
+      const videoSender =
+        savedVideoSenderRef.current ??
+        senders.find((s: any) => s?.track?.kind === "video");
+      if (videoSender && typeof videoSender.replaceTrack === "function") {
+        const restoreTrack =
+          savedCameraTrackRef.current &&
+          savedCameraTrackRef.current.readyState !== "ended"
+            ? savedCameraTrackRef.current
+            : null;
+        try {
+          await videoSender.replaceTrack(restoreTrack);
+        } catch {
+          // Ignore track restore error if peer is closing.
+        }
+      }
+    }
+    savedCameraTrackRef.current = null;
+    isScreenSharingRef.current = false;
+    setIsScreenSharing(false);
+    setScreenShareStream(null);
+
+    if (active && !active.isGroup && !active.id.startsWith("group-")) {
+      void sendSignal(active.id, { type: "screen_share", active: false }).catch(
+        () => {},
+      );
+    }
+  }, [sendSignal, syncGroupRoom]);
+
+  const toggleScreenShare = useCallback(async () => {
+    if (screenShareBusyRef.current) return;
+    const active = callRef.current;
+    if (!active) return;
+
+    if (isScreenSharingRef.current) {
+      screenShareBusyRef.current = true;
+      try {
+        await stopScreenShare();
+      } finally {
+        screenShareBusyRef.current = false;
+      }
+      return;
+    }
+
+    if (active.isPreview) {
+      isScreenSharingRef.current = true;
+      setIsScreenSharing(true);
+      setGroupParticipants((list) =>
+        list.map((p) => (p.isLocal ? { ...p, hasScreenShare: true } : p)),
+      );
+      return;
+    }
+
+    if (Platform.OS === "ios") {
+      updateCall({
+        ...active,
+        error:
+          "Sharing your screen from iOS is coming soon. You can still view shared screens.",
+      });
+      setTimeout(() => {
+        if (callRef.current?.id === active.id) {
+          updateCall({ ...callRef.current, error: undefined });
+        }
+      }, 3600);
+      return;
+    }
+
+    screenShareBusyRef.current = true;
+    try {
+      // 1. LiveKit Group / Multi-Party Call path
+      const room = groupRoomRef.current;
+      if (room) {
+        const pub = await room.localParticipant.setScreenShareEnabled(true);
+        const published = Boolean(
+          pub?.track ||
+            room.localParticipant.getTrackPublication(Track.Source.ScreenShare)
+              ?.track,
+        );
+        if (published) {
+          isScreenSharingRef.current = true;
+          setIsScreenSharing(true);
+          const mediaTrack = pub?.track?.mediaStreamTrack;
+          if (mediaTrack) {
+            mediaTrack.onended = () => {
+              void stopScreenShare();
+            };
+          }
+          syncGroupRoom(room);
+        }
+        return;
+      }
+
+      // 2. 1-on-1 WebRTC Call path (both Video and Voice calls)
+      const peer = peerRef.current;
+      const mediaDevices = (globalThis as any).navigator?.mediaDevices;
+      if (!peer || !mediaDevices?.getDisplayMedia) {
+        throw new Error("Screen sharing is not available on this device.");
+      }
+
+      const displayStream =
+        Platform.OS === "web"
+          ? await mediaDevices.getDisplayMedia({ video: true, audio: false })
+          : await mediaDevices.getDisplayMedia();
+      const screenTrack = displayStream?.getVideoTracks?.()?.[0];
+      if (!screenTrack) {
+        throw new Error("Could not capture your screen.");
+      }
+
+      screenStreamRef.current = displayStream;
+      const senders = peer.getSenders?.() ?? [];
+      let videoSender =
+        savedVideoSenderRef.current ??
+        senders.find((s: any) => s?.track?.kind === "video") ??
+        senders.find((s: any) => s?.track == null && savedVideoSenderRef.current === s);
+
+      if (videoSender && typeof videoSender.replaceTrack === "function") {
+        savedVideoSenderRef.current = videoSender;
+        savedCameraTrackRef.current =
+          localRef.current?.getVideoTracks?.()?.[0] ?? videoSender.track ?? null;
+        await videoSender.replaceTrack(screenTrack);
+      } else {
+        // Voice-only 1-on-1 call: add screen video track and renegotiate cleanly over the existing signal channel.
+        savedCameraTrackRef.current = null;
+        videoSender = peer.addTrack(screenTrack, displayStream);
+        savedVideoSenderRef.current = videoSender;
+        const offer = await peer.createOffer();
+        await peer.setLocalDescription(offer);
+        await sendSignal(active.id, {
+          type: "renegotiate_offer",
+          description: peer.localDescription,
+        });
+      }
+
+      screenTrack.onended = () => {
+        void stopScreenShare();
+      };
+
+      isScreenSharingRef.current = true;
+      setIsScreenSharing(true);
+      setScreenShareStream(displayStream);
+      void sendSignal(active.id, { type: "screen_share", active: true }).catch(
+        () => {},
+      );
+    } catch (error) {
+      // Dismissing the Android/Browser "Share screen" permission prompt is a normal user cancel.
+      const msg = error instanceof Error ? error.message : "";
+      const isUserCancel =
+        /cancel|denied|permission|aborted|notallowederror/i.test(msg);
+      if (!isUserCancel && callRef.current?.id === active.id) {
+        updateCall({
+          ...callRef.current,
+          error: msg || "Could not start screen sharing.",
+        });
+        setTimeout(() => {
+          if (callRef.current?.id === active.id) {
+            updateCall({ ...callRef.current, error: undefined });
+          }
+        }, 3600);
+      }
+    } finally {
+      screenShareBusyRef.current = false;
+    }
+  }, [sendSignal, stopScreenShare, syncGroupRoom, updateCall]);
+
   const toggleSpeaker = useCallback(async () => {
     const next = !speakerEnabled;
     setSpeakerEnabled(next);
@@ -1431,7 +1716,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   }, [speakerEnabled]);
 
   const flipCamera = useCallback(async () => {
-    if (flippingRef.current) return;
+    if (flippingRef.current || isScreenSharingRef.current) return;
     flippingRef.current = true;
     const nextFacing: CameraFacingMode =
       facingRef.current === "user" ? "environment" : "user";
@@ -1940,6 +2225,11 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     ],
   );
 
+  const canShareScreen =
+    Platform.OS === "android" ||
+    Platform.OS === "web" ||
+    Boolean(call?.isPreview);
+
   const value = useMemo<CallContextValue>(
     () => ({
       call,
@@ -1949,6 +2239,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       cameraEnabled,
       speakerEnabled,
       facingMode,
+      isScreenSharing,
+      screenShareStream,
+      remoteScreenSharing,
+      canShareScreen,
       groupRoom,
       groupParticipants,
       groupRevision,
@@ -1970,6 +2264,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       toggleCamera,
       toggleSpeaker,
       flipCamera,
+      toggleScreenShare,
+      stopScreenShare,
       setPreviewStage: IS_EXPO_GO ? setPreviewStage : undefined,
     }),
     [
@@ -1977,6 +2273,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       addParticipantToCall,
       call,
       cameraEnabled,
+      canShareScreen,
       facingMode,
       finish,
       flipCamera,
@@ -1985,16 +2282,21 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       groupRoom,
       invitedContacts,
       invitedNames,
+      isScreenSharing,
       joinGroupCall,
       localStream,
       muted,
+      remoteScreenSharing,
       remoteStream,
+      screenShareStream,
       setPreviewStage,
       speakerEnabled,
       startCall,
       startGroupCall,
+      stopScreenShare,
       toggleCamera,
       toggleMute,
+      toggleScreenShare,
       toggleSpeaker,
     ],
   );

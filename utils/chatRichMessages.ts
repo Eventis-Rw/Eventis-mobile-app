@@ -1,4 +1,5 @@
 import type { ChatMessage } from "@/services/chatService";
+import { stripChatListTags } from "@/utils/chatLists";
 
 export type RichCallStatus = "MISSED" | "ENDED" | "REJECTED" | "CANCELLED";
 
@@ -187,5 +188,5 @@ export function stripRichMessageTags(raw: string | null | undefined): string {
     if (c.status === "REJECTED") return `${base} · Declined`;
     return base;
   }
-  return raw;
+  return stripChatListTags(raw);
 }

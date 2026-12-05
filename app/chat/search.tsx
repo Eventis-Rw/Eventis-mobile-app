@@ -16,11 +16,13 @@ import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { ChatListRow } from "@/components/ChatListRow";
 import { useChat } from "@/context/ChatContext";
 import { useChatColors } from "@/hooks/useChatColors";
-import type {
-  ChatContact,
-  ChatMessage,
-  PhoneLookupResult,
+import {
+  chatMessagePreview,
+  type ChatContact,
+  type ChatMessage,
+  type PhoneLookupResult,
 } from "@/services/chatService";
+import { isChatListOpMessage } from "@/utils/chatLists";
 
 type SearchRow =
   | { kind: "heading"; id: string; title: string }
@@ -173,10 +175,12 @@ export default function ChatSearchScreen() {
       );
       const matches: SearchRow[] = [];
       for (const message of [...chat.allMessages].reverse()) {
+        if (isChatListOpMessage(message.text)) continue;
         const contact = byContact.get(
           byConversation.get(message.conversationId) ?? "",
         );
-        if (contact && message.text.toLowerCase().includes(normalized))
+        const preview = chatMessagePreview(message);
+        if (contact && preview.toLowerCase().includes(normalized))
           matches.push({ kind: "message", id: message.id, message, contact });
       }
       if (matches.length)
@@ -351,20 +355,20 @@ export default function ChatSearchScreen() {
                         ? "Registered Eventis user · Tap to message"
                         : item.contact.headline
                       : item.contact.invited
-                        ? "Invited · Tap to share again"
-                        : "Invite via WhatsApp"
+                        ? "Invited · Tap to invite again"
+                        : "Invite via any app"
                   }
                   onPress={() => openContact(item.contact)}
                   actionLabel={item.contact.isEventisUser ? "Message" : item.contact.invited ? "Re-invite" : "Invite"}
                   onAction={item.contact.isEventisUser
                     ? () => openContact(item.contact)
-                    : () => void run(() => chat.inviteContact(item.contact.id, "whatsapp"))}
+                    : () => void run(() => chat.inviteContact(item.contact.id, "share"))}
                 />
               );
             return (
               <ChatListRow
                 contact={item.contact}
-                subtitle={item.message.text}
+                subtitle={chatMessagePreview(item.message)}
                 time={item.message.sentAt}
                 onPress={() => {
                   Keyboard.dismiss();
@@ -484,7 +488,7 @@ export default function ChatSearchScreen() {
                       lookupResult.kind === "invite"
                         ? () =>
                             void run(() =>
-                              chat.inviteContact(lookupResult.contact.id, "whatsapp"),
+                              chat.inviteContact(lookupResult.contact.id, "share"),
                             )
                         : undefined
                     }

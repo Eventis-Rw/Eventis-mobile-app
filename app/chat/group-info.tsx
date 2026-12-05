@@ -452,6 +452,28 @@ export default function GroupInfoScreen() {
                 </Pressable>
                 <Pressable
                   onPress={() => {
+                    void Share.share({
+                      title: "Invite to Eventis Group",
+                      message: buildGroupInviteMessage(
+                        conversation.title || "Group Chat",
+                        conversation.inviteCode!,
+                      ),
+                    }).catch(() => {});
+                  }}
+                  accessibilityRole="button"
+                  style={[styles.actionRow, { borderBottomColor: colors.border }]}
+                >
+                  <Ionicons
+                    name="share-social-outline"
+                    size={20}
+                    color={colors.primary}
+                  />
+                  <Text style={[styles.actionRowLabel, { color: colors.foreground }]}>
+                    Share invite via any app
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
                     void shareViaWhatsApp(
                       buildGroupInviteMessage(
                         conversation.title || "Group Chat",
@@ -469,27 +491,6 @@ export default function GroupInfoScreen() {
                   />
                   <Text style={[styles.actionRowLabel, { color: colors.foreground }]}>
                     Share invite via WhatsApp
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    void Share.share({
-                      message: buildGroupInviteMessage(
-                        conversation.title || "Group Chat",
-                        conversation.inviteCode!,
-                      ),
-                    }).catch(() => {});
-                  }}
-                  accessibilityRole="button"
-                  style={[styles.actionRow, { borderBottomColor: colors.border }]}
-                >
-                  <Ionicons
-                    name="share-social-outline"
-                    size={20}
-                    color={colors.primary}
-                  />
-                  <Text style={[styles.actionRowLabel, { color: colors.foreground }]}>
-                    Share invite link
                   </Text>
                 </Pressable>
               </>
