@@ -470,7 +470,7 @@ export function CallOverlay({
     video &&
     cameraEnabled &&
     !isScreenSharing &&
-    Boolean(localStream || call.isPreview);
+    Boolean(localStream?.getVideoTracks?.().length > 0 || call.isPreview);
   const showSelfFullScreen = selfExpanded && hasLocalVideo;
   const showDirectVideo = hasRemoteVideo || showSelfFullScreen;
   const showGroupStage = isGroup && !incoming && displayedParticipants.length > 0;
@@ -1858,22 +1858,32 @@ export function CallOverlay({
                     onPress={toggleMute}
                   />
 
-                  {video ? (
-                    <CallUtilityButton
-                      label={cameraEnabled ? "Camera" : "Cam off"}
-                      icon={cameraEnabled ? "videocam" : "videocam-off"}
-                      active={!cameraEnabled}
-                      compact={isCompact}
-                      idleBg={utilIdleBg}
-                      idleBorder={utilIdleBorder}
-                      idleIcon={utilIdleIcon}
-                      activeBg={utilActiveBg}
-                      activeIcon={utilActiveIcon}
-                      labelColor={dockFg}
-                      disabled={ringing && !localStream && !groupRoom && !call.isPreview}
-                      onPress={() => void toggleCamera()}
-                    />
-                  ) : null}
+                  <CallUtilityButton
+                    label={
+                      video ? (cameraEnabled ? "Camera" : "Cam off") : "Video"
+                    }
+                    icon={
+                      video
+                        ? cameraEnabled
+                          ? "videocam"
+                          : "videocam-off"
+                        : "videocam-outline"
+                    }
+                    active={video && !cameraEnabled}
+                    compact={isCompact}
+                    idleBg={utilIdleBg}
+                    idleBorder={utilIdleBorder}
+                    idleIcon={utilIdleIcon}
+                    activeBg={utilActiveBg}
+                    activeIcon={utilActiveIcon}
+                    labelColor={dockFg}
+                    disabled={
+                      video
+                        ? ringing && !localStream && !groupRoom && !call.isPreview
+                        : !connected && !call.isPreview
+                    }
+                    onPress={() => void toggleCamera()}
+                  />
 
                   {video ? (
                     <CallUtilityButton
@@ -1989,9 +1999,9 @@ export function CallOverlay({
           )}
         </View>
 
-        {/* Screen Share Privacy Confirmation Sheet */}
+        {/* Clean centered Screen Share Confirmation Dialog (elevated above call controls, no nested Modal for iOS safety) */}
         {sharePromptOpen ? (
-          <View style={callStyles.addSheetOverlay}>
+          <View style={callStyles.shareDialogOverlay} pointerEvents="auto">
             <Pressable
               style={StyleSheet.absoluteFill}
               onPress={() => setSharePromptOpen(false)}
@@ -1999,36 +2009,17 @@ export function CallOverlay({
             />
             <View
               style={[
-                callStyles.shareSheetCard,
+                callStyles.shareDialogCard,
                 {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  paddingBottom: Math.max(insets.bottom, 16) + 14,
+                  backgroundColor: isDark ? "#1C1C1F" : colors.card,
+                  borderColor: isDark ? "rgba(255,255,255,0.12)" : colors.border,
                 },
               ]}
             >
-              <View style={callStyles.addSheetHandle} />
-              <ScrollView
-                showsVerticalScrollIndicator={false}
-                bounces={false}
-                style={{ width: "100%" }}
-                contentContainerStyle={callStyles.shareSheetScrollContent}
-              >
-              <View
-                style={[
-                  callStyles.sharePromptIconRing,
-                  {
-                    backgroundColor: `${brandAccent}18`,
-                    borderColor: `${brandAccent}44`,
-                  },
-                ]}
-              >
-                <Ionicons name="desktop-outline" size={28} color={brandAccent} />
-              </View>
               <Text
                 style={[callStyles.sharePromptTitle, { color: colors.foreground }]}
               >
-                Share your screen
+                Share screen?
               </Text>
               <Text
                 style={[
@@ -2036,51 +2027,10 @@ export function CallOverlay({
                   { color: colors.mutedForeground },
                 ]}
               >
-                Everything visible on your display—including notifications, messages, and passwords—will be shared with{" "}
-                {isGroup ? "everyone in this call" : call.peerName}.
+                Everything on your screen will be visible to{" "}
+                {isGroup ? "everyone in this call" : call.peerName}, including
+                notifications.
               </Text>
-              <View style={callStyles.sharePromptHints}>
-                <View
-                  style={[
-                    callStyles.shareHintRow,
-                    { backgroundColor: colors.secondary },
-                  ]}
-                >
-                  <Ionicons
-                    name="layers-outline"
-                    size={16}
-                    color={brandAccent}
-                  />
-                  <Text
-                    style={[
-                      callStyles.shareHintText,
-                      { color: colors.foreground },
-                    ]}
-                  >
-                    Call auto-minimizes so you can navigate freely
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    callStyles.shareHintRow,
-                    { backgroundColor: colors.secondary },
-                  ]}
-                >
-                  <Ionicons
-                    name="stop-circle-outline"
-                    size={16}
-                    color="#EF4444"
-                  />
-                  <Text
-                    style={[
-                      callStyles.shareHintText,
-                      { color: colors.foreground },
-                    ]}
-                  >
-                    Tap Stop anytime on the floating bar to end sharing
-                  </Text>
-                </View>
-              </View>
               <View style={callStyles.sharePromptActions}>
                 <Pressable
                   onPress={() => setSharePromptOpen(false)}
@@ -2089,9 +2039,10 @@ export function CallOverlay({
                   style={({ pressed }) => [
                     callStyles.shareCancelBtn,
                     {
-                      backgroundColor: colors.secondary,
-                      borderColor: colors.border,
-                      opacity: pressed ? 0.78 : 1,
+                      backgroundColor: isDark
+                        ? "rgba(255,255,255,0.08)"
+                        : colors.secondary,
+                      opacity: pressed ? 0.75 : 1,
                     },
                   ]}
                 >
@@ -2110,7 +2061,7 @@ export function CallOverlay({
                     void toggleScreenShare();
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel="Start sharing screen"
+                  accessibilityLabel="Share screen"
                   style={({ pressed }) => [
                     callStyles.shareStartBtn,
                     {
@@ -2119,11 +2070,9 @@ export function CallOverlay({
                     },
                   ]}
                 >
-                  <Ionicons name="radio-outline" size={17} color="#FFFFFF" />
-                  <Text style={callStyles.shareStartText}>Start sharing</Text>
+                  <Text style={callStyles.shareStartText}>Share</Text>
                 </Pressable>
               </View>
-              </ScrollView>
             </View>
           </View>
         ) : null}
@@ -3003,73 +2952,57 @@ const callStyles = StyleSheet.create({
     alignItems: "center",
     gap: 7,
   },
-  shareSheetCard: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    paddingHorizontal: 22,
-    paddingTop: 12,
-    maxHeight: "88%",
-    alignItems: "center",
-    gap: 8,
-  },
-  shareSheetScrollContent: {
-    alignItems: "center",
-    gap: 10,
-    paddingBottom: 4,
-  },
-  sharePromptIconRing: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    borderWidth: 1.5,
+  shareDialogOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 100,
+    elevation: 32,
+    backgroundColor: "rgba(0, 0, 0, 0.66)",
     alignItems: "center",
     justifyContent: "center",
-    marginTop: 4,
+    paddingHorizontal: 28,
+  },
+  shareDialogCard: {
+    width: "100%",
+    maxWidth: 320,
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 20,
+    paddingTop: 22,
+    paddingBottom: 18,
+    gap: 8,
+    shadowColor: "#000",
+    shadowOpacity: 0.35,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 24,
   },
   sharePromptTitle: {
-    fontSize: 19,
+    fontSize: 17,
     fontFamily: "Inter_700Bold",
     textAlign: "center",
+    letterSpacing: -0.2,
   },
   sharePromptBody: {
     fontSize: 13.5,
-    lineHeight: 19,
+    lineHeight: 19.5,
     fontFamily: "Inter_400Regular",
     textAlign: "center",
-    paddingHorizontal: 6,
-  },
-  sharePromptHints: {
-    width: "100%",
-    gap: 8,
-    marginTop: 4,
-  },
-  shareHintRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 14,
-  },
-  shareHintText: {
-    flex: 1,
-    fontSize: 12.5,
-    fontFamily: "Inter_500Medium",
   },
   sharePromptActions: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
     width: "100%",
-    marginTop: 8,
+    marginTop: 12,
   },
   shareCancelBtn: {
     flex: 1,
-    height: 48,
-    borderRadius: 24,
-    borderWidth: 1,
+    height: 44,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -3078,18 +3011,16 @@ const callStyles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   shareStartBtn: {
-    flex: 1.4,
-    height: 48,
-    borderRadius: 24,
-    flexDirection: "row",
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
   },
   shareStartText: {
     color: "#FFFFFF",
     fontSize: 14.5,
-    fontFamily: "Inter_700Bold",
+    fontFamily: "Inter_600SemiBold",
   },
   screenBannerRow: {
     flexDirection: "row",
@@ -3786,6 +3717,8 @@ const callStyles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
+    zIndex: 40,
+    elevation: 24,
     backgroundColor: "rgba(0,0,0,0.58)",
     justifyContent: "flex-end",
   },

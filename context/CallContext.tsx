@@ -404,6 +404,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const flippingRef = useRef(false);
   const isScreenSharingRef = useRef(false);
   const screenShareBusyRef = useRef(false);
+  const videoUpgradeBusyRef = useRef(false);
   const screenStreamRef = useRef<any>(null);
   const savedCameraTrackRef = useRef<any>(null);
   const savedVideoSenderRef = useRef<any>(null);
@@ -642,10 +643,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       initialMuted = false,
       initialCameraOn = type === "VIDEO",
       prefetchedCredentials?: { serverUrl: string; participantToken: string },
+      conversationId?: string,
     ) => {
       await prepareLiveMedia();
       const { serverUrl, participantToken } =
-        prefetchedCredentials ?? (await liveDirectoryApi.token(roomName));
+        prefetchedCredentials ??
+        (await liveDirectoryApi.groupCallToken(roomName, conversationId));
       if (
         typeof serverUrl !== "string" ||
         !serverUrl.trim() ||
@@ -667,6 +670,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
       room.on(RoomEvent.ParticipantConnected, refresh);
       room.on(RoomEvent.ParticipantDisconnected, refresh);
+      room.on(RoomEvent.ParticipantNameChanged, refresh);
+      room.on(RoomEvent.ConnectionStateChanged, refresh);
+      room.on(RoomEvent.TrackPublished, refresh);
       room.on(RoomEvent.TrackSubscribed, refresh);
       room.on(RoomEvent.TrackUnsubscribed, refresh);
       room.on(RoomEvent.TrackMuted, refresh);
@@ -690,14 +696,44 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       await room.connect(serverUrl, participantToken);
       detachWebAudioRef.current = attachRoomAudio(room);
 
-      await room.localParticipant.setMicrophoneEnabled(!initialMuted);
-      if (type === "VIDEO" && initialCameraOn) {
-        await room.localParticipant.setCameraEnabled(true, {
-          facingMode: facingRef.current,
-        });
+      let micEnabled = !initialMuted;
+      if (micEnabled) {
+        try {
+          await room.localParticipant.setMicrophoneEnabled(true);
+        } catch {
+          // Retry briefly in case audio hardware is still releasing from a 1-on-1 upgrade.
+          await new Promise((r) => setTimeout(r, 250));
+          try {
+            await room.localParticipant.setMicrophoneEnabled(true);
+          } catch {
+            micEnabled = false;
+          }
+        }
+      } else {
+        await room.localParticipant.setMicrophoneEnabled(false).catch(() => {});
       }
-      setMuted(initialMuted);
-      setCameraEnabled(type === "VIDEO" && initialCameraOn);
+
+      let camEnabled = type === "VIDEO" && initialCameraOn;
+      if (camEnabled) {
+        try {
+          await room.localParticipant.setCameraEnabled(true, {
+            facingMode: facingRef.current,
+          });
+        } catch {
+          // On Android, releasing the camera after a 1-on-1 WebRTC peer close can take ~250ms.
+          await new Promise((r) => setTimeout(r, 300));
+          try {
+            await room.localParticipant.setCameraEnabled(true, {
+              facingMode: facingRef.current,
+            });
+          } catch {
+            // Keep the call connected with audio even if camera couldn't start immediately.
+            camEnabled = false;
+          }
+        }
+      }
+      setMuted(!micEnabled);
+      setCameraEnabled(camEnabled);
       syncGroupRoom(room);
       return room;
     },
@@ -802,7 +838,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           error: undefined,
         });
         try {
-          await connectLiveKitCall(roomName, callType, wasMuted, wasCamOn);
+          await connectLiveKitCall(
+            roomName,
+            callType,
+            wasMuted,
+            wasCamOn,
+            undefined,
+            active.conversationId || undefined,
+          );
           updateCall({
             ...(callRef.current ?? active),
             isGroup: true,
@@ -837,12 +880,30 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      if (signal.type === "video_upgrade") {
+        if (signal.active && active.type === "VOICE") {
+          const hasOwnVideo = Boolean(localRef.current?.getVideoTracks?.().length);
+          setCameraEnabled(hasOwnVideo);
+          updateCall({ ...active, type: "VIDEO" });
+          setSpeakerEnabled(true);
+          void applyAudioRoute(true);
+        }
+        return;
+      }
+
       const peer = peerRef.current;
       if (!peer) {
         pendingSignals.current.push(signal);
         return;
       }
       if (signal.type === "renegotiate_offer" && signal.description) {
+        if (signal.upgradeToVideo && active.type === "VOICE") {
+          const hasOwnVideo = Boolean(localRef.current?.getVideoTracks?.().length);
+          setCameraEnabled(hasOwnVideo);
+          updateCall({ ...active, type: "VIDEO" });
+          setSpeakerEnabled(true);
+          void applyAudioRoute(true);
+        }
         await peer.setRemoteDescription(signal.description);
         const answer = await peer.createAnswer();
         await peer.setLocalDescription(answer);
@@ -1329,7 +1390,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       updateCall(active);
 
       try {
-        await connectLiveKitCall(roomName, type, false, type === "VIDEO");
+        await connectLiveKitCall(
+          roomName,
+          type,
+          false,
+          type === "VIDEO",
+          undefined,
+          conversationId || undefined,
+        );
         updateCall({
           ...active,
           connectionState: "connected",
@@ -1464,7 +1532,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         const wasCamOn = cameraEnabled;
 
         // Fetch LiveKit room credentials FIRST so an error never drops the live 1-on-1 call.
-        const credentials = await liveDirectoryApi.token(roomName);
+        const credentials = await liveDirectoryApi.groupCallToken(
+          roomName,
+          active.conversationId || undefined,
+        );
         if (
           typeof credentials?.serverUrl !== "string" ||
           !credentials.serverUrl.trim() ||
@@ -1507,6 +1578,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           wasMuted,
           wasCamOn,
           credentials,
+          active.conversationId || undefined,
         );
         updateCall({
           ...(callRef.current ?? active),
@@ -1554,6 +1626,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     if (!active || active.direction !== "incoming") return;
     const defaultSpeaker = active.type === "VIDEO";
     setSpeakerEnabled(defaultSpeaker);
+    setCameraEnabled(active.type === "VIDEO");
 
     if (active.isPreview) {
       clearPreviewTimers();
@@ -1581,6 +1654,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           active.type,
           false,
           active.type === "VIDEO",
+          undefined,
+          active.conversationId || undefined,
         );
         updateCall({
           ...active,
@@ -1651,14 +1726,24 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   }, [muted, syncGroupRoom]);
 
   const toggleCamera = useCallback(async () => {
-    const next = !cameraEnabled;
-    if (callRef.current?.isPreview) {
+    const active = callRef.current;
+    if (!active) return;
+
+    const upgradingFromVoice = active.type === "VOICE";
+    const next = upgradingFromVoice ? true : !cameraEnabled;
+
+    if (active.isPreview) {
+      if (upgradingFromVoice) {
+        updateCall({ ...active, type: "VIDEO" });
+        setSpeakerEnabled(true);
+      }
       setCameraEnabled(next);
       setGroupParticipants((list) =>
         list.map((p) => (p.isLocal ? { ...p, hasVideo: next } : p)),
       );
       return;
     }
+
     const room = groupRoomRef.current;
     if (room) {
       try {
@@ -1666,6 +1751,11 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           next,
           next ? { facingMode: facingRef.current } : undefined,
         );
+        if (upgradingFromVoice && next) {
+          updateCall({ ...(callRef.current ?? active), type: "VIDEO" });
+          setSpeakerEnabled(true);
+          void applyAudioRoute(true);
+        }
         setCameraEnabled(next);
         syncGroupRoom(room);
       } catch {
@@ -1673,20 +1763,123 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       }
       return;
     }
+
     if (isScreenSharingRef.current) {
       if (savedCameraTrackRef.current) {
         savedCameraTrackRef.current.enabled = next;
       }
+      if (upgradingFromVoice && next) {
+        updateCall({ ...(callRef.current ?? active), type: "VIDEO" });
+      }
       setCameraEnabled(next);
       return;
     }
+
     const stream = localRef.current;
     if (!stream) return;
-    const track = stream.getVideoTracks?.()[0];
-    if (!track) return;
-    track.enabled = next;
-    setCameraEnabled(next);
-  }, [cameraEnabled, syncGroupRoom]);
+    const existingTrack = stream.getVideoTracks?.()[0];
+    if (existingTrack) {
+      existingTrack.enabled = next;
+      if (upgradingFromVoice && next) {
+        updateCall({ ...(callRef.current ?? active), type: "VIDEO" });
+        setSpeakerEnabled(true);
+        void applyAudioRoute(true);
+        void sendSignal(active.id, { type: "video_upgrade", active: true }).catch(
+          () => {},
+        );
+      }
+      setCameraEnabled(next);
+      return;
+    }
+
+    // Audio-only 1-on-1 call (or peer whose call was upgraded by the other side):
+    // acquire a camera track, attach/renegotiate on the live WebRTC peer, and switch to video.
+    if (!next || videoUpgradeBusyRef.current) return;
+    const peer = peerRef.current;
+    const mediaDevices = (globalThis as any).navigator?.mediaDevices;
+    if (!peer || !mediaDevices?.getUserMedia) return;
+
+    videoUpgradeBusyRef.current = true;
+    try {
+      let camStream: any = null;
+      try {
+        camStream = await mediaDevices.getUserMedia({
+          video: { facingMode: facingRef.current },
+          audio: false,
+        });
+      } catch {
+        camStream = await mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
+      }
+      const videoTrack = camStream?.getVideoTracks?.()?.[0];
+      if (!videoTrack) {
+        throw new Error(
+          "Could not turn on your camera. Check camera permissions and try again.",
+        );
+      }
+
+      const MediaStreamClass = (globalThis as any).MediaStream;
+      const existingAudio = stream.getAudioTracks?.() ?? [];
+      let nextLocalStream = stream;
+      if (MediaStreamClass) {
+        nextLocalStream = new MediaStreamClass([...existingAudio, videoTrack]);
+      } else if (typeof stream.addTrack === "function") {
+        stream.addTrack(videoTrack);
+      }
+      localRef.current = nextLocalStream;
+      setLocalStream(nextLocalStream);
+
+      const senders = peer.getSenders?.() ?? [];
+      let videoSender =
+        savedVideoSenderRef.current ??
+        senders.find((s: any) => s?.track?.kind === "video");
+
+      if (videoSender && typeof videoSender.replaceTrack === "function") {
+        savedVideoSenderRef.current = videoSender;
+        await videoSender.replaceTrack(videoTrack);
+        void sendSignal(active.id, {
+          type: "video_upgrade",
+          active: true,
+        }).catch(() => {});
+      } else {
+        videoSender = peer.addTrack(videoTrack, nextLocalStream);
+        savedVideoSenderRef.current = videoSender;
+        const offer = await peer.createOffer();
+        await peer.setLocalDescription(offer);
+        await sendSignal(active.id, {
+          type: "renegotiate_offer",
+          description: peer.localDescription,
+          upgradeToVideo: true,
+        });
+      }
+
+      updateCall({
+        ...(callRef.current ?? active),
+        type: "VIDEO",
+        error: undefined,
+      });
+      setCameraEnabled(true);
+      setSpeakerEnabled(true);
+      void applyAudioRoute(true);
+    } catch (error) {
+      const msg =
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not switch to video. Check camera permission and try again.";
+      if (callRef.current?.id === active.id) {
+        updateCall({ ...callRef.current, error: msg });
+        setTimeout(() => {
+          if (callRef.current?.id === active.id) {
+            updateCall({ ...callRef.current, error: undefined });
+          }
+        }, 3600);
+      }
+    } finally {
+      videoUpgradeBusyRef.current = false;
+    }
+  }, [cameraEnabled, sendSignal, syncGroupRoom, updateCall]);
 
   const stopScreenShare = useCallback(async () => {
     if (!isScreenSharingRef.current) return;
