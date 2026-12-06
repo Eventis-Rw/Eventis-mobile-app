@@ -27,11 +27,16 @@ export interface ScreenShareViewerProps {
   onToggleChrome?: () => void;
   onZoomChange?: (zoom: number) => void;
   resetSignal?: number;
+  /** Top clearance (header + banner) when call chrome is visible; 0 in cinema fullscreen. */
+  insetTop?: number;
+  /** Bottom clearance (control dock) when call chrome is visible; 0 in cinema fullscreen. */
+  insetBottom?: number;
 }
 
 /**
- * Interactive full-screen stage for viewing shared screens:
- * - Pinch to zoom (1x - 3x)
+ * Interactive responsive stage for viewing shared screens:
+ * - Respects call header & dock safe insets when chrome is visible, and expands edge-to-edge in cinema mode
+ * - Pinch to zoom (1x - 3x) with orientation-aware bounds
  * - Pan smoothly while zoomed in
  * - Double-tap to toggle 1x <-> 2x zoom
  * - Single-tap to toggle distraction-free cinema HUD
@@ -42,8 +47,11 @@ export function ScreenShareViewer({
   onToggleChrome,
   onZoomChange,
   resetSignal = 0,
+  insetTop = 0,
+  insetBottom = 0,
 }: ScreenShareViewerProps) {
   const { width, height } = useWindowDimensions();
+  const stageHeight = Math.max(180, height - insetTop - insetBottom);
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);
   const translateX = useSharedValue(0);
@@ -62,6 +70,8 @@ export function ScreenShareViewer({
   }, [
     resetKey,
     resetSignal,
+    width,
+    height,
     scale,
     savedScale,
     translateX,
@@ -87,7 +97,7 @@ export function ScreenShareViewer({
       const next = clamp(savedScale.value * e.scale, MIN_ZOOM, MAX_ZOOM);
       scale.value = next;
       const maxX = Math.max(0, (width * (next - 1)) / 2);
-      const maxY = Math.max(0, (height * (next - 1)) / 2);
+      const maxY = Math.max(0, (stageHeight * (next - 1)) / 2);
       translateX.value = clamp(translateX.value, -maxX, maxX);
       translateY.value = clamp(translateY.value, -maxY, maxY);
     })
@@ -114,7 +124,7 @@ export function ScreenShareViewer({
     .onUpdate((e) => {
       if (scale.value <= 1.02) return;
       const maxX = Math.max(0, (width * (scale.value - 1)) / 2);
-      const maxY = Math.max(0, (height * (scale.value - 1)) / 2);
+      const maxY = Math.max(0, (stageHeight * (scale.value - 1)) / 2);
       translateX.value = clamp(savedTranslateX.value + e.translationX, -maxX, maxX);
       translateY.value = clamp(savedTranslateY.value + e.translationY, -maxY, maxY);
     })
@@ -167,7 +177,15 @@ export function ScreenShareViewer({
   }));
 
   return (
-    <GestureHandlerRootView style={styles.root}>
+    <GestureHandlerRootView
+      style={[
+        styles.root,
+        {
+          paddingTop: insetTop,
+          paddingBottom: insetBottom,
+        },
+      ]}
+    >
       <GestureDetector gesture={composed}>
         <Animated.View style={[styles.stage, animatedStyle]}>
           {children}

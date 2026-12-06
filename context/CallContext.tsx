@@ -173,6 +173,26 @@ const CallContext = createContext<CallContextValue | null>(null);
 const DEFAULT_ICE = [{ urls: "stun:stun.l.google.com:19302" }];
 const PENDING_CALLS_STORAGE_KEY = "@eventis:pending_call_ids:v1";
 const OUTGOING_RING_TIMEOUT_MS = 45_000;
+const ICE_CACHE_TTL_MS = 5 * 60 * 1000;
+const CALL_STATUS_SYNC_INTERVAL_MS = 3_000;
+const ICE_DISCONNECT_GRACE_MS = 4_500;
+
+let cachedIceServers: { servers: any[]; fetchedAt: number } | null = null;
+
+async function fetchIceServers(): Promise<any[]> {
+  if (
+    cachedIceServers &&
+    Date.now() - cachedIceServers.fetchedAt < ICE_CACHE_TTL_MS
+  ) {
+    return cachedIceServers.servers;
+  }
+  const relay = await api
+    .get<{ iceServers?: any[] }>("/api/v1/chat/calls/ice-servers")
+    .catch(() => ({ iceServers: DEFAULT_ICE }));
+  const servers = relay.iceServers?.length ? relay.iceServers : DEFAULT_ICE;
+  cachedIceServers = { servers, fetchedAt: Date.now() };
+  return servers;
+}
 const isSupportedCallService = (service?: string) =>
   !service || service === "EVENTIS" || service === "FINDLOVE";
 
@@ -343,7 +363,8 @@ async function ensureInternetReachable() {
       "@react-native-community/netinfo"
     );
     const net = await NetInfo.fetch();
-    if (net.isConnected === false || net.isInternetReachable === false) {
+    // Only reject when explicitly offline; Android's isInternetReachable probe can lag on wake.
+    if (net.isConnected === false) {
       throw new Error(
         "No internet connection. Check your network and try again.",
       );
@@ -388,6 +409,21 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const savedVideoSenderRef = useRef<any>(null);
   const previewTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const pendingSignals = useRef<Record<string, any>[]>([]);
+  const localCandidatesRef = useRef<any[]>([]);
+  const disconnectGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const requestOfferTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const mutedRef = useRef(muted);
+  const cameraEnabledRef = useRef(cameraEnabled);
+  const speakerEnabledRef = useRef(speakerEnabled);
+  const chatRef = useRef(chat);
+  mutedRef.current = muted;
+  cameraEnabledRef.current = cameraEnabled;
+  speakerEnabledRef.current = speakerEnabled;
+  chatRef.current = chat;
   const callKitCallIdRef = useRef<string | null>(null);
   const callKitUuidRef = useRef<string | null>(null);
   const callKitAnsweredByNativeRef = useRef(false);
@@ -477,28 +513,35 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           "Call connection is starting. Please try again in a moment.",
         );
       if (!socket.connected) {
+        try {
+          socket.connect();
+        } catch {}
         await new Promise<void>((resolve, reject) => {
-          const timeout = setTimeout(
-            () =>
-              reject(
-                new Error(
-                  "Could not connect to Eventis calling. Check your internet and try again.",
-                ),
-              ),
-            10000,
-          );
-          socket.once("connect", () => {
+          const onConnect = () => {
             clearTimeout(timeout);
+            socket.off("connect_error", onError);
             resolve();
-          });
-          socket.once("connect_error", () => {
+          };
+          const onError = () => {
             clearTimeout(timeout);
+            socket.off("connect", onConnect);
             reject(
               new Error(
                 "Could not connect to Eventis calling. Check your internet and try again.",
               ),
             );
-          });
+          };
+          const timeout = setTimeout(() => {
+            socket.off("connect", onConnect);
+            socket.off("connect_error", onError);
+            reject(
+              new Error(
+                "Could not connect to Eventis calling. Check your internet and try again.",
+              ),
+            );
+          }, 8000);
+          socket.once("connect", onConnect);
+          socket.once("connect_error", onError);
         });
       }
       await new Promise<void>((resolve, reject) => {
@@ -517,6 +560,15 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   );
 
   const cleanupPeerOnly = useCallback(() => {
+    if (disconnectGraceTimerRef.current) {
+      clearTimeout(disconnectGraceTimerRef.current);
+      disconnectGraceTimerRef.current = null;
+    }
+    if (requestOfferTimerRef.current) {
+      clearTimeout(requestOfferTimerRef.current);
+      requestOfferTimerRef.current = null;
+    }
+    localCandidatesRef.current = [];
     for (const track of screenStreamRef.current?.getTracks?.() ?? []) {
       try {
         track.stop();
@@ -589,11 +641,19 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       type: "VOICE" | "VIDEO",
       initialMuted = false,
       initialCameraOn = type === "VIDEO",
+      prefetchedCredentials?: { serverUrl: string; participantToken: string },
     ) => {
       await prepareLiveMedia();
-      const { serverUrl, participantToken } = await liveDirectoryApi.token(
-        roomName,
-      );
+      const { serverUrl, participantToken } =
+        prefetchedCredentials ?? (await liveDirectoryApi.token(roomName));
+      if (
+        typeof serverUrl !== "string" ||
+        !serverUrl.trim() ||
+        typeof participantToken !== "string" ||
+        !participantToken.trim()
+      ) {
+        throw new Error("Could not connect to the call room. Please try again.");
+      }
       const room = new Room({
         adaptiveStream: true,
         dynacast: true,
@@ -644,10 +704,56 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     [cleanup, syncGroupRoom, updateCall],
   );
 
+  const resendOfferAndCandidates = useCallback(
+    async (callId: string) => {
+      const peer = peerRef.current;
+      const active = callRef.current;
+      if (
+        !peer ||
+        !active ||
+        active.id !== callId ||
+        active.direction !== "outgoing" ||
+        active.isGroup ||
+        peer.remoteDescription
+      ) {
+        return;
+      }
+      try {
+        let description = peer.localDescription;
+        if (!description) {
+          const offer = await peer.createOffer();
+          await peer.setLocalDescription(offer);
+          description = peer.localDescription;
+        }
+        if (description) {
+          await sendSignal(callId, { type: "offer", description });
+        }
+        for (const candidate of localCandidatesRef.current) {
+          void sendSignal(callId, { type: "candidate", candidate }).catch(
+            () => {},
+          );
+        }
+      } catch {
+        // Ignore transient resend failures; normal signaling or next retry handles it.
+      }
+    },
+    [sendSignal],
+  );
+
   const handleSignal = useCallback(
     async (signal: Record<string, any>) => {
       const active = callRef.current;
       if (!active) return;
+
+      // Callee answered via push notification or missed the initial offer -> re-send offer + ICE right away.
+      if (
+        signal.type === "request_offer" &&
+        active.direction === "outgoing" &&
+        !active.isGroup
+      ) {
+        void resendOfferAndCandidates(active.id);
+        return;
+      }
 
       // Peer's device confirmed receipt of the incoming call -> flip outgoing UI from "Calling…" to "Ringing…".
       if (
@@ -674,8 +780,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           typeof signal.title === "string" && signal.title.trim()
             ? signal.title.trim()
             : active.peerName;
-        const wasMuted = muted;
-        const wasCamOn = cameraEnabled;
+        const wasMuted = mutedRef.current;
+        const wasCamOn = cameraEnabledRef.current;
         // Close the 1-on-1 call record on the server so it doesn't linger toward pending call limits.
         if (!active.id.startsWith("group-") && !active.id.startsWith("preview-")) {
           void api
@@ -708,7 +814,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             connectedAt: active.connectedAt ?? Date.now(),
             error: undefined,
           });
-          void applyAudioRoute(callType === "VIDEO" || speakerEnabled);
+          void applyAudioRoute(callType === "VIDEO" || speakerEnabledRef.current);
         } catch (err) {
           updateCall(
             callRef.current
@@ -750,11 +856,18 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         await peer.setRemoteDescription(signal.description);
         return;
       }
-      if (
-        signal.type === "offer" &&
-        active.direction === "incoming" &&
-        active.status === "ACCEPTED"
-      ) {
+      if (signal.type === "offer" && active.direction === "incoming") {
+        if (active.status !== "ACCEPTED") {
+          pendingSignals.current.push(signal);
+          return;
+        }
+        if (requestOfferTimerRef.current) {
+          clearTimeout(requestOfferTimerRef.current);
+          requestOfferTimerRef.current = null;
+        }
+        if (peer.signalingState === "have-remote-offer" || peer.remoteDescription) {
+          return;
+        }
         await peer.setRemoteDescription(signal.description);
         const answer = await peer.createAnswer();
         await peer.setLocalDescription(answer);
@@ -767,6 +880,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (signal.type === "answer" && active.direction === "outgoing") {
+        if (peer.remoteDescription) return;
         await peer.setRemoteDescription(signal.description);
         for (const item of pendingSignals.current.splice(0))
           await handleSignal(item);
@@ -774,16 +888,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       }
       if (signal.type === "candidate" && signal.candidate) {
         if (!peer.remoteDescription) pendingSignals.current.push(signal);
-        else await peer.addIceCandidate(signal.candidate);
+        else await peer.addIceCandidate(signal.candidate).catch(() => {});
       }
     },
     [
-      cameraEnabled,
       cleanupPeerOnly,
       connectLiveKitCall,
-      muted,
+      resendOfferAndCandidates,
       sendSignal,
-      speakerEnabled,
       updateCall,
     ],
   );
@@ -791,14 +903,19 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const connectPeer = useCallback(
     async (active: ActiveCall, makeOffer: boolean) => {
       updateCall({ ...active, connectionState: "connecting" });
-      await prepareLiveMedia();
+      facingRef.current = "user";
+      setFacingMode("user");
+      localCandidatesRef.current = [];
+      // Fetch ICE servers in parallel with native media prep so calls connect noticeably faster.
+      const [, iceServers] = await Promise.all([
+        prepareLiveMedia(),
+        fetchIceServers(),
+      ]);
       const mediaDevices = (globalThis as any).navigator?.mediaDevices;
       if (!mediaDevices?.getUserMedia)
         throw new Error(
           "This device does not support in-app calls. Install the Eventis app and allow microphone access.",
         );
-      facingRef.current = "user";
-      setFacingMode("user");
       const stream = await mediaDevices
         .getUserMedia({
           audio: true,
@@ -815,12 +932,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       setLocalStream(stream);
       const Peer = (globalThis as any).RTCPeerConnection;
       if (!Peer) throw new Error("Update Eventis to make calls on this device.");
-      const relay = await api
-        .get<{ iceServers?: any[] }>("/api/v1/chat/calls/ice-servers")
-        .catch(() => ({ iceServers: DEFAULT_ICE }));
-      const peer = new Peer({
-        iceServers: relay.iceServers?.length ? relay.iceServers : DEFAULT_ICE,
-      });
+      const peer = new Peer({ iceServers });
       peerRef.current = peer;
       const MediaStreamClass = (globalThis as any).MediaStream;
       const remote = MediaStreamClass ? new MediaStreamClass() : null;
@@ -851,26 +963,61 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         }
       };
       peer.onicecandidate = (event: any) => {
-        if (event.candidate)
+        if (event.candidate) {
+          const candidateJson = event.candidate.toJSON?.() ?? event.candidate;
+          localCandidatesRef.current.push(candidateJson);
           void sendSignal(active.id, {
             type: "candidate",
-            candidate: event.candidate.toJSON?.() ?? event.candidate,
+            candidate: candidateJson,
           }).catch(() => {});
+        }
       };
       peer.onconnectionstatechange = () => {
         if (peer.connectionState === "connected") {
+          if (disconnectGraceTimerRef.current) {
+            clearTimeout(disconnectGraceTimerRef.current);
+            disconnectGraceTimerRef.current = null;
+          }
           updateCall(
             callRef.current
               ? {
                   ...callRef.current,
+                  status: "ACCEPTED",
                   connectionState: "connected",
                   connectedAt: callRef.current.connectedAt ?? Date.now(),
                   error: undefined,
                 }
               : null,
           );
-        }
-        if (["failed", "disconnected"].includes(peer.connectionState)) {
+        } else if (peer.connectionState === "disconnected") {
+          // Give mobile networks a brief grace period to self-heal before flagging Connection lost.
+          if (!disconnectGraceTimerRef.current) {
+            try {
+              peer.restartIce?.();
+            } catch {}
+            disconnectGraceTimerRef.current = setTimeout(() => {
+              disconnectGraceTimerRef.current = null;
+              if (
+                peerRef.current === peer &&
+                ["disconnected", "failed"].includes(peer.connectionState)
+              ) {
+                updateCall(
+                  callRef.current
+                    ? {
+                        ...callRef.current,
+                        connectionState: "failed",
+                        error: "Connection lost. Check your internet connection.",
+                      }
+                    : null,
+                );
+              }
+            }, ICE_DISCONNECT_GRACE_MS);
+          }
+        } else if (peer.connectionState === "failed") {
+          if (disconnectGraceTimerRef.current) {
+            clearTimeout(disconnectGraceTimerRef.current);
+            disconnectGraceTimerRef.current = null;
+          }
           updateCall(
             callRef.current
               ? {
@@ -892,6 +1039,21 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       } else {
         for (const item of pendingSignals.current.splice(0))
           await handleSignal(item);
+        // If the caller's initial offer was sent before we joined (e.g. answered via push), ask for it now.
+        if (!peer.remoteDescription) {
+          requestOfferTimerRef.current = setTimeout(() => {
+            requestOfferTimerRef.current = null;
+            if (
+              peerRef.current === peer &&
+              !peer.remoteDescription &&
+              callRef.current?.id === active.id
+            ) {
+              void sendSignal(active.id, { type: "request_offer" }).catch(
+                () => {},
+              );
+            }
+          }, 900);
+        }
       }
     },
     [handleSignal, sendSignal, updateCall],
@@ -938,18 +1100,13 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           .logCall(active.conversationId, active.type, "ENDED", durationSec)
           .catch(() => {});
       }
-      updateCall({ ...active, status });
-      try {
-        if (!active.id.startsWith("group-")) {
-          await transition(active.id, status);
-        }
-      } catch {
-        // Ignore server transition error if the call already closed.
-      } finally {
-        void untrackPendingCallId(active.id);
-        await cleanup();
-        updateCall(null);
-      }
+      // Dismiss UI and stop audio immediately so hangup feels instant; notify server in parallel.
+      updateCall(null);
+      const notifyServer = !active.id.startsWith("group-")
+        ? transition(active.id, status).catch(() => {})
+        : Promise.resolve();
+      await Promise.all([cleanup(), notifyServer]);
+      void untrackPendingCallId(active.id);
     },
     [cleanup, transition, updateCall, chat],
   );
@@ -1196,7 +1353,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       options?: StartCallOptions,
     ) => {
       const roomName =
-        options?.roomName || makeGroupCallRoomName(conversationId);
+        options?.roomName || makeGroupCallRoomName(conversationId, type);
       await joinGroupCall(roomName, type, groupName, conversationId, options);
       // Notify all group members with an interactive call invite card & ongoing banner.
       void chat
@@ -1288,15 +1445,34 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
       if (!user || user.isDemo)
         throw new Error("Start a call before adding people.");
+      if (
+        !contact.id ||
+        typeof contact.id !== "string" ||
+        contact.id.startsWith("phone:") ||
+        contact.id.startsWith("group:")
+      ) {
+        throw new Error("This person needs an Eventis account before joining a call.");
+      }
 
       let roomName = active.roomName;
 
       // Seamlessly upgrade an active 1-on-1 call into a multi-party LiveKit room.
       if (!active.isGroup || !roomName) {
-        roomName = makeGroupCallRoomName(active.id);
+        roomName = makeGroupCallRoomName(active.id, active.type);
         const combinedTitle = `${active.peerName}, ${contact.name}`;
         const wasMuted = muted;
         const wasCamOn = cameraEnabled;
+
+        // Fetch LiveKit room credentials FIRST so an error never drops the live 1-on-1 call.
+        const credentials = await liveDirectoryApi.token(roomName);
+        if (
+          typeof credentials?.serverUrl !== "string" ||
+          !credentials.serverUrl.trim() ||
+          typeof credentials?.participantToken !== "string" ||
+          !credentials.participantToken.trim()
+        ) {
+          throw new Error("Could not upgrade this call to a group room right now.");
+        }
 
         // Tell the existing 1-on-1 peer to auto-switch into the LiveKit room.
         void sendSignal(active.id, {
@@ -1325,7 +1501,13 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           error: undefined,
         });
 
-        await connectLiveKitCall(roomName, active.type, wasMuted, wasCamOn);
+        await connectLiveKitCall(
+          roomName,
+          active.type,
+          wasMuted,
+          wasCamOn,
+          credentials,
+        );
         updateCall({
           ...(callRef.current ?? active),
           isGroup: true,
@@ -1824,6 +2006,63 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     }
   }, [cameraEnabled, syncGroupRoom]);
 
+  const socketHandlersRef = useRef({
+    cleanup,
+    handleSignal,
+    resendOfferAndCandidates,
+    sendSignal,
+    transition,
+    updateCall,
+  });
+  socketHandlersRef.current = {
+    cleanup,
+    handleSignal,
+    resendOfferAndCandidates,
+    sendSignal,
+    transition,
+    updateCall,
+  };
+
+  // Sync active 1-on-1 call status from server in case a socket event was missed during a network switch.
+  const syncActiveCallStatus = useCallback(async () => {
+    const current = callRef.current;
+    if (
+      !current ||
+      current.isGroup ||
+      current.isPreview ||
+      current.id.startsWith("group-") ||
+      current.id.startsWith("preview-")
+    ) {
+      return;
+    }
+    try {
+      const latest = await api.get<ChatCall & { service?: string }>(
+        `/api/v1/chat/calls/${current.id}`,
+      );
+      const active = callRef.current;
+      if (!active || active.id !== latest.id || active.isGroup) return;
+      if (
+        ["REJECTED", "MISSED", "ENDED", "CANCELLED"].includes(latest.status)
+      ) {
+        void untrackPendingCallId(latest.id);
+        if (latest.status === "MISSED") {
+          void chatRef.current
+            .logCall(latest.conversationId, latest.type, "MISSED")
+            .catch(() => {});
+        }
+        await socketHandlersRef.current.cleanup();
+        socketHandlersRef.current.updateCall(null);
+      } else if (latest.status === "ACCEPTED" && active.status !== "ACCEPTED") {
+        socketHandlersRef.current.updateCall({ ...active, status: "ACCEPTED" });
+        if (active.direction === "outgoing") {
+          void socketHandlersRef.current.resendOfferAndCandidates(active.id);
+        }
+      }
+    } catch {
+      // Ignore transient polling errors.
+    }
+  }, []);
+
   useEffect(() => {
     if (!user || user.isDemo) return;
     let cancelled = false;
@@ -1832,27 +2071,52 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       const socket = io(API_BASE, {
         path: "/socket.io",
         transports: ["websocket"],
+        reconnection: true,
+        reconnectionAttempts: Infinity,
+        reconnectionDelay: 600,
+        reconnectionDelayMax: 4000,
+        timeout: 8000,
         auth: { token },
       });
       socketRef.current = socket;
+
+      socket.on("connect", () => {
+        void syncActiveCallStatus();
+      });
+
+      socket.on("connect_error", () => {
+        // Refresh JWT on reconnect in case the previous access token expired.
+        void getToken()
+          .then((fresh) => {
+            if (fresh && socketRef.current === socket) {
+              socket.auth = { token: fresh };
+            }
+          })
+          .catch(() => {});
+      });
 
       socket.on(
         "chat:call:incoming",
         (incoming: ChatCall & { service?: CallService }) => {
           if (!isSupportedCallService(incoming.service)) return;
-          const conversation = chat.getConversation(incoming.conversationId);
+          const latestChat = chatRef.current;
+          const handlers = socketHandlersRef.current;
+          const conversation = latestChat.getConversation(
+            incoming.conversationId,
+          );
           const contact =
-            (conversation ? chat.getContact(conversation.contactId) : undefined) ??
-            chat.getContact(incoming.callerId);
+            (conversation
+              ? latestChat.getContact(conversation.contactId)
+              : undefined) ?? latestChat.getContact(incoming.callerId);
           if (callRef.current) {
-            void transition(incoming.id, "REJECTED").catch(() => {});
+            void handlers.transition(incoming.id, "REJECTED").catch(() => {});
             return;
           }
           const service: CallService =
             incoming.service === "FINDLOVE" ? "FINDLOVE" : "EVENTIS";
           const fallbackName =
             service === "FINDLOVE" ? "FindLove match" : "Eventis contact";
-          updateCall({
+          handlers.updateCall({
             ...incoming,
             service,
             direction: "incoming",
@@ -1861,7 +2125,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             peerRinging: true,
           });
           // Acknowledge receipt to the caller so their screen transitions from "Calling…" to "Ringing…".
-          void sendSignal(incoming.id, { type: "ringing" }).catch(() => {});
+          void handlers
+            .sendSignal(incoming.id, { type: "ringing" })
+            .catch(() => {});
         },
       );
 
@@ -1878,9 +2144,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           if (!payload?.conversationId || payload.senderId === user.id) return;
           const invite = parseGroupCallInvite(payload.content);
           if (!invite) return;
-          const conversation = chat.getConversation(payload.conversationId);
+          const latestChat = chatRef.current;
+          const conversation = latestChat.getConversation(
+            payload.conversationId,
+          );
           const sender = payload.senderId
-            ? chat.getContact(payload.senderId)
+            ? latestChat.getContact(payload.senderId)
             : undefined;
           const isGroupConv = Boolean(conversation?.isGroup);
           const title = isGroupConv
@@ -1889,7 +2158,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           const avatar = isGroupConv
             ? conversation?.avatarUrl
             : sender?.avatarUrl;
-          updateCall({
+          socketHandlersRef.current.updateCall({
             id: `group-${invite.roomName}`,
             conversationId: payload.conversationId,
             callerId: payload.senderId || "",
@@ -1916,8 +2185,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         }) => {
           if (!isSupportedCallService(payload.service)) return;
           if (callRef.current?.id !== payload.callId) return;
-          void handleSignal(payload.signal).catch(() =>
-            updateCall(
+          void socketHandlersRef.current.handleSignal(payload.signal).catch(() =>
+            socketHandlersRef.current.updateCall(
               callRef.current
                 ? {
                     ...callRef.current,
@@ -1935,7 +2204,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           if (!isSupportedCallService(updated.service)) return;
           const current = callRef.current;
           if (!current || current.id !== updated.id || current.isGroup) return;
-          updateCall({ ...current, status: updated.status });
+          const handlers = socketHandlersRef.current;
+          handlers.updateCall({ ...current, status: updated.status });
+          if (updated.status === "ACCEPTED" && current.direction === "outgoing") {
+            // Re-send offer + ICE candidates if callee answered after initial offer (e.g. push notification).
+            void handlers.resendOfferAndCandidates(current.id);
+          }
           if (
             ["REJECTED", "MISSED", "ENDED", "CANCELLED"].includes(
               updated.status,
@@ -1943,11 +2217,11 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           ) {
             void untrackPendingCallId(updated.id);
             if (updated.status === "MISSED") {
-              void chat
+              void chatRef.current
                 .logCall(updated.conversationId, updated.type, "MISSED")
                 .catch(() => {});
             }
-            void cleanup().finally(() => updateCall(null));
+            void handlers.cleanup().finally(() => handlers.updateCall(null));
           }
         },
       );
@@ -1957,18 +2231,23 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       socketRef.current?.disconnect();
       socketRef.current = null;
     };
-  }, [
-    chat.getContact,
-    chat.getConversation,
-    chat.logCall,
-    cleanup,
-    handleSignal,
-    sendSignal,
-    transition,
-    updateCall,
-    user?.id,
-    user?.isDemo,
-  ]);
+  }, [syncActiveCallStatus, user?.id, user?.isDemo]);
+
+  // Lightweight fallback sync while a 1-on-1 call is ringing or connecting so missed socket updates never stall a phone.
+  useEffect(() => {
+    if (
+      !call ||
+      call.isGroup ||
+      call.isPreview ||
+      (call.status !== "RINGING" && call.connectionState !== "connecting")
+    ) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void syncActiveCallStatus();
+    }, CALL_STATUS_SYNC_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [call?.id, call?.isGroup, call?.isPreview, call?.status, call?.connectionState, syncActiveCallStatus]);
 
   const presentIncomingCallFromPush = useCallback(
     async (callId: string) => {
@@ -2028,16 +2307,34 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        // Ensure signaling socket is connected after waking from background and sync any active call.
+        const socket = socketRef.current;
+        if (socket && !socket.connected) {
+          void getToken()
+            .then((fresh) => {
+              if (fresh && socketRef.current === socket) {
+                socket.auth = { token: fresh };
+              }
+              if (socketRef.current === socket && !socket.connected) {
+                socket.connect();
+              }
+            })
+            .catch(() => {});
+        }
+        void syncActiveCallStatus();
+        return;
+      }
       if (
-        state !== "active" &&
         callRef.current &&
         !callRef.current.isGroup &&
         peerRef.current?.connectionState === "failed"
-      )
+      ) {
         void finish("ENDED");
+      }
     });
     return () => subscription.remove();
-  }, [finish]);
+  }, [finish, syncActiveCallStatus]);
 
   // Wire native iOS CallKit Answer / Decline actions back into CallContext.
   useEffect(() => {

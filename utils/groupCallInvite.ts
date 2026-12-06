@@ -13,10 +13,21 @@ const INVITE_TAG_RE = /\[eventis-call:(VOICE|VIDEO):([a-zA-Z0-9_-]{6,96})\]/;
 /** Maximum age (ms) for a group call invite to appear in the top "Join ongoing call" banner. */
 export const ACTIVE_GROUP_CALL_WINDOW_MS = 45 * 60 * 1000;
 
-export function makeGroupCallRoomName(seed: string): string {
-  const safeSeed = seed.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 28) || "room";
-  const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  return `evcall-${safeSeed}-${suffix}`;
+/**
+ * Generates a LiveKit-safe room code matching the backend `/api/v1/live/token`
+ * convention (`ev1-v-<12..40 lowercase alnum>` or `ev1-a-<12..40 lowercase alnum>`).
+ */
+export function makeGroupCallRoomName(
+  seed: string,
+  type: "VOICE" | "VIDEO" = "VIDEO",
+): string {
+  const mode = type === "VIDEO" ? "v" : "a";
+  const cleanSeed = seed.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10);
+  const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  const nonce = `${cleanSeed}${suffix}`.slice(0, 24).padEnd(16, "0");
+  return `ev1-${mode}-${nonce}`;
 }
 
 export function formatGroupCallInvite(type: "VOICE" | "VIDEO", roomName: string): string {
