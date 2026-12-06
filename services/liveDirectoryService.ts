@@ -119,12 +119,18 @@ async function request<T>(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const data = await response.json();
-    if (!response.ok)
+    if (!response.ok) {
+      const rawMessage = Array.isArray(data.message)
+        ? data.message.filter((item: unknown) => typeof item === "string").join(", ")
+        : typeof data.message === "string"
+          ? data.message
+          : undefined;
       throw new ApiError(
         response.status,
-        data.message || "Live is unavailable. Try again.",
+        rawMessage || "Live is unavailable. Try again.",
         typeof data.code === "string" ? data.code : undefined,
       );
+    }
     return data as T;
   } catch (error) {
     if (error instanceof ApiError) throw error;

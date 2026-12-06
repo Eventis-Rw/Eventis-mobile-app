@@ -78,12 +78,16 @@ export function CallOverlay({
   const insets = useAppSafeAreaInsets();
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const isCompact = winHeight < 720 || winWidth < 375;
+  const isLandscape = winWidth > winHeight;
   const stageHeight = Math.max(
-    220,
-    winHeight - insets.top - Math.max(insets.bottom, 16) - (call?.isPreview ? 320 : 275),
+    180,
+    winHeight -
+      insets.top -
+      Math.max(insets.bottom, 16) -
+      (isLandscape ? 190 : call?.isPreview ? 320 : 275),
   );
-  const gridMaxWidth = Math.min(winWidth - 36, 380);
-  const dockMaxWidth = Math.min(winWidth - 28, 396);
+  const gridMaxWidth = Math.min(winWidth - 36, isLandscape ? 540 : 380);
+  const dockMaxWidth = Math.min(winWidth - 28, isLandscape ? 460 : 396);
   const tileHeights = useMemo(
     () => ({
       solo: Math.round(Math.min(230, Math.max(170, stageHeight * 0.56))),
@@ -106,6 +110,7 @@ export function CallOverlay({
   const [addSearch, setAddSearch] = useState("");
   const [addBusyId, setAddBusyId] = useState<string | null>(null);
   const [addNotice, setAddNotice] = useState<string | null>(null);
+  const [addNoticeTone, setAddNoticeTone] = useState<"success" | "error">("success");
   const [addedThisSession, setAddedThisSession] = useState(0);
   const [directoryResults, setDirectoryResults] = useState<ChatContact[]>([]);
   const [searchingDirectory, setSearchingDirectory] = useState(false);
@@ -369,6 +374,7 @@ export function CallOverlay({
         c.isGroup ||
         c.blocked ||
         c.id.startsWith("group:") ||
+        c.id.startsWith("phone:") ||
         (currentPeerContactId && c.id === currentPeerContactId)
       )
         continue;
@@ -486,6 +492,25 @@ export function CallOverlay({
     ? activeGroupScreenSharer?.name || "Participant"
     : call.peerName;
   const hideChromeForScreen = viewingZoomableScreen && screenChromeHidden;
+  const screenStageInsetTop = hideChromeForScreen
+    ? 0
+    : insets.top + (isLandscape ? 56 : 102);
+  const screenStageInsetBottom = hideChromeForScreen
+    ? 0
+    : Math.max(insets.bottom, 16) + (isLandscape ? 132 : isCompact ? 162 : 176);
+
+  // Context-aware label & icon for the primary call termination button.
+  const endAction: {
+    label: string;
+    icon: keyof typeof Ionicons.glyphMap;
+    rotateIcon: boolean;
+  } = isGroup
+    ? { label: "Leave call", icon: "exit-outline", rotateIcon: false }
+    : ringing || !connected
+      ? { label: "Cancel call", icon: "call", rotateIcon: true }
+      : video
+        ? { label: "End video call", icon: "call", rotateIcon: true }
+        : { label: "End voice call", icon: "call", rotateIcon: true };
   const showAmbientPhoto = Boolean(
     avatar && !showDirectVideo && !showGroupStage && !isScreenSharing,
   );
@@ -578,8 +603,10 @@ export function CallOverlay({
       };
       await addParticipantToCall(target);
       setAddedThisSession((n) => n + 1);
+      setAddNoticeTone("success");
       setAddNotice(`Calling ${contact.name}…`);
     } catch (err) {
+      setAddNoticeTone("error");
       setAddNotice(
         err instanceof Error ? err.message : "Could not add this person.",
       );
@@ -727,7 +754,9 @@ export function CallOverlay({
                       {statusText}
                     </Text>
                   )}
-                  <Text style={callStyles.minimizedHint}>· Tap to expand</Text>
+                  {!isScreenSharing && !isCompact ? (
+                    <Text style={callStyles.minimizedHint}>· Tap to expand</Text>
+                  ) : null}
                 </View>
               </View>
             </Pressable>
@@ -777,7 +806,7 @@ export function CallOverlay({
               <Pressable
                 onPress={() => void endCall()}
                 accessibilityRole="button"
-                accessibilityLabel="End call"
+                accessibilityLabel={endAction.label}
                 style={({ pressed }) => [
                   callStyles.minimizedActionBtn,
                   {
@@ -787,10 +816,14 @@ export function CallOverlay({
                 ]}
               >
                 <Ionicons
-                  name="call"
+                  name={endAction.icon}
                   size={16}
                   color="#FFFFFF"
-                  style={{ transform: [{ rotate: "135deg" }] }}
+                  style={
+                    endAction.rotateIcon
+                      ? { transform: [{ rotate: "135deg" }] }
+                      : undefined
+                  }
                 />
               </Pressable>
             </View>
@@ -882,6 +915,8 @@ export function CallOverlay({
           <ScreenShareViewer
             resetKey={`${call.id}-${activeGroupScreenSharer.id}-group`}
             resetSignal={screenZoomResetSignal}
+            insetTop={screenStageInsetTop}
+            insetBottom={screenStageInsetBottom}
             onToggleChrome={() => setScreenChromeHidden((prev) => !prev)}
             onZoomChange={setScreenZoom}
           >
@@ -897,6 +932,8 @@ export function CallOverlay({
             <ScreenShareViewer
               resetKey={`${call.id}-direct-screen`}
               resetSignal={screenZoomResetSignal}
+              insetTop={screenStageInsetTop}
+              insetBottom={screenStageInsetBottom}
               onToggleChrome={() => setScreenChromeHidden((prev) => !prev)}
               onZoomChange={setScreenZoom}
             >
@@ -1791,11 +1828,12 @@ export function CallOverlay({
                 {/* Symmetrical utility actions row */}
                 <View style={callStyles.utilityRow}>
                   <CallUtilityButton
-                    label={speakerEnabled ? "Speaker on" : "Speaker"}
+                    label="Speaker"
                     icon={
                       speakerEnabled ? "volume-high" : "volume-medium-outline"
                     }
                     active={speakerEnabled}
+                    compact={isCompact}
                     idleBg={utilIdleBg}
                     idleBorder={utilIdleBorder}
                     idleIcon={utilIdleIcon}
@@ -1809,6 +1847,7 @@ export function CallOverlay({
                     label={muted ? "Unmute" : "Mute"}
                     icon={muted ? "mic-off" : "mic"}
                     active={muted}
+                    compact={isCompact}
                     idleBg={utilIdleBg}
                     idleBorder={utilIdleBorder}
                     idleIcon={utilIdleIcon}
@@ -1824,6 +1863,7 @@ export function CallOverlay({
                       label={cameraEnabled ? "Camera" : "Cam off"}
                       icon={cameraEnabled ? "videocam" : "videocam-off"}
                       active={!cameraEnabled}
+                      compact={isCompact}
                       idleBg={utilIdleBg}
                       idleBorder={utilIdleBorder}
                       idleIcon={utilIdleIcon}
@@ -1839,6 +1879,7 @@ export function CallOverlay({
                     <CallUtilityButton
                       label="Flip"
                       icon="camera-reverse-outline"
+                      compact={isCompact}
                       idleBg={utilIdleBg}
                       idleBorder={utilIdleBorder}
                       idleIcon={utilIdleIcon}
@@ -1852,13 +1893,14 @@ export function CallOverlay({
 
                   {showShareInDock ? (
                     <CallUtilityButton
-                      label={isScreenSharing ? "Stop share" : "Share"}
+                      label={isScreenSharing ? "Stop" : "Share"}
                       icon={
                         isScreenSharing
                           ? "stop-circle-outline"
                           : "desktop-outline"
                       }
                       active={isScreenSharing}
+                      compact={isCompact}
                       idleBg={utilIdleBg}
                       idleBorder={utilIdleBorder}
                       idleIcon={utilIdleIcon}
@@ -1880,6 +1922,7 @@ export function CallOverlay({
                     <CallUtilityButton
                       label="Add"
                       icon="person-add-outline"
+                      compact={isCompact}
                       idleBg={utilIdleBg}
                       idleBorder={utilIdleBorder}
                       idleIcon={utilIdleIcon}
@@ -1895,36 +1938,43 @@ export function CallOverlay({
                   ) : null}
                 </View>
 
-                {/* Prominent centered End / Leave / Cancel button */}
+                {/* Prominent context-aware End / Leave / Cancel gradient pill */}
                 <View style={callStyles.endRow}>
                   <Pressable
                     onPress={() => void endCall()}
                     accessibilityRole="button"
-                    accessibilityLabel={
-                      isGroup
-                        ? "Leave call"
-                        : ringing
-                          ? "Cancel call"
-                          : "End call"
-                    }
+                    accessibilityLabel={endAction.label}
                     style={({ pressed }) => [
-                      callStyles.endCallPill,
-                      { opacity: pressed ? 0.82 : 1 },
+                      callStyles.endCallPillWrap,
+                      {
+                        height: isCompact ? 50 : 54,
+                        opacity: pressed ? 0.88 : 1,
+                        transform: [{ scale: pressed ? 0.975 : 1 }],
+                      },
                     ]}
                   >
-                    <Ionicons
-                      name="call"
-                      size={26}
-                      color="#FFFFFF"
-                      style={{ transform: [{ rotate: "135deg" }] }}
-                    />
-                    <Text style={callStyles.endCallText}>
-                      {isGroup
-                        ? "Leave call"
-                        : ringing
-                          ? "Cancel"
-                          : "End call"}
-                    </Text>
+                    <LinearGradient
+                      colors={["#FF4B5C", "#DC2626"]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={callStyles.endCallPill}
+                    >
+                      <View style={callStyles.endCallIconBubble}>
+                        <Ionicons
+                          name={endAction.icon}
+                          size={20}
+                          color="#FFFFFF"
+                          style={
+                            endAction.rotateIcon
+                              ? { transform: [{ rotate: "135deg" }] }
+                              : undefined
+                          }
+                        />
+                      </View>
+                      <Text style={callStyles.endCallText} numberOfLines={1}>
+                        {endAction.label}
+                      </Text>
+                    </LinearGradient>
                   </Pressable>
                 </View>
               </View>
@@ -1958,6 +2008,12 @@ export function CallOverlay({
               ]}
             >
               <View style={callStyles.addSheetHandle} />
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                bounces={false}
+                style={{ width: "100%" }}
+                contentContainerStyle={callStyles.shareSheetScrollContent}
+              >
               <View
                 style={[
                   callStyles.sharePromptIconRing,
@@ -2067,6 +2123,7 @@ export function CallOverlay({
                   <Text style={callStyles.shareStartText}>Start sharing</Text>
                 </Pressable>
               </View>
+              </ScrollView>
             </View>
           </View>
         ) : null}
@@ -2286,16 +2343,33 @@ export function CallOverlay({
                 <View
                   style={[
                     callStyles.addNoticeRow,
-                    { backgroundColor: `${brandAccent}16` },
+                    {
+                      backgroundColor:
+                        addNoticeTone === "error"
+                          ? "rgba(239, 68, 68, 0.14)"
+                          : `${brandAccent}16`,
+                    },
                   ]}
                 >
                   <Ionicons
-                    name="checkmark-circle"
+                    name={
+                      addNoticeTone === "error"
+                        ? "alert-circle-outline"
+                        : "checkmark-circle"
+                    }
                     size={16}
-                    color={brandAccent}
+                    color={addNoticeTone === "error" ? "#EF4444" : brandAccent}
                   />
                   <Text
-                    style={[callStyles.addNoticeText, { color: colors.foreground }]}
+                    style={[
+                      callStyles.addNoticeText,
+                      {
+                        color:
+                          addNoticeTone === "error"
+                            ? "#EF4444"
+                            : colors.foreground,
+                      },
+                    ]}
                   >
                     {addNotice}
                   </Text>
@@ -2665,6 +2739,7 @@ function CallUtilityButton({
   label,
   icon,
   active,
+  compact,
   disabled,
   idleBg,
   idleBorder,
@@ -2677,6 +2752,7 @@ function CallUtilityButton({
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
   active?: boolean;
+  compact?: boolean;
   disabled?: boolean;
   idleBg: string;
   idleBorder: string;
@@ -2686,6 +2762,7 @@ function CallUtilityButton({
   labelColor: string;
   onPress: () => void;
 }) {
+  const circleSize = compact ? 44 : 50;
   return (
     <Pressable
       accessibilityRole="button"
@@ -2698,12 +2775,18 @@ function CallUtilityButton({
       onPress={onPress}
       style={({ pressed }) => [
         callStyles.utilitySlot,
+        compact && { minWidth: 48 },
         { opacity: disabled ? 0.4 : pressed ? 0.72 : 1 },
       ]}
     >
       <View
         style={[
           callStyles.utilityCircle,
+          {
+            width: circleSize,
+            height: circleSize,
+            borderRadius: circleSize / 2,
+          },
           active
             ? { backgroundColor: activeBg }
             : { backgroundColor: idleBg, borderWidth: 1, borderColor: idleBorder },
@@ -2711,11 +2794,16 @@ function CallUtilityButton({
       >
         <Ionicons
           name={icon}
-          size={22}
+          size={compact ? 20 : 22}
           color={active ? activeIcon : idleIcon}
         />
       </View>
-      <Text numberOfLines={1} style={[callStyles.utilityLabel, { color: labelColor }]}>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.85}
+        style={[callStyles.utilityLabel, { color: labelColor }]}
+      >
         {label}
       </Text>
     </Pressable>
@@ -2922,8 +3010,14 @@ const callStyles = StyleSheet.create({
     borderBottomWidth: 0,
     paddingHorizontal: 22,
     paddingTop: 12,
+    maxHeight: "88%",
+    alignItems: "center",
+    gap: 8,
+  },
+  shareSheetScrollContent: {
     alignItems: "center",
     gap: 10,
+    paddingBottom: 4,
   },
   sharePromptIconRing: {
     width: 60,
@@ -3008,6 +3102,8 @@ const callStyles = StyleSheet.create({
   screenShareBadge: {
     flexDirection: "row",
     alignItems: "center",
+    flexShrink: 1,
+    maxWidth: "56%",
     gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -3017,6 +3113,7 @@ const callStyles = StyleSheet.create({
     borderColor: "rgba(56, 189, 248, 0.36)",
   },
   screenShareBadgeText: {
+    flexShrink: 1,
     color: "#FFFFFF",
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
@@ -3096,18 +3193,21 @@ const callStyles = StyleSheet.create({
     textAlign: "center",
   },
   selfShareBtnRow: {
+    width: "100%",
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    marginTop: 4,
+    marginTop: 6,
   },
   selfShareMinBtn: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     gap: 5,
-    height: 40,
-    paddingHorizontal: 15,
-    borderRadius: 20,
+    height: 42,
+    paddingHorizontal: 12,
+    borderRadius: 21,
     borderWidth: 1,
   },
   selfShareMinText: {
@@ -3115,8 +3215,10 @@ const callStyles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   selfShareStopBtn: {
+    flex: 1.2,
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     gap: 6,
     height: 40,
     paddingHorizontal: 16,
@@ -3639,25 +3741,42 @@ const callStyles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
 
-  endRow: { alignItems: "center" },
-  endCallPill: {
+  endRow: { alignItems: "center", width: "100%" },
+  endCallPillWrap: {
     width: "100%",
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: "#EF4444",
+    borderRadius: 999,
+    overflow: "hidden",
+    shadowColor: "#EF4444",
+    shadowOpacity: 0.38,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 7,
+  },
+  endCallPill: {
+    flex: 1,
+    width: "100%",
+    height: "100%",
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.22)",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 10,
-    shadowColor: "#EF4444",
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 5 },
-    elevation: 6,
+    paddingHorizontal: 20,
+  },
+  endCallIconBubble: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "rgba(255, 255, 255, 0.2)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   endCallText: {
     color: "#FFFFFF",
-    fontSize: 16,
+    fontSize: 15.5,
+    letterSpacing: 0.1,
     fontFamily: "Inter_700Bold",
   },
 
