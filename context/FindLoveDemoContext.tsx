@@ -195,3 +195,7 @@ export function useFindLoveDemo() {
   }, [ensureLoaded]);
   return context;
 }
+
+export function useFindLoveDemoOptional() {
+  return useContext(FindLoveDemoContext);
+}

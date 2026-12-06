@@ -27,6 +27,8 @@ import Animated, {
 
 import { useAuth } from "@/context/AuthContext";
 import { useChat } from "@/context/ChatContext";
+import { useFindLoveChatOptional } from "@/context/FindLoveChatContext";
+import { useFindLoveDemoOptional } from "@/context/FindLoveDemoContext";
 import { useTheme } from "@/context/ThemeContext";
 import { useColors } from "@/hooks/useColors";
 import type { Event } from "@/constants/events";
@@ -1072,6 +1074,9 @@ function EventShareSheet({ event, source, onClose, handleCopyLink, copyFeedback,
   const { trackEvent } = useAnalytics();
   const router = useRouter();
   const { conversations, getContact, sendMessage } = useChat();
+  const findLoveChat = useFindLoveChatOptional();
+  const findLoveDemo = useFindLoveDemoOptional();
+  const loveConnections = findLoveDemo?.connections ?? [];
   const [chatSearch, setChatSearch] = useState("");
   const [sendingAll, setSendingAll] = useState(false);
   const [shareError, setShareError] = useState("");
@@ -1091,6 +1096,25 @@ function EventShareSheet({ event, source, onClose, handleCopyLink, copyFeedback,
       }
     },
     [event, sendMessage, sentChatIds, source, trackEvent]
+  );
+
+  const handleSendToFindLove = useCallback(
+    async (profileId: string) => {
+      const key = `love:${profileId}`;
+      if (!findLoveChat || sentChatIds[key]) return;
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      setSentChatIds((prev) => ({ ...prev, [key]: true }));
+      const shareText = `Check out this event: ${event.title}\n📍 ${formatEventLocation(event)}\n📅 ${formatDate(event.date)} · ${event.time}\nhttps://eventis.app/event/${event.id}`;
+      try {
+        setShareError("");
+        await findLoveChat.sendMessage(profileId, { kind: "text", text: shareText });
+        trackEvent(event, "share", source);
+      } catch {
+        setSentChatIds((prev) => ({ ...prev, [key]: false }));
+        setShareError("Couldn't send this event to FindLove. Please try again.");
+      }
+    },
+    [event, findLoveChat, sentChatIds, source, trackEvent]
   );
 
   const handleSendToAllChats = useCallback(async () => {
@@ -1140,6 +1164,17 @@ function EventShareSheet({ event, source, onClose, handleCopyLink, copyFeedback,
       );
     });
   }, [conversations, chatSearch, getContact]);
+
+  const filteredLoveConnections = useMemo(() => {
+    if (!chatSearch.trim()) return loveConnections;
+    const q = chatSearch.toLowerCase();
+    return loveConnections.filter(
+      (p) =>
+        p.username.toLowerCase().includes(q) ||
+        (p.city ?? "").toLowerCase().includes(q) ||
+        (p.neighborhood ?? "").toLowerCase().includes(q),
+    );
+  }, [loveConnections, chatSearch]);
 
   return (
     <Modal
@@ -1257,12 +1292,78 @@ function EventShareSheet({ event, source, onClose, handleCopyLink, copyFeedback,
             </Pressable>
           )}
 
-          {/* Chats List */}
+          {/* Chats & FindLove Connections List */}
           <ScrollView
             style={styles.shareChatsList}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
+            {filteredLoveConnections.length > 0 && findLoveChat ? (
+              <View style={{ marginBottom: 8 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 6 }}>
+                  <Ionicons name="heart" size={13} color="#DB2777" />
+                  <Text style={{ fontSize: 11.5, fontFamily: "Inter_700Bold", color: "#DB2777", letterSpacing: 0.4 }}>
+                    FINDLOVE CONNECTIONS
+                  </Text>
+                </View>
+                {filteredLoveConnections.map((profile) => {
+                  const isSent = sentChatIds[`love:${profile.id}`];
+                  return (
+                    <View
+                      key={`love-${profile.id}`}
+                      style={[
+                        styles.shareChatItem,
+                        { borderBottomColor: colors.border },
+                      ]}
+                    >
+                      <View style={styles.shareChatLeft}>
+                        {profile.imageUrl ? (
+                          <Image source={{ uri: profile.imageUrl }} style={styles.shareChatAvatar} />
+                        ) : (
+                          <View style={[styles.shareChatAvatarFallback, { backgroundColor: "#DB2777" }]}>
+                            <Text style={styles.shareChatAvatarLetter}>
+                              {profile.username.charAt(0).toUpperCase()}
+                            </Text>
+                          </View>
+                        )}
+                        <View style={styles.shareChatInfo}>
+                          <Text style={[styles.shareChatName, { color: colors.foreground }]} numberOfLines={1}>
+                            {profile.username}
+                          </Text>
+                          <Text style={[styles.shareChatDesc, { color: colors.mutedForeground }]} numberOfLines={1}>
+                            {profile.neighborhood || profile.city || "FindLove connection"}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <Pressable
+                        style={[
+                          styles.shareChatSendBtn,
+                          isSent
+                            ? { backgroundColor: colors.secondary, borderColor: colors.border }
+                            : { backgroundColor: "#DB2777", borderColor: "#DB2777" },
+                        ]}
+                        onPress={() => void handleSendToFindLove(profile.id)}
+                      >
+                        {isSent ? (
+                          <View style={styles.shareSentRow}>
+                            <Ionicons name="checkmark" size={13} color={colors.foreground} />
+                            <Text style={[styles.shareChatSendText, { color: colors.foreground }]}>
+                              Sent
+                            </Text>
+                          </View>
+                        ) : (
+                          <Text style={[styles.shareChatSendText, { color: "#FFFFFF" }]}>
+                            Send
+                          </Text>
+                        )}
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </View>
+            ) : null}
+
             {filteredConversations.length > 0 ? (
               filteredConversations.map((conv) => {
                 const contact = getContact(conv.contactId);
@@ -1320,13 +1421,13 @@ function EventShareSheet({ event, source, onClose, handleCopyLink, copyFeedback,
                   </View>
                 );
               })
-            ) : (
+            ) : filteredLoveConnections.length === 0 ? (
               <View style={styles.shareEmptyChats}>
                 <Text style={[styles.shareEmptyChatsText, { color: colors.mutedForeground }]}>
                   {chatSearch ? "No chats match your search." : "No chat history yet."}
                 </Text>
               </View>
-            )}
+            ) : null}
           </ScrollView>
 
           {/* Quick Instagram-style circular action icons */}

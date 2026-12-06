@@ -1,9 +1,15 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { BlurView } from "expo-blur";
+import { useFocusEffect, useRouter } from "expo-router";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   FlatList,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -14,17 +20,19 @@ import {
 } from "react-native";
 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
+import { mainTabBarHeight } from "@/constants/tabLayout";
 import { ReviewBanner } from "@/components/love/ReviewBanner";
 import { LoveProfileCard } from "@/components/LoveProfileCard";
 import { Skeleton } from "@/components/SkeletonLoader";
 import { AgeRangeSheet } from "@/components/love/AgeRangePicker";
-import { DiscoveryFilters } from "@/components/love/DiscoveryFilters";
+import { DiscoveryFilters, FilterChoiceSheet, type FilterOption } from "@/components/love/DiscoveryFilters";
 import { useConnectionActions } from "@/components/love/ConnectionRequests";
 import { useLoveConnect } from "@/components/love/UpgradePrompt";
 import { useFindLoveNotifications } from "@/context/FindLoveNotificationsContext";
 import type { LoveProfile } from "@/constants/loveProfiles";
 import { useLoveProfiles } from "@/context/LoveProfilesContext";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
+import { useTheme } from "@/context/ThemeContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import { useLoveMessageNavigation } from "@/hooks/useLoveMessageNavigation";
@@ -36,10 +44,18 @@ import {
   filterProfiles,
   type DiscoveryFilters as Filters,
 } from "@/utils/findLoveDiscovery";
+import {
+  countryName,
+  LOVE_COUNTRIES,
+  LOVE_INTERESTS,
+  LOVE_RELATIONSHIP_GOALS,
+} from "@/utils/findLoveProfile";
 
 /** FindLove's Home tab: the people grid with simplified discovery and search. */
 export default function HomeScreen() {
   const colors = useColors();
+  const { scheme } = useTheme();
+  const isDark = scheme === "dark";
   const router = useRouter();
   const insets = useAppSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -52,6 +68,7 @@ export default function HomeScreen() {
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [ageSheetOpen, setAgeSheetOpen] = useState(false);
+  const [activeSheet, setActiveSheet] = useState<"goal" | "country" | "area" | "interest" | null>(null);
   const [filters, setFilters] = useState<Filters>(defaultFilters);
   const [slideshowTick, setSlideshowTick] = useState(0);
   const [disconnectTarget, setDisconnectTarget] = useState<{
@@ -60,6 +77,89 @@ export default function HomeScreen() {
   } | null>(null);
   const deferredQuery = useDeferredValue(query);
   const place = "around the world";
+
+  // Eventis-style auto-hiding top header with a permanently pinned filters bar underneath.
+  const [topBarHeight, setTopBarHeight] = useState(() => insets.top + 52);
+  const [pinnedHeight, setPinnedHeight] = useState(50);
+  const chromeProgress = useRef(new Animated.Value(0)).current;
+  const chromeHiddenRef = useRef(false);
+  const lastScrollYRef = useRef(0);
+  const scrollAnchorYRef = useRef(0);
+  const scrollDirRef = useRef<"up" | "down" | null>(null);
+
+  const setChromeHidden = useCallback(
+    (hidden: boolean) => {
+      if (chromeHiddenRef.current === hidden) return;
+      chromeHiddenRef.current = hidden;
+      Animated.timing(chromeProgress, {
+        toValue: hidden ? 1 : 0,
+        duration: 210,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: Platform.OS !== "web",
+      }).start();
+    },
+    [chromeProgress],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      setChromeHidden(false);
+    }, [setChromeHidden]),
+  );
+
+  const handleFeedScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const y = event.nativeEvent.contentOffset.y;
+      const prevY = lastScrollYRef.current;
+      lastScrollYRef.current = y;
+
+      if (y <= 48 || searchOpen) {
+        scrollAnchorYRef.current = Math.max(0, y);
+        scrollDirRef.current = null;
+        setChromeHidden(false);
+        return;
+      }
+
+      const delta = y - prevY;
+      if (Math.abs(delta) < 1) return;
+
+      const dir: "up" | "down" = delta > 0 ? "down" : "up";
+      if (scrollDirRef.current !== dir) {
+        scrollDirRef.current = dir;
+        scrollAnchorYRef.current = prevY;
+      }
+
+      const distanceFromAnchor = y - scrollAnchorYRef.current;
+      if (dir === "down" && distanceFromAnchor > 18) {
+        setChromeHidden(true);
+      } else if (dir === "up" && distanceFromAnchor < -12) {
+        setChromeHidden(false);
+      }
+    },
+    [searchOpen, setChromeHidden],
+  );
+
+  const topBarTranslateY = chromeProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -(topBarHeight + 4)],
+  });
+  const pinnedTranslateY = chromeProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -Math.max(0, topBarHeight - insets.top)],
+  });
+  const glassBg =
+    Platform.OS === "ios"
+      ? "transparent"
+      : isDark
+        ? "rgba(0, 0, 0, 0.82)"
+        : "rgba(253, 242, 247, 0.90)";
+  const glassBorder = isDark
+    ? "rgba(255, 255, 255, 0.10)"
+    : "rgba(10, 16, 34, 0.08)";
+  const webBlurStyle =
+    Platform.OS === "web"
+      ? ({ backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)" } as any)
+      : undefined;
 
   // Single shared slideshow clock so every visible card switches its background photo at the exact same time,
   // with a randomized interval so the moment of switching stays fresh and unpredictable.
@@ -90,13 +190,13 @@ export default function HomeScreen() {
   const gridWidth = Math.min(width - horizontalPadding * 2, MAX_GRID_WIDTH);
   const cellWidth = (gridWidth - GRID_GAP * (columns - 1)) / columns;
   const coverHeight = useMemo(() => {
-    const topBarHeight = insets.top + 52;
-    const tabBarHeight = 58 + insets.bottom;
-    const headerHeight = 84;
-    const availableGridHeight = height - topBarHeight - tabBarHeight - headerHeight;
+    const headerEstimate = insets.top + 52;
+    const tabBarHeight = mainTabBarHeight(insets.bottom);
+    const filterEstimate = 64;
+    const availableGridHeight = height - headerEstimate - tabBarHeight - filterEstimate;
     const targetRowHeight = Math.floor((availableGridHeight - GRID_GAP * 2) / 2);
-    // Card body below cover is ~108px; clamp coverHeight so it always looks balanced and fits 2x2.
-    return Math.max(88, Math.min(134, targetRowHeight - 108));
+    // Card body below cover is ~114px; clamp coverHeight so portraits look rich and balanced.
+    return Math.max(112, Math.min(156, targetRowHeight - 114));
   }, [height, insets.top, insets.bottom]);
 
   const filteredProfiles = useMemo(() => {
@@ -123,8 +223,78 @@ export default function HomeScreen() {
     setFilters(defaultFilters);
   };
 
+  const countryOptions = useMemo<FilterOption[]>(() => {
+    const counts = new Map<string, number>();
+    for (const p of profiles) {
+      if (p.country) counts.set(p.country, (counts.get(p.country) ?? 0) + 1);
+    }
+    return LOVE_COUNTRIES.map((c) => {
+      const count = counts.get(c.code) ?? 0;
+      return {
+        value: c.code,
+        label: c.name,
+        subtitle: count > 0 ? String(count) : undefined,
+      };
+    }).sort((a, b) => (counts.get(b.value) ?? 0) - (counts.get(a.value) ?? 0) || a.label.localeCompare(b.label));
+  }, [profiles]);
+
+  const goalOptions = useMemo<FilterOption[]>(() => {
+    const counts = new Map<string, number>();
+    for (const p of profiles) {
+      if (p.relationshipGoal) {
+        counts.set(p.relationshipGoal, (counts.get(p.relationshipGoal) ?? 0) + 1);
+      }
+    }
+    return LOVE_RELATIONSHIP_GOALS.map((goal) => {
+      const count = counts.get(goal) ?? 0;
+      return {
+        value: goal,
+        label: goal,
+        subtitle: count > 0 ? String(count) : undefined,
+      };
+    });
+  }, [profiles]);
+
+  const areaOptions = useMemo<FilterOption[]>(() => {
+    const counts = new Map<string, number>();
+    for (const p of profiles) {
+      if (filters.country && p.country !== filters.country) continue;
+      const area = (p.neighborhood || p.city || "").trim();
+      if (area) counts.set(area, (counts.get(area) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([area, count]) => ({
+        value: area,
+        label: area,
+        subtitle: String(count),
+      }));
+  }, [profiles, filters.country]);
+
+  const interestOptions = useMemo<FilterOption[]>(() => {
+    const counts = new Map<string, number>();
+    for (const p of profiles) {
+      for (const item of p.interests) {
+        const clean = item.trim();
+        if (clean) counts.set(clean, (counts.get(clean) ?? 0) + 1);
+      }
+    }
+    const allNames = new Set<string>([...LOVE_INTERESTS, ...counts.keys()]);
+    return [...allNames]
+      .map((name) => {
+        const count = counts.get(name) ?? 0;
+        return {
+          value: name,
+          label: name,
+          subtitle: count > 0 ? String(count) : undefined,
+        };
+      })
+      .sort((a, b) => (counts.get(b.value) ?? 0) - (counts.get(a.value) ?? 0) || a.label.localeCompare(b.label));
+  }, [profiles]);
+
   const toggleSearch = () => {
     if (searchOpen) setQuery("");
+    setChromeHidden(false);
     setSearchOpen((open) => !open);
   };
 
@@ -160,25 +330,133 @@ export default function HomeScreen() {
     </View>
   ), [accept, cellWidth, connectWithNote, coverHeight, getConnectionStatus, openChat, openProfile, slideshowTick]);
 
-  const topBar = (
+  const floatingChrome = (
     <>
-      <HomeTopBar
-        searchOpen={searchOpen}
-        onSearch={toggleSearch}
-        onNotifications={openNotifications}
-        // Private members already have everything; only Public members see the upgrade.
-        onUpgrade={accountType === "private" ? undefined : openUpgrade}
-      />
-      <ReviewBanner />
+      {/* Status-bar backdrop that smoothly masks cards when the top bar hides */}
+      {insets.top > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.statusBarCap,
+            {
+              height: insets.top,
+              backgroundColor: colors.background,
+              opacity: chromeProgress,
+            },
+          ]}
+        />
+      ) : null}
+
+      {/* Floating Eventis-style auto-hiding Glass Top Bar */}
+      <Animated.View
+        onLayout={(e) => {
+          const next = Math.round(e.nativeEvent.layout.height);
+          if (next > 0 && Math.abs(next - topBarHeight) > 1) {
+            setTopBarHeight(next);
+          }
+        }}
+        style={[
+          styles.floatingTopHeader,
+          {
+            backgroundColor: glassBg,
+            borderBottomColor: glassBorder,
+            transform: [{ translateY: topBarTranslateY }],
+          },
+          webBlurStyle,
+        ]}
+      >
+        {Platform.OS === "ios" ? (
+          <BlurView
+            intensity={85}
+            tint={isDark ? "dark" : "light"}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
+        ) : null}
+        <HomeTopBar
+          searchOpen={searchOpen}
+          onSearch={toggleSearch}
+          onNotifications={openNotifications}
+          // Private members already have everything; only Public members see the upgrade.
+          onUpgrade={accountType === "private" ? undefined : openUpgrade}
+        />
+        <ReviewBanner />
+      </Animated.View>
+
+      {/* Permanently pinned Filters (+ Search bar when open); glides cleanly up to status bar on scroll */}
+      <Animated.View
+        onLayout={(e) => {
+          const next = Math.round(e.nativeEvent.layout.height);
+          if (next > 0 && Math.abs(next - pinnedHeight) > 1) {
+            setPinnedHeight(next);
+          }
+        }}
+        style={[
+          styles.pinnedFiltersBar,
+          {
+            top: topBarHeight,
+            backgroundColor: glassBg,
+            borderBottomColor: glassBorder,
+            paddingHorizontal: horizontalPadding,
+            transform: [{ translateY: pinnedTranslateY }],
+          },
+          webBlurStyle,
+        ]}
+      >
+        {Platform.OS === "ios" ? (
+          <BlurView
+            intensity={85}
+            tint={isDark ? "dark" : "light"}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
+        ) : null}
+        <View style={styles.pinnedInner}>
+          {searchOpen ? (
+            <View style={[styles.searchBox, { backgroundColor: colors.input, borderColor: colors.border }]}>
+              <Ionicons name="search-outline" size={20} color={colors.mutedForeground} />
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Search username, area, interests..."
+                placeholderTextColor={colors.mutedForeground}
+                style={[styles.searchInput, { color: colors.foreground }]}
+                returnKeyType="search"
+                autoCapitalize="none"
+                autoFocus
+                accessibilityLabel="Search Love profiles"
+              />
+              {query ? (
+                <Pressable onPress={() => setQuery("")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear search">
+                  <Ionicons name="close-circle" size={20} color={colors.mutedForeground} />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+
+          <DiscoveryFilters
+            filters={filters}
+            onChange={setFilters}
+            onOpenAgeRange={() => setAgeSheetOpen(true)}
+            onOpenGoal={() => setActiveSheet("goal")}
+            onOpenCountry={() => setActiveSheet("country")}
+            onOpenArea={() => setActiveSheet("area")}
+            onOpenInterest={() => setActiveSheet("interest")}
+            hasActiveFilters={filtering}
+            onClear={clearFilters}
+          />
+        </View>
+      </Animated.View>
     </>
   );
+
+  const listTopInset = topBarHeight + pinnedHeight;
 
   if (isLoading && profiles.length === 0) {
     return (
       <View style={[styles.root, { backgroundColor: colors.background }]}>
-        {topBar}
-        <View style={[styles.loadingContent, { paddingHorizontal: horizontalPadding }]}>
-          <Skeleton height={34} borderRadius={17} />
+        {floatingChrome}
+        <View style={[styles.loadingContent, { paddingHorizontal: horizontalPadding, paddingTop: listTopInset + 10 }]}>
           {[0, 1].map((row) => (
             <View key={row} style={[styles.columnRow, styles.loadingGap]}>
               <Skeleton width={cellWidth} height={coverHeight + 108} borderRadius={16} />
@@ -192,7 +470,7 @@ export default function HomeScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      {topBar}
+      {floatingChrome}
       <FlatList
         key={`love-grid-${columns}`}
         data={filteredProfiles}
@@ -201,42 +479,28 @@ export default function HomeScreen() {
         keyExtractor={(item) => item.id}
         renderItem={renderProfile}
         columnWrapperStyle={styles.columnRow}
-        contentContainerStyle={[styles.listContent, { paddingHorizontal: horizontalPadding }]}
+        contentContainerStyle={[
+          styles.listContent,
+          {
+            paddingHorizontal: horizontalPadding,
+            paddingTop: listTopInset + 8,
+            paddingBottom: mainTabBarHeight(insets.bottom) + 18,
+          },
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refreshAll} tintColor={colors.primary} />}
+        onScroll={handleFeedScroll}
+        scrollEventThrottle={16}
+        refreshControl={
+          <RefreshControl
+            refreshing={isLoading}
+            onRefresh={refreshAll}
+            tintColor={colors.primary}
+            progressViewOffset={listTopInset}
+          />
+        }
         ListHeaderComponent={
           <View style={styles.header}>
-            {searchOpen ? (
-              <View style={[styles.searchBox, { backgroundColor: colors.input, borderColor: colors.border }]}>
-                <Ionicons name="search-outline" size={20} color={colors.mutedForeground} />
-                <TextInput
-                  value={query}
-                  onChangeText={setQuery}
-                  placeholder="Search username, area, interests..."
-                  placeholderTextColor={colors.mutedForeground}
-                  style={[styles.searchInput, { color: colors.foreground }]}
-                  returnKeyType="search"
-                  autoCapitalize="none"
-                  autoFocus
-                  accessibilityLabel="Search Love profiles"
-                />
-                {query ? (
-                  <Pressable onPress={() => setQuery("")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear search">
-                    <Ionicons name="close-circle" size={20} color={colors.mutedForeground} />
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
-
-            <DiscoveryFilters
-              filters={filters}
-              onChange={setFilters}
-              onOpenAgeRange={() => setAgeSheetOpen(true)}
-              hasActiveFilters={filtering}
-              onClear={clearFilters}
-            />
-
             {filters.ageRange && ageSearch.error ? (
               <View style={[styles.errorBanner, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
                 <Ionicons name="cloud-offline-outline" size={20} color={colors.warning} />
@@ -309,11 +573,63 @@ export default function HomeScreen() {
         }}
         onClose={() => setAgeSheetOpen(false)}
       />
+      <FilterChoiceSheet
+        visible={activeSheet === "goal"}
+        title="Looking for"
+        anyLabel="Any relationship goal"
+        placeholder="Search relationship goals…"
+        options={goalOptions}
+        selected={filters.relationshipGoal}
+        onSelect={(relationshipGoal) =>
+          setFilters((current) => ({ ...current, relationshipGoal }))
+        }
+        onClose={() => setActiveSheet(null)}
+      />
+      <FilterChoiceSheet
+        visible={activeSheet === "country"}
+        title="Country"
+        anyLabel="Anywhere in the world"
+        placeholder="Search countries…"
+        options={countryOptions}
+        selected={filters.country}
+        onSelect={(country) =>
+          setFilters((current) => ({
+            ...current,
+            country,
+            neighborhood: country !== current.country ? undefined : current.neighborhood,
+          }))
+        }
+        onClose={() => setActiveSheet(null)}
+      />
+      <FilterChoiceSheet
+        visible={activeSheet === "area"}
+        title={filters.country ? `Area in ${countryName(filters.country) ?? filters.country}` : "Area / City"}
+        anyLabel="Any area"
+        placeholder="Search cities or neighborhoods…"
+        options={areaOptions}
+        selected={filters.neighborhood}
+        onSelect={(neighborhood) =>
+          setFilters((current) => ({ ...current, neighborhood }))
+        }
+        onClose={() => setActiveSheet(null)}
+      />
+      <FilterChoiceSheet
+        visible={activeSheet === "interest"}
+        title="Interests"
+        anyLabel="Any interest"
+        placeholder="Search interests…"
+        options={interestOptions}
+        selected={filters.interest}
+        onSelect={(interest) =>
+          setFilters((current) => ({ ...current, interest }))
+        }
+        onClose={() => setActiveSheet(null)}
+      />
       <ChatConfirmDialog
         visible={!!disconnectTarget}
         title={
           disconnectTarget?.mode === "unconnect"
-            ? `Unconnect from ${disconnectTarget.profile.username}?`
+            ? `Disconnect from ${disconnectTarget.profile.username}?`
             : "Cancel this request?"
         }
         description={
@@ -321,7 +637,7 @@ export default function HomeScreen() {
             ? `You and ${disconnectTarget.profile.username} will no longer be connected on FindLove.`
             : `${disconnectTarget?.profile.username ?? "This member"} will no longer see your connection request.`
         }
-        confirmLabel={disconnectTarget?.mode === "unconnect" ? "Unconnect" : "Cancel request"}
+        confirmLabel={disconnectTarget?.mode === "unconnect" ? "Disconnect" : "Cancel request"}
         destructive
         onConfirm={() => {
           const target = disconnectTarget;
@@ -405,7 +721,36 @@ const MAX_GRID_WIDTH = 1080;
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  topBar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 4 },
+  statusBarCap: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 22,
+  },
+  floatingTopHeader: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 20,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  pinnedFiltersBar: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    zIndex: 18,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  pinnedInner: {
+    width: "100%",
+    maxWidth: MAX_GRID_WIDTH,
+    alignSelf: "center",
+  },
+  topBar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 8 },
   bellBadge: {
     position: "absolute",
     top: -4,

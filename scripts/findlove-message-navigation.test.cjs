@@ -118,6 +118,7 @@ function verificationScreen(status) {
     "@/components/profile/ProfileSection": { InlineError: "Error", SectionState: "State" },
     "@/constants/legal": {},
     "@/context/AuthContext": { useAuth: () => ({ user: { id: "alice" } }) },
+    "@/context/FindLovePasscodeContext": { useFindLovePasscode: () => ({ hasPasscode: false, hasSeenSetupPrompt: true, isLoading: false }) },
     "@/context/MyLoveProfileContext": { useMyLoveProfile: () => ({ ...access, verification: { status } }) },
     "@/hooks/useColors": { useColors: () => ({}) },
     "@/services/organiserService": {},

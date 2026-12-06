@@ -5,6 +5,7 @@ import {
   Animated,
   Easing,
   Image,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -19,7 +20,7 @@ import { useColors } from "@/hooks/useColors";
 interface LoveProfileCardProps {
   profile: LoveProfile;
   connectionStatus: LoveConnectionStatus;
-  /** Computed by the Home grid so 4 full cards (2x2) fit in the viewport at once. */
+  /** Computed by the Home grid so cards have rich, balanced portrait proportions. */
   coverHeight?: number;
   /** Shared pulse from the Home grid so all visible cards switch background photos at the exact same time. */
   slideshowTick?: number;
@@ -59,10 +60,63 @@ function pickNextPhotoIndex(current: number, total: number): number {
   return next;
 }
 
+const COUNTRY_NAMES: Record<string, string> = {
+  RW: "Rwanda",
+  KE: "Kenya",
+  UG: "Uganda",
+  TZ: "Tanzania",
+  BI: "Burundi",
+  CD: "DR Congo",
+  ZA: "South Africa",
+  NG: "Nigeria",
+  GH: "Ghana",
+  ET: "Ethiopia",
+  US: "United States",
+  GB: "United Kingdom",
+  CA: "Canada",
+  FR: "France",
+  DE: "Germany",
+  BE: "Belgium",
+  NL: "Netherlands",
+  AE: "UAE",
+};
+
+function knownLocation(profile: Pick<LoveProfile, "neighborhood" | "city" | "country">): string {
+  const area = profile.neighborhood?.trim();
+  const city = profile.city?.trim();
+  const country = profile.country ? COUNTRY_NAMES[profile.country.toUpperCase()] ?? profile.country : "";
+  if (area && city && area.toLowerCase() !== city.toLowerCase()) {
+    return `${area}, ${city}`;
+  }
+  return area || city || country || "";
+}
+
+function compactPresence(profile: Pick<LoveProfile, "isOnline" | "lastActiveAt">): {
+  kind: "online" | "recent" | "away";
+  label: string | null;
+} {
+  const at = profile.lastActiveAt ? Date.parse(profile.lastActiveAt) : Number.NaN;
+  if (!Number.isNaN(at)) {
+    const ageMs = Date.now() - at;
+    if (ageMs <= 5 * 60 * 1000) return { kind: "online", label: "Online" };
+    if (ageMs <= 24 * 60 * 60 * 1000) {
+      const mins = Math.max(1, Math.floor(ageMs / 60000));
+      return {
+        kind: "recent",
+        label: mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h`,
+      };
+    }
+    return { kind: "away", label: null };
+  }
+  return profile.isOnline
+    ? { kind: "online", label: "Online" }
+    : { kind: "away", label: null };
+}
+
 function LoveProfileCardComponent({
   profile,
   connectionStatus,
-  coverHeight = 114,
+  coverHeight = 132,
   slideshowTick = 0,
   onOpen,
   onConnect,
@@ -73,6 +127,7 @@ function LoveProfileCardComponent({
   const colors = useColors();
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [failedUrls, setFailedUrls] = useState<Record<string, true>>({});
+  const useNative = Platform.OS !== "web";
 
   // Background images: dedicated background picture first, then extra registration photos,
   // plus primary profile photo in the rotation so every multi-photo profile animates smoothly.
@@ -126,9 +181,7 @@ function LoveProfileCardComponent({
     setFailedUrls((current) => (current[uri] ? current : { ...current, [uri]: true }));
   }, []);
 
-  // Synchronized slideshow switch:
-  // All visible cards switch at the exact same instant whenever the shared `slideshowTick` increments,
-  // while still choosing an unpredictable next photo and varied transition animation.
+  // Synchronized slideshow switch across visible cards.
   useEffect(() => {
     const count = backgroundPhotos.length;
     if (slideshowTick === lastHandledTickRef.current) return;
@@ -155,20 +208,20 @@ function LoveProfileCardComponent({
         toValue: 1,
         duration: 650,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: useNative,
       }),
       Animated.timing(motionAnim, {
         toValue: 1,
         duration: 750,
         easing: Easing.out(Easing.quad),
-        useNativeDriver: true,
+        useNativeDriver: useNative,
       }),
     ]);
     activeAnimRef.current = composite;
     composite.start(({ finished }) => {
       if (finished) setPreviousIndex(null);
     });
-  }, [slideshowTick, backgroundPhotos.length, fadeAnim, motionAnim]);
+  }, [slideshowTick, backgroundPhotos.length, fadeAnim, motionAnim, useNative]);
 
   useEffect(() => {
     return () => {
@@ -183,7 +236,7 @@ function LoveProfileCardComponent({
           {
             scale: motionAnim.interpolate({
               inputRange: [0, 1],
-              outputRange: [1.12, 1],
+              outputRange: [1.1, 1],
             }),
           },
         ];
@@ -192,7 +245,7 @@ function LoveProfileCardComponent({
           {
             scale: motionAnim.interpolate({
               inputRange: [0, 1],
-              outputRange: [0.94, 1],
+              outputRange: [0.95, 1],
             }),
           },
         ];
@@ -201,7 +254,7 @@ function LoveProfileCardComponent({
           {
             translateX: motionAnim.interpolate({
               inputRange: [0, 1],
-              outputRange: [20, 0],
+              outputRange: [18, 0],
             }),
           },
         ];
@@ -210,7 +263,7 @@ function LoveProfileCardComponent({
           {
             translateX: motionAnim.interpolate({
               inputRange: [0, 1],
-              outputRange: [-20, 0],
+              outputRange: [-18, 0],
             }),
           },
         ];
@@ -219,7 +272,7 @@ function LoveProfileCardComponent({
           {
             translateY: motionAnim.interpolate({
               inputRange: [0, 1],
-              outputRange: [14, 0],
+              outputRange: [12, 0],
             }),
           },
         ];
@@ -235,6 +288,9 @@ function LoveProfileCardComponent({
   const isPending = connectionStatus === "pending";
   const isConnected = connectionStatus === "connected";
   const isReceived = connectionStatus === "received";
+
+  const presence = compactPresence(profile);
+  const locationText = knownLocation(profile);
 
   function handleConnect(event: GestureResponderEvent) {
     event.stopPropagation();
@@ -254,36 +310,49 @@ function LoveProfileCardComponent({
     onMessage();
   }
 
-  // The card is narrow, so it shows two interests and a count of the rest.
   const shownInterests = profile.interests.slice(0, MAX_CARD_INTERESTS);
   const moreInterests = profile.interests.length - shownInterests.length;
 
-  // Connect → Pending → Connected, or Accept when they asked first.
   const status = isConnected
-    ? { icon: "checkmark" as const, label: "Connected" }
+    ? { icon: "person-remove-outline" as const, label: "Disconnect" }
     : isPending
       ? { icon: "time-outline" as const, label: "Pending" }
       : isReceived
-        ? { icon: "checkmark" as const, label: "Accept" }
-        : { icon: "person-add-outline" as const, label: "Connect" };
+        ? { icon: "heart" as const, label: "Accept" }
+        : { icon: "heart-outline" as const, label: "Connect" };
   const statusStyle = isConnected
-    ? { background: colors.glass, border: colors.primary, text: colors.primary }
+    ? {
+        background: colors.secondary,
+        border: colors.border,
+        text: colors.mutedForeground,
+      }
     : isPending
-      ? { background: "transparent", border: colors.border, text: colors.mutedForeground }
-      : { background: colors.primary, border: colors.primary, text: "#FFFFFF" };
+      ? {
+          background: colors.secondary,
+          border: colors.border,
+          text: colors.mutedForeground,
+        }
+      : {
+          background: colors.primary,
+          border: colors.primary,
+          text: "#FFFFFF",
+        };
 
   return (
     <Pressable
       onPress={onOpen}
       accessibilityRole="button"
       accessibilityLabel={`View ${profile.username}'s profile`}
-      // A slight press-in shows the whole card opens the profile.
       style={({ pressed }) => [
         styles.card,
-        { backgroundColor: colors.card, borderColor: colors.border, transform: [{ scale: pressed ? 0.97 : 1 }] },
+        {
+          backgroundColor: colors.card,
+          borderColor: colors.border,
+          transform: [{ scale: pressed ? 0.975 : 1 }],
+        },
       ]}
     >
-      {/* Auto-switching Background Cover Image */}
+      {/* Auto-switching Cover Portrait with Story Progress Bars & Live Overlays */}
       <View style={[styles.coverWrap, { height: coverHeight, backgroundColor: colors.secondary }]}>
         {previousCoverUri ? (
           <Image
@@ -314,30 +383,28 @@ function LoveProfileCardComponent({
           </View>
         )}
 
-        {/* Subtle gradient scrim so overlay elements stay crisp */}
+        {/* Rich editorial gradient scrim for top/bottom legibility */}
         <LinearGradient
-          colors={["rgba(0,0,0,0.22)", "rgba(0,0,0,0)", "rgba(0,0,0,0.42)"]}
-          locations={[0, 0.45, 1]}
+          colors={["rgba(0,0,0,0.34)", "rgba(0,0,0,0)", "rgba(0,0,0,0.52)"]}
+          locations={[0, 0.42, 1]}
           style={StyleSheet.absoluteFill}
           pointerEvents="none"
         />
 
-        {/* Top overlay: multi-photo dots on left + membership badge on right */}
+        {/* Top overlay row: live presence badge on left + membership icon on right */}
         <View style={styles.coverTopRow} pointerEvents="none">
-          {backgroundPhotos.length > 1 ? (
-            <View style={styles.photoDots}>
-              {backgroundPhotos.slice(0, 5).map((uri, idx) => {
-                const isCurrent = idx === activeIndex % Math.min(backgroundPhotos.length, 5);
-                return (
-                  <View
-                    key={`${uri}-${idx}`}
-                    style={[
-                      styles.photoDot,
-                      isCurrent ? styles.photoDotActive : styles.photoDotInactive,
-                    ]}
-                  />
-                );
-              })}
+          {presence.label ? (
+            <View style={styles.presencePill}>
+              <View
+                style={[
+                  styles.presenceDot,
+                  {
+                    backgroundColor:
+                      presence.kind === "online" ? "#22C55E" : "#FBBF24",
+                  },
+                ]}
+              />
+              <Text style={styles.presenceText}>{presence.label}</Text>
             </View>
           ) : (
             <View />
@@ -349,7 +416,18 @@ function LoveProfileCardComponent({
       {/* Card Body with Overlapping Circular Profile Picture */}
       <View style={styles.body}>
         <View style={styles.identityRow}>
-          <View style={[styles.avatarRing, { backgroundColor: colors.card, borderColor: colors.card }]}>
+          <View
+            style={[
+              styles.avatarRing,
+              {
+                backgroundColor: colors.card,
+                borderColor:
+                  presence.kind === "online" || isConnected
+                    ? colors.primary
+                    : colors.card,
+              },
+            ]}
+          >
             {profile.imageUrl && !avatarFailed ? (
               <Image
                 source={{ uri: profile.imageUrl }}
@@ -365,7 +443,7 @@ function LoveProfileCardComponent({
                 </Text>
               </View>
             )}
-            {profile.isOnline ? (
+            {presence.kind === "online" ? (
               <View style={[styles.onlineDot, { borderColor: colors.card }]} />
             ) : null}
           </View>
@@ -375,31 +453,54 @@ function LoveProfileCardComponent({
               <Text style={[styles.name, { color: colors.foreground }]} numberOfLines={1}>
                 {profile.username}
               </Text>
-              {profile.verified ? <Ionicons name="checkmark-circle" size={13} color="#3B82F6" /> : null}
+              {profile.verified ? (
+                <Ionicons name="checkmark-circle" size={14} color="#3B82F6" />
+              ) : null}
             </View>
-            <Text style={[styles.location, { color: colors.mutedForeground }]} numberOfLines={1}>
-              {profile.city}
-            </Text>
+            <View style={styles.locationRow}>
+              {locationText ? (
+                <Ionicons
+                  name="location-outline"
+                  size={10.5}
+                  color={colors.mutedForeground}
+                />
+              ) : null}
+              <Text style={[styles.location, { color: colors.mutedForeground }]} numberOfLines={1}>
+                {locationText || "FindLove member"}
+              </Text>
+            </View>
           </View>
         </View>
 
-        {/* Fixed height, even when empty, so cards in a row line up. */}
+        {/* Rounded Rose-Tinted Interest Pills (fixed height so grid rows align) */}
         <View
           style={styles.interests}
           accessibilityLabel={shownInterests.length ? `Interests: ${profile.interests.join(", ")}` : undefined}
         >
           {shownInterests.map((interest) => (
-            <View key={interest} style={[styles.chip, { backgroundColor: colors.secondary }]}>
+            <View
+              key={interest}
+              style={[
+                styles.chip,
+                {
+                  backgroundColor: `${colors.primary}14`,
+                  borderColor: `${colors.primary}26`,
+                },
+              ]}
+            >
               <Text style={[styles.chipText, { color: colors.primary }]} numberOfLines={1}>
                 {interest}
               </Text>
             </View>
           ))}
           {moreInterests > 0 ? (
-            <Text style={[styles.more, { color: colors.mutedForeground }]}>+{moreInterests}</Text>
+            <View style={[styles.morePill, { backgroundColor: colors.secondary }]}>
+              <Text style={[styles.more, { color: colors.mutedForeground }]}>+{moreInterests}</Text>
+            </View>
           ) : null}
         </View>
 
+        {/* Balanced Action Row: Primary Pill + Complementary Message Circle */}
         <View style={styles.actions}>
           <Pressable
             onPress={handleConnect}
@@ -410,8 +511,8 @@ function LoveProfileCardComponent({
               isPending
                 ? `Cancel pending request to ${profile.username}`
                 : isConnected
-                ? `Unconnect from ${profile.username}`
-                : `${status.label} ${profile.username}`
+                  ? `Disconnect from ${profile.username}`
+                  : `${status.label} ${profile.username}`
             }
             accessibilityState={{
               disabled: (isPending && !onCancelPending) || (isConnected && !onUnconnect),
@@ -421,11 +522,11 @@ function LoveProfileCardComponent({
               {
                 borderColor: statusStyle.border,
                 backgroundColor: statusStyle.background,
-                opacity: pressed ? 0.8 : 1,
+                opacity: pressed ? 0.82 : 1,
               },
             ]}
           >
-            <Ionicons name={status.icon} size={13} color={statusStyle.text} />
+            <Ionicons name={status.icon} size={13.5} color={statusStyle.text} />
             <Text style={[styles.actionText, { color: statusStyle.text }]} numberOfLines={1}>
               {status.label}
             </Text>
@@ -437,10 +538,23 @@ function LoveProfileCardComponent({
             accessibilityLabel={`Message ${profile.username}`}
             style={({ pressed }) => [
               styles.messageButton,
-              { backgroundColor: colors.primary, opacity: pressed ? 0.8 : 1 },
+              isConnected
+                ? {
+                    backgroundColor: colors.primary,
+                    borderColor: colors.primary,
+                  }
+                : {
+                    backgroundColor: `${colors.primary}16`,
+                    borderColor: `${colors.primary}38`,
+                  },
+              { opacity: pressed ? 0.8 : 1 },
             ]}
           >
-            <Ionicons name="chatbubble-outline" size={14} color="#FFFFFF" />
+            <Ionicons
+              name={isConnected ? "chatbubble-ellipses" : "chatbubble-ellipses-outline"}
+              size={15}
+              color={isConnected ? "#FFFFFF" : colors.primary}
+            />
           </Pressable>
         </View>
       </View>
@@ -455,10 +569,15 @@ export const LoveProfileCard = memo(LoveProfileCardComponent);
 const styles = StyleSheet.create({
   card: {
     flex: 1,
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 20,
+    borderWidth: 1,
     overflow: "hidden",
-    marginBottom: 10,
+    marginBottom: 11,
+    shadowColor: "#000000",
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
   },
   coverWrap: {
     width: "100%",
@@ -470,74 +589,72 @@ const styles = StyleSheet.create({
   },
   coverTopRow: {
     position: "absolute",
-    top: 7,
-    left: 7,
-    right: 7,
+    top: 8,
+    left: 8,
+    right: 8,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
-  photoDots: {
+  presencePill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 3,
-    backgroundColor: "rgba(0,0,0,0.34)",
-    paddingHorizontal: 5,
+    gap: 4,
+    backgroundColor: "rgba(0, 0, 0, 0.44)",
+    paddingHorizontal: 7,
     paddingVertical: 3,
-    borderRadius: 99,
+    borderRadius: 999,
   },
-  photoDot: {
-    height: 4,
-    borderRadius: 2,
+  presenceDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
-  photoDotActive: {
-    width: 11,
-    backgroundColor: "#FFFFFF",
-  },
-  photoDotInactive: {
-    width: 4,
-    backgroundColor: "rgba(255,255,255,0.5)",
+  presenceText: {
+    color: "#FFFFFF",
+    fontSize: 9.5,
+    fontFamily: "Inter_600SemiBold",
   },
   fallback: { alignItems: "center", justifyContent: "center" },
   body: {
-    paddingHorizontal: 8,
-    paddingTop: 5,
-    paddingBottom: 8,
+    paddingHorizontal: 10,
+    paddingTop: 6,
+    paddingBottom: 10,
   },
   identityRow: {
     flexDirection: "row",
     alignItems: "flex-end",
-    gap: 7,
-    minHeight: 32,
+    gap: 8,
+    minHeight: 34,
   },
   avatarRing: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     borderWidth: 2.5,
-    marginTop: -24,
+    marginTop: -26,
     position: "relative",
     shadowColor: "#000",
-    shadowOpacity: 0.18,
-    shadowRadius: 4,
+    shadowOpacity: 0.2,
+    shadowRadius: 5,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 3,
+    elevation: 4,
   },
   avatarImg: {
     width: "100%",
     height: "100%",
-    borderRadius: 21,
+    borderRadius: 23,
   },
   avatarInitials: {
-    fontSize: 14,
+    fontSize: 15,
     fontFamily: "Inter_700Bold",
   },
   onlineDot: {
     position: "absolute",
     right: -1,
     bottom: -1,
-    width: 11,
-    height: 11,
+    width: 12,
+    height: 12,
     borderRadius: 6,
     backgroundColor: "#22C55E",
     borderWidth: 2,
@@ -548,38 +665,51 @@ const styles = StyleSheet.create({
     paddingBottom: 1,
   },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 3 },
-  name: { flexShrink: 1, fontSize: 13, fontFamily: "Inter_700Bold", letterSpacing: -0.2 },
-  location: { fontSize: 10.5, fontFamily: "Inter_500Medium", marginTop: 1 },
+  name: { flexShrink: 1, fontSize: 13.5, fontFamily: "Inter_700Bold", letterSpacing: -0.2 },
+  locationRow: { flexDirection: "row", alignItems: "center", gap: 2, marginTop: 1.5 },
+  location: { flexShrink: 1, fontSize: 10.5, fontFamily: "Inter_500Medium" },
   interests: {
-    height: 19,
+    height: 22,
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    marginTop: 6,
+    marginTop: 7,
     overflow: "hidden",
   },
-  chip: { flexShrink: 1, borderRadius: 7, paddingHorizontal: 6, paddingVertical: 2 },
+  chip: {
+    flexShrink: 1,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+  },
   chipText: { fontSize: 9.5, fontFamily: "Inter_600SemiBold" },
+  morePill: {
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    paddingVertical: 2.5,
+  },
   more: { fontSize: 9.5, fontFamily: "Inter_600SemiBold" },
-  actions: { flexDirection: "row", gap: 5, marginTop: 7 },
+  actions: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8 },
   statusButton: {
     flex: 1,
     minWidth: 0,
-    minHeight: 32,
+    height: 34,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 3,
-    borderRadius: 10,
+    gap: 4,
+    borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 4,
+    paddingHorizontal: 8,
   },
   messageButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  actionText: { flexShrink: 1, fontSize: 11, fontFamily: "Inter_600SemiBold" },
+  actionText: { flexShrink: 1, fontSize: 11.5, fontFamily: "Inter_700Bold" },
 });
