@@ -1,16 +1,19 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
-import React, { useCallback, useState } from "react";
-import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Animated, Easing, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import type { LoveProfile } from "@/constants/loveProfiles";
+import { mainTabBarHeight } from "@/constants/tabLayout";
 import { useLoveProfilesState } from "@/context/LoveProfilesContext";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
+import { useTheme } from "@/context/ThemeContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
+import { useLoveMessageNavigation } from "@/hooks/useLoveMessageNavigation";
 import { LOVE_REQUEST_MESSAGE_MAX } from "@/utils/findLoveConnections";
 import { canConnect, cheapestPlan, formatMembershipPrice } from "@/utils/findLoveMembership";
 
@@ -157,16 +160,114 @@ export function ConnectNoteSheet({
 }
 
 /**
+ * Non-blocking confirmation pill shown after a 1-tap Connect request.
+ * Lets the user keep browsing uninterrupted or tap "Add note" to send their 1 intro message.
+ */
+function ConnectSentToast({
+  profile,
+  onAddNote,
+  onDismiss,
+}: {
+  profile: LoveProfile | null;
+  onAddNote: (profile: LoveProfile) => void;
+  onDismiss: () => void;
+}) {
+  const colors = useColors();
+  const { scheme } = useTheme();
+  const isDark = scheme === "dark";
+  const insets = useAppSafeAreaInsets();
+  const anim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!profile) {
+      anim.setValue(0);
+      return;
+    }
+    anim.setValue(0);
+    Animated.timing(anim, {
+      toValue: 1,
+      duration: 210,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== "web",
+    }).start();
+
+    const timer = setTimeout(() => {
+      Animated.timing(anim, {
+        toValue: 0,
+        duration: 180,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: Platform.OS !== "web",
+      }).start(({ finished }) => {
+        if (finished) onDismiss();
+      });
+    }, 3800);
+
+    return () => clearTimeout(timer);
+  }, [profile, anim, onDismiss]);
+
+  if (!profile) return null;
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[
+        styles.toastWrap,
+        { bottom: mainTabBarHeight(insets.bottom) + 10 },
+      ]}
+    >
+      <Animated.View
+        style={[
+          styles.toastCard,
+          {
+            backgroundColor: isDark ? "rgba(24, 24, 28, 0.96)" : "#FFFFFF",
+            borderColor: colors.border,
+            opacity: anim,
+            transform: [
+              {
+                translateY: anim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [14, 0],
+                }),
+              },
+            ],
+          },
+        ]}
+      >
+        <View style={[styles.toastIcon, { backgroundColor: `${colors.primary}1A` }]}>
+          <Ionicons name="checkmark" size={15} color={colors.primary} />
+        </View>
+        <Text style={[styles.toastText, { color: colors.foreground }]} numberOfLines={1}>
+          Request sent to {profile.username}
+        </Text>
+        <Pressable
+          onPress={() => onAddNote(profile)}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel={`Add note to ${profile.username}`}
+          style={({ pressed }) => [
+            styles.toastAction,
+            { backgroundColor: colors.primary, opacity: pressed ? 0.84 : 1 },
+          ]}
+        >
+          <Text style={styles.toastActionText}>Add note</Text>
+        </Pressable>
+      </Animated.View>
+    </View>
+  );
+}
+
+/**
  * Connect with membership rules applied: a Public member trying to reach a
  * Private one gets the upgrade prompt instead of a request. The server checks
  * again, and its "membership required" answer opens the same prompt.
  */
 export function useLoveConnect() {
   const router = useRouter();
+  const openMessage = useLoveMessageNavigation();
   const { accountType, canInteract, verification, myProfile } = useMyLoveProfile();
   const { sendConnectionRequest, getConnectionStatus } = useLoveProfilesState();
   const [upgradeFor, setUpgradeFor] = useState<string | null>(null);
-  const [noteFor, setNoteFor] = useState<LoveProfile | null>(null);
+  const [sentToastFor, setSentToastFor] = useState<LoveProfile | null>(null);
 
   /** Resolves true when the request was sent (or accepted), false otherwise. */
   const connect = useCallback(
@@ -191,43 +292,47 @@ export function useLoveConnect() {
   );
 
   /**
-   * The Connect button: asks for an optional note first, then sends the request.
-   * Accepting someone who asked first, or a blocked membership, skips the note.
+   * Instant 1-tap Connect: sends immediately without blocking scrolling, then
+   * offers a lightweight "Add note" toast for the optional 1 intro message.
    */
   const connectWithNote = useCallback(
     async (profile: LoveProfile): Promise<void> => {
       const accepting = getConnectionStatus(profile.id) === "received";
-      if (!canInteract || accepting || !canConnect(accountType, profile.accountType).allowed) {
-        await connect(profile);
-        return;
+      const sent = await connect(profile);
+      if (sent && !accepting) {
+        setSentToastFor(profile);
       }
-      setNoteFor(profile);
     },
-    [accountType, canInteract, connect, getConnectionStatus],
+    [connect, getConnectionStatus],
   );
 
-  const sendWithNote = useCallback(
-    async (note: string | undefined) => {
-      if (!noteFor) return false;
-      const sent = await connect(noteFor, note);
-      // Closes either way: on failure the screen shows the error behind it.
-      setNoteFor(null);
-      return sent;
+  const dismissToast = useCallback(() => {
+    setSentToastFor(null);
+  }, []);
+
+  const handleAddNote = useCallback(
+    (profile: LoveProfile) => {
+      setSentToastFor(null);
+      openMessage(profile.id);
     },
-    [connect, noteFor],
+    [openMessage],
   );
 
   const upgradePrompt = (
     <>
-      <ConnectNoteSheet profile={noteFor} onSend={sendWithNote} onClose={() => setNoteFor(null)} />
+      <ConnectSentToast
+        profile={sentToastFor}
+        onAddNote={handleAddNote}
+        onDismiss={dismissToast}
+      />
       <UpgradePrompt
-      username={upgradeFor}
-      onClose={() => setUpgradeFor(null)}
-      onUpgrade={() => {
-        setUpgradeFor(null);
-        router.push({ pathname: "/love/membership", params: { from: "upgrade" } } as any);
-      }}
-    />
+        username={upgradeFor}
+        onClose={() => setUpgradeFor(null)}
+        onUpgrade={() => {
+          setUpgradeFor(null);
+          router.push({ pathname: "/love/membership", params: { from: "upgrade" } } as any);
+        }}
+      />
     </>
   );
 
@@ -263,4 +368,50 @@ const styles = StyleSheet.create({
   primaryText: { color: "#FFFFFF", fontSize: 16, fontFamily: "Inter_600SemiBold" },
   secondary: { minHeight: 44, alignSelf: "stretch", alignItems: "center", justifyContent: "center" },
   secondaryText: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
+  toastWrap: {
+    position: "absolute",
+    left: 14,
+    right: 14,
+    alignItems: "center",
+    zIndex: 60,
+  },
+  toastCard: {
+    width: "100%",
+    maxWidth: 420,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingLeft: 10,
+    paddingRight: 8,
+    paddingVertical: 8,
+    shadowColor: "#0F172A",
+    shadowOpacity: 0.14,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
+  },
+  toastIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  toastText: {
+    flex: 1,
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+  },
+  toastAction: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  toastActionText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+  },
 });

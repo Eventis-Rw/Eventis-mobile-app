@@ -134,7 +134,7 @@ export default function LoveNotificationsScreen() {
       markRead(entry.id);
       if (entry.type === "request") {
         router.navigate({
-          pathname: "/love/messages",
+          pathname: "/love/connections",
           params: { tab: entry.tab ?? "received", at: String(Date.now()) },
         } as any);
       } else if (entry.type === "purchase" || entry.type === "gift") {

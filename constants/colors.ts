@@ -56,11 +56,18 @@ const colors = {
   radius: 16,
 };
 
-/** FindLove's pink accent, applied on top of the Eventis palette inside /love. */
+/** FindLove's pink accent and crisp surface tokens, applied inside /love. */
 export const lovePalette = {
   light: {
     tint: "#DB2777",
-    background: "#FDF2F7",
+    background: "#F9F3F6",
+    card: "#FFFFFF",
+    surface: "#FFFFFF",
+    secondary: "#F2E7ED",
+    muted: "#ECE0E7",
+    border: "rgba(15, 23, 42, 0.10)",
+    input: "#FFFFFF",
+    glass: "rgba(219, 39, 119, 0.08)",
     primary: "#DB2777",
     accent: "#F472B6",
     info: "#EC4899",

@@ -52,8 +52,9 @@ export default function FindLoveTabsLayout() {
   );
 }
 
-const TABS: { name: string; title: string; icon: IconName; activeIcon: IconName }[] = [
+const TABS: { name: string; title: string; accessibilityLabel?: string; icon: IconName; activeIcon: IconName }[] = [
   { name: "index", title: "Home", icon: "home-outline", activeIcon: "home" },
+  { name: "connections", title: "Connect", accessibilityLabel: "Connections", icon: "people-outline", activeIcon: "people" },
   { name: "messages", title: "Inbox", icon: "chatbubbles-outline", activeIcon: "chatbubbles" },
   { name: "eventis", title: "Eventis", icon: "calendar-outline", activeIcon: "calendar" },
   { name: "me", title: "Me", icon: "person-circle-outline", activeIcon: "person-circle" },
@@ -66,6 +67,7 @@ function LoveTabIcon({
   color,
   label,
   badgeCount,
+  showDot,
   avatarUrl,
 }: {
   focused: boolean;
@@ -74,6 +76,7 @@ function LoveTabIcon({
   color: string;
   label: string;
   badgeCount?: number;
+  showDot?: boolean;
   avatarUrl?: string;
 }) {
   const colors = useColors();
@@ -141,6 +144,16 @@ function LoveTabIcon({
               {badgeCount > 99 ? "99+" : badgeCount}
             </Text>
           </View>
+        ) : showDot ? (
+          <View
+            style={[
+              styles.tabBadgeDot,
+              {
+                backgroundColor: colors.primary,
+                borderColor: isDark ? "#121216" : "#FFFFFF",
+              },
+            ]}
+          />
         ) : null}
       </View>
       <Text
@@ -165,10 +178,12 @@ function FloatingLoveTabBar({
   emitter,
   navigateToTab,
   bottomOffset,
+  connectionsCount,
   inboxCount,
   meAvatarUrl,
 }: BottomTabBarProps & {
   bottomOffset: number;
+  connectionsCount: number;
   inboxCount: number;
   meAvatarUrl?: string;
 }) {
@@ -231,7 +246,9 @@ function FloatingLoveTabBar({
             style={[
               styles.pillBlurClip,
               {
-                backgroundColor: colors.glass,
+                backgroundColor: isDark
+                  ? "rgba(22, 22, 26, 0.84)"
+                  : "rgba(255, 255, 255, 0.88)",
                 backdropFilter: "blur(20px)",
                 WebkitBackdropFilter: "blur(20px)",
               } as any,
@@ -300,6 +317,7 @@ function FloatingLoveTabBar({
                   color={tint}
                   label={tab.title}
                   badgeCount={tab.name === "messages" ? inboxCount : undefined}
+                  showDot={tab.name === "connections" && connectionsCount > 0}
                   avatarUrl={tab.name === "me" ? meAvatarUrl : undefined}
                 />
               </Pressable>
@@ -317,8 +335,9 @@ function LoveTabs() {
   const { user } = useAuth();
   const { myProfile } = useMyLoveProfile();
   const { totalUnread } = useFindLoveChat();
-  // Unread messages plus requests waiting for an answer.
-  const inboxCount = totalUnread + useFindLoveDemo().receivedRequests.length;
+  // Separate badges: incoming requests on Connections, unread chats on Inbox.
+  const connectionsCount = useFindLoveDemo().receivedRequests.length;
+  const inboxCount = totalUnread;
   const meAvatarUrl = myProfile?.photoUrls?.[0] || user?.avatarUrl || undefined;
   const insets = useAppSafeAreaInsets();
   const isWeb = Platform.OS === "web";
@@ -332,6 +351,7 @@ function LoveTabs() {
         <FloatingLoveTabBar
           {...props}
           bottomOffset={bottomOffset}
+          connectionsCount={connectionsCount}
           inboxCount={inboxCount}
           meAvatarUrl={meAvatarUrl}
         />
@@ -361,6 +381,7 @@ function LoveTabs() {
           }
           options={{
             title: tab.title,
+            tabBarAccessibilityLabel: tab.accessibilityLabel ?? tab.title,
           }}
         />
       ))}
@@ -466,5 +487,14 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
     lineHeight: 11,
     textAlign: "center",
+  },
+  tabBadgeDot: {
+    position: "absolute",
+    top: -1,
+    right: -3,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    borderWidth: 1.5,
   },
 });

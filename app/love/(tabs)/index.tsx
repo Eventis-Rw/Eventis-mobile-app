@@ -152,7 +152,7 @@ export default function HomeScreen() {
       ? "transparent"
       : isDark
         ? "rgba(0, 0, 0, 0.82)"
-        : "rgba(253, 242, 247, 0.90)";
+        : "rgba(249, 243, 246, 0.92)";
   const glassBorder = isDark
     ? "rgba(255, 255, 255, 0.10)"
     : "rgba(10, 16, 34, 0.08)";
