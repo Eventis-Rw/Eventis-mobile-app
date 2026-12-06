@@ -16,14 +16,20 @@ import { useChatColors } from "@/hooks/useChatColors";
 import {
   createListEntryId,
   formatListAmount,
+  formatListAmountOrZero,
+  getChatListPermissions,
+  ikibinaFrequencyLabel,
+  ikibinaStatusLabel,
   nextToggleStatus,
   statusLabelForMode,
   type ChatListEntry,
   type ChatListEntryStatus,
+  type GroupRoleHint,
+  type IkibinaPaymentStatus,
   type ResolvedChatList,
 } from "@/utils/chatLists";
 
-const MAX_INLINE_ROWS = 6;
+const MAX_INLINE_ROWS = 4;
 const QUICK_RWF = [5000, 10000, 20000];
 const QUICK_SMALL = [10, 25, 50];
 
@@ -38,11 +44,43 @@ function initialsOf(name: string): string {
   );
 }
 
+function ikibinaPillPalette(status: IkibinaPaymentStatus, onPrimary: boolean) {
+  switch (status) {
+    case "paid":
+      return {
+        bg: onPrimary ? "rgba(134, 239, 172, 0.24)" : "rgba(22, 163, 74, 0.14)",
+        color: onPrimary ? "#BBF7D0" : "#15803D",
+        icon: "checkmark-circle" as const,
+      };
+    case "submitted":
+    case "verification":
+      return {
+        bg: onPrimary ? "rgba(147, 197, 253, 0.26)" : "rgba(37, 99, 235, 0.14)",
+        color: onPrimary ? "#DBEAFE" : "#1D4ED8",
+        icon: "hourglass-outline" as const,
+      };
+    case "overdue":
+    case "rejected":
+      return {
+        bg: onPrimary ? "rgba(252, 165, 165, 0.26)" : "rgba(220, 38, 38, 0.14)",
+        color: onPrimary ? "#FECACA" : "#DC2626",
+        icon: "alert-circle-outline" as const,
+      };
+    default:
+      return {
+        bg: onPrimary ? "rgba(253, 224, 71, 0.22)" : "rgba(245, 158, 11, 0.14)",
+        color: onPrimary ? "#FEF08A" : "#B45309",
+        icon: "time-outline" as const,
+      };
+  }
+}
+
 export interface ChatListCardProps {
   list: ResolvedChatList;
   currentUserId?: string;
   currentUserName?: string;
   currentUserAvatarUrl?: string;
+  groupRole?: GroupRoleHint;
   resolveAvatar?: (userId?: string) => string | undefined;
   onPrimary?: boolean;
   busy?: boolean;
@@ -55,7 +93,7 @@ export interface ChatListCardProps {
     status: ChatListEntryStatus;
   }) => Promise<void>;
   onOpenSheet: (initialAction?: {
-    mode: "view" | "add" | "edit";
+    mode: "view" | "add" | "edit" | "pay" | "verify";
     entry?: ChatListEntry;
   }) => void;
 }
@@ -65,6 +103,7 @@ export function ChatListCard({
   currentUserId,
   currentUserName,
   currentUserAvatarUrl,
+  groupRole,
   resolveAvatar,
   onPrimary = false,
   busy = false,
@@ -73,6 +112,11 @@ export function ChatListCard({
   onOpenSheet,
 }: ChatListCardProps) {
   const colors = useChatColors();
+
+  const perms = getChatListPermissions(list, {
+    userId: currentUserId,
+    groupRole,
+  });
 
   const myEntry = list.entries.find(
     (entry) =>
@@ -94,17 +138,28 @@ export function ChatListCard({
   const trackBg = onPrimary ? "rgba(255,255,255,0.2)" : colors.border;
   const fillColor = onPrimary ? "#FFFFFF" : colors.primary;
 
+  const isIkibina = list.mode === "ikibina";
+  const isAttendance = list.mode === "attendance";
   const isContribution = list.mode === "contribution";
   const previewEntries = list.entries.slice(0, MAX_INLINE_ROWS);
   const hiddenCount = Math.max(0, list.entries.length - MAX_INLINE_ROWS);
 
+  const dashboard = list.ikibinaDashboard;
+  const currentPeriodSummary =
+    isIkibina && dashboard
+      ? list.resolvedPeriods?.find((p) => p.period.id === dashboard.currentPeriodId)
+      : undefined;
+  const previewIkibinaRecords = (currentPeriodSummary?.records ?? []).slice(
+    0,
+    MAX_INLINE_ROWS,
+  );
+
   const paidLabel = statusLabelForMode(list.mode, "paid");
   const pendingLabel = statusLabelForMode(list.mode, "pending");
+  const declinedLabel = statusLabelForMode(list.mode, "declined");
 
-  const collectedText =
-    formatListAmount(list.totalCollected, list.currency) || `0 ${list.currency}`;
-  const remainingText =
-    formatListAmount(list.remainingBalance, list.currency) || `0 ${list.currency}`;
+  const collectedText = formatListAmountOrZero(list.totalCollected, list.currency);
+  const remainingText = formatListAmountOrZero(list.remainingBalance, list.currency);
 
   const presets =
     list.currency === "USD" || list.currency === "EUR"
@@ -119,7 +174,9 @@ export function ChatListCard({
           ? String(list.suggestedAmount)
           : "",
     );
-    setStatusDraft(myEntry?.status === "paid" ? "paid" : "pending");
+    setStatusDraft(
+      myEntry?.status ?? (isAttendance ? "paid" : "pending"),
+    );
     setInlineEditing(true);
   };
 
@@ -141,7 +198,9 @@ export function ChatListCard({
         status: statusDraft,
       });
       if (Platform.OS !== "web") {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        void Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success,
+        ).catch(() => {});
       }
       setInlineEditing(false);
     } finally {
@@ -150,16 +209,32 @@ export function ChatListCard({
   };
 
   const showProgressBar =
+    isIkibina ||
     (isContribution &&
       Boolean(
         (list.targetAmount && list.targetAmount > 0) || list.totalPledged > 0,
       )) ||
     list.entries.length > 0;
 
+  const headerSubtitle = isIkibina
+    ? `${ikibinaFrequencyLabel(list.ikibina?.frequency ?? "monthly")} · ${dashboard?.currentPeriodLabel ?? "Period 1"}`
+    : isAttendance
+      ? `${list.paidCount} present · ${list.declinedCount} absent · ${list.pendingCount} excused`
+      : `${list.paidCount} ${paidLabel.toLowerCase()} · ${list.pendingCount} ${pendingLabel.toLowerCase()}${
+          list.targetAmount
+            ? ` · Goal ${formatListAmount(list.targetAmount, list.currency)}`
+            : ""
+        }`;
+
   return (
     <View style={styles.container}>
       {/* Compact Header */}
-      <View style={styles.header}>
+      <Pressable
+        onPress={() => onOpenSheet({ mode: "view" })}
+        style={styles.header}
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${list.title}`}
+      >
         <View
           style={[
             styles.iconWrap,
@@ -171,7 +246,13 @@ export function ChatListCard({
           ]}
         >
           <Ionicons
-            name={isContribution ? "wallet-outline" : "checkbox-outline"}
+            name={
+              isIkibina || isContribution
+                ? "wallet-outline"
+                : isAttendance
+                  ? "people-outline"
+                  : "checkbox-outline"
+            }
             size={16}
             color={accent}
           />
@@ -181,16 +262,81 @@ export function ChatListCard({
             {list.title}
           </Text>
           <Text style={[styles.countLine, { color: muted }]} numberOfLines={1}>
-            {list.paidCount} {paidLabel.toLowerCase()} · {list.pendingCount}{" "}
-            {pendingLabel.toLowerCase()}
-            {list.targetAmount
-              ? ` · Goal ${formatListAmount(list.targetAmount, list.currency)}`
-              : ""}
+            {headerSubtitle}
           </Text>
         </View>
-      </View>
+      </Pressable>
 
-      {/* Live Totals: Collected & Remaining Balance */}
+      {/* Ikibina Live Summary Box */}
+      {isIkibina && dashboard ? (
+        <Pressable
+          onPress={() => onOpenSheet({ mode: "view" })}
+          style={[styles.summaryBox, { backgroundColor: surfaceBg }]}
+        >
+          <View style={styles.totalsRow}>
+            <View style={styles.totalCol}>
+              <Text style={[styles.totalLabel, { color: muted }]}>Confirmed</Text>
+              <Text style={[styles.totalValue, { color: fg }]} numberOfLines={1}>
+                {formatListAmountOrZero(dashboard.totalConfirmedCollected, list.currency)}
+              </Text>
+            </View>
+            <View style={[styles.totalDivider, { backgroundColor: rowBorder }]} />
+            <View style={styles.totalCol}>
+              <Text style={[styles.totalLabel, { color: muted }]}>Expected</Text>
+              <Text style={[styles.totalValue, { color: fg }]} numberOfLines={1}>
+                {formatListAmountOrZero(dashboard.totalExpected, list.currency)}
+              </Text>
+            </View>
+          </View>
+          <View style={[styles.progressTrack, { backgroundColor: trackBg }]}>
+            <View
+              style={[
+                styles.progressFill,
+                {
+                  width: `${Math.max(dashboard.totalConfirmedCollected > 0 ? 5 : 0, list.progressPercent)}%`,
+                  backgroundColor:
+                    list.progressPercent >= 100
+                      ? onPrimary
+                        ? "#86EFAC"
+                        : "#16A34A"
+                      : fillColor,
+                },
+              ]}
+            />
+          </View>
+          <View style={styles.ikibinaMetaRow}>
+            <Text style={[styles.ikibinaMetaText, { color: muted }]} numberOfLines={1}>
+              {dashboard.paidMembersCount}/{dashboard.totalMembersCount} paid
+              {dashboard.payoutRecipientName
+                ? ` · Turn: ${dashboard.payoutRecipientName}`
+                : ""}
+            </Text>
+            {dashboard.awaitingVerificationCount > 0 ? (
+              <View
+                style={[
+                  styles.verifyBadge,
+                  {
+                    backgroundColor: onPrimary
+                      ? "rgba(255,255,255,0.22)"
+                      : "rgba(37, 99, 235, 0.14)",
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.verifyBadgeText,
+                    { color: onPrimary ? "#FFFFFF" : "#1D4ED8" },
+                  ]}
+                >
+                  {dashboard.awaitingVerificationCount} to verify
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </Pressable>
+      ) : null}
+
+      {/* Legacy Contribution Live Totals */}
       {isContribution ? (
         <View style={[styles.summaryBox, { backgroundColor: surfaceBg }]}>
           <View style={styles.totalsRow}>
@@ -244,15 +390,104 @@ export function ChatListCard({
         </View>
       ) : null}
 
-      {/* Paid Members First, Followed by Pending Members */}
-      {previewEntries.length > 0 ? (
+      {/* Ikibina Member Period Rows */}
+      {isIkibina ? (
+        previewIkibinaRecords.length > 0 ? (
+          <View style={[styles.rowsWrap, { borderColor: rowBorder }]}>
+            {previewIkibinaRecords.map((rec, idx) => {
+              const isMe = Boolean(
+                (currentUserId && rec.userId === currentUserId) ||
+                  (myEntry && rec.entryId === myEntry.id),
+              );
+              const avatarUri =
+                (isMe ? currentUserAvatarUrl : undefined) ||
+                resolveAvatar?.(rec.userId) ||
+                rec.avatarUrl;
+              const palette = ikibinaPillPalette(rec.status, onPrimary);
+              return (
+                <Pressable
+                  key={rec.entryId}
+                  onPress={() => onOpenSheet({ mode: isMe ? "pay" : "view" })}
+                  style={[
+                    styles.entryRow,
+                    idx > 0 && {
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: rowBorder,
+                    },
+                  ]}
+                >
+                  <View style={styles.entryMainPress}>
+                    {avatarUri ? (
+                      <Image source={{ uri: avatarUri }} style={styles.avatar} />
+                    ) : (
+                      <View
+                        style={[
+                          styles.avatarFallback,
+                          {
+                            backgroundColor: onPrimary
+                              ? "rgba(255,255,255,0.22)"
+                              : `${colors.primary}20`,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.avatarInitial, { color: accent }]}>
+                          {initialsOf(rec.memberName)}
+                        </Text>
+                      </View>
+                    )}
+                    <View style={styles.entryCopy}>
+                      <View style={styles.nameRow}>
+                        <Text
+                          style={[styles.entryName, { color: fg }]}
+                          numberOfLines={1}
+                        >
+                          {rec.memberName}
+                        </Text>
+                        {isMe ? (
+                          <Text style={[styles.youBadge, { color: muted }]}>
+                            (You)
+                          </Text>
+                        ) : null}
+                      </View>
+                      {rec.verifiedPaidAmount > 0 && rec.outstandingBalance > 0 ? (
+                        <Text
+                          style={[styles.entryAmount, { color: muted }]}
+                          numberOfLines={1}
+                        >
+                          {formatListAmountOrZero(rec.verifiedPaidAmount, list.currency)} /{" "}
+                          {formatListAmountOrZero(rec.expectedAmount, list.currency)}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+                  <View style={[styles.statusPill, { backgroundColor: palette.bg }]}>
+                    <Ionicons name={palette.icon} size={12} color={palette.color} />
+                    <Text style={[styles.statusPillText, { color: palette.color }]}>
+                      {ikibinaStatusLabel(rec.status)}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : (
+          <View style={[styles.emptyBox, { borderColor: rowBorder }]}>
+            <Text style={[styles.emptyText, { color: muted }]}>
+              No members yet — tap Open to get started.
+            </Text>
+          </View>
+        )
+      ) : previewEntries.length > 0 ? (
+        /* Attendance / Contribution / Checklist Rows */
         <View style={[styles.rowsWrap, { borderColor: rowBorder }]}>
           {previewEntries.map((entry, idx) => {
             const isPaid = entry.status === "paid";
+            const isDeclined = entry.status === "declined";
             const isMe = Boolean(
               (currentUserId && entry.userId === currentUserId) ||
                 (myEntry && entry.id === myEntry.id),
             );
+            const canEditThis = perms.canEditEntry(entry) || isMe;
             const avatarUri =
               (isMe ? currentUserAvatarUrl : undefined) ||
               resolveAvatar?.(entry.userId) ||
@@ -262,16 +497,24 @@ export function ChatListCard({
               ? onPrimary
                 ? "rgba(134, 239, 172, 0.24)"
                 : "rgba(22, 163, 74, 0.14)"
-              : onPrimary
-                ? "rgba(253, 224, 71, 0.22)"
-                : "rgba(245, 158, 11, 0.14)";
+              : isDeclined
+                ? onPrimary
+                  ? "rgba(252, 165, 165, 0.26)"
+                  : "rgba(220, 38, 38, 0.14)"
+                : onPrimary
+                  ? "rgba(253, 224, 71, 0.22)"
+                  : "rgba(245, 158, 11, 0.14)";
             const pillColor = isPaid
               ? onPrimary
                 ? "#BBF7D0"
                 : "#15803D"
-              : onPrimary
-                ? "#FEF08A"
-                : "#B45309";
+              : isDeclined
+                ? onPrimary
+                  ? "#FECACA"
+                  : "#DC2626"
+                : onPrimary
+                  ? "#FEF08A"
+                  : "#B45309";
             const amountText =
               isContribution && entry.amount && entry.amount > 0
                 ? formatListAmount(entry.amount, list.currency)
@@ -292,11 +535,13 @@ export function ChatListCard({
                   onPress={() =>
                     isMe
                       ? openInlineEditor()
-                      : onOpenSheet({ mode: "edit", entry })
+                      : perms.canManageParticipants
+                        ? onOpenSheet({ mode: "edit", entry })
+                        : onOpenSheet({ mode: "view" })
                   }
                   style={styles.entryMainPress}
                   accessibilityRole="button"
-                  accessibilityLabel={`Update ${entry.name}`}
+                  accessibilityLabel={`View ${entry.name}`}
                 >
                   {avatarUri ? (
                     <Image source={{ uri: avatarUri }} style={styles.avatar} />
@@ -343,8 +588,9 @@ export function ChatListCard({
                 </Pressable>
 
                 <Pressable
-                  disabled={busy || savingInline}
+                  disabled={busy || savingInline || !canEditThis}
                   onPress={() => {
+                    if (!canEditThis) return;
                     if (Platform.OS !== "web") {
                       void Haptics.selectionAsync().catch(() => {});
                     }
@@ -352,17 +598,23 @@ export function ChatListCard({
                   }}
                   hitSlop={6}
                   accessibilityRole="button"
-                  accessibilityLabel={`Mark ${entry.name} as ${statusLabelForMode(list.mode, nextToggleStatus(entry.status))}`}
+                  accessibilityLabel={`Mark ${entry.name} as ${statusLabelForMode(list.mode, nextToggleStatus(entry.status, list.mode))}`}
                   style={({ pressed }) => [
                     styles.statusPill,
                     {
                       backgroundColor: pillBg,
-                      opacity: busy || savingInline ? 0.55 : pressed ? 0.72 : 1,
+                      opacity: busy || savingInline ? 0.55 : pressed && canEditThis ? 0.72 : 1,
                     },
                   ]}
                 >
                   <Ionicons
-                    name={isPaid ? "checkmark-circle" : "time-outline"}
+                    name={
+                      isPaid
+                        ? "checkmark-circle"
+                        : isDeclined
+                          ? "close-circle"
+                          : "time-outline"
+                    }
                     size={12}
                     color={pillColor}
                   />
@@ -382,8 +634,8 @@ export function ChatListCard({
         </View>
       )}
 
-      {/* Inline Self-Join / Amount Editor (stays right inside the chat bubble!) */}
-      {inlineEditing ? (
+      {/* Inline Self-Join / Status Editor (for Attendance & Legacy Contribution) */}
+      {!isIkibina && inlineEditing ? (
         <View
           style={[
             styles.inlineForm,
@@ -417,7 +669,13 @@ export function ChatListCard({
                 </View>
               )}
               <Text style={[styles.inlineName, { color: fg }]} numberOfLines={1}>
-                {myEntry ? "Update your contribution" : currentUserName || "Add yourself"}
+                {isAttendance
+                  ? myEntry
+                    ? "Update your attendance"
+                    : "Mark your attendance"
+                  : myEntry
+                    ? "Update your contribution"
+                    : currentUserName || "Add yourself"}
               </Text>
             </View>
             <Pressable
@@ -474,13 +732,7 @@ export function ChatListCard({
                       <Text
                         style={[
                           styles.presetChipText,
-                          {
-                            color: selected
-                              ? onPrimary
-                                ? colors.primary
-                                : colors.primary
-                              : fg,
-                          },
+                          { color: selected ? colors.primary : fg },
                         ]}
                       >
                         {formatListAmount(val, list.currency)}
@@ -494,10 +746,16 @@ export function ChatListCard({
 
           <View style={styles.inlineStatusRow}>
             {(
-              [
-                { id: "paid", label: paidLabel, icon: "checkmark-circle" },
-                { id: "pending", label: pendingLabel, icon: "time-outline" },
-              ] as const
+              isAttendance
+                ? [
+                    { id: "paid" as const, label: paidLabel, icon: "checkmark-circle" as const },
+                    { id: "declined" as const, label: declinedLabel, icon: "close-circle" as const },
+                    { id: "pending" as const, label: pendingLabel, icon: "time-outline" as const },
+                  ]
+                : [
+                    { id: "paid" as const, label: paidLabel, icon: "checkmark-circle" as const },
+                    { id: "pending" as const, label: pendingLabel, icon: "time-outline" as const },
+                  ]
             ).map((opt) => {
               const active = statusDraft === opt.id;
               return (
@@ -512,44 +770,25 @@ export function ChatListCard({
                           ? onPrimary
                             ? "rgba(134, 239, 172, 0.28)"
                             : "rgba(22, 163, 74, 0.18)"
-                          : onPrimary
-                            ? "rgba(253, 224, 71, 0.25)"
-                            : "rgba(245, 158, 11, 0.18)"
+                          : opt.id === "declined"
+                            ? onPrimary
+                              ? "rgba(252, 165, 165, 0.28)"
+                              : "rgba(220, 38, 38, 0.18)"
+                            : onPrimary
+                              ? "rgba(253, 224, 71, 0.25)"
+                              : "rgba(245, 158, 11, 0.18)"
                         : "transparent",
-                      borderColor: active
-                        ? opt.id === "paid"
-                          ? onPrimary
-                            ? "#86EFAC"
-                            : "#16A34A"
-                          : onPrimary
-                            ? "#FDE047"
-                            : "#D97706"
-                        : rowBorder,
+                      borderColor: active ? fg : rowBorder,
                     },
                   ]}
                 >
-                  <Ionicons
-                    name={opt.icon}
-                    size={14}
-                    color={
-                      active
-                        ? opt.id === "paid"
-                          ? onPrimary
-                            ? "#BBF7D0"
-                            : "#15803D"
-                          : onPrimary
-                            ? "#FEF08A"
-                            : "#B45309"
-                        : muted
-                    }
-                  />
+                  <Ionicons name={opt.icon} size={13} color={active ? fg : muted} />
                   <Text
                     style={[
                       styles.inlineStatusOptionText,
-                      {
-                        color: active ? fg : muted,
-                      },
+                      { color: active ? fg : muted },
                     ]}
+                    numberOfLines={1}
                   >
                     {opt.label}
                   </Text>
@@ -562,7 +801,7 @@ export function ChatListCard({
             disabled={savingInline || busy}
             onPress={() => void handleSaveInline()}
             accessibilityRole="button"
-            accessibilityLabel="Save contribution"
+            accessibilityLabel="Save"
             style={({ pressed }) => [
               styles.inlineSaveBtn,
               {
@@ -598,56 +837,136 @@ export function ChatListCard({
       ) : (
         /* Compact Footer Actions */
         <View style={styles.actionsRow}>
-          <Pressable
-            disabled={busy}
-            onPress={openInlineEditor}
-            accessibilityRole="button"
-            accessibilityLabel={
-              myEntry ? "Update my contribution" : "Add me to the list"
-            }
-            style={({ pressed }) => [
-              styles.primaryBtn,
-              {
-                backgroundColor: onPrimary ? "#FFFFFF" : colors.primary,
-                opacity: busy ? 0.6 : pressed ? 0.85 : 1,
-              },
-            ]}
-          >
-            <Ionicons
-              name={myEntry ? "create-outline" : "person-add-outline"}
-              size={15}
-              color={onPrimary ? colors.primary : "#FFFFFF"}
-            />
-            <Text
-              style={[
-                styles.primaryBtnText,
-                { color: onPrimary ? colors.primary : "#FFFFFF" },
-              ]}
-            >
-              {myEntry ? "Update mine" : "Add me to the list"}
-            </Text>
-          </Pressable>
+          {isIkibina ? (
+            <>
+              <Pressable
+                disabled={busy}
+                onPress={() =>
+                  onOpenSheet({
+                    mode:
+                      perms.canVerifyPayments &&
+                      (dashboard?.awaitingVerificationCount ?? 0) > 0
+                        ? "verify"
+                        : myEntry
+                          ? "pay"
+                          : "view",
+                  })
+                }
+                accessibilityRole="button"
+                accessibilityLabel="Open Group Savings"
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  {
+                    backgroundColor: onPrimary ? "#FFFFFF" : colors.primary,
+                    opacity: busy ? 0.6 : pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={
+                    perms.canVerifyPayments &&
+                    (dashboard?.awaitingVerificationCount ?? 0) > 0
+                      ? "shield-checkmark-outline"
+                      : "wallet-outline"
+                  }
+                  size={15}
+                  color={onPrimary ? colors.primary : "#FFFFFF"}
+                />
+                <Text
+                  style={[
+                    styles.primaryBtnText,
+                    { color: onPrimary ? colors.primary : "#FFFFFF" },
+                  ]}
+                >
+                  {perms.canVerifyPayments &&
+                  (dashboard?.awaitingVerificationCount ?? 0) > 0
+                    ? `Verify (${dashboard?.awaitingVerificationCount})`
+                    : myEntry
+                      ? "Submit payment"
+                      : "Open"}
+                </Text>
+              </Pressable>
+              <Pressable
+                disabled={busy}
+                onPress={() => onOpenSheet({ mode: "view" })}
+                accessibilityRole="button"
+                accessibilityLabel="View details"
+                style={({ pressed }) => [
+                  styles.secondaryBtn,
+                  {
+                    backgroundColor: surfaceBg,
+                    borderColor: rowBorder,
+                    opacity: pressed ? 0.78 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.secondaryBtnText, { color: fg }]}>
+                  {hiddenCount > 0 ? `+${hiddenCount}` : "Details"}
+                </Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <Pressable
+                disabled={busy}
+                onPress={openInlineEditor}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  myEntry ? "Update mine" : "Add me to the list"
+                }
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  {
+                    backgroundColor: onPrimary ? "#FFFFFF" : colors.primary,
+                    opacity: busy ? 0.6 : pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={myEntry ? "create-outline" : "person-add-outline"}
+                  size={15}
+                  color={onPrimary ? colors.primary : "#FFFFFF"}
+                />
+                <Text
+                  style={[
+                    styles.primaryBtnText,
+                    { color: onPrimary ? colors.primary : "#FFFFFF" },
+                  ]}
+                >
+                  {myEntry
+                    ? isAttendance
+                      ? "Update status"
+                      : "Update mine"
+                    : isAttendance
+                      ? "Mark attendance"
+                      : "Add me to the list"}
+                </Text>
+              </Pressable>
 
-          {list.entries.length > 0 ? (
-            <Pressable
-              disabled={busy}
-              onPress={() => onOpenSheet({ mode: "view" })}
-              accessibilityRole="button"
-              accessibilityLabel={`View all ${list.entries.length} participants`}
-              style={({ pressed }) => [
-                styles.secondaryBtn,
-                {
-                  backgroundColor: surfaceBg,
-                  borderColor: rowBorder,
-                  opacity: pressed ? 0.78 : 1,
-                },
-              ]}
-            >
-              <Text style={[styles.secondaryBtnText, { color: fg }]}>
-                {hiddenCount > 0 ? `+${hiddenCount} more` : `All (${list.entries.length})`}
-              </Text>
-            </Pressable>
-          ) : null}
+              {list.entries.length > 0 ? (
+                <Pressable
+                  disabled={busy}
+                  onPress={() => onOpenSheet({ mode: "view" })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`View all ${list.entries.length} participants`}
+                  style={({ pressed }) => [
+                    styles.secondaryBtn,
+                    {
+                      backgroundColor: surfaceBg,
+                      borderColor: rowBorder,
+                      opacity: pressed ? 0.78 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.secondaryBtnText, { color: fg }]}>
+                    {hiddenCount > 0
+                      ? `+${hiddenCount} more`
+                      : `All (${list.entries.length})`}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </>
+          )}
         </View>
       )}
     </View>
@@ -724,6 +1043,26 @@ const styles = StyleSheet.create({
     height: "100%",
     borderRadius: 999,
   },
+  ikibinaMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  ikibinaMetaText: {
+    flex: 1,
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+  },
+  verifyBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  verifyBadgeText: {
+    fontSize: 10.5,
+    fontFamily: "Inter_700Bold",
+  },
   rowsWrap: {
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
@@ -779,7 +1118,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
   },
   entryAmount: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontFamily: "Inter_500Medium",
     marginTop: 0.5,
   },
@@ -881,10 +1220,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 4,
+    gap: 3,
+    paddingHorizontal: 4,
   },
   inlineStatusOptionText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontFamily: "Inter_700Bold",
   },
   inlineSaveBtn: {

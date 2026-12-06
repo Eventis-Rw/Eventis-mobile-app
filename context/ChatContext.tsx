@@ -22,7 +22,10 @@ import {
   type ChatListEntry,
   type CreateChatListInput,
   type ResolvedChatList,
+  type ReviewIkibinaPaymentInput,
+  type SubmitIkibinaPaymentInput,
   type UpdateChatListEntryInput,
+  type UpdateChatListSettingsInput,
   type UpsertChatListEntryInput,
 } from "@/utils/chatLists";
 import {
@@ -169,6 +172,33 @@ interface ChatContextValue {
     conversationId: string,
     list: ResolvedChatList,
     entry: ChatListEntry,
+  ) => Promise<void>;
+  updateListSettings: (
+    conversationId: string,
+    list: ResolvedChatList,
+    patch: UpdateChatListSettingsInput,
+  ) => Promise<void>;
+  submitIkibinaPayment: (
+    conversationId: string,
+    list: ResolvedChatList,
+    input: SubmitIkibinaPaymentInput,
+  ) => Promise<void>;
+  reviewIkibinaPayment: (
+    conversationId: string,
+    list: ResolvedChatList,
+    input: ReviewIkibinaPaymentInput,
+  ) => Promise<void>;
+  openNextIkibinaPeriod: (
+    conversationId: string,
+    list: ResolvedChatList,
+    actorName?: string,
+  ) => Promise<void>;
+  setListTreasurer: (
+    conversationId: string,
+    list: ResolvedChatList,
+    userId: string,
+    isTreasurer: boolean,
+    actorName?: string,
   ) => Promise<void>;
   clearConversation: (
     conversationId: string,
@@ -945,6 +975,85 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     },
     [applyUpdatedListMessage],
   );
+  const updateListSettings = useCallback(
+    async (
+      conversationId: string,
+      list: ResolvedChatList,
+      patch: UpdateChatListSettingsInput,
+    ) => {
+      const updated = await serviceRef.current.updateListSettings(
+        conversationId,
+        list,
+        patch,
+      );
+      await applyUpdatedListMessage(conversationId, updated);
+    },
+    [applyUpdatedListMessage],
+  );
+  const submitIkibinaPayment = useCallback(
+    async (
+      conversationId: string,
+      list: ResolvedChatList,
+      input: SubmitIkibinaPaymentInput,
+    ) => {
+      const updated = await serviceRef.current.submitIkibinaPayment(
+        conversationId,
+        list,
+        input,
+      );
+      await applyUpdatedListMessage(conversationId, updated);
+    },
+    [applyUpdatedListMessage],
+  );
+  const reviewIkibinaPayment = useCallback(
+    async (
+      conversationId: string,
+      list: ResolvedChatList,
+      input: ReviewIkibinaPaymentInput,
+    ) => {
+      const updated = await serviceRef.current.reviewIkibinaPayment(
+        conversationId,
+        list,
+        input,
+      );
+      await applyUpdatedListMessage(conversationId, updated);
+    },
+    [applyUpdatedListMessage],
+  );
+  const openNextIkibinaPeriod = useCallback(
+    async (
+      conversationId: string,
+      list: ResolvedChatList,
+      actorName?: string,
+    ) => {
+      const updated = await serviceRef.current.openNextIkibinaPeriod(
+        conversationId,
+        list,
+        actorName,
+      );
+      await applyUpdatedListMessage(conversationId, updated);
+    },
+    [applyUpdatedListMessage],
+  );
+  const setListTreasurer = useCallback(
+    async (
+      conversationId: string,
+      list: ResolvedChatList,
+      userId: string,
+      isTreasurer: boolean,
+      actorName?: string,
+    ) => {
+      const updated = await serviceRef.current.setListTreasurer(
+        conversationId,
+        list,
+        userId,
+        isTreasurer,
+        actorName,
+      );
+      await applyUpdatedListMessage(conversationId, updated);
+    },
+    [applyUpdatedListMessage],
+  );
   const clearConversation = useCallback(
     async (conversationId: string, remove = false) => {
       await serviceRef.current.clearConversation(conversationId, remove);
@@ -1551,6 +1660,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       upsertMyListEntry,
       updateListEntry,
       removeListEntry,
+      updateListSettings,
+      submitIkibinaPayment,
+      reviewIkibinaPayment,
+      openNextIkibinaPeriod,
+      setListTreasurer,
       clearConversation,
       setMuted,
       setBlocked,
@@ -1618,6 +1732,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       upsertMyListEntry,
       updateListEntry,
       removeListEntry,
+      updateListSettings,
+      submitIkibinaPayment,
+      reviewIkibinaPayment,
+      openNextIkibinaPeriod,
+      setListTreasurer,
       clearConversation,
       setMuted,
       setBlocked,
