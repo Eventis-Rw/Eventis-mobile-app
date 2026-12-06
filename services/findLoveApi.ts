@@ -446,12 +446,13 @@ export async function apiConnections(): Promise<Record<string, unknown>[]> {
 export async function apiRequestConnection(profileId: string, message?: string): Promise<LoveConnectionStatus> {
   const existing = connectionByProfileId.get(profileId);
   if (existing && statusOf(existing) === "received") return apiRespondToConnection(profileId, true);
-  const reply = await api.post<{ connection?: ApiConnection }>(`${BASE}/connections`, {
+  const reply = await api.post<{ connection?: ApiConnection } & Partial<ApiConnection>>(`${BASE}/connections`, {
     profileId,
     ...(message ? { message } : {}),
   });
-  if (reply?.connection) connectionByProfileId.set(profileId, reply.connection);
-  return reply?.connection ? statusOf(reply.connection) : "pending";
+  const saved = reply?.connection ?? (reply?.id && reply?.status ? (reply as ApiConnection) : undefined);
+  if (saved?.id) connectionByProfileId.set(profileId, saved);
+  return saved ? statusOf(saved) : "pending";
 }
 
 /** PATCH /findlove/connections/:id { status: ACCEPTED | DECLINED } */
@@ -467,9 +468,18 @@ export async function apiRespondToConnection(profileId: string, accept: boolean)
 
 async function resolveConnectionForProfile(profileId: string): Promise<ApiConnection | undefined> {
   const cached = connectionByProfileId.get(profileId);
-  if (cached) return cached;
+  if (cached?.id && (cached.status === "PENDING" || cached.status === "ACCEPTED")) {
+    return cached;
+  }
   await apiConnections().catch(() => []);
   return connectionByProfileId.get(profileId);
+}
+
+function isUnsupportedRouteOrStatus(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    (err.status === 400 || err.status === 403 || err.status === 404 || err.status === 405 || err.status === 422)
+  );
 }
 
 /** Withdraw an outgoing pending connection request. */
@@ -477,24 +487,31 @@ export async function apiCancelConnection(profileId: string): Promise<void> {
   const existing = await resolveConnectionForProfile(profileId);
   if (!existing) throw new Error("That request is no longer pending. Pull to refresh.");
   const url = `${BASE}/connections/${encodeURIComponent(existing.id)}`;
-  try {
-    await api.delete(url);
-  } catch (err) {
-    if (err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 400)) {
-      try {
-        await api.patch(url, { status: "REMOVED" });
-      } catch (patchErr) {
-        if (patchErr instanceof ApiError && patchErr.status === 400) {
-          await api.patch(url, { status: "DECLINED" });
-        } else {
-          throw patchErr;
-        }
+  const attempts: (() => Promise<unknown>)[] = [
+    () => api.delete(url),
+    () => api.post(`${url}/cancel`, {}),
+    () => api.patch(url, { status: "CANCELLED" }),
+    () => api.patch(url, { status: "REMOVED" }),
+    () => api.patch(url, { status: "DECLINED" }),
+  ];
+  let lastUnsupported: ApiError | null = null;
+  for (const run of attempts) {
+    try {
+      await run();
+      connectionByProfileId.delete(profileId);
+      return;
+    } catch (err) {
+      if (isUnsupportedRouteOrStatus(err)) {
+        lastUnsupported = err as ApiError;
+        continue;
       }
-    } else {
       throw err;
     }
   }
-  connectionByProfileId.delete(profileId);
+  throw new Error(
+    "Cancelling a pending request isn't enabled on the server yet. Once DELETE /findlove/connections/:id is added on the backend, it will work automatically.",
+    { cause: lastUnsupported },
+  );
 }
 
 /** Unconnect / remove an accepted connection. */
@@ -502,16 +519,29 @@ export async function apiRemoveConnection(profileId: string): Promise<void> {
   const existing = await resolveConnectionForProfile(profileId);
   if (!existing) throw new Error("This connection was already removed. Pull to refresh.");
   const url = `${BASE}/connections/${encodeURIComponent(existing.id)}`;
-  try {
-    await api.patch(url, { status: "REMOVED" });
-  } catch (err) {
-    if (err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 400)) {
-      await api.delete(url);
-    } else {
+  const attempts: (() => Promise<unknown>)[] = [
+    () => api.patch(url, { status: "REMOVED" }),
+    () => api.delete(url),
+    () => api.post(`${url}/remove`, {}),
+  ];
+  let lastUnsupported: ApiError | null = null;
+  for (const run of attempts) {
+    try {
+      await run();
+      connectionByProfileId.delete(profileId);
+      return;
+    } catch (err) {
+      if (isUnsupportedRouteOrStatus(err)) {
+        lastUnsupported = err as ApiError;
+        continue;
+      }
       throw err;
     }
   }
-  connectionByProfileId.delete(profileId);
+  throw new Error(
+    "Disconnecting isn't enabled on the server yet. Once PATCH/DELETE /findlove/connections/:id is added on the backend, it will work automatically.",
+    { cause: lastUnsupported },
+  );
 }
 
 // ---- Chats ---------------------------------------------------------------------

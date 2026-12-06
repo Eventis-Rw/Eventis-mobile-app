@@ -125,7 +125,10 @@ function LoveStack() {
   }
 
   const interactive = segments.includes("chat") || segments.includes("messages");
-  const browsing = segments.includes("[id]") || segments.includes("(tabs)");
+  const browsing =
+    segments.includes("[id]") ||
+    segments.includes("(tabs)") ||
+    segments.includes("connected");
   if ((interactive || browsing) && status === "ready" && onboardingStep !== "complete") return <Redirect href={loveOnboardingRoute(onboardingStep) as any} />;
   if ((interactive || browsing) && status === "error") return <Redirect href="/love" />;
   if ((interactive || browsing) && status !== "ready") return <View style={{ flex: 1, backgroundColor: colors.background }} />;

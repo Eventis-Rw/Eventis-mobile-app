@@ -1,13 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useEffect, useMemo, useState } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import type { LoveProfile } from "@/constants/loveProfiles";
 import { useFindLoveChat } from "@/context/FindLoveChatContext";
 import { useFindLoveDemo } from "@/context/FindLoveDemoContext";
-import { useLoveProfilesState } from "@/context/LoveProfilesContext";
-import { ConnectionRequestList } from "@/components/love/ConnectionRequests";
 import { LoveHeader } from "@/components/love/LoveHeader";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import { mainTabBarHeight } from "@/constants/tabLayout";
@@ -16,25 +14,40 @@ import { useColors } from "@/hooks/useColors";
 import { formatInboxTime, loveMessagePreview, summarizeConversations, type LoveChatMessage } from "@/utils/findLoveChat";
 import { presenceOf } from "@/utils/findLoveDiscovery";
 
-type InboxTab = "connections" | "received" | "sent";
-
-function tabFromParam(tab: string | undefined): InboxTab {
-  if (tab === "sent") return "sent";
-  if (tab === "pending" || tab === "received") return "received";
-  return "connections";
-}
-
-/** FindLove Inbox tab: chats with connected people and pending requests. Notifications have their own page. */
+/** FindLove Inbox tab: chats with connected members. Connection requests live in the Connections tab. */
 export default function LoveInboxScreen() {
-  // `at` changes on every link here, so the effect below runs again even for the same tab.
   const { tab, at } = useLocalSearchParams<{ tab?: string; at?: string }>();
   const router = useRouter();
   const colors = useColors();
   const insets = useAppSafeAreaInsets();
-  const [activeTab, setActiveTab] = useState<InboxTab>(tabFromParam(tab));
-  const { connections, sentRequests, receivedRequests } = useFindLoveDemo();
-  const { refreshProfiles } = useLoveProfilesState();
-  const { threads, totalUnread, refreshChats, error: chatError } = useFindLoveChat();
+  const { connections } = useFindLoveDemo();
+  const { threads, refreshChats, error: chatError } = useFindLoveChat();
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Backward compatibility: any legacy link targeting Inbox request tabs redirects to Connections.
+  useEffect(() => {
+    if (tab === "pending" || tab === "received" || tab === "sent") {
+      router.replace({
+        pathname: "/love/connections",
+        params: { tab, at: at ?? String(Date.now()) },
+      } as any);
+    }
+  }, [tab, at, router]);
+
+  useEffect(() => {
+    void refreshChats().catch(() => {});
+  }, [refreshChats]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await refreshChats();
+    } catch {
+      // Error banner handles display.
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refreshChats]);
 
   // Newest chat first; connections with no messages yet go last.
   const conversations = useMemo(() => {
@@ -45,92 +58,60 @@ export default function LoveInboxScreen() {
     }));
   }, [connections, threads]);
 
-  // Links can open a given tab (tab=pending), even when the Inbox is already mounted.
-  useEffect(() => {
-    if (tab) setActiveTab(tabFromParam(tab));
-  }, [tab, at]);
-
-  // Requests and chats change on the other member's side; fetch the latest when a tab opens.
-  useEffect(() => {
-    if (activeTab !== "connections") void refreshProfiles();
-    else void refreshChats().catch(() => {});
-  }, [activeTab, refreshProfiles, refreshChats]);
-
-  const tabs = useMemo(() => [
-    // Chats counts unread messages, not people, so the badge means "something new".
-    { id: "connections" as const, label: "Chats", count: totalUnread },
-    { id: "received" as const, label: "Received", count: receivedRequests.length },
-    { id: "sent" as const, label: "Sent", count: sentRequests.length },
-  ], [totalUnread, receivedRequests.length, sentRequests.length]);
-
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <LoveHeader title="Inbox" showExit={false} />
 
-      <View style={[styles.tabs, { borderBottomColor: colors.border }]}>
-        {tabs.map((item) => {
-          const selected = activeTab === item.id;
-          const highlight = item.id === "connections" && item.count > 0;
-          return (
-            <Pressable key={item.id} onPress={() => setActiveTab(item.id)} accessibilityRole="tab" accessibilityState={{ selected }} style={[styles.tab, selected && { borderBottomColor: colors.primary }]}>
-              <Text style={[styles.tabText, { color: selected ? colors.primary : colors.mutedForeground }]}>{item.label}</Text>
-              {item.id !== "connections" || highlight ? (
-                <View style={[styles.countBadge, { backgroundColor: highlight ? colors.primary : selected ? colors.glass : colors.secondary }]}>
-                  <Text style={[styles.countText, { color: highlight ? "#FFFFFF" : selected ? colors.primary : colors.mutedForeground }]}>{item.count}</Text>
-                </View>
-              ) : null}
-            </Pressable>
-          );
-        })}
-      </View>
-
       <ScrollView
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void onRefresh()}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
         contentContainerStyle={[
           styles.content,
           { paddingBottom: mainTabBarHeight(insets.bottom) + 24 },
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {activeTab === "connections" ? (
-          <>
-            {chatError ? (
-              <Pressable
-                onPress={() => void refreshChats()}
-                accessibilityRole="button"
-                accessibilityLabel="Retry loading chats"
-                style={[styles.chatErrorBanner, { backgroundColor: colors.secondary }]}
-              >
-                <Text accessibilityLiveRegion="polite" style={{ color: colors.destructive }}>
-                  {chatError} Tap to retry.
-                </Text>
-              </Pressable>
-            ) : null}
-            {conversations.length ? (
-              <View style={styles.chatList}>
-                {conversations.map(({ profile, lastMessage, unreadCount }, index) => (
-                  <ConversationRow
-                    key={profile.id}
-                    profile={profile}
-                    lastMessage={lastMessage}
-                    unreadCount={unreadCount}
-                    last={index === conversations.length - 1}
-                    onOpen={() => router.push({ pathname: "/love/chat/[id]", params: { id: profile.id } } as any)}
-                    onOpenProfile={() => router.push({ pathname: "/love/[id]", params: { id: profile.id } } as any)}
-                  />
-                ))}
-              </View>
-            ) : chatError ? null : (
-              <EmptyState icon="people-outline" title="No chats yet" body="When you connect with someone, your chat with them appears here." colors={colors} />
-            )}
-          </>
+        {chatError ? (
+          <Pressable
+            onPress={() => void refreshChats()}
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading chats"
+            style={[styles.chatErrorBanner, { backgroundColor: colors.secondary }]}
+          >
+            <Text accessibilityLiveRegion="polite" style={{ color: colors.destructive }}>
+              {chatError} Tap to retry.
+            </Text>
+          </Pressable>
         ) : null}
 
-        {activeTab === "received" ? (
-          <ConnectionRequestList received={receivedRequests} sent={sentRequests} mode="received" />
-        ) : null}
-        {activeTab === "sent" ? (
-          <ConnectionRequestList received={receivedRequests} sent={sentRequests} mode="sent" />
-        ) : null}
+        {conversations.length ? (
+          <View style={styles.chatList}>
+            {conversations.map(({ profile, lastMessage, unreadCount }, index) => (
+              <ConversationRow
+                key={profile.id}
+                profile={profile}
+                lastMessage={lastMessage}
+                unreadCount={unreadCount}
+                last={index === conversations.length - 1}
+                onOpen={() => router.push({ pathname: "/love/chat/[id]", params: { id: profile.id } } as any)}
+                onOpenProfile={() => router.push({ pathname: "/love/[id]", params: { id: profile.id } } as any)}
+              />
+            ))}
+          </View>
+        ) : chatError ? null : (
+          <EmptyState
+            icon="chatbubbles-outline"
+            title="No chats yet"
+            body="When you connect with someone, your conversation with them will appear here."
+            colors={colors}
+          />
+        )}
       </ScrollView>
     </View>
   );
@@ -185,7 +166,7 @@ function ConversationRow({
         <View style={styles.chatTopRow}>
           <View style={styles.chatName}>
             <Text style={[styles.name, { color: colors.foreground }]} numberOfLines={1}>{profile.username}</Text>
-            {profile.verified ? <Ionicons name="checkmark-circle" size={15} color={colors.primary} /> : null}
+            {profile.verified ? <Ionicons name="checkmark-circle" size={15} color="#3B82F6" /> : null}
             <MembershipBadge type={profile.accountType} size="sm" iconOnly />
           </View>
           {lastMessage ? (
@@ -224,11 +205,6 @@ function EmptyState({ icon, title, body, colors }: { icon: keyof typeof Ionicons
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  tabs: { flexDirection: "row", borderBottomWidth: 1, paddingHorizontal: 12 },
-  tab: { flex: 1, minHeight: 52, borderBottomWidth: 2, borderBottomColor: "transparent", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 },
-  tabText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
-  countBadge: { minWidth: 21, height: 21, borderRadius: 11, alignItems: "center", justifyContent: "center", paddingHorizontal: 5 },
-  countText: { fontSize: 10, fontFamily: "Inter_700Bold" },
   content: { width: "100%", maxWidth: 760, alignSelf: "center", paddingVertical: 4 },
   chatErrorBanner: { marginHorizontal: 16, marginBottom: 8, padding: 12, borderRadius: 10 },
   chatList: { width: "100%" },
