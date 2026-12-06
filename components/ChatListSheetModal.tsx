@@ -123,10 +123,13 @@ export function ChatListSheetModal({
     return list.entries.filter((item) => item.status === filter);
   }, [filter, list]);
 
-  if (!list) return null;
-
-  const isContribution = list.mode === "contribution";
+  // Hooks must run unconditionally on every render, so this is computed
+  // before the `!list` early return below rather than after it — otherwise
+  // the hook count differs between a render with no list and one with a
+  // list, which React reports as "Rendered more hooks than during the
+  // previous render."
   const presets = useMemo(() => {
+    if (!list) return RWF_PRESETS;
     const base =
       list.currency === "USD" || list.currency === "EUR"
         ? SMALL_CURRENCY_PRESETS
@@ -135,7 +138,11 @@ export function ChatListSheetModal({
       return [list.suggestedAmount, ...base.slice(0, 3)];
     }
     return base;
-  }, [list.currency, list.suggestedAmount]);
+  }, [list]);
+
+  if (!list) return null;
+
+  const isContribution = list.mode === "contribution";
 
   const openNewForm = (prefillMe = true) => {
     setEditingEntry(null);

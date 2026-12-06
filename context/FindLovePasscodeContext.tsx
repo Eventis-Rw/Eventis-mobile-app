@@ -57,6 +57,7 @@ export function FindLovePasscodeProvider({
   const [isLocked, setIsLocked] = useState(false);
   const [hasSeenSetupPrompt, setHasSeenSetupPrompt] = useState(false);
   const appStateRef = useRef<string>(AppState.currentState ?? "active");
+  const backgroundedAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -90,14 +91,31 @@ export function FindLovePasscodeProvider({
     };
   }, [userId]);
 
-  // Re-lock FindLove whenever the app returns from background so private info stays protected.
+  // Re-lock FindLove after a real trip to background so private info stays
+  // protected. A short grace period (rather than locking on any blip) keeps
+  // this from firing when the OS briefly backgrounds the app for something
+  // the user triggered from inside FindLove itself — e.g. the native camera
+  // or photo picker for ID verification or a profile photo, or the share
+  // sheet, all of which send the app to "background" and back within a
+  // second or two. Without it, returning from any of those screens would
+  // immediately re-lock and bounce the user straight back to the passcode
+  // screen, however far into FindLove they'd navigated.
+  const RELOCK_GRACE_MS = 30_000;
   useEffect(() => {
     if (!hasPasscode) return;
     const sub = AppState.addEventListener("change", (nextState) => {
       const prev = appStateRef.current;
       appStateRef.current = nextState;
+      if (nextState === "background") {
+        backgroundedAtRef.current = Date.now();
+        return;
+      }
       if (prev === "background" && nextState === "active") {
-        setIsLocked(true);
+        const backgroundedAt = backgroundedAtRef.current;
+        backgroundedAtRef.current = null;
+        if (!backgroundedAt || Date.now() - backgroundedAt >= RELOCK_GRACE_MS) {
+          setIsLocked(true);
+        }
       }
     });
     return () => sub.remove();
