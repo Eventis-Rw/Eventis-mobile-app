@@ -221,6 +221,11 @@ function ManualMembershipCheckout() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [duplicatePayment, setDuplicatePayment] = useState(false);
   const [submission, setSubmission] = useState<ManualPaymentSubmission | null>(null);
+  const [receiptCropSource, setReceiptCropSource] = useState<{
+    uri: string;
+    width: number;
+    height: number;
+  } | null>(null);
 
   useEffect(() => {
     if (!submitting && !confirmModalVisible) return;
