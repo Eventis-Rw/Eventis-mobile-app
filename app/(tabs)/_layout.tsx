@@ -25,6 +25,7 @@ import { useColors } from "@/hooks/useColors";
 import { useChat } from "@/context/ChatContext";
 import { FIND_LOVE_ENABLED } from "@/services/findLoveService";
 import { useOrganiserAccess } from "@/hooks/useOrganiserAccess";
+import { useLiveDirectory } from "@/hooks/useLiveDirectory";
 
 const USE_NATIVE_DRIVER = Platform.OS !== "web";
 
@@ -42,6 +43,46 @@ interface TabIconProps {
   isDisabled?: boolean;
   /** Small caption under the icon. */
   label?: string;
+  /** Shows a pulsing "LIVE" badge on the icon when someone is broadcasting right now. */
+  isLiveNow?: boolean;
+}
+
+function LivePulseDot() {
+  const pulse = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, {
+          toValue: 1,
+          duration: 900,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+        Animated.timing(pulse, {
+          toValue: 0,
+          duration: 0,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse]);
+  return (
+    <View style={styles.livePulseContainer}>
+      <Animated.View
+        style={[
+          styles.livePulsePing,
+          {
+            opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.7, 0] }),
+            transform: [
+              { scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 2.2] }) },
+            ],
+          },
+        ]}
+      />
+      <View style={styles.livePulseCore} />
+    </View>
+  );
 }
 
 function TabIcon({
@@ -54,6 +95,7 @@ function TabIcon({
   isCreate = false,
   isDisabled = false,
   label,
+  isLiveNow = false,
 }: TabIconProps) {
   const colors = useColors();
   const { scheme } = useTheme();
@@ -142,6 +184,15 @@ function TabIcon({
             <Text style={styles.tabBadgeText}>
               {badgeCount > 99 ? "99+" : badgeCount}
             </Text>
+          </View>
+        )}
+
+        {isLiveNow && (
+          <View
+            style={[styles.liveMicroBadge, label && styles.liveMicroBadgeLabelled]}
+          >
+            <LivePulseDot />
+            <Text style={styles.liveMicroText}>LIVE</Text>
           </View>
         )}
       </View>
@@ -474,6 +525,8 @@ function TabLayoutInner() {
   const { hasOrganiserAccess, openOrganiserFlow } = useOrganiserAccess();
   const postsLeft = user?.organiserSubscription?.postsRemaining ?? 0;
   const { conversations } = useChat();
+  const { rooms: liveRooms } = useLiveDirectory();
+  const isLiveNow = liveRooms.length > 0;
   const [showOrganizerSheet, setShowOrganizerSheet] = useState(false);
   const unread = user
     ? conversations.reduce((count, item) => count + item.unreadCount, 0)
@@ -621,6 +674,7 @@ function TabLayoutInner() {
                 focused={LIVE_ENABLED && focused}
                 isDisabled={!LIVE_ENABLED}
                 label="Live"
+                isLiveNow={LIVE_ENABLED && isLiveNow}
               />
             ),
           }}
