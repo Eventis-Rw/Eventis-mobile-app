@@ -178,8 +178,12 @@ export const DEMO_WRONG_CODE = "000000";
 export const PHONE_CODE_RESEND_SECONDS = 60;
 export const PHONE_CODE_MAX_ATTEMPTS = 5;
 
+export type PhoneVerificationPurpose = "SETTINGS" | "PAYMENT" | "CHAT";
+
 export interface PhoneVerificationRequest {
+  id: string;
   phone: string;
+  expiresAt: string;
   /** Seconds before another code can be requested. */
   resendAfterSeconds: number;
 }
@@ -557,19 +561,28 @@ export async function deleteReview(userId: string, reviewId: string): Promise<vo
 // Phone verification (for an account that is already signed in)
 // ---------------------------------------------------------------------------
 
-// INTEGRATION POINT: POST /api/v1/users/me/phone/verification { phone } -> PhoneVerificationRequest
+// POST /api/v1/phone-verifications { phone, purpose } -> PhoneVerificationRequest
 // Sends an SMS code. Unlike /auth/otp this never creates or replaces a session.
-export async function requestPhoneVerification(phone: string): Promise<PhoneVerificationRequest> {
+export async function requestPhoneVerification(
+  phone: string,
+  purpose: PhoneVerificationPurpose = "SETTINGS",
+): Promise<PhoneVerificationRequest> {
   if (!USE_PROFILE_API) {
     await wait(DEMO_LATENCY_MS);
-    return { phone, resendAfterSeconds: PHONE_CODE_RESEND_SECONDS };
+    return {
+      id: "demo",
+      phone,
+      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      resendAfterSeconds: PHONE_CODE_RESEND_SECONDS,
+    };
   }
-  return api.post<PhoneVerificationRequest>("/api/v1/users/me/phone/verification", { phone });
+  return api.post<PhoneVerificationRequest>("/api/v1/phone-verifications", { phone, purpose });
 }
 
-// INTEGRATION POINT: POST /api/v1/users/me/phone/verification/confirm { phone, code } -> { phone, isPhoneVerified }
+// POST /api/v1/phone-verifications/:id/confirm { code } -> { verified, phone }
 // The server marks the number verified; the client only mirrors the result.
 export async function confirmPhoneVerification(
+  id: string,
   phone: string,
   code: string,
 ): Promise<{ phone: string; isPhoneVerified: true }> {
@@ -579,10 +592,8 @@ export async function confirmPhoneVerification(
     await wait(DEMO_LATENCY_MS);
     return { phone, isPhoneVerified: true };
   }
-  return api.post<{ phone: string; isPhoneVerified: true }>("/api/v1/users/me/phone/verification/confirm", {
-    phone,
-    code,
-  });
+  await api.post<{ verified: true; phone: string }>(`/api/v1/phone-verifications/${id}/confirm`, { code });
+  return { phone, isPhoneVerified: true };
 }
 
 // ---------------------------------------------------------------------------

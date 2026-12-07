@@ -509,6 +509,14 @@ export default function LoveChatScreen() {
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [stickyDateLabel, setStickyDateLabel] = useState<string | null>(null);
   const [showStickyDate, setShowStickyDate] = useState(false);
+  // The header, search bar and "connect first" banner all sit above the
+  // KeyboardAvoidingView, and the banner is unique to this screen's
+  // pre-connection composer. Measuring that stack and feeding it in as an
+  // explicit offset keeps the composer above the keyboard even when the
+  // automatic offset guess is unavailable (e.g. the native keyboard
+  // controller isn't loaded, such as in Expo Go) — without it the extra
+  // banner height above the composer was enough to let the keyboard cover it.
+  const [aboveKeyboardHeight, setAboveKeyboardHeight] = useState(0);
 
   const recordingSession = useRef(false);
   const nearBottom = useRef(true);
@@ -1129,6 +1137,7 @@ export default function LoveChatScreen() {
       onLayout={measureViewport}
       style={[styles.root, { backgroundColor: colors.wallpaper }]}
     >
+      <View onLayout={(event) => setAboveKeyboardHeight(event.nativeEvent.layout.height)}>
       {/* Header */}
       <View
         style={[
@@ -1318,11 +1327,13 @@ export default function LoveChatScreen() {
           </Text>
         </View>
       ) : null}
+      </View>
 
       <KeyboardAvoidingView
         style={styles.keyboardView}
         behavior="padding"
         automaticOffset={Platform.OS !== "web"}
+        keyboardVerticalOffset={aboveKeyboardHeight}
       >
         <View style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
           <FlatList

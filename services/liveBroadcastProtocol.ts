@@ -170,7 +170,7 @@ export function initialBroadcastRoom(
     blockedIds: [],
     messages: [],
     chatEnabled: session.listing?.chatEnabled ?? true,
-    giftsEnabled: false,
+    giftsEnabled: true,
     reactions: 0,
   };
 }
@@ -254,8 +254,7 @@ export function parseHostSnapshot(
     if (
       parsed.id !== session.code ||
       parsed.host.id !== session.hostId ||
-      parsed.guests.length > 4 ||
-      parsed.giftsEnabled
+      parsed.guests.length > 4
     )
       return null;
     return parsed;

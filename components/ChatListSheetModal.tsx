@@ -257,6 +257,11 @@ export function ChatListSheetModal({
     return list.entries.filter((item) => item.status === filter);
   }, [filter, list]);
 
+  // Hooks must run unconditionally on every render, so this is computed
+  // before the `!list` early return below rather than after it — otherwise
+  // the hook count differs between a render with no list and one with a
+  // list, which React reports as "Rendered more hooks than during the
+  // previous render."
   const selectedPeriodSummary = useMemo(() => {
     if (!list?.resolvedPeriods?.length) return null;
     return (
@@ -299,6 +304,9 @@ export function ChatListSheetModal({
     return base;
   }, [list]);
 
+  if (!list) return null;
+
+  const isContribution = list.mode === "contribution";
   if (!list || !perms) return null;
 
   const isIkibina = list.mode === "ikibina";
