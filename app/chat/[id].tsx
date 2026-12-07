@@ -70,6 +70,7 @@ import {
   stripChatListTags,
   type ChatListEntry,
   type ChatListEntryStatus,
+  type GroupRoleHint,
   type ResolvedChatList,
 } from "@/utils/chatLists";
 import { ChatQuickReplyPanel } from "@/components/ChatQuickReplyPanel";
@@ -147,6 +148,7 @@ function MessageBubble({
   onVotePoll,
   onRetractPollVote,
   resolvedList,
+  groupRole,
   listBusy,
   onQuickToggleListStatus,
   onInlineSaveListEntry,
@@ -172,6 +174,7 @@ function MessageBubble({
   onVotePoll: (messageId: string, pollOptionId: string) => void;
   onRetractPollVote: (messageId: string) => void;
   resolvedList?: ResolvedChatList;
+  groupRole?: GroupRoleHint;
   listBusy?: boolean;
   onQuickToggleListStatus?: (list: ResolvedChatList, entry: ChatListEntry) => void;
   onInlineSaveListEntry?: (
@@ -186,7 +189,10 @@ function MessageBubble({
   ) => Promise<void>;
   onOpenListSheet?: (
     list: ResolvedChatList,
-    action?: { mode: "view" | "add" | "edit"; entry?: ChatListEntry },
+    action?: {
+      mode: "view" | "add" | "edit" | "pay" | "verify";
+      entry?: ChatListEntry;
+    },
   ) => void;
 }) {
   const colors = useChatColors();
@@ -716,6 +722,7 @@ function MessageBubble({
                 currentUserId={yourUserId}
                 currentUserName={yourDisplayName}
                 currentUserAvatarUrl={yourAvatarUrl}
+                groupRole={groupRole}
                 resolveAvatar={(uid) =>
                   uid ? resolveSender?.(uid)?.avatarUrl || undefined : undefined
                 }
@@ -1099,10 +1106,12 @@ export default function ConversationScreen() {
   const [focusedMessageId, setFocusedMessageId] = useState(messageId);
   const [listSheetState, setListSheetState] = useState<{
     listId: string;
-    mode: "view" | "add" | "edit";
+    mode: "view" | "add" | "edit" | "pay" | "verify";
     entry?: ChatListEntry | null;
   } | null>(null);
   const [createListOpen, setCreateListOpen] = useState(false);
+  const [editingListSettings, setEditingListSettings] =
+    useState<ResolvedChatList | null>(null);
   const [listBannerDismissedId, setListBannerDismissedId] = useState<string | null>(null);
   const [listBusy, setListBusy] = useState(false);
 
@@ -1148,7 +1157,7 @@ export default function ConversationScreen() {
 
   const handleQuickToggleListStatus = useCallback(
     (targetList: ResolvedChatList, entry: ChatListEntry) => {
-      const nextStatus = nextToggleStatus(entry.status);
+      const nextStatus = nextToggleStatus(entry.status, targetList.mode);
       void runListAction(() =>
         chat.updateListEntry(id, targetList, entry, {
           status: nextStatus,
@@ -1188,7 +1197,10 @@ export default function ConversationScreen() {
   const handleOpenListSheet = useCallback(
     (
       targetList: ResolvedChatList,
-      action?: { mode: "view" | "add" | "edit"; entry?: ChatListEntry },
+      action?: {
+        mode: "view" | "add" | "edit" | "pay" | "verify";
+        entry?: ChatListEntry;
+      },
     ) => {
       setListSheetState({
         listId: targetList.id,
@@ -2489,6 +2501,7 @@ export default function ConversationScreen() {
                   onVotePoll={votePollOption}
                   onRetractPollVote={retractPollVote}
                   resolvedList={listsByMessageId[item.id]}
+                  groupRole={conversation?.myRole}
                   listBusy={listBusy}
                   onQuickToggleListStatus={handleQuickToggleListStatus}
                   onInlineSaveListEntry={handleInlineSaveListEntry}
@@ -3276,14 +3289,22 @@ export default function ConversationScreen() {
         onClose={() => setMenu(false)}
       />
       <CreateChatListModal
-        visible={createListOpen}
+        visible={createListOpen || Boolean(editingListSettings)}
+        editingList={editingListSettings}
         currentUserId={yourUserId}
         currentUserName={yourDisplayName}
         currentUserAvatarUrl={yourAvatarUrl}
-        onClose={() => setCreateListOpen(false)}
+        onClose={() => {
+          setCreateListOpen(false);
+          setEditingListSettings(null);
+        }}
         onCreate={async (input) => {
           if (!id) return;
           await chat.createList(id, input);
+        }}
+        onSaveSettings={async (targetList, patch) => {
+          if (!id) return;
+          await runListAction(() => chat.updateListSettings(id, targetList, patch));
         }}
       />
       <ChatListSheetModal
@@ -3292,11 +3313,16 @@ export default function ConversationScreen() {
         currentUserId={yourUserId}
         currentUserName={yourDisplayName}
         currentUserAvatarUrl={yourAvatarUrl}
+        groupRole={conversation?.myRole}
         resolveAvatar={resolveMemberAvatar}
         initialMode={listSheetState?.mode ?? "view"}
         initialEntry={listSheetState?.entry ?? null}
         busy={listBusy}
         onClose={() => setListSheetState(null)}
+        onOpenSettings={(target) => {
+          setListSheetState(null);
+          setTimeout(() => setEditingListSettings(target), 120);
+        }}
         onUpsertEntry={async (payload) => {
           if (!activeSheetList) return;
           await runListAction(() =>
@@ -3308,10 +3334,11 @@ export default function ConversationScreen() {
               status: payload.status,
               note: payload.note,
               userId:
-                payload.name.trim().toLowerCase() ===
+                payload.userId ??
+                (payload.name.trim().toLowerCase() ===
                 yourDisplayName.trim().toLowerCase()
                   ? yourUserId
-                  : undefined,
+                  : undefined),
               actorName: yourDisplayName,
             }),
           );
@@ -3329,6 +3356,36 @@ export default function ConversationScreen() {
           if (!activeSheetList) return;
           await runListAction(() =>
             chat.removeListEntry(id, activeSheetList, entry),
+          );
+        }}
+        onSubmitPayment={async (input) => {
+          if (!activeSheetList) return;
+          await runListAction(() =>
+            chat.submitIkibinaPayment(id, activeSheetList, input),
+          );
+        }}
+        onReviewPayment={async (input) => {
+          if (!activeSheetList) return;
+          await runListAction(() =>
+            chat.reviewIkibinaPayment(id, activeSheetList, input),
+          );
+        }}
+        onOpenNextPeriod={async () => {
+          if (!activeSheetList) return;
+          await runListAction(() =>
+            chat.openNextIkibinaPeriod(id, activeSheetList, yourDisplayName),
+          );
+        }}
+        onSetTreasurer={async (userId, isTreasurer) => {
+          if (!activeSheetList) return;
+          await runListAction(() =>
+            chat.setListTreasurer(
+              id,
+              activeSheetList,
+              userId,
+              isTreasurer,
+              yourDisplayName,
+            ),
           );
         }}
       />

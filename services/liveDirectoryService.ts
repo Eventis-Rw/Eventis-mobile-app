@@ -1,6 +1,6 @@
 import Constants from "expo-constants";
 import { Platform } from "react-native";
-import { getToken, ApiError } from "@/utils/apiClient";
+import { api, getToken, ApiError } from "@/utils/apiClient";
 import type { LivePerson } from "./liveState";
 
 export type LiveEventReference = {
@@ -141,11 +141,71 @@ async function request<T>(
     clearTimeout(timer);
   }
 }
+export type LiveKitCallCredentials = {
+  serverUrl: string;
+  participantToken: string;
+};
+
+function normalizeLiveKitCredentials(
+  raw: unknown,
+): LiveKitCallCredentials | null {
+  const payload =
+    raw && typeof raw === "object" && "data" in (raw as Record<string, unknown>)
+      ? (raw as { data?: unknown }).data
+      : raw;
+  if (!payload || typeof payload !== "object") return null;
+  const record = payload as Record<string, unknown>;
+  const serverUrl =
+    typeof record.serverUrl === "string"
+      ? record.serverUrl.trim()
+      : typeof record.url === "string"
+        ? record.url.trim()
+        : "";
+  const participantToken =
+    typeof record.participantToken === "string"
+      ? record.participantToken.trim()
+      : typeof record.token === "string"
+        ? record.token.trim()
+        : "";
+  if (!serverUrl || !participantToken) return null;
+  return { serverUrl, participantToken };
+}
+
 export const liveDirectoryApi = {
   token: (roomName: string) =>
     request<{ serverUrl: string; participantToken: string }>("/token", "POST", {
       roomName,
     }),
+  groupCallToken: async (
+    roomName: string,
+    conversationId?: string,
+  ): Promise<LiveKitCallCredentials> => {
+    const cleanConversationId = conversationId?.trim();
+    const payload = cleanConversationId
+      ? { roomName, conversationId: cleanConversationId }
+      : { roomName };
+    try {
+      const response = await api.post<unknown>(
+        "/api/v1/chat/calls/group-token",
+        payload,
+      );
+      const credentials = normalizeLiveKitCredentials(response);
+      if (credentials) return credentials;
+      throw new Error(
+        "Could not connect to the group call room. Please try again.",
+      );
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (error.status === 404 || error.status === 405)
+      ) {
+        const legacy = await liveDirectoryApi.token(roomName);
+        const normalized = normalizeLiveKitCredentials(legacy);
+        if (normalized) return normalized;
+      }
+      throw error;
+    }
+  },
   stage: (id: string, identity: string, action: string) =>
     request(`/rooms/${encodeURIComponent(id)}/stage`, "POST", {
       identity,

@@ -6,6 +6,8 @@ import { ApiError, API_BASE, api, getToken, refreshSession } from "@/utils/apiCl
 import {
   createListEntryId,
   createListId,
+  createNextIkibinaPeriod,
+  createPaymentId,
   encodeChatListMessage,
   encodeChatListOp,
   mapApiChatList,
@@ -13,7 +15,10 @@ import {
   type ChatListEntry,
   type CreateChatListInput,
   type ResolvedChatList,
+  type ReviewIkibinaPaymentInput,
+  type SubmitIkibinaPaymentInput,
   type UpdateChatListEntryInput,
+  type UpdateChatListSettingsInput,
   type UpsertChatListEntryInput,
 } from "@/utils/chatLists";
 import {
@@ -783,12 +788,19 @@ export class ApiChatService implements ChatService {
     );
   }
 
+  private toApiEntryStatus(status?: string): "PAID" | "PENDING" | "DECLINED" {
+    if (status === "paid") return "PAID";
+    if (status === "declined") return "DECLINED";
+    return "PENDING";
+  }
+
   async createList(
     conversationId: string,
     input: CreateChatListInput,
   ): Promise<ChatMessage> {
     const title = input.title.trim();
     if (title.length < 2) throw new Error("Enter a list title.");
+    const mode = input.mode ?? "contribution";
     const currency = (input.currency || "RWF").toUpperCase();
     const targetAmount =
       input.targetAmount && input.targetAmount > 0
@@ -798,15 +810,27 @@ export class ApiChatService implements ChatService {
       input.selfAmount && input.selfAmount > 0
         ? Math.round(input.selfAmount)
         : undefined;
-    const selfStatus = input.selfStatus === "paid" ? "PAID" : "PENDING";
+    const selfStatus = this.toApiEntryStatus(
+      input.selfStatus || (mode === "attendance" ? "paid" : "pending"),
+    );
 
     try {
       const message = await api.post<ApiMessage>(
         `/api/v1/chat/conversations/${conversationId}/messages/list`,
         {
           title,
+          mode,
+          category: mode,
+          ...(input.description?.trim()
+            ? { description: input.description.trim() }
+            : {}),
           currency,
           ...(targetAmount !== undefined ? { targetAmount } : {}),
+          ...(input.ikibina ? { ikibina: input.ikibina } : {}),
+          ...(input.paymentDetails ? { paymentDetails: input.paymentDetails } : {}),
+          ...(input.treasurerIds?.length
+            ? { treasurerIds: input.treasurerIds }
+            : {}),
           includeSelf: Boolean(input.includeSelf),
           ...(input.includeSelf && selfAmount !== undefined ? { selfAmount } : {}),
           ...(input.includeSelf ? { selfStatus } : {}),
@@ -816,15 +840,20 @@ export class ApiChatService implements ChatService {
       return this.mapMessage(message);
     } catch (error) {
       if (!this.isListEndpointUnavailable(error)) throw error;
-      // Graceful fallback until backend list endpoints are deployed.
+      // Graceful fallback until backend extended list endpoints are deployed.
       const encoded = encodeChatListMessage({
         id: createListId(),
         title,
-        mode: "contribution",
+        mode,
+        description: input.description?.trim() || undefined,
         currency,
         targetAmount,
+        suggestedAmount: input.ikibina?.amountPerMember ?? input.suggestedAmount,
         createdById: input.selfUserId || this.currentUserId(),
         createdByName: input.selfName?.trim() || undefined,
+        treasurerIds: input.treasurerIds,
+        ikibina: input.ikibina,
+        paymentDetails: input.paymentDetails,
         initialEntries:
           input.includeSelf && input.selfName?.trim()
             ? [
@@ -833,7 +862,9 @@ export class ApiChatService implements ChatService {
                   name: input.selfName.trim(),
                   avatarUrl: input.selfAvatarUrl,
                   amount: selfAmount,
-                  status: input.selfStatus || "pending",
+                  status:
+                    input.selfStatus ||
+                    (mode === "attendance" ? "paid" : "pending"),
                   userId: input.selfUserId || this.currentUserId(),
                 },
               ]
@@ -853,20 +884,29 @@ export class ApiChatService implements ChatService {
       try {
         const body = {
           ...(input.amount !== undefined ? { amount: Math.round(input.amount) } : {}),
-          status: input.status === "paid" ? "PAID" : "PENDING",
+          status: this.toApiEntryStatus(input.status),
           ...(input.note !== undefined ? { note: input.note.trim() || null } : {}),
           ...(input.name?.trim() ? { displayName: input.name.trim() } : {}),
+          ...(input.userId ? { userId: input.userId } : {}),
         };
+        const existingEntry = input.entryId
+          ? list.entries.some((e) => e.id === input.entryId)
+          : false;
         const message =
-          !isSelf && input.entryId && list.entries.some((e) => e.id === input.entryId)
+          !isSelf && existingEntry && input.entryId
             ? await api.patch<ApiMessage>(
                 `/api/v1/chat/lists/${list.id}/entries/${input.entryId}`,
                 body,
               )
-            : await api.put<ApiMessage>(
-                `/api/v1/chat/lists/${list.id}/entries/me`,
-                body,
-              );
+            : !isSelf
+              ? await api.post<ApiMessage>(
+                  `/api/v1/chat/lists/${list.id}/entries`,
+                  body,
+                )
+              : await api.put<ApiMessage>(
+                  `/api/v1/chat/lists/${list.id}/entries/me`,
+                  body,
+                );
         this.messageCache.set(message.id, message);
         return this.mapMessage(message);
       } catch (error) {
@@ -903,9 +943,10 @@ export class ApiChatService implements ChatService {
         const message = await api.patch<ApiMessage>(
           `/api/v1/chat/lists/${list.id}/entries/${entry.id}`,
           {
+            ...(patch.name?.trim() ? { displayName: patch.name.trim() } : {}),
             ...(patch.amount !== undefined ? { amount: Math.round(patch.amount) } : {}),
             ...(patch.status
-              ? { status: patch.status === "paid" ? "PAID" : "PENDING" }
+              ? { status: this.toApiEntryStatus(patch.status) }
               : {}),
             ...(patch.note !== undefined ? { note: patch.note.trim() || null } : {}),
           },
@@ -920,9 +961,14 @@ export class ApiChatService implements ChatService {
     const content = encodeChatListOp(
       {
         listId: list.id,
-        op: patch.amount !== undefined || patch.note !== undefined ? "upsert" : "status",
+        op:
+          patch.name !== undefined ||
+          patch.amount !== undefined ||
+          patch.note !== undefined
+            ? "upsert"
+            : "status",
         entryId: entry.id,
-        name: entry.name,
+        name: patch.name?.trim() || entry.name,
         avatarUrl: entry.avatarUrl,
         amount: patch.amount !== undefined ? patch.amount : entry.amount,
         status: patch.status ?? entry.status,
@@ -958,6 +1004,222 @@ export class ApiChatService implements ChatService {
         op: "remove",
         entryId: entry.id,
         name: entry.name,
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async updateListSettings(
+    conversationId: string,
+    list: ResolvedChatList,
+    patch: UpdateChatListSettingsInput,
+  ): Promise<ChatMessage> {
+    if (list.source === "api") {
+      try {
+        const message = await api.patch<ApiMessage>(
+          `/api/v1/chat/lists/${list.id}`,
+          {
+            ...(patch.title?.trim() ? { title: patch.title.trim() } : {}),
+            ...(patch.description !== undefined
+              ? { description: patch.description.trim() || null }
+              : {}),
+            ...(patch.currency ? { currency: patch.currency.toUpperCase() } : {}),
+            ...(patch.ikibina ? { ikibina: patch.ikibina } : {}),
+            ...(patch.paymentDetails !== undefined
+              ? { paymentDetails: patch.paymentDetails }
+              : {}),
+            ...(patch.treasurerIds ? { treasurerIds: patch.treasurerIds } : {}),
+          },
+        );
+        this.messageCache.set(message.id, message);
+        return this.mapMessage(message);
+      } catch (error) {
+        if (!this.isListEndpointUnavailable(error)) throw error;
+      }
+    }
+
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "update_settings",
+        entryId: "_settings",
+        title: patch.title,
+        description: patch.description,
+        currency: patch.currency,
+        ikibina: patch.ikibina,
+        paymentDetails: patch.paymentDetails,
+        treasurerIds: patch.treasurerIds,
+        actorName: patch.actorName,
+      },
+      {
+        listTitle: patch.title || list.title,
+        mode: list.mode,
+        currency: patch.currency || list.currency,
+      },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async submitIkibinaPayment(
+    conversationId: string,
+    list: ResolvedChatList,
+    input: SubmitIkibinaPaymentInput,
+  ): Promise<ChatMessage> {
+    const amount = Math.round(input.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error("Enter a valid payment amount.");
+    }
+    if (list.source === "api") {
+      try {
+        const message = await api.post<ApiMessage>(
+          `/api/v1/chat/lists/${list.id}/payments`,
+          {
+            periodId: input.periodId,
+            entryId: input.entryId,
+            amount,
+            ...(input.reference?.trim()
+              ? { reference: input.reference.trim() }
+              : {}),
+            ...(input.proofNote?.trim()
+              ? { proofNote: input.proofNote.trim() }
+              : {}),
+            ...(input.proofUrl?.trim() ? { proofUrl: input.proofUrl.trim() } : {}),
+          },
+        );
+        this.messageCache.set(message.id, message);
+        return this.mapMessage(message);
+      } catch (error) {
+        if (!this.isListEndpointUnavailable(error)) throw error;
+      }
+    }
+
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "submit_payment",
+        entryId: input.entryId,
+        actorName: input.actorName || input.memberName,
+        payment: {
+          id: createPaymentId(),
+          periodId: input.periodId,
+          entryId: input.entryId,
+          userId: input.userId,
+          memberName: input.memberName,
+          amount,
+          status: "submitted",
+          reference: input.reference?.trim() || undefined,
+          proofNote: input.proofNote?.trim() || undefined,
+          proofUrl: input.proofUrl?.trim() || undefined,
+          submittedAt: new Date().toISOString(),
+          submittedById: this.currentUserId(),
+          submittedByName: input.actorName,
+        },
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async reviewIkibinaPayment(
+    conversationId: string,
+    list: ResolvedChatList,
+    input: ReviewIkibinaPaymentInput,
+  ): Promise<ChatMessage> {
+    if (list.source === "api") {
+      try {
+        const message = await api.patch<ApiMessage>(
+          `/api/v1/chat/lists/${list.id}/payments/${input.paymentId}`,
+          {
+            status: input.decision.toUpperCase(),
+            ...(input.rejectionReason?.trim()
+              ? { rejectionReason: input.rejectionReason.trim() }
+              : {}),
+          },
+        );
+        this.messageCache.set(message.id, message);
+        return this.mapMessage(message);
+      } catch (error) {
+        if (!this.isListEndpointUnavailable(error)) throw error;
+      }
+    }
+
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "review_payment",
+        entryId: "_payment",
+        paymentId: input.paymentId,
+        paymentDecision: input.decision,
+        rejectionReason: input.rejectionReason?.trim() || undefined,
+        actorName: input.actorName,
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async openNextIkibinaPeriod(
+    conversationId: string,
+    list: ResolvedChatList,
+    actorName?: string,
+  ): Promise<ChatMessage> {
+    if (list.source === "api") {
+      try {
+        const message = await api.post<ApiMessage>(
+          `/api/v1/chat/lists/${list.id}/periods`,
+          {},
+        );
+        this.messageCache.set(message.id, message);
+        return this.mapMessage(message);
+      } catch (error) {
+        if (!this.isListEndpointUnavailable(error)) throw error;
+      }
+    }
+
+    const nextPeriod = createNextIkibinaPeriod(list);
+    if (!nextPeriod) throw new Error("Contribution schedule is not configured.");
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "open_period",
+        entryId: nextPeriod.id,
+        period: nextPeriod,
+        actorName,
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async setListTreasurer(
+    conversationId: string,
+    list: ResolvedChatList,
+    userId: string,
+    isTreasurer: boolean,
+    actorName?: string,
+  ): Promise<ChatMessage> {
+    if (list.source === "api") {
+      try {
+        const message = await api.patch<ApiMessage>(
+          `/api/v1/chat/lists/${list.id}/treasurers`,
+          { userId, isTreasurer },
+        );
+        this.messageCache.set(message.id, message);
+        return this.mapMessage(message);
+      } catch (error) {
+        if (!this.isListEndpointUnavailable(error)) throw error;
+      }
+    }
+
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "set_treasurer",
+        entryId: userId,
+        treasurerUserId: userId,
+        isTreasurer,
+        actorName,
       },
       { listTitle: list.title, mode: list.mode, currency: list.currency },
     );
