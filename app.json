@@ -9,7 +9,7 @@
     "scheme": "mobile",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "bundleIdentifier": "today.eventis.mobile",
+      "bundleIdentifier": "today.eventis.app",
       "icon": "./assets/images/icon-ios.png",
       "supportsTablet": false,
       "usesAppleSignIn": true,

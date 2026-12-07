@@ -1,13 +1,18 @@
 import {
   createListEntryId,
   createListId,
+  createNextIkibinaPeriod,
+  createPaymentId,
   encodeChatListMessage,
   encodeChatListOp,
   stripChatListTags,
   type ChatListEntry,
   type CreateChatListInput,
   type ResolvedChatList,
+  type ReviewIkibinaPaymentInput,
+  type SubmitIkibinaPaymentInput,
   type UpdateChatListEntryInput,
+  type UpdateChatListSettingsInput,
   type UpsertChatListEntryInput,
 } from "@/utils/chatLists";
 import { replaceReaction, type MessageReaction } from "@/utils/messageReactions";
@@ -315,6 +320,33 @@ export interface ChatService {
     conversationId: string,
     list: ResolvedChatList,
     entry: ChatListEntry,
+  ): Promise<ChatMessage>;
+  updateListSettings(
+    conversationId: string,
+    list: ResolvedChatList,
+    patch: UpdateChatListSettingsInput,
+  ): Promise<ChatMessage>;
+  submitIkibinaPayment(
+    conversationId: string,
+    list: ResolvedChatList,
+    input: SubmitIkibinaPaymentInput,
+  ): Promise<ChatMessage>;
+  reviewIkibinaPayment(
+    conversationId: string,
+    list: ResolvedChatList,
+    input: ReviewIkibinaPaymentInput,
+  ): Promise<ChatMessage>;
+  openNextIkibinaPeriod(
+    conversationId: string,
+    list: ResolvedChatList,
+    actorName?: string,
+  ): Promise<ChatMessage>;
+  setListTreasurer(
+    conversationId: string,
+    list: ResolvedChatList,
+    userId: string,
+    isTreasurer: boolean,
+    actorName?: string,
   ): Promise<ChatMessage>;
   clearConversation(conversationId: string, remove?: boolean): Promise<void>;
   setMuted(conversationId: string, muted: boolean): Promise<void>;
@@ -1102,17 +1134,27 @@ export class MockChatService implements ChatService {
   ): Promise<ChatMessage> {
     const title = input.title.trim();
     if (title.length < 2) throw new Error("Enter a list title.");
+    const mode = input.mode ?? "contribution";
     const encoded = encodeChatListMessage({
       id: createListId(),
       title,
-      mode: "contribution",
+      mode,
+      description: input.description?.trim() || undefined,
       currency: (input.currency || "RWF").toUpperCase(),
       targetAmount:
         input.targetAmount && input.targetAmount > 0
           ? Math.round(input.targetAmount)
           : undefined,
+      suggestedAmount:
+        input.ikibina?.amountPerMember ??
+        (input.suggestedAmount && input.suggestedAmount > 0
+          ? Math.round(input.suggestedAmount)
+          : undefined),
       createdById: input.selfUserId || DEMO_SELF_ID,
       createdByName: input.selfName?.trim() || "You",
+      treasurerIds: input.treasurerIds,
+      ikibina: input.ikibina,
+      paymentDetails: input.paymentDetails,
       initialEntries:
         input.includeSelf && input.selfName?.trim()
           ? [
@@ -1124,7 +1166,7 @@ export class MockChatService implements ChatService {
                   input.selfAmount && input.selfAmount > 0
                     ? Math.round(input.selfAmount)
                     : undefined,
-                status: input.selfStatus || "pending",
+                status: input.selfStatus || (mode === "attendance" ? "paid" : "pending"),
                 userId: input.selfUserId || DEMO_SELF_ID,
               },
             ]
@@ -1148,7 +1190,7 @@ export class MockChatService implements ChatService {
         amount: input.amount,
         status: input.status,
         note: input.note,
-        userId: input.userId || DEMO_SELF_ID,
+        userId: input.userId,
         actorName: input.actorName || "You",
       },
       { listTitle: list.title, mode: list.mode, currency: list.currency },
@@ -1165,9 +1207,14 @@ export class MockChatService implements ChatService {
     const content = encodeChatListOp(
       {
         listId: list.id,
-        op: patch.amount !== undefined || patch.note !== undefined ? "upsert" : "status",
+        op:
+          patch.name !== undefined ||
+          patch.amount !== undefined ||
+          patch.note !== undefined
+            ? "upsert"
+            : "status",
         entryId: entry.id,
-        name: entry.name,
+        name: patch.name?.trim() || entry.name,
         avatarUrl: entry.avatarUrl,
         amount: patch.amount !== undefined ? patch.amount : entry.amount,
         status: patch.status ?? entry.status,
@@ -1191,6 +1238,126 @@ export class MockChatService implements ChatService {
         op: "remove",
         entryId: entry.id,
         name: entry.name,
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async updateListSettings(
+    conversationId: string,
+    list: ResolvedChatList,
+    patch: UpdateChatListSettingsInput,
+  ): Promise<ChatMessage> {
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "update_settings",
+        entryId: "_settings",
+        title: patch.title,
+        description: patch.description,
+        currency: patch.currency,
+        ikibina: patch.ikibina,
+        paymentDetails: patch.paymentDetails,
+        treasurerIds: patch.treasurerIds,
+        actorName: patch.actorName || "You",
+      },
+      { listTitle: patch.title || list.title, mode: list.mode, currency: patch.currency || list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async submitIkibinaPayment(
+    conversationId: string,
+    list: ResolvedChatList,
+    input: SubmitIkibinaPaymentInput,
+  ): Promise<ChatMessage> {
+    const amount = Math.round(input.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error("Enter a valid payment amount.");
+    }
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "submit_payment",
+        entryId: input.entryId,
+        actorName: input.actorName || input.memberName,
+        payment: {
+          id: createPaymentId(),
+          periodId: input.periodId,
+          entryId: input.entryId,
+          userId: input.userId,
+          memberName: input.memberName,
+          amount,
+          status: "submitted",
+          reference: input.reference?.trim() || undefined,
+          proofNote: input.proofNote?.trim() || undefined,
+          proofUrl: input.proofUrl?.trim() || undefined,
+          submittedAt: new Date().toISOString(),
+          submittedById: DEMO_SELF_ID,
+          submittedByName: input.actorName || "You",
+        },
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async reviewIkibinaPayment(
+    conversationId: string,
+    list: ResolvedChatList,
+    input: ReviewIkibinaPaymentInput,
+  ): Promise<ChatMessage> {
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "review_payment",
+        entryId: "_payment",
+        paymentId: input.paymentId,
+        paymentDecision: input.decision,
+        rejectionReason: input.rejectionReason?.trim() || undefined,
+        actorName: input.actorName || "You",
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async openNextIkibinaPeriod(
+    conversationId: string,
+    list: ResolvedChatList,
+    actorName?: string,
+  ): Promise<ChatMessage> {
+    const nextPeriod = createNextIkibinaPeriod(list);
+    if (!nextPeriod) throw new Error("Contribution schedule is not configured.");
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "open_period",
+        entryId: nextPeriod.id,
+        period: nextPeriod,
+        actorName: actorName || "You",
+      },
+      { listTitle: list.title, mode: list.mode, currency: list.currency },
+    );
+    return this.sendMessage(conversationId, content);
+  }
+
+  async setListTreasurer(
+    conversationId: string,
+    list: ResolvedChatList,
+    userId: string,
+    isTreasurer: boolean,
+    actorName?: string,
+  ): Promise<ChatMessage> {
+    const content = encodeChatListOp(
+      {
+        listId: list.id,
+        op: "set_treasurer",
+        entryId: userId,
+        treasurerUserId: userId,
+        isTreasurer,
+        actorName: actorName || "You",
       },
       { listTitle: list.title, mode: list.mode, currency: list.currency },
     );

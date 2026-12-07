@@ -337,3 +337,342 @@ test("maps backend ApiChatListPayload cleanly and adopts API-backed lists direct
   assert.equal(listsByMessageId["msg-api-1"].source, "api");
   assert.equal(latestActiveList.id, "db-list-1");
 });
+
+
+test("Attendance lists track Present, Absent, and Excused statuses cleanly", () => {
+  assert.equal(chatLists.statusLabelForMode("attendance", "paid"), "Present");
+  assert.equal(chatLists.statusLabelForMode("attendance", "declined"), "Absent");
+  assert.equal(chatLists.statusLabelForMode("attendance", "pending"), "Excused");
+  assert.equal(chatLists.nextToggleStatus("paid", "attendance"), "declined");
+  assert.equal(chatLists.nextToggleStatus("declined", "attendance"), "pending");
+  assert.equal(chatLists.nextToggleStatus("pending", "attendance"), "paid");
+
+  const listMsg = {
+    id: "att_1",
+    sentAt: "2026-12-06T08:00:00Z",
+    senderId: "u1",
+    senderName: "Pacific",
+    text: chatLists.encodeChatListMessage({
+      id: "lst_att",
+      title: "Sunday Rehearsal",
+      mode: "attendance",
+      currency: "RWF",
+      createdById: "u1",
+      createdByName: "Pacific",
+      initialEntries: [
+        { id: "e1", name: "Pacific", status: "paid", userId: "u1" },
+        { id: "e2", name: "Aline", status: "declined", userId: "u2" },
+        { id: "e3", name: "Kevin", status: "pending", userId: "u3" },
+      ],
+    }),
+  };
+
+  const { listsById } = chatLists.resolveChatLists([listMsg]);
+  const live = listsById.lst_att;
+  assert.equal(live.mode, "attendance");
+  assert.equal(live.paidCount, 1);
+  assert.equal(live.declinedCount, 1);
+  assert.equal(live.pendingCount, 1);
+  assert.match(
+    chatLists.formatChatListSummaryText(live),
+    /1 present · 1 absent · 1 excused/,
+  );
+});
+
+test("Ikibina generates periods, preserves history, supports partial & late payments, and only counts verified money", () => {
+  const createdMsg = {
+    id: "ik_m1",
+    sentAt: "2026-10-01T08:00:00Z",
+    senderId: "u_creator",
+    senderName: "Pacific",
+    text: chatLists.encodeChatListMessage({
+      id: "lst_ikibina_1",
+      title: "Kigali Monthly Ikibina",
+      mode: "ikibina",
+      currency: "RWF",
+      createdById: "u_creator",
+      createdByName: "Pacific",
+      treasurerIds: ["u_treas"],
+      ikibina: {
+        frequency: "monthly",
+        amountPerMember: 20000,
+        startDate: "2026-10-01",
+        paymentDeadline: "5th of every month",
+        rules: "All payments verified by Treasurer.",
+        payoutRotationEnabled: true,
+      },
+      paymentDetails: {
+        method: "mobile_money",
+        provider: "MTN MoMo",
+        accountNumber: "0788123456",
+        accountHolderName: "Pacific Uwitonze",
+        currency: "RWF",
+      },
+      initialEntries: [
+        { id: "e1", name: "Pacific", status: "pending", userId: "u_creator" },
+        { id: "e2", name: "Aline", status: "pending", userId: "u_treas" },
+        { id: "e3", name: "Eric", status: "pending", userId: "u_member" },
+      ],
+    }),
+  };
+
+  // Eric submits a PARTIAL payment (8,000) for Period 1 (Oct 2026)
+  const submitPartialP1 = {
+    id: "ik_m2",
+    sentAt: "2026-10-03T10:00:00Z",
+    senderId: "u_member",
+    senderName: "Eric",
+    text: chatLists.encodeChatListOp(
+      {
+        listId: "lst_ikibina_1",
+        op: "submit_payment",
+        entryId: "e3",
+        actorName: "Eric",
+        payment: {
+          id: "pay_1",
+          periodId: "per_1",
+          entryId: "e3",
+          userId: "u_member",
+          memberName: "Eric",
+          amount: 8000,
+          status: "submitted",
+          reference: "MOMO-1001",
+          submittedAt: "2026-10-03T10:00:00Z",
+        },
+      },
+      { listTitle: "Kigali Monthly Ikibina", mode: "ikibina", currency: "RWF" },
+    ),
+  };
+
+  // Before Treasurer verifies: confirmed collected MUST remain 0!
+  const beforeVerify = chatLists.resolveChatLists(
+    [createdMsg, submitPartialP1],
+    new Date("2026-12-06T12:00:00Z"),
+  ).listsById.lst_ikibina_1;
+
+  // Oct, Nov, Dec -> 3 periods auto-generated and preserved!
+  assert.equal(beforeVerify.resolvedPeriods.length, 3);
+  const p1Before = beforeVerify.resolvedPeriods.find((p) => p.period.id === "per_1");
+  assert.equal(p1Before.totalConfirmedCollected, 0);
+  assert.equal(p1Before.awaitingVerificationAmount, 8000);
+  assert.equal(p1Before.awaitingVerificationCount, 1);
+  // Pacific & Aline missed Oct 2026 due date -> automatically Overdue!
+  assert.equal(
+    p1Before.records.find((r) => r.entryId === "e1").status,
+    "overdue",
+  );
+  assert.equal(
+    p1Before.records.find((r) => r.entryId === "e3").status,
+    "submitted",
+  );
+
+  // Treasurer verifies Eric's 8,000 partial payment on Period 1
+  const verifyPartial = {
+    id: "ik_m3",
+    sentAt: "2026-10-04T09:00:00Z",
+    senderId: "u_treas",
+    senderName: "Aline",
+    text: chatLists.encodeChatListOp(
+      {
+        listId: "lst_ikibina_1",
+        op: "review_payment",
+        entryId: "_payment",
+        paymentId: "pay_1",
+        paymentDecision: "paid",
+        actorName: "Aline",
+      },
+      { listTitle: "Kigali Monthly Ikibina", mode: "ikibina", currency: "RWF" },
+    ),
+  };
+
+  // Eric makes a LATE remaining payment (12,000) in December against original Period 1 (Oct)!
+  const submitLateBalanceP1 = {
+    id: "ik_m4",
+    sentAt: "2026-12-06T11:00:00Z",
+    senderId: "u_member",
+    senderName: "Eric",
+    text: chatLists.encodeChatListOp(
+      {
+        listId: "lst_ikibina_1",
+        op: "submit_payment",
+        entryId: "e3",
+        actorName: "Eric",
+        payment: {
+          id: "pay_2",
+          periodId: "per_1",
+          entryId: "e3",
+          userId: "u_member",
+          memberName: "Eric",
+          amount: 12000,
+          status: "submitted",
+          reference: "MOMO-2002",
+          submittedAt: "2026-12-06T11:00:00Z",
+        },
+      },
+      { listTitle: "Kigali Monthly Ikibina", mode: "ikibina", currency: "RWF" },
+    ),
+  };
+
+  const verifyLateBalance = {
+    id: "ik_m5",
+    sentAt: "2026-12-06T11:05:00Z",
+    senderId: "u_treas",
+    senderName: "Aline",
+    text: chatLists.encodeChatListOp(
+      {
+        listId: "lst_ikibina_1",
+        op: "review_payment",
+        entryId: "_payment",
+        paymentId: "pay_2",
+        paymentDecision: "paid",
+        actorName: "Aline",
+      },
+      { listTitle: "Kigali Monthly Ikibina", mode: "ikibina", currency: "RWF" },
+    ),
+  };
+
+  // Pacific submits a payment for Period 3 (Dec) that gets REJECTED
+  const submitBadP3 = {
+    id: "ik_m6",
+    sentAt: "2026-12-06T11:10:00Z",
+    senderId: "u_creator",
+    senderName: "Pacific",
+    text: chatLists.encodeChatListOp(
+      {
+        listId: "lst_ikibina_1",
+        op: "submit_payment",
+        entryId: "e1",
+        actorName: "Pacific",
+        payment: {
+          id: "pay_3",
+          periodId: "per_3",
+          entryId: "e1",
+          userId: "u_creator",
+          memberName: "Pacific",
+          amount: 20000,
+          status: "submitted",
+          reference: "WRONG-REF",
+          submittedAt: "2026-12-06T11:10:00Z",
+        },
+      },
+      { listTitle: "Kigali Monthly Ikibina", mode: "ikibina", currency: "RWF" },
+    ),
+  };
+
+  const rejectBadP3 = {
+    id: "ik_m7",
+    sentAt: "2026-12-06T11:12:00Z",
+    senderId: "u_treas",
+    senderName: "Aline",
+    text: chatLists.encodeChatListOp(
+      {
+        listId: "lst_ikibina_1",
+        op: "review_payment",
+        entryId: "_payment",
+        paymentId: "pay_3",
+        paymentDecision: "rejected",
+        rejectionReason: "Reference not found",
+        actorName: "Aline",
+      },
+      { listTitle: "Kigali Monthly Ikibina", mode: "ikibina", currency: "RWF" },
+    ),
+  };
+
+  const afterAll = chatLists.resolveChatLists(
+    [
+      createdMsg,
+      submitPartialP1,
+      verifyPartial,
+      submitLateBalanceP1,
+      verifyLateBalance,
+      submitBadP3,
+      rejectBadP3,
+    ],
+    new Date("2026-12-06T12:00:00Z"),
+  ).listsById.lst_ikibina_1;
+
+  // Period 1 preserved with Eric fully paid (8,000 + 12,000 = 20,000)!
+  const p1After = afterAll.resolvedPeriods.find((p) => p.period.id === "per_1");
+  const ericP1 = p1After.records.find((r) => r.entryId === "e3");
+  assert.equal(ericP1.verifiedPaidAmount, 20000);
+  assert.equal(ericP1.outstandingBalance, 0);
+  assert.equal(ericP1.status, "paid");
+  assert.equal(p1After.totalConfirmedCollected, 20000);
+  assert.equal(p1After.paidMembersCount, 1);
+
+  // Period 3 rejected payment does NOT count as collected and shows Rejected
+  const p3After = afterAll.resolvedPeriods.find((p) => p.period.id === "per_3");
+  assert.equal(p3After.totalConfirmedCollected, 0);
+  assert.equal(p3After.records.find((r) => r.entryId === "e1").status, "rejected");
+
+  // Payout rotation rotates cleanly across periods 1 -> 2 -> 3
+  assert.equal(p1After.period.payoutRecipientName, "Pacific");
+  assert.equal(afterAll.resolvedPeriods[1].period.payoutRecipientName, "Aline");
+  assert.equal(p3After.period.payoutRecipientName, "Eric");
+
+  // Payment details copy string includes provider, account number, holder, currency
+  assert.match(
+    chatLists.formatPaymentDetailsCopyText(afterAll.paymentDetails, "RWF"),
+    /Mobile Money · MTN MoMo · 0788123456 · Pacific Uwitonze · RWF/,
+  );
+});
+
+test("enforces permissions for Admin, Creator, Treasurer, and Ordinary Members", () => {
+  const list = {
+    mode: "ikibina",
+    createdById: "u_creator",
+    treasurerIds: ["u_treas"],
+  };
+  const ownEntry = {
+    id: "e_member",
+    name: "Eric",
+    userId: "u_member",
+    status: "pending",
+    updatedAt: "2026-12-06T00:00:00Z",
+  };
+  const otherEntry = {
+    id: "e_other",
+    name: "Diane",
+    userId: "u_other",
+    status: "pending",
+    updatedAt: "2026-12-06T00:00:00Z",
+  };
+
+  const creatorPerms = chatLists.getChatListPermissions(list, {
+    userId: "u_creator",
+    groupRole: "MEMBER",
+  });
+  assert.equal(creatorPerms.canManageParticipants, true);
+  assert.equal(creatorPerms.canManageSettings, true);
+  assert.equal(creatorPerms.canVerifyPayments, true);
+  assert.equal(creatorPerms.canRemoveEntry(otherEntry), true);
+
+  const adminPerms = chatLists.getChatListPermissions(list, {
+    userId: "u_admin",
+    groupRole: "ADMIN",
+  });
+  assert.equal(adminPerms.canManageParticipants, true);
+  assert.equal(adminPerms.canManageSettings, true);
+  assert.equal(adminPerms.canVerifyPayments, true);
+
+  const treasurerPerms = chatLists.getChatListPermissions(list, {
+    userId: "u_treas",
+    groupRole: "MEMBER",
+  });
+  assert.equal(treasurerPerms.canVerifyPayments, true);
+  assert.equal(treasurerPerms.canManageParticipants, false);
+  assert.equal(treasurerPerms.canManageSettings, false);
+
+  const memberPerms = chatLists.getChatListPermissions(list, {
+    userId: "u_member",
+    groupRole: "MEMBER",
+  });
+  assert.equal(memberPerms.canManageParticipants, false);
+  assert.equal(memberPerms.canManageSettings, false);
+  assert.equal(memberPerms.canVerifyPayments, false);
+  assert.equal(memberPerms.canEditEntry(ownEntry), true);
+  assert.equal(memberPerms.canSubmitPaymentFor(ownEntry), true);
+  assert.equal(memberPerms.canEditEntry(otherEntry), false);
+  assert.equal(memberPerms.canRemoveEntry(otherEntry), false);
+  assert.equal(memberPerms.canRemoveEntry(ownEntry), false);
+});
