@@ -15,6 +15,7 @@ import {
 import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
+import { useTheme } from "@/context/ThemeContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import { formatAgeRange, isAnyAgeRange } from "@/utils/findLoveAgeRange";
@@ -290,6 +291,11 @@ function Chip({
   trailingIcon?: React.ComponentProps<typeof Ionicons>["name"];
 }) {
   const colors = useColors();
+  const { scheme } = useTheme();
+  const isDark = scheme === "dark";
+  const floatingChipBg = isDark
+    ? "rgba(20, 20, 24, 0.74)"
+    : "rgba(255, 255, 255, 0.88)";
   const iconColor = selected
     ? "#FFFFFF"
     : icon === "ellipse"
@@ -309,12 +315,14 @@ function Chip({
           backgroundColor: selected
             ? colors.primary
             : subtle
-              ? `${colors.primary}16`
-              : colors.card,
+              ? isDark
+                ? "rgba(240, 89, 154, 0.22)"
+                : "rgba(255, 255, 255, 0.90)"
+              : floatingChipBg,
           borderColor: selected
             ? colors.primary
             : subtle
-              ? `${colors.primary}38`
+              ? `${colors.primary}44`
               : colors.border,
           transform: [{ scale: pressed ? 0.95 : 1 }],
         },
