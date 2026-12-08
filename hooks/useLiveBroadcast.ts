@@ -211,12 +211,14 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
     const snapshot = () => serializeBroadcastRoom(modelRef.current);
     const broadcast = () => send({ type: "state", room: snapshot() });
     const apply = (actor: LivePerson, action: LiveAction) => {
+      // "gift" (the wallet-simulated demo path) only ever reaches here for sample
+      // rooms — parseGuestAction already blocks it for real rooms, and real-room
+      // gifts are charged via a direct REST call and arrive here as
+      // "giftDelivered" instead (see useLiveBroadcast's gift wiring).
       if (action.type === "gift" && !session.sample)
         throw new Error(
           "You need coins to send gifts. Coin purchases open soon — you'll be able to top up with MTN or Airtel Mobile Money.",
         );
-      if (action.type === "settings")
-        action = { ...action, giftsEnabled: false };
       if (action.type === "request" && modelRef.current.requests.length >= 20)
         throw new Error("The request list is full. Try again shortly.");
       update(modelRef.current);
@@ -227,7 +229,6 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
         previous.wallets[actor.id] = 50000;
       }
       let next = reduceLive(previous, actor, action);
-      next.rooms[0].giftsEnabled = false;
       if (session.sample && action.type === "request")
         next = reduceLive(next, next.rooms[0].host, { type: "accept", roomId: session.code, person: actor });
       update(next.rooms[0]);
@@ -550,6 +551,9 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
               if (!isHost && !parseGuestAction(action, session.code, !!session.sample)) throw new Error("Only the host can do that.");
               if (session.hosting && session.listing && (action.type === "accept" || action.type === "invite" || action.type === "remove" || action.type === "block")) {
                 await liveDirectoryApi.stage(session.listing.id, action.person.id, action.type);
+              }
+              if (session.hosting && session.listing && action.type === "updateTopic") {
+                await liveDirectoryApi.topic(session.listing.id, action.title);
               }
               const state = apply(personOf(rtc.localParticipant), action);
               await broadcast();
