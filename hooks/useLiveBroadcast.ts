@@ -403,6 +403,13 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
         modelRef.current.endedAt
       )
         return;
+      // The host's local room model also carries `endsAt`, which the shared
+      // reducer (`tickLiveState`) uses to auto-end a stale room on the very
+      // next action. Push it forward on every heartbeat — well past the
+      // 5s heartbeat cadence — so the room never expires locally while the
+      // host keeps heartbeating, matching the backend's own keep-alive.
+      if (isHost)
+        update({ ...modelRef.current, endsAt: Date.now() + 5 * 60_000 });
       void (
         coordinates() ? broadcast() : send({ type: "hello" }, coordinator())
       ).catch(fail);

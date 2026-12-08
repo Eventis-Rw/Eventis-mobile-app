@@ -29,6 +29,7 @@ import {
 } from "@/services/findLoveService";
 import {
   fetchManualPaymentMethods,
+  fetchMyManualPayments,
   formatMinorAmount,
   isDuplicateManualPaymentError,
   submitManualPayment,
@@ -178,6 +179,33 @@ function ManualMembershipCheckout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A member who already submitted a payment and is waiting on admin review
+  // must see that status, not the plan picker again — letting them re-submit
+  // while one is already pending would create a duplicate the server has to
+  // sort out, and hides the fact that one is already on its way.
+  const [pendingCheckDone, setPendingCheckDone] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const page = await fetchMyManualPayments({ platform: "findlove", limit: 5 });
+        const open = page.items.find((item) => item.status === "pending" || item.status === "under_review");
+        if (!cancelled && open) {
+          setSubmission(open);
+          setStep("result");
+        }
+      } catch {
+        // If this check fails, fall through to the normal flow rather than blocking it.
+      } finally {
+        if (!cancelled) setPendingCheckDone(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const planFor = (accountType: LoveAccountType, intervalId: MembershipInterval) =>
     planCatalog[accountType].find((row) => row.interval === intervalId);
   const periodLabelFor = (intervalId: MembershipInterval) =>
@@ -194,6 +222,11 @@ function ManualMembershipCheckout() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [duplicatePayment, setDuplicatePayment] = useState(false);
   const [submission, setSubmission] = useState<ManualPaymentSubmission | null>(null);
+  const [receiptCropSource, setReceiptCropSource] = useState<{
+    uri: string;
+    width: number;
+    height: number;
+  } | null>(null);
 
   useEffect(() => {
     if (!submitting) return;
@@ -221,6 +254,14 @@ function ManualMembershipCheckout() {
             onAction={() => router.replace("/love/create" as any)}
           />
         )}
+      </LoveScreenShell>
+    );
+  }
+
+  if (!pendingCheckDone) {
+    return (
+      <LoveScreenShell title="Membership" onBack={leave}>
+        <SectionState kind="loading" message="Checking your membership…" />
       </LoveScreenShell>
     );
   }
@@ -291,12 +332,6 @@ function ManualMembershipCheckout() {
       void Linking.openURL(fallbackUrl).catch(() => {});
     }
   };
-
-  const [receiptCropSource, setReceiptCropSource] = useState<{
-    uri: string;
-    width: number;
-    height: number;
-  } | null>(null);
 
   const chooseFromGallery = async () => {
     try {

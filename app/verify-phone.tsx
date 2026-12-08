@@ -17,11 +17,18 @@ import {
   describeProfileError,
   PHONE_CODE_MAX_ATTEMPTS,
   requestPhoneVerification,
+  type PhoneVerificationPurpose,
   USE_PROFILE_API,
 } from "@/services/profileService";
 import { normalisePhone, validatePhone } from "@/utils/profileValidation";
 
 type Purpose = "settings" | "payment" | "chat";
+
+const PURPOSE_TO_API: Record<Purpose, PhoneVerificationPurpose> = {
+  settings: "SETTINGS",
+  payment: "PAYMENT",
+  chat: "CHAT",
+};
 
 const COPY: Record<Purpose, { title: string; reason: string }> = {
   settings: { title: "Verify your phone", reason: "A verified number unlocks chat and paid bookings, and helps keep Eventis free of fake accounts." },
@@ -45,6 +52,7 @@ export default function VerifyPhoneScreen() {
   const [phone, setPhone] = useState(user?.phone ?? "");
   const [step, setStep] = useState<"phone" | "code" | "done">("phone");
   const [sentTo, setSentTo] = useState("");
+  const [challengeId, setChallengeId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
@@ -79,8 +87,9 @@ export default function VerifyPhoneScreen() {
     setError(null);
     try {
       const target = normalisePhone(phone)!;
-      const request = await requestPhoneVerification(target);
+      const request = await requestPhoneVerification(target, PURPOSE_TO_API[purpose]);
       setSentTo(request.phone);
+      setChallengeId(request.id);
       setCountdown(request.resendAfterSeconds);
       setAttempts(0);
       setCodeKey((k) => k + 1);
@@ -102,7 +111,7 @@ export default function VerifyPhoneScreen() {
     setBusy(true);
     setError(null);
     try {
-      const result = await confirmPhoneVerification(sentTo, code);
+      const result = await confirmPhoneVerification(challengeId, sentTo, code);
       await markPhoneVerified(result.phone);
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setStep("done");

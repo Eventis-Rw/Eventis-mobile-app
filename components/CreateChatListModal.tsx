@@ -706,7 +706,8 @@ export function CreateChatListModal({
     >
       <KeyboardAvoidingView
         style={styles.overlay}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior="padding"
+        automaticOffset={Platform.OS !== "web"}
       >
         <Pressable
           style={StyleSheet.absoluteFill}
