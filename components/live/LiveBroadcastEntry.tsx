@@ -46,7 +46,7 @@ import {
   type LivePerson,
   type LiveState,
 } from "@/services/liveState";
-import { getLiveWallet } from "@/services/liveCoinsService";
+import { getLiveWallet, preloadLiveGifts, sendLiveGift } from "@/services/liveCoinsService";
 import {
   getHostAccess,
   submitHostRequest,
@@ -249,12 +249,16 @@ export function LiveBroadcastEntry({
     };
   }, [queue?.id]);
 
+  // Leaving this screen (backing out, a connection hiccup's "Back to Live",
+  // the hardware back button while still connecting) must never end the
+  // broadcast for everyone else — only the explicit "End Live for everyone"
+  // button does that (it calls liveDirectoryApi.end itself, inside
+  // useLiveBroadcast's own "end" action handling). If the host doesn't come
+  // back, the backend's own heartbeat keep-alive naturally lets the listing
+  // expire — that's what gives a dropped connection a real chance to
+  // reconnect instead of killing the stream the instant this screen closes.
   const close = () => {
     if (queue) void liveDirectoryApi.cancelQueue(queue).catch(() => {});
-    if (session?.hosting && session.listing && session.controlToken)
-      void liveDirectoryApi
-        .end(session.listing.id, session.controlToken)
-        .catch(() => {});
     onClose();
   };
 
@@ -987,6 +991,12 @@ function ConnectedBroadcast({
   const insets = useAppSafeAreaInsets();
   const own = { ...session.profile, id: session.identity, name };
 
+  // Warm the gift catalog + its images as soon as the room opens, so the gift
+  // tray is instant the first time it's tapped instead of loading from scratch.
+  useEffect(() => {
+    preloadLiveGifts();
+  }, []);
+
   useEffect(() => {
     if (session.sample) return;
     let active = true;
@@ -1054,6 +1064,30 @@ function ConnectedBroadcast({
     if (action.type !== "gift") return live.act(actor, action);
     if (live.approvedGuest)
       throw new Error("Leave the stage before sending gifts.");
+
+    if (!session.sample && session.listing) {
+      // Real broadcast: the real, Paypack-funded coin wallet is the source of
+      // truth. Validate and debit/credit it first; only on success do we tell
+      // the room a gift was sent, purely so it can show/animate it — that
+      // local broadcast message carries no wallet math of its own.
+      const result = await sendLiveGift({
+        giftId: action.giftId,
+        recipientUserId: session.listing.host.id,
+        liveRoomId: session.code,
+        transactionId: action.transactionId,
+      });
+      setRealBalance(Number(result.senderBalance) || 0);
+      return live.act(actor, {
+        type: "giftDelivered",
+        roomId: action.roomId,
+        giftId: action.giftId,
+        transactionId: action.transactionId,
+        giftName: action.giftName ?? "Gift",
+        giftEmoji: action.giftEmoji ?? null,
+        coins: action.coins ?? 0,
+      });
+    }
+
     const targetRoomId = session.sample?.id ?? session.listing?.id ?? live.model.id;
     const localAction = { ...action, roomId: targetRoomId };
     const joined = await wallet.act(session.profile, {
@@ -1083,6 +1117,7 @@ function ConnectedBroadcast({
         closeSignal={closeSignal}
         act={act}
         onClose={onClose}
+        onBalanceChange={setRealBalance}
         broadcast={{
           status:
             live.connection === "connected"

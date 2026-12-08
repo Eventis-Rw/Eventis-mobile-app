@@ -9,7 +9,7 @@ import { useLiveDirectory } from "@/hooks/useLiveDirectory";
 import { useOrganiserEvents } from "@/hooks/useOrganiserEvents";
 import { getLiveWallet } from "@/services/liveCoinsService";
 import { LiveBroadcastEntry } from "./LiveBroadcastEntry";
-import { LiveRecharge } from "./LiveCoins";
+import { LiveEarnings, LiveRecharge, LiveWithdraw } from "./LiveCoins";
 import { LiveDiscovery } from "./LiveDiscovery";
 import { liveColors as c, liveStyles as s } from "./LivePrimitives";
 import { LiveWatchEntry } from "./LiveWatchEntry";
@@ -23,6 +23,7 @@ export default function LiveScreen() {
   const [hosting, setHosting] = useState(false);
   const [watchId, setWatchId] = useState<string | null>(null);
   const [walletOpen, setWalletOpen] = useState(false);
+  const [walletTab, setWalletTab] = useState<"recharge" | "withdraw" | "earnings">("recharge");
 
   const demo = useLiveDemo(user?.id ?? "guest");
   const [balance, setBalance] = useState(0);
@@ -79,7 +80,10 @@ export default function LiveScreen() {
         liveError={shared.error}
         onRefresh={() => void shared.refresh()}
         onWatch={(room) => setWatchId(room.id)}
-        onWallet={() => setWalletOpen(true)}
+        onWallet={() => {
+          setWalletTab("recharge");
+          setWalletOpen(true);
+        }}
       />
 
       {hosting ? (
@@ -159,10 +163,53 @@ export default function LiveScreen() {
               </Pressable>
             </View>
 
-            <LiveRecharge
-              balance={balance}
-              onDone={() => setWalletOpen(false)}
-            />
+            <View style={modalStyles.tabRow}>
+              <Pressable
+                onPress={() => setWalletTab("recharge")}
+                style={[
+                  modalStyles.tabBtn,
+                  walletTab === "recharge" ? { backgroundColor: "#F5B700" } : null,
+                ]}
+              >
+                <Text style={[modalStyles.tabText, { color: walletTab === "recharge" ? "#1A1300" : (isDark ? "#C4C1D4" : "#475569") }]}>
+                  Recharge
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setWalletTab("withdraw")}
+                style={[
+                  modalStyles.tabBtn,
+                  walletTab === "withdraw" ? { backgroundColor: "#F5B700" } : null,
+                ]}
+              >
+                <Text style={[modalStyles.tabText, { color: walletTab === "withdraw" ? "#1A1300" : (isDark ? "#C4C1D4" : "#475569") }]}>
+                  Withdraw
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setWalletTab("earnings")}
+                style={[
+                  modalStyles.tabBtn,
+                  walletTab === "earnings" ? { backgroundColor: "#F5B700" } : null,
+                ]}
+              >
+                <Text style={[modalStyles.tabText, { color: walletTab === "earnings" ? "#1A1300" : (isDark ? "#C4C1D4" : "#475569") }]}>
+                  Earnings
+                </Text>
+              </Pressable>
+            </View>
+
+            {walletTab === "recharge" ? (
+              <LiveRecharge
+                balance={balance}
+                onDone={() => setWalletOpen(false)}
+                onBalanceChange={setBalance}
+              />
+            ) : walletTab === "withdraw" ? (
+              <LiveWithdraw onDone={() => setWalletOpen(false)} />
+            ) : (
+              <LiveEarnings onDone={() => setWalletOpen(false)} />
+            )}
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -219,5 +266,22 @@ const modalStyles = StyleSheet.create({
     backgroundColor: "rgba(255, 255, 255, 0.08)",
     alignItems: "center",
     justifyContent: "center",
+  },
+  tabRow: {
+    flexDirection: "row",
+    gap: 8,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderRadius: 14,
+    padding: 4,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 11,
+    alignItems: "center",
+  },
+  tabText: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
   },
 });

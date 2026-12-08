@@ -401,8 +401,8 @@ async function getBlob(path: string): Promise<Blob> {
 export const api = {
   get: <T>(path: string) => request<T>(path),
   getBlob,
-  post: <T>(path: string, body?: unknown, timeoutMs?: number) =>
-    request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) }, timeoutMs),
+  post: <T>(path: string, body?: unknown, timeoutMs?: number, headers?: Record<string, string>) =>
+    request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body), headers }, timeoutMs),
   /** Multipart upload, e.g. photos. */
   postForm: <T>(path: string, form: FormData) =>
     request<T>(path, { method: "POST", body: form }, UPLOAD_TIMEOUT_MS),

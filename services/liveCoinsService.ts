@@ -1,3 +1,4 @@
+import { Image } from "react-native";
 import { api } from "@/utils/apiClient";
 
 export type LiveCoinCatalogPackage = {
@@ -23,16 +24,121 @@ export type LiveGiftCatalogItem = {
 };
 export type LiveWallet = { balance: string; currency: string };
 
+/**
+ * One idempotency key per *purchase attempt* (one tap of "Buy"), not per
+ * network call — the caller must generate this once and reuse it for every
+ * retry of the same attempt, so a retry after a dropped response can never
+ * create a second real Paypack charge. Must stay within the backend's 8-64
+ * character limit.
+ */
+export function generatePurchaseIdempotencyKey(): string {
+  const chunk = () => Math.random().toString(36).slice(2, 10);
+  return `buy-${Date.now().toString(36)}-${chunk()}-${chunk()}`;
+}
+
+/**
+ * Packages and gifts are near-static catalog data, re-fetched today on every
+ * single gift-tray/recharge-sheet open — this short in-memory cache (plus a
+ * matching one server-side) means re-opening within a room visit is instant
+ * instead of a fresh round trip every time.
+ */
+const CATALOG_CACHE_TTL_MS = 60_000;
+let packagesCache: { at: number; value: Promise<LiveCoinPackagesResponse> } | null = null;
+let giftsCache: { at: number; value: Promise<{ gifts: LiveGiftCatalogItem[] }> } | null = null;
+
 export function getLiveCoinPackages(): Promise<LiveCoinPackagesResponse> {
-  return api.get<LiveCoinPackagesResponse>("/api/v1/live/coins/packages");
+  const now = Date.now();
+  if (!packagesCache || now - packagesCache.at > CATALOG_CACHE_TTL_MS) {
+    const value = api.get<LiveCoinPackagesResponse>("/api/v1/live/coins/packages");
+    packagesCache = { at: now, value };
+    value.catch(() => {
+      if (packagesCache?.value === value) packagesCache = null;
+    });
+  }
+  return packagesCache.value;
+}
+
+function preloadGiftImages(gifts: LiveGiftCatalogItem[]): void {
+  for (const gift of gifts) {
+    if (gift.iconUrl) Image.prefetch(gift.iconUrl).catch(() => {});
+  }
 }
 
 export function getLiveGifts(): Promise<{ gifts: LiveGiftCatalogItem[] }> {
-  return api.get<{ gifts: LiveGiftCatalogItem[] }>("/api/v1/live/gifts");
+  const now = Date.now();
+  if (!giftsCache || now - giftsCache.at > CATALOG_CACHE_TTL_MS) {
+    const value = api.get<{ gifts: LiveGiftCatalogItem[] }>("/api/v1/live/gifts").then((res) => {
+      preloadGiftImages(res.gifts);
+      return res;
+    });
+    giftsCache = { at: now, value };
+    value.catch(() => {
+      if (giftsCache?.value === value) giftsCache = null;
+    });
+  }
+  return giftsCache.value;
+}
+
+/** Warms the gift catalog cache and preloads gift images — call on live-room entry
+ * so opening the gift tray later is instant instead of a fresh load. */
+export function preloadLiveGifts(): void {
+  void getLiveGifts();
 }
 
 export function getLiveWallet(): Promise<LiveWallet> {
   return api.get<LiveWallet>("/api/v1/live/coins/wallet");
+}
+
+export type LiveGiftSendResult = { senderBalance: string; recipientBalance: string };
+
+/**
+ * Sends a real gift: debits the sender's real coin wallet, and credits every
+ * earning participant's (host, and co-hosts when sharing is on) separate FRW
+ * earnings balance — never the recipient's spendable coin balance. Server-
+ * validated against the recipient actually being the live host of
+ * `liveRoomId` right now. `transactionId` is this send attempt's idempotency
+ * anchor: generate it once per tap and it's safe to retry on a dropped
+ * response — the server returns the already-landed result instead of
+ * double-debiting/double-crediting.
+ */
+export function sendLiveGift(input: {
+  giftId: string;
+  recipientUserId: string;
+  liveRoomId: string;
+  transactionId: string;
+}): Promise<LiveGiftSendResult> {
+  return api.post<LiveGiftSendResult>("/api/v1/live/gifts/send", {
+    gift_id: input.giftId,
+    recipient_user_id: input.recipientUserId,
+    live_room_id: input.liveRoomId,
+    transaction_id: input.transactionId,
+  });
+}
+
+export type LiveRoomRevenuePolicy = {
+  live_room_id: string;
+  share_with_co_hosts: boolean;
+  platform_fee_percent: number;
+  host_share_percent: number;
+};
+
+/** Any authenticated user may read this — a prospective co-host should see the
+ * arrangement before accepting an invitation. */
+export function getLiveRoomRevenuePolicy(liveRoomId: string): Promise<LiveRoomRevenuePolicy> {
+  return api.get<LiveRoomRevenuePolicy>(
+    `/api/v1/live/gifts/revenue/policy/rooms/${encodeURIComponent(liveRoomId)}`,
+  );
+}
+
+/** Host-only: choose whether co-hosts share in this room's gift revenue. */
+export function setLiveRoomRevenuePolicy(
+  liveRoomId: string,
+  shareWithCoHosts: boolean,
+): Promise<LiveRoomRevenuePolicy> {
+  return api.put<LiveRoomRevenuePolicy>("/api/v1/live/gifts/revenue/policy", {
+    live_room_id: liveRoomId,
+    share_with_co_hosts: shareWithCoHosts,
+  });
 }
 
 export type LiveCoinCheckoutResult =
@@ -48,7 +154,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 function readPayment(value: unknown) {
   const source = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   return {
-    paymentId: String(source.paymentId ?? source.id ?? ""),
+    paymentId: String(source.payment_id ?? ""),
     status: String(source.status ?? "pending"),
     message: typeof source.message === "string" ? source.message : undefined,
   };
@@ -62,18 +168,34 @@ function settle(payment: ReturnType<typeof readPayment>): LiveCoinCheckoutResult
 }
 
 /**
- * Calls the real checkout endpoint. While coin purchases aren't live yet the
- * server always answers 503 LIVE_PURCHASES_UNAVAILABLE, which surfaces here
- * as a thrown ApiError — nothing in this module fabricates a successful
- * payment or credits a wallet.
+ * Calls the real Paypack cash-in checkout endpoint. `idempotencyKey` must be
+ * generated once per purchase attempt (generatePurchaseIdempotencyKey) and
+ * reused for every retry of that same attempt — the backend never re-charges
+ * for a key it has already seen, it just returns that purchase's current
+ * state, so retrying after a dropped/timed-out response is always safe and
+ * can never double-charge. Generating a *new* key here would not be safe:
+ * if the first call's charge actually went through on Paypack's side and
+ * only the response was lost, a new key would start a second, genuinely
+ * separate charge. A longer timeout is used because the checkout call
+ * itself talks to Paypack (authorize + cash-in) before answering.
+ * Returns a 503 ApiError when coin purchases are disabled server-side
+ * (LIVE_COINS_PURCHASE_ENABLED=false).
  */
-export async function buyLiveCoins(input: { packageId: string; paymentMethod: string; payerPhone: string }): Promise<LiveCoinCheckoutResult> {
+export async function buyLiveCoins(input: {
+  packageId: string;
+  payerPhone: string;
+  idempotencyKey: string;
+}): Promise<LiveCoinCheckoutResult> {
   let payment = readPayment(
-    await api.post<unknown>("/api/v1/live/coins/checkout", {
-      packageId: input.packageId,
-      paymentMethod: input.paymentMethod,
-      payerPhone: input.payerPhone,
-    }),
+    await api.post<unknown>(
+      "/api/v1/live/coins/checkout",
+      {
+        package_id: input.packageId,
+        phone_number: input.payerPhone,
+      },
+      20_000,
+      { "Idempotency-Key": input.idempotencyKey },
+    ),
   );
   const startedAt = Date.now();
   while (payment.status === "pending" && payment.paymentId && Date.now() - startedAt < POLL_LIMIT_MS) {
@@ -87,4 +209,134 @@ export async function buyLiveCoins(input: { packageId: string; paymentMethod: st
 export async function checkLiveCoinPayment(paymentId: string): Promise<LiveCoinCheckoutResult> {
   const payment = readPayment(await api.get<unknown>(`/api/v1/live/coins/payments/${encodeURIComponent(paymentId)}`));
   return settle({ ...payment, paymentId: payment.paymentId || paymentId });
+}
+
+export type LiveWithdrawalEarnings = {
+  /** Withdrawable gift-revenue earnings, in FRW minor units — never a coin count,
+   * and never includes purchased/spendable coins. */
+  amount_minor: string;
+  pending_amount_minor: string;
+  payout_rate_minor: number;
+  min_withdrawal_minor: string;
+  currency: string;
+};
+
+export type LiveWithdrawalStatus = "pending" | "processing" | "paid" | "rejected" | "failed";
+
+export type LiveWithdrawal = {
+  id: string;
+  status: LiveWithdrawalStatus;
+  coins: string;
+  amount_minor: string;
+  fee_minor: string;
+  net_amount_minor: string;
+  currency: string;
+  phone_number: string;
+  failure_reason: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+/** Same one-key-per-attempt discipline as generatePurchaseIdempotencyKey — reuse the
+ * same key for every retry of a single withdrawal request so it can never be paid out twice. */
+export function generateWithdrawalIdempotencyKey(): string {
+  const chunk = () => Math.random().toString(36).slice(2, 10);
+  return `wd-${Date.now().toString(36)}-${chunk()}-${chunk()}`;
+}
+
+export function getWithdrawalEarnings(): Promise<LiveWithdrawalEarnings> {
+  return api.get<LiveWithdrawalEarnings>("/api/v1/live/withdrawals/earnings");
+}
+
+/**
+ * Requests a cash-out of `amountMinor` FRW — never a coin count — from the caller's
+ * own wallet (balance earned from gifts or simply bought, either is withdrawable) to
+ * `phoneNumber` via Paypack. The backend converts this to the equivalent coins itself
+ * at the configured rate, so this never has to (and never should) do that conversion
+ * client-side. `idempotencyKey` must be generated once per attempt and reused on every retry.
+ */
+export function requestWithdrawal(input: {
+  amountMinor: string;
+  phoneNumber: string;
+  idempotencyKey: string;
+}): Promise<LiveWithdrawal> {
+  return api.post<LiveWithdrawal>(
+    "/api/v1/live/withdrawals",
+    { amount_minor: input.amountMinor, phone_number: input.phoneNumber },
+    20_000,
+    { "Idempotency-Key": input.idempotencyKey },
+  );
+}
+
+export function checkWithdrawalStatus(id: string): Promise<LiveWithdrawal> {
+  return api.get<LiveWithdrawal>(`/api/v1/live/withdrawals/${encodeURIComponent(id)}`);
+}
+
+export type LiveWithdrawalsPage = { items: LiveWithdrawal[]; total: number; page: number; pageSize: number };
+
+export function listMyWithdrawals(params?: { page?: number; pageSize?: number }): Promise<LiveWithdrawalsPage> {
+  const page = params?.page ?? 1;
+  const pageSize = params?.pageSize ?? 20;
+  return api.get<LiveWithdrawalsPage>(`/api/v1/live/withdrawals?page=${page}&pageSize=${pageSize}`);
+}
+
+/**
+ * A gift's FRW value is credited directly to the earner's separate, withdrawable
+ * `earningsMinor` balance — never to the spendable coin wallet, and never
+ * fungible with purchased coins. `available_amount_minor`/`pending_amount_minor`/
+ * `completed_payouts_amount_minor` mirror the withdrawals module's own view of
+ * the same balance, merged in here so the dashboard only needs one call.
+ */
+export type LiveGiftRevenueRole = "HOST" | "COHOST";
+
+export type LiveMyRevenue = {
+  total_amount_minor: string;
+  solo_amount_minor: string;
+  co_hosted_amount_minor: string;
+  currency: string;
+  gift_count: number;
+  solo_gift_count: number;
+  co_hosted_gift_count: number;
+  available_amount_minor: string;
+  pending_amount_minor: string;
+  completed_payouts_amount_minor: string;
+  platform_fee_percent: number;
+  by_session: {
+    live_room_id: string;
+    amount_minor: string;
+    gift_count: number;
+    my_role: LiveGiftRevenueRole;
+    was_co_hosted: boolean;
+  }[];
+  history: {
+    distribution_id: string;
+    live_room_id: string;
+    role: LiveGiftRevenueRole;
+    amount_minor: string;
+    created_at: string;
+  }[];
+};
+
+export type LiveRoomRevenue = {
+  live_room_id: string;
+  total_amount_minor: string;
+  currency: string;
+  gift_count: number;
+  platform: { amount_minor: string; share_percent: number };
+  participants: {
+    user_id: string;
+    role: LiveGiftRevenueRole;
+    amount_minor: string;
+    share_percent: number;
+  }[];
+};
+
+export function getMyGiftRevenue(): Promise<LiveMyRevenue> {
+  return api.get<LiveMyRevenue>("/api/v1/live/gifts/revenue/me");
+}
+
+export function getRoomGiftRevenue(liveRoomId: string): Promise<LiveRoomRevenue> {
+  return api.get<LiveRoomRevenue>(
+    `/api/v1/live/gifts/revenue/rooms/${encodeURIComponent(liveRoomId)}`,
+  );
 }

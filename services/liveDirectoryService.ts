@@ -151,6 +151,12 @@ export const liveDirectoryApi = {
       identity,
       action,
     }),
+  topic: (id: string, title: string) =>
+    request<{ ok: true; title: string }>(
+      `/rooms/${encodeURIComponent(id)}/topic`,
+      "PATCH",
+      { title },
+    ),
   list: () => request<LiveDirectory>("/rooms"),
   start: (draft: LiveStartDraft) =>
     request<LiveStartResult>("/rooms", "POST", draft),
