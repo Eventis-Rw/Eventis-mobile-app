@@ -31,6 +31,7 @@ import { useChat } from "@/context/ChatContext";
 import { useFindLoveChatOptional } from "@/context/FindLoveChatContext";
 import { useFindLoveDemoOptional } from "@/context/FindLoveDemoContext";
 import { useEvents, useListedEvent } from "@/context/EventsContext";
+import { BlurredSheetBackdrop, BlurredSheetModal } from "@/components/BlurredSheet";
 import { useTheme } from "@/context/ThemeContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
@@ -715,7 +716,7 @@ export default function EventDetailScreen() {
       </ScrollView>
 
       {/* INSTAGRAM-STYLE TRANSPARENT FROSTED SHARE MODAL */}
-      <Modal
+      <BlurredSheetModal
         visible={showShareModal}
         transparent
         animationType="slide"
@@ -726,17 +727,10 @@ export default function EventDetailScreen() {
           onPress={() => setShowShareModal(false)}
         >
           <Pressable
-            style={[styles.shareCard, webBlurStyle]}
+            style={[styles.shareCard, { backgroundColor: "transparent" }]}
             onPress={(e) => e.stopPropagation()}
           >
-            {Platform.OS !== "web" ? (
-              <BlurView
-
-                tint={scheme === "dark" ? "dark" : "light"}
-                style={StyleSheet.absoluteFill}
-                pointerEvents="none"
-              />
-            ) : null}
+            <BlurredSheetBackdrop />
 
             {/* Handle */}
             <View style={styles.modalHandle} />
@@ -952,10 +946,10 @@ export default function EventDetailScreen() {
             </View>
           </Pressable>
         </Pressable>
-      </Modal>
+      </BlurredSheetModal>
 
       {/* MORE OPTIONS MODAL (3-DOTS SHEET) */}
-      <Modal
+      <BlurredSheetModal
         visible={showOptionsModal}
         transparent
         animationType="slide"
@@ -969,20 +963,16 @@ export default function EventDetailScreen() {
             style={[
               styles.optionsCard,
               {
-                backgroundColor: scheme === "dark" ? "#121827" : "#FFFFFF",
-                borderColor: colors.border,
+                backgroundColor: "transparent",
+                borderColor:
+                  scheme === "dark"
+                    ? "rgba(255, 255, 255, 0.18)"
+                    : "rgba(255, 255, 255, 0.85)",
               },
-              webBlurStyle,
             ]}
             onPress={(e) => e.stopPropagation()}
           >
-            {Platform.OS !== "web" ? (
-              <BlurView
-                tint={scheme === "dark" ? "dark" : "light"}
-                style={StyleSheet.absoluteFill}
-                pointerEvents="none"
-              />
-            ) : null}
+            <BlurredSheetBackdrop />
 
             <View style={[styles.modalHandle, { backgroundColor: scheme === "dark" ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.18)" }]} />
 
@@ -1099,7 +1089,7 @@ export default function EventDetailScreen() {
             )}
           </Pressable>
         </Pressable>
-      </Modal>
+      </BlurredSheetModal>
     </View>
   );
 }

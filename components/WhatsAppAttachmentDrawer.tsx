@@ -14,6 +14,7 @@ import {
 
 import type { ChatAction } from "@/components/ChatActionSheet";
 import type { PreviewMediaItem } from "@/components/MediaPreviewModal";
+import { BlurredSheetSurface } from "@/components/BlurredSheet";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useChatColors } from "@/hooks/useChatColors";
 
@@ -162,12 +163,10 @@ export function WhatsAppAttachmentDrawer({
   };
 
   return (
-    <View
+    <BlurredSheetSurface
       style={[
         styles.drawer,
         {
-          backgroundColor: colors.card,
-          borderTopColor: colors.border,
           paddingBottom: Math.max(insets.bottom, 10) + 6,
         },
       ]}
@@ -399,7 +398,7 @@ export function WhatsAppAttachmentDrawer({
           })
         )}
       </ScrollView>
-    </View>
+    </BlurredSheetSurface>
   );
 }
 

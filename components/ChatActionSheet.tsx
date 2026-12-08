@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { useChatColors } from "@/hooks/useChatColors";
 
 export interface ChatAction {
@@ -215,51 +216,43 @@ export function ChatActionSheet({
 
   if (inline) {
     return (
-      <View
+      <BlurredSheetSurface
         accessibilityViewIsModal
         style={[
           styles.inlinePanel,
-          {
-            backgroundColor: colors.card,
-            borderColor: colors.border,
-            paddingBottom: Math.max(insets.bottom, 10),
-          },
+          { paddingBottom: Math.max(insets.bottom, 10) },
         ]}
       >
         {body}
-      </View>
+      </BlurredSheetSurface>
     );
   }
 
   return (
-    <Modal
+    <BlurredSheetModal
       visible={visible}
       transparent
       animationType="slide"
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={[styles.overlay, { backgroundColor: "rgba(0, 0, 0, 0.55)" }]}>
+      <View style={[styles.overlay, { backgroundColor: "rgba(0, 0, 0, 0.30)" }]}>
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={onClose}
           accessibilityLabel="Dismiss actions"
         />
-        <View
+        <BlurredSheetSurface
           accessibilityViewIsModal
           style={[
             styles.sheet,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-              paddingBottom: Math.max(insets.bottom, 16) + 12,
-            },
+            { paddingBottom: Math.max(insets.bottom, 16) + 12 },
           ]}
         >
           {body}
-        </View>
+        </BlurredSheetSurface>
       </View>
-    </Modal>
+    </BlurredSheetModal>
   );
 }
 

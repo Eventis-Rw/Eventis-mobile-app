@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useState } from "react";
 import { Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import type { LivePerson } from "@/services/liveState";
@@ -40,15 +41,15 @@ export function LiveOverlayAction({ name, label, caption, onPress, active, disab
 }
 export function LiveSheet({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
   const insets = useAppSafeAreaInsets();
-  return <Modal transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: "#000A", justifyContent: "flex-end", paddingTop: insets.top + 30 }} behavior="padding" automaticOffset={Platform.OS !== "web"}>
+  return <BlurredSheetModal visible transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: "rgba(0, 0, 0, 0.36)", justifyContent: "flex-end", paddingTop: insets.top + 30 }} behavior="padding" automaticOffset={Platform.OS !== "web"}>
       <Pressable accessibilityLabel="Close panel" accessibilityRole="button" onPress={onClose} style={StyleSheet.absoluteFill} />
-      <View style={{ maxHeight: "92%", backgroundColor: liveColors.panel, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(insets.bottom, 20) }}>
+      <BlurredSheetSurface style={{ maxHeight: "92%", borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(insets.bottom, 20) }}>
         <View style={[liveStyles.row, { justifyContent: "space-between", marginBottom: 14 }]}><Text style={[liveStyles.heading, { flex: 1 }]}>{title}</Text><LiveIcon name="close" label="Close panel" onPress={onClose} /></View>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 16 }} showsVerticalScrollIndicator={false}>{children}</ScrollView>
-      </View>
+      </BlurredSheetSurface>
     </KeyboardAvoidingView>
-  </Modal>;
+  </BlurredSheetModal>;
 }
 export const liveStyles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 10 },

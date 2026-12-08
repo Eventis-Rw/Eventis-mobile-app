@@ -22,6 +22,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { Event } from "@/constants/events";
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useColors } from "@/hooks/useColors";
 import {
@@ -346,10 +347,10 @@ export function EventInteractions({
         </View>
         {error && !open ? <Text style={[styles.error, { color: "#d33" }]}>{error}</Text> : null}
 
-        <Modal visible={open} animationType="slide" transparent statusBarTranslucent onRequestClose={closeComments}>
+        <BlurredSheetModal visible={open} animationType="slide" transparent statusBarTranslucent onRequestClose={closeComments}>
           <KeyboardAvoidingView style={styles.backdrop} behavior="padding" automaticOffset={Platform.OS !== "web"}>
             <Pressable style={StyleSheet.absoluteFill} onPress={closeComments} accessibilityRole="button" accessibilityLabel="Close comments" />
-            <View style={[styles.sheet, { backgroundColor: colors.background, paddingBottom: Math.max(insets.bottom, 16) }]}>
+            <BlurredSheetSurface style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
               <View style={[styles.grabber, { backgroundColor: colors.border }]} />
               <View style={styles.heading}>
                 <Text style={[styles.title, { color: colors.foreground }]}>Comments</Text>
@@ -550,9 +551,9 @@ export function EventInteractions({
                   </Text>
                 </Pressable>
               </View>
-            </View>
+            </BlurredSheetSurface>
           </KeyboardAvoidingView>
-        </Modal>
+        </BlurredSheetModal>
       </View>
     </>
   );

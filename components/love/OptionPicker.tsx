@@ -3,6 +3,7 @@ import React, { useMemo, useState } from "react";
 import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { InlineError } from "@/components/profile/ProfileSection";
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 
@@ -84,9 +85,9 @@ export function OptionPicker(props: Props) {
       </Pressable>
       {error ? <InlineError message={error} /> : null}
 
-      <Modal visible={open} transparent animationType="slide" onRequestClose={close}>
+      <BlurredSheetModal visible={open} transparent animationType="slide" onRequestClose={close}>
         <Pressable style={styles.backdrop} onPress={close} accessibilityLabel="Close" />
-        <View style={[styles.sheet, { backgroundColor: colors.background, borderColor: colors.border, paddingBottom: insets.bottom + 16 }]}>
+        <BlurredSheetSurface style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
           <View style={styles.sheetHead}>
             <Text style={[styles.sheetTitle, { color: colors.foreground }]}>{title ?? label}</Text>
@@ -146,8 +147,8 @@ export function OptionPicker(props: Props) {
               <Text style={styles.doneText}>Done</Text>
             </Pressable>
           ) : null}
-        </View>
-      </Modal>
+        </BlurredSheetSurface>
+      </BlurredSheetModal>
     </View>
   );
 }

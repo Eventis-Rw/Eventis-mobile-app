@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { BlurredSheetSurface } from "@/components/BlurredSheet";
 import { useChatColors } from "@/hooks/useChatColors";
 
 const EMOJIS = [
@@ -51,12 +52,9 @@ export function ChatEmojiPicker({
   if (!visible) return null;
 
   return (
-    <View
+    <BlurredSheetSurface
       accessibilityViewIsModal
-      style={[
-        styles.panel,
-        { backgroundColor: colors.card, borderColor: colors.border },
-      ]}
+      style={styles.panel}
     >
       <View style={styles.header}>
         <Text style={[styles.title, { color: colors.foreground }]}>Emoji</Text>
@@ -89,7 +87,7 @@ export function ChatEmojiPicker({
           </Pressable>
         ))}
       </ScrollView>
-    </View>
+    </BlurredSheetSurface>
   );
 }
 

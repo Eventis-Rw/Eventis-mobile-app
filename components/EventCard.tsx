@@ -29,6 +29,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useChat } from "@/context/ChatContext";
 import { useFindLoveChatOptional } from "@/context/FindLoveChatContext";
 import { useFindLoveDemoOptional } from "@/context/FindLoveDemoContext";
+import { BlurredSheetBackdrop, BlurredSheetModal } from "@/components/BlurredSheet";
 import { useTheme } from "@/context/ThemeContext";
 import { useColors } from "@/hooks/useColors";
 import type { Event } from "@/constants/events";
@@ -208,7 +209,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
   ) : null;
 
   const optionsModal = showOptionsModal && (
-    <Modal
+    <BlurredSheetModal
       visible={showOptionsModal}
       transparent
       animationType="slide"
@@ -221,32 +222,16 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
         <Pressable
           style={[
             styles.optionsCard,
-            Platform.OS === "web"
-              ? ({
-                  backdropFilter: "blur(28px) saturate(1.5)",
-                  WebkitBackdropFilter: "blur(28px) saturate(1.5)",
-                } as any)
-              : null,
             {
-              backgroundColor:
-                scheme === "dark"
-                  ? "rgba(10, 16, 36, 0.74)"
-                  : "rgba(255, 255, 255, 0.80)",
+              backgroundColor: "transparent",
               borderColor:
                 scheme === "dark"
-                  ? "rgba(255, 255, 255, 0.16)"
-                  : "rgba(255, 255, 255, 0.75)",
+                  ? "rgba(255, 255, 255, 0.18)"
+                  : "rgba(255, 255, 255, 0.85)",
             },
           ]}
         >
-          {Platform.OS !== "web" ? (
-            <BlurView
-              intensity={85}
-              tint={scheme === "dark" ? "dark" : "light"}
-              style={StyleSheet.absoluteFill}
-              pointerEvents="none"
-            />
-          ) : null}
+          <BlurredSheetBackdrop />
           <View
             style={[
               styles.optionsHandle,
@@ -485,11 +470,11 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
           )}
         </Pressable>
       </Pressable>
-    </Modal>
+    </BlurredSheetModal>
   );
 
   const insightsModal = showInsightsModal && (
-    <Modal
+    <BlurredSheetModal
       visible={showInsightsModal}
       transparent
       animationType="slide"
@@ -502,32 +487,16 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
         <Pressable
           style={[
             styles.optionsCard,
-            Platform.OS === "web"
-              ? ({
-                  backdropFilter: "blur(28px) saturate(1.5)",
-                  WebkitBackdropFilter: "blur(28px) saturate(1.5)",
-                } as any)
-              : null,
             {
-              backgroundColor:
-                scheme === "dark"
-                  ? "rgba(10, 16, 36, 0.74)"
-                  : "rgba(255, 255, 255, 0.80)",
+              backgroundColor: "transparent",
               borderColor:
                 scheme === "dark"
-                  ? "rgba(255, 255, 255, 0.16)"
-                  : "rgba(255, 255, 255, 0.75)",
+                  ? "rgba(255, 255, 255, 0.18)"
+                  : "rgba(255, 255, 255, 0.85)",
             },
           ]}
         >
-          {Platform.OS !== "web" ? (
-            <BlurView
-              intensity={85}
-              tint={scheme === "dark" ? "dark" : "light"}
-              style={StyleSheet.absoluteFill}
-              pointerEvents="none"
-            />
-          ) : null}
+          <BlurredSheetBackdrop />
           <View
             style={[
               styles.optionsHandle,
@@ -712,7 +681,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
           </Pressable>
         </Pressable>
       </Pressable>
-    </Modal>
+    </BlurredSheetModal>
   );
 
   if (hidden) {
@@ -1177,7 +1146,7 @@ function EventShareSheet({ event, source, onClose, handleCopyLink, copyFeedback,
   }, [loveConnections, chatSearch]);
 
   return (
-    <Modal
+    <BlurredSheetModal
       visible
       transparent
       animationType="slide"
@@ -1193,32 +1162,16 @@ function EventShareSheet({ event, source, onClose, handleCopyLink, copyFeedback,
         <View
           style={[
             styles.shareCard,
-            Platform.OS === "web"
-              ? ({
-                  backdropFilter: "blur(28px) saturate(1.5)",
-                  WebkitBackdropFilter: "blur(28px) saturate(1.5)",
-                } as any)
-              : null,
             {
-              backgroundColor:
-                scheme === "dark"
-                  ? "rgba(10, 16, 36, 0.78)"
-                  : "rgba(255, 255, 255, 0.82)",
+              backgroundColor: "transparent",
               borderColor:
                 scheme === "dark"
-                  ? "rgba(255, 255, 255, 0.16)"
-                  : "rgba(255, 255, 255, 0.75)",
+                  ? "rgba(255, 255, 255, 0.18)"
+                  : "rgba(255, 255, 255, 0.85)",
             },
           ]}
         >
-          {Platform.OS !== "web" ? (
-            <BlurView
-              intensity={85}
-              tint={scheme === "dark" ? "dark" : "light"}
-              style={StyleSheet.absoluteFill}
-              pointerEvents="none"
-            />
-          ) : null}
+          <BlurredSheetBackdrop />
           <View
             style={[
               styles.shareHandle,
@@ -1490,7 +1443,7 @@ function EventShareSheet({ event, source, onClose, handleCopyLink, copyFeedback,
           </View>
         </View>
       </View>
-    </Modal>
+    </BlurredSheetModal>
   );
 
 }

@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
+import { BlurredSheetSurface } from "@/components/BlurredSheet";
 import { useChatColors } from "@/hooks/useChatColors";
 import { useQuickReplies } from "@/hooks/useQuickReplies";
 
@@ -50,9 +51,9 @@ export function ChatQuickReplyPanel({
   const editing = adding || editingId !== null;
 
   return (
-    <View
+    <BlurredSheetSurface
       accessibilityViewIsModal
-      style={[styles.panel, { backgroundColor: colors.card, borderColor: colors.border }]}
+      style={styles.panel}
     >
       <View style={styles.header}>
         <Text style={[styles.title, { color: colors.foreground }]}>Quick replies</Text>
@@ -144,7 +145,7 @@ export function ChatQuickReplyPanel({
           ))
         )}
       </ScrollView>
-    </View>
+    </BlurredSheetSurface>
   );
 }
 

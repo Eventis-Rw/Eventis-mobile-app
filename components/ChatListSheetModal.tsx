@@ -16,6 +16,7 @@ import {
   View,
 } from "react-native";
 
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { ChatListPayBox } from "@/components/ChatListPayBox";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -667,7 +668,7 @@ export function ChatListSheetModal({
     0;
 
   return (
-    <Modal
+    <BlurredSheetModal
       visible={visible}
       transparent
       animationType="slide"
@@ -682,12 +683,10 @@ export function ChatListSheetModal({
           onPress={onClose}
           accessibilityLabel="Close list"
         />
-        <View
+        <BlurredSheetSurface
           style={[
             styles.sheet,
             {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
               paddingBottom: Math.max(insets.bottom, 16) + 10,
             },
           ]}
@@ -3384,9 +3383,9 @@ export function ChatListSheetModal({
             )}
             </View>
           ) : null}
-        </View>
+        </BlurredSheetSurface>
       </KeyboardAvoidingView>
-    </Modal>
+    </BlurredSheetModal>
   );
 }
 
@@ -3394,7 +3393,7 @@ const styles = StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: "flex-end",
-    backgroundColor: "rgba(0, 0, 0, 0.52)",
+    backgroundColor: "rgba(0, 0, 0, 0.30)",
   },
   sheet: {
     borderTopLeftRadius: 26,

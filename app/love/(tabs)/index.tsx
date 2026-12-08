@@ -78,9 +78,8 @@ export default function HomeScreen() {
   const deferredQuery = useDeferredValue(query);
   const place = "around the world";
 
-  // Eventis-style auto-hiding top header with a permanently pinned filters bar underneath.
-  const [topBarHeight, setTopBarHeight] = useState(() => insets.top + 52);
-  const [pinnedHeight, setPinnedHeight] = useState(50);
+  // Single unified transparent floating header (brand + actions + discovery filters together).
+  const [headerHeight, setHeaderHeight] = useState(() => insets.top + 96);
   const chromeProgress = useRef(new Animated.Value(0)).current;
   const chromeHiddenRef = useRef(false);
   const lastScrollYRef = useRef(0);
@@ -139,27 +138,14 @@ export default function HomeScreen() {
     [searchOpen, setChromeHidden],
   );
 
-  const topBarTranslateY = chromeProgress.interpolate({
+  const headerTranslateY = chromeProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, -(topBarHeight + 4)],
+    outputRange: [0, -(headerHeight + 6)],
   });
-  const pinnedTranslateY = chromeProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, -Math.max(0, topBarHeight - insets.top)],
+  const headerOpacity = chromeProgress.interpolate({
+    inputRange: [0, 0.7, 1],
+    outputRange: [1, 0.25, 0],
   });
-  const glassBg =
-    Platform.OS === "ios"
-      ? "transparent"
-      : isDark
-        ? "rgba(0, 0, 0, 0.82)"
-        : "rgba(249, 243, 246, 0.92)";
-  const glassBorder = isDark
-    ? "rgba(255, 255, 255, 0.10)"
-    : "rgba(10, 16, 34, 0.08)";
-  const webBlurStyle =
-    Platform.OS === "web"
-      ? ({ backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)" } as any)
-      : undefined;
 
   // Single shared slideshow clock so every visible card switches its background photo at the exact same time,
   // with a randomized interval so the moment of switching stays fresh and unpredictable.
@@ -331,126 +317,83 @@ export default function HomeScreen() {
   ), [accept, cellWidth, connectWithNote, coverHeight, getConnectionStatus, openChat, openProfile, slideshowTick]);
 
   const floatingChrome = (
-    <>
-      {/* Status-bar backdrop that smoothly masks cards when the top bar hides */}
-      {insets.top > 0 ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.statusBarCap,
-            {
-              height: insets.top,
-              backgroundColor: colors.background,
-              opacity: chromeProgress,
-            },
-          ]}
-        />
-      ) : null}
+    <Animated.View
+      pointerEvents="box-none"
+      onLayout={(e) => {
+        const next = Math.round(e.nativeEvent.layout.height);
+        if (next > 0 && Math.abs(next - headerHeight) > 1) {
+          setHeaderHeight(next);
+        }
+      }}
+      style={[
+        styles.unifiedHeader,
+        {
+          opacity: headerOpacity,
+          transform: [{ translateY: headerTranslateY }],
+        },
+      ]}
+    >
+      <HomeTopBar
+        searchOpen={searchOpen}
+        onSearch={toggleSearch}
+        onNotifications={openNotifications}
+        // Private members already have everything; only Public members see the upgrade.
+        onUpgrade={accountType === "private" ? undefined : openUpgrade}
+      />
+      <ReviewBanner />
 
-      {/* Floating Eventis-style auto-hiding Glass Top Bar */}
-      <Animated.View
-        onLayout={(e) => {
-          const next = Math.round(e.nativeEvent.layout.height);
-          if (next > 0 && Math.abs(next - topBarHeight) > 1) {
-            setTopBarHeight(next);
-          }
-        }}
-        style={[
-          styles.floatingTopHeader,
-          {
-            backgroundColor: glassBg,
-            borderBottomColor: glassBorder,
-            transform: [{ translateY: topBarTranslateY }],
-          },
-          webBlurStyle,
-        ]}
+      <View
+        pointerEvents="box-none"
+        style={[styles.filtersWrap, { paddingHorizontal: horizontalPadding }]}
       >
-        {Platform.OS === "ios" ? (
-          <BlurView
-            intensity={85}
-            tint={isDark ? "dark" : "light"}
-            style={StyleSheet.absoluteFill}
-            pointerEvents="none"
-          />
+        {searchOpen ? (
+          <View
+            style={[
+              styles.searchBox,
+              {
+                backgroundColor: isDark
+                  ? "rgba(18, 18, 22, 0.82)"
+                  : "rgba(255, 255, 255, 0.90)",
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Ionicons name="search-outline" size={20} color={colors.mutedForeground} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search username, area, interests..."
+              placeholderTextColor={colors.mutedForeground}
+              style={[styles.searchInput, { color: colors.foreground }]}
+              returnKeyType="search"
+              autoCapitalize="none"
+              autoFocus
+              accessibilityLabel="Search Love profiles"
+            />
+            {query ? (
+              <Pressable onPress={() => setQuery("")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear search">
+                <Ionicons name="close-circle" size={20} color={colors.mutedForeground} />
+              </Pressable>
+            ) : null}
+          </View>
         ) : null}
-        <HomeTopBar
-          searchOpen={searchOpen}
-          onSearch={toggleSearch}
-          onNotifications={openNotifications}
-          // Private members already have everything; only Public members see the upgrade.
-          onUpgrade={accountType === "private" ? undefined : openUpgrade}
+
+        <DiscoveryFilters
+          filters={filters}
+          onChange={setFilters}
+          onOpenAgeRange={() => setAgeSheetOpen(true)}
+          onOpenGoal={() => setActiveSheet("goal")}
+          onOpenCountry={() => setActiveSheet("country")}
+          onOpenArea={() => setActiveSheet("area")}
+          onOpenInterest={() => setActiveSheet("interest")}
+          hasActiveFilters={filtering}
+          onClear={clearFilters}
         />
-        <ReviewBanner />
-      </Animated.View>
-
-      {/* Permanently pinned Filters (+ Search bar when open); glides cleanly up to status bar on scroll */}
-      <Animated.View
-        onLayout={(e) => {
-          const next = Math.round(e.nativeEvent.layout.height);
-          if (next > 0 && Math.abs(next - pinnedHeight) > 1) {
-            setPinnedHeight(next);
-          }
-        }}
-        style={[
-          styles.pinnedFiltersBar,
-          {
-            top: topBarHeight,
-            backgroundColor: glassBg,
-            borderBottomColor: glassBorder,
-            paddingHorizontal: horizontalPadding,
-            transform: [{ translateY: pinnedTranslateY }],
-          },
-          webBlurStyle,
-        ]}
-      >
-        {Platform.OS === "ios" ? (
-          <BlurView
-            intensity={85}
-            tint={isDark ? "dark" : "light"}
-            style={StyleSheet.absoluteFill}
-            pointerEvents="none"
-          />
-        ) : null}
-        <View style={styles.pinnedInner}>
-          {searchOpen ? (
-            <View style={[styles.searchBox, { backgroundColor: colors.input, borderColor: colors.border }]}>
-              <Ionicons name="search-outline" size={20} color={colors.mutedForeground} />
-              <TextInput
-                value={query}
-                onChangeText={setQuery}
-                placeholder="Search username, area, interests..."
-                placeholderTextColor={colors.mutedForeground}
-                style={[styles.searchInput, { color: colors.foreground }]}
-                returnKeyType="search"
-                autoCapitalize="none"
-                autoFocus
-                accessibilityLabel="Search Love profiles"
-              />
-              {query ? (
-                <Pressable onPress={() => setQuery("")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear search">
-                  <Ionicons name="close-circle" size={20} color={colors.mutedForeground} />
-                </Pressable>
-              ) : null}
-            </View>
-          ) : null}
-
-          <DiscoveryFilters
-            filters={filters}
-            onChange={setFilters}
-            onOpenAgeRange={() => setAgeSheetOpen(true)}
-            onOpenGoal={() => setActiveSheet("goal")}
-            onOpenCountry={() => setActiveSheet("country")}
-            onOpenArea={() => setActiveSheet("area")}
-            onOpenInterest={() => setActiveSheet("interest")}
-            hasActiveFilters={filtering}
-            onClear={clearFilters}
-          />
-        </View>
-      </Animated.View>
-    </>
+      </View>
+    </Animated.View>
   );
 
-  const listTopInset = topBarHeight + pinnedHeight;
+  const listTopInset = headerHeight;
 
   if (isLoading && profiles.length === 0) {
     return (
@@ -667,11 +610,16 @@ function HomeTopBar({
 }) {
   const { unreadCount } = useFindLoveNotifications();
   const colors = useColors();
+  const { scheme } = useTheme();
+  const isDark = scheme === "dark";
   const insets = useAppSafeAreaInsets();
   const { width } = useWindowDimensions();
   const compact = width < 400;
+  const floatingIconBg = isDark
+    ? "rgba(20, 20, 24, 0.72)"
+    : "rgba(255, 255, 255, 0.86)";
   return (
-    <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+    <View style={[styles.topBar, { paddingTop: insets.top + 6 }]}>
       <View style={styles.brand}>
         <Ionicons name="heart" size={22} color={colors.primary} />
         <Text style={[styles.brandText, { color: colors.foreground }]}>FindLove</Text>
@@ -679,7 +627,7 @@ function HomeTopBar({
       <Pressable
         onPress={onSearch}
         hitSlop={6}
-        style={[styles.topIcon, { backgroundColor: searchOpen ? colors.primary : colors.card, borderColor: searchOpen ? colors.primary : colors.border }]}
+        style={[styles.topIcon, { backgroundColor: searchOpen ? colors.primary : floatingIconBg, borderColor: searchOpen ? colors.primary : colors.border }]}
         accessibilityRole="button"
         accessibilityLabel={searchOpen ? "Close search" : "Search"}
         accessibilityState={{ expanded: searchOpen }}
@@ -689,7 +637,7 @@ function HomeTopBar({
       <Pressable
         onPress={onNotifications}
         hitSlop={6}
-        style={[styles.topIcon, { backgroundColor: colors.card, borderColor: colors.border }]}
+        style={[styles.topIcon, { backgroundColor: floatingIconBg, borderColor: colors.border }]}
         accessibilityRole="button"
         accessibilityLabel={unreadCount ? `Notifications, ${unreadCount} new` : "Notifications"}
       >
@@ -721,36 +669,21 @@ const MAX_GRID_WIDTH = 1080;
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  statusBarCap: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 22,
-  },
-  floatingTopHeader: {
+  unifiedHeader: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
     zIndex: 20,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
+    backgroundColor: "transparent",
   },
-  pinnedFiltersBar: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    zIndex: 18,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
-  },
-  pinnedInner: {
+  filtersWrap: {
     width: "100%",
     maxWidth: MAX_GRID_WIDTH,
     alignSelf: "center",
+    backgroundColor: "transparent",
   },
-  topBar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 8 },
+  topBar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 2 },
   bellBadge: {
     position: "absolute",
     top: -4,

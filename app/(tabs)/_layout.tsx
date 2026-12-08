@@ -19,6 +19,7 @@ import {
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { mainTabBarHeight } from "@/constants/tabLayout";
 
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
 import { useColors } from "@/hooks/useColors";
@@ -684,7 +685,7 @@ function TabLayoutInner() {
       </Tabs>
 
       {/* Become an organizer to create post modal */}
-      <Modal
+      <BlurredSheetModal
         visible={showOrganizerSheet}
         transparent
         animationType="slide"
@@ -697,12 +698,10 @@ function TabLayoutInner() {
             onPress={() => setShowOrganizerSheet(false)}
             accessibilityLabel="Dismiss modal"
           />
-          <View
+          <BlurredSheetSurface
             style={[
               styles.modalSheet,
               {
-                backgroundColor: colors.background,
-                borderColor: `${colors.primary}55`,
                 paddingBottom: Math.max(insets.bottom, 16) + 16,
               },
             ]}
@@ -787,9 +786,9 @@ function TabLayoutInner() {
                 </Pressable>
               </>
             )}
-          </View>
+          </BlurredSheetSurface>
         </View>
-      </Modal>
+      </BlurredSheetModal>
     </>
   );
 }
