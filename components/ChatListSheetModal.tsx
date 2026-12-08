@@ -19,6 +19,7 @@ import {
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useChatColors } from "@/hooks/useChatColors";
+import type { ChatGroupMember } from "@/services/chatService";
 import {
   createListEntryId,
   formatChatListSummaryText,
@@ -31,6 +32,7 @@ import {
   ikibinaStatusLabel,
   modeLabel,
   nextToggleStatus,
+  paymentMethodLabel,
   statusLabelForMode,
   type ChatListEntry,
   type ChatListEntryStatus,
@@ -48,17 +50,30 @@ const SMALL_CURRENCY_PRESETS = [10, 25, 50, 100];
 function statusBadgeColors(status: IkibinaPaymentStatus) {
   switch (status) {
     case "paid":
-      return { bg: "rgba(22, 163, 74, 0.14)", color: "#15803D", icon: "checkmark-circle" as const };
+      return {
+        bg: "rgba(22, 163, 74, 0.14)",
+        color: "#15803D",
+        icon: "checkmark-circle" as const,
+      };
     case "submitted":
-      return { bg: "rgba(37, 99, 235, 0.14)", color: "#1D4ED8", icon: "paper-plane-outline" as const };
     case "verification":
-      return { bg: "rgba(124, 58, 237, 0.14)", color: "#6D28D9", icon: "hourglass-outline" as const };
-    case "overdue":
-      return { bg: "rgba(220, 38, 38, 0.14)", color: "#DC2626", icon: "alert-circle-outline" as const };
+      return {
+        bg: "rgba(245, 158, 11, 0.18)",
+        color: "#B45309",
+        icon: "hourglass-outline" as const,
+      };
     case "rejected":
-      return { bg: "rgba(220, 38, 38, 0.14)", color: "#B91C1C", icon: "close-circle-outline" as const };
+      return {
+        bg: "rgba(220, 38, 38, 0.14)",
+        color: "#DC2626",
+        icon: "close-circle-outline" as const,
+      };
     default:
-      return { bg: "rgba(245, 158, 11, 0.14)", color: "#B45309", icon: "time-outline" as const };
+      return {
+        bg: "rgba(239, 68, 68, 0.12)",
+        color: "#DC2626",
+        icon: "ellipse-outline" as const,
+      };
   }
 }
 
@@ -80,12 +95,16 @@ export interface ChatListSheetModalProps {
   currentUserName?: string;
   currentUserAvatarUrl?: string;
   groupRole?: GroupRoleHint;
+  groupMembers?: ChatGroupMember[];
   resolveAvatar?: (userId?: string) => string | undefined;
   initialMode?: "view" | "add" | "edit" | "pay" | "verify";
   initialEntry?: ChatListEntry | null;
   busy?: boolean;
   onClose: () => void;
-  onOpenSettings?: (list: ResolvedChatList) => void;
+  onOpenSettings?: (
+    list: ResolvedChatList,
+    focusSection?: "general" | "payment",
+  ) => void;
   onUpsertEntry: (payload: {
     entryId: string;
     name: string;
@@ -113,6 +132,7 @@ export function ChatListSheetModal({
   currentUserName,
   currentUserAvatarUrl,
   groupRole,
+  groupMembers = [],
   resolveAvatar,
   initialMode = "view",
   initialEntry = null,
@@ -131,13 +151,13 @@ export function ChatListSheetModal({
   const insets = useAppSafeAreaInsets();
 
   const [filter, setFilter] = useState<"all" | ChatListEntryStatus>("all");
-  const [ikibinaTab, setIkibinaTab] = useState<"overview" | "payments">("overview");
-  const [ikibinaFilter, setIkibinaFilter] = useState<"all" | IkibinaPaymentStatus>("all");
+  const [savingsTab, setSavingsTab] = useState<
+    "contributions" | "payment_info" | "members"
+  >("contributions");
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>("");
-  const [paymentsViewFilter, setPaymentsViewFilter] = useState<"pending" | "all">("pending");
-  const [infoExpanded, setInfoExpanded] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
-  // Participant add/edit form
+  // Add/Edit participant form (Attendance, Contribution, or manual Savings member)
   const [formOpen, setFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<ChatListEntry | null>(null);
   const [nameInput, setNameInput] = useState("");
@@ -145,8 +165,12 @@ export function ChatListSheetModal({
   const [statusInput, setStatusInput] = useState<ChatListEntryStatus>("paid");
   const [noteInput, setNoteInput] = useState("");
 
-  // Ikibina payment submission form
-  const [payFormTarget, setPayFormTarget] = useState<{
+  // Quick 1-click group member add amount draft
+  const [quickMemberAmount, setQuickMemberAmount] = useState("");
+  const [addingMemberId, setAddingMemberId] = useState<string | null>(null);
+
+  // Quick Declare Payment inline bar
+  const [declareTarget, setDeclareTarget] = useState<{
     periodId: string;
     periodLabel: string;
     entryId: string;
@@ -156,10 +180,11 @@ export function ChatListSheetModal({
   } | null>(null);
   const [payAmountInput, setPayAmountInput] = useState("");
   const [payRefInput, setPayRefInput] = useState("");
-  const [payProofInput, setPayProofInput] = useState("");
 
-  // Rejection reason draft for Treasurer
-  const [rejectingPaymentId, setRejectingPaymentId] = useState<string | null>(null);
+  // Rejection reason draft (inside Payment History)
+  const [rejectingPaymentId, setRejectingPaymentId] = useState<string | null>(
+    null,
+  );
   const [rejectReasonInput, setRejectReasonInput] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
@@ -169,47 +194,56 @@ export function ChatListSheetModal({
     setToastText(msg);
     setTimeout(() => {
       setToastText((curr) => (curr === msg ? null : curr));
-    }, 2200);
+    }, 2400);
   };
 
   useEffect(() => {
     if (!visible || !list) return;
     setFilter("all");
-    setIkibinaFilter("all");
     setToastText(null);
     setRejectingPaymentId(null);
     setRejectReasonInput("");
-    setPayFormTarget(null);
-    setInfoExpanded(false);
+    setDeclareTarget(null);
+    setHistoryOpen(false);
+    setAddingMemberId(null);
 
     const activePeriodId = list.ikibinaDashboard?.currentPeriodId ?? "";
     setSelectedPeriodId(activePeriodId);
-    setIkibinaTab(initialMode === "verify" ? "payments" : "overview");
+    setQuickMemberAmount(
+      list.ikibina?.amountPerMember
+        ? String(list.ikibina.amountPerMember)
+        : list.suggestedAmount
+          ? String(list.suggestedAmount)
+          : "",
+    );
 
-    if (list.mode === "ikibina" && initialMode === "pay" && activePeriodId) {
-      const periodSummary = list.resolvedPeriods?.find(
-        (p) => p.period.id === activePeriodId,
+    if (list.mode === "ikibina") {
+      setSavingsTab(
+        initialMode === "add" ? "members" : "contributions",
       );
-      const myRec = periodSummary?.records.find(
-        (r) =>
-          (currentUserId && r.userId === currentUserId) ||
-          (currentUserName &&
-            r.memberName.toLowerCase() === currentUserName.trim().toLowerCase()),
-      );
-      if (myRec && periodSummary) {
-        setPayFormTarget({
-          periodId: periodSummary.period.id,
-          periodLabel: periodSummary.period.label,
-          entryId: myRec.entryId,
-          userId: myRec.userId,
-          memberName: myRec.memberName,
-          remaining: myRec.outstandingBalance || myRec.expectedAmount,
-        });
-        setPayAmountInput(
-          String(myRec.outstandingBalance > 0 ? myRec.outstandingBalance : myRec.expectedAmount),
+      if (initialMode === "pay" && activePeriodId) {
+        const periodSummary = list.resolvedPeriods?.find(
+          (p) => p.period.id === activePeriodId,
         );
-        setPayRefInput("");
-        setPayProofInput("");
+        const myRec = periodSummary?.records.find(
+          (r) =>
+            (currentUserId && r.userId === currentUserId) ||
+            (currentUserName &&
+              r.memberName.toLowerCase() ===
+                currentUserName.trim().toLowerCase()),
+        );
+        if (myRec && periodSummary && myRec.outstandingBalance > 0) {
+          setDeclareTarget({
+            periodId: periodSummary.period.id,
+            periodLabel: periodSummary.period.label,
+            entryId: myRec.entryId,
+            userId: myRec.userId,
+            memberName: myRec.memberName,
+            remaining: myRec.outstandingBalance,
+          });
+          setPayAmountInput(String(myRec.outstandingBalance));
+          setPayRefInput("");
+        }
       }
       setFormOpen(false);
       return;
@@ -241,7 +275,14 @@ export function ChatListSheetModal({
       setEditingEntry(null);
       setFormOpen(false);
     }
-  }, [visible, list?.id, initialMode, initialEntry?.id, currentUserName, currentUserId]);
+  }, [
+    visible,
+    list?.id,
+    initialMode,
+    initialEntry?.id,
+    currentUserName,
+    currentUserId,
+  ]);
 
   const perms = useMemo(
     () =>
@@ -265,12 +306,6 @@ export function ChatListSheetModal({
     );
   }, [list?.resolvedPeriods, selectedPeriodId]);
 
-  const filteredIkibinaRecords = useMemo(() => {
-    if (!selectedPeriodSummary) return [];
-    if (ikibinaFilter === "all") return selectedPeriodSummary.records;
-    return selectedPeriodSummary.records.filter((r) => r.status === ikibinaFilter);
-  }, [selectedPeriodSummary, ikibinaFilter]);
-
   const allPaymentsChrono = useMemo(() => {
     if (!list?.payments?.length) return [];
     return [...list.payments].sort((a, b) =>
@@ -278,14 +313,22 @@ export function ChatListSheetModal({
     );
   }, [list?.payments]);
 
-  const displayedPayments = useMemo(() => {
-    if (paymentsViewFilter === "pending") {
-      return allPaymentsChrono.filter(
-        (p) => p.status === "submitted" || p.status === "verification",
-      );
-    }
-    return allPaymentsChrono;
-  }, [allPaymentsChrono, paymentsViewFilter]);
+  // Existing group members not yet added to this list (for 1-click Add Member)
+  const availableGroupMembers = useMemo(() => {
+    if (!list || !groupMembers.length) return [];
+    const existingIds = new Set(
+      list.entries.map((e) => e.userId).filter(Boolean),
+    );
+    const existingNames = new Set(
+      list.entries.map((e) => e.name.trim().toLowerCase()),
+    );
+    return groupMembers.filter(
+      (m) =>
+        m.status === "ACTIVE" &&
+        !existingIds.has(m.userId) &&
+        !existingNames.has(m.name.trim().toLowerCase()),
+    );
+  }, [groupMembers, list]);
 
   const presets = useMemo(() => {
     if (!list) return RWF_PRESETS;
@@ -301,7 +344,7 @@ export function ChatListSheetModal({
 
   if (!list || !perms) return null;
 
-  const isIkibina = list.mode === "ikibina";
+  const isSavings = list.mode === "ikibina";
   const isAttendance = list.mode === "attendance";
   const isContribution = list.mode === "contribution";
   const dashboard = list.ikibinaDashboard;
@@ -310,7 +353,8 @@ export function ChatListSheetModal({
     (entry) =>
       (currentUserId && entry.userId === currentUserId) ||
       (currentUserName &&
-        entry.name.trim().toLowerCase() === currentUserName.trim().toLowerCase()),
+        entry.name.trim().toLowerCase() ===
+          currentUserName.trim().toLowerCase()),
   );
 
   const myPeriodRecord: IkibinaMemberPeriodRecord | undefined =
@@ -321,11 +365,15 @@ export function ChatListSheetModal({
     );
 
   const openNewForm = (prefillMe = true) => {
-    setPayFormTarget(null);
+    setDeclareTarget(null);
     setEditingEntry(null);
     setNameInput(prefillMe ? currentUserName || "" : "");
     setAmountInput(
-      isContribution && list.suggestedAmount ? String(list.suggestedAmount) : "",
+      isSavings && list.ikibina?.amountPerMember
+        ? String(list.ikibina.amountPerMember)
+        : isContribution && list.suggestedAmount
+          ? String(list.suggestedAmount)
+          : "",
     );
     setStatusInput(isAttendance ? "paid" : "pending");
     setNoteInput("");
@@ -333,31 +381,68 @@ export function ChatListSheetModal({
   };
 
   const openEditForm = (entry: ChatListEntry) => {
-    setPayFormTarget(null);
+    setDeclareTarget(null);
     setEditingEntry(entry);
     setNameInput(entry.name);
-    setAmountInput(entry.amount && entry.amount > 0 ? String(entry.amount) : "");
+    setAmountInput(
+      entry.amount && entry.amount > 0
+        ? String(entry.amount)
+        : isSavings && list.ikibina?.amountPerMember
+          ? String(list.ikibina.amountPerMember)
+          : "",
+    );
     setStatusInput(entry.status);
     setNoteInput(entry.note || "");
     setFormOpen(true);
   };
 
-  const openPayFormFor = (rec: IkibinaMemberPeriodRecord) => {
+  const openDeclareFor = (rec: IkibinaMemberPeriodRecord) => {
     if (!selectedPeriodSummary) return;
     setFormOpen(false);
-    setPayFormTarget({
+    const amount =
+      rec.outstandingBalance > 0 ? rec.outstandingBalance : rec.expectedAmount;
+    setDeclareTarget({
       periodId: selectedPeriodSummary.period.id,
       periodLabel: selectedPeriodSummary.period.label,
       entryId: rec.entryId,
       userId: rec.userId,
       memberName: rec.memberName,
-      remaining: rec.outstandingBalance,
+      remaining: amount,
     });
-    setPayAmountInput(
-      String(rec.outstandingBalance > 0 ? rec.outstandingBalance : rec.expectedAmount),
-    );
+    setPayAmountInput(String(amount));
     setPayRefInput("");
-    setPayProofInput("");
+  };
+
+  // 1-Click Add existing group member with optional custom contribution amount
+  const handleQuickAddGroupMember = async (member: ChatGroupMember) => {
+    if (!perms.canManageParticipants || addingMemberId || submitting) return;
+    const digits = quickMemberAmount.replace(/[^\d]/g, "");
+    const parsedAmount = digits ? Math.round(Number(digits)) : undefined;
+    setAddingMemberId(member.userId);
+    try {
+      await onUpsertEntry({
+        entryId: createListEntryId(),
+        name: member.name,
+        userId: member.userId,
+        avatarUrl: member.avatarUrl || undefined,
+        amount:
+          (isSavings || isContribution) &&
+          parsedAmount &&
+          Number.isFinite(parsedAmount) &&
+          parsedAmount > 0
+            ? parsedAmount
+            : undefined,
+        status: isAttendance ? "paid" : "pending",
+      });
+      if (Platform.OS !== "web") {
+        void Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success,
+        ).catch(() => {});
+      }
+      showToast(`Added ${member.name}`);
+    } finally {
+      setAddingMemberId(null);
+    }
   };
 
   const handleSaveEntry = async () => {
@@ -371,7 +456,7 @@ export function ChatListSheetModal({
               cleanName.toLowerCase() === currentUserName.trim().toLowerCase()),
     );
     if (!isSelfEntry && !perms.canManageParticipants) {
-      showToast("Only the list creator or group admin can manage other participants.");
+      showToast("Only the Treasurer or Admin can manage other members.");
       return;
     }
 
@@ -387,7 +472,10 @@ export function ChatListSheetModal({
           ? currentUserAvatarUrl || editingEntry?.avatarUrl
           : editingEntry?.avatarUrl,
         amount:
-          isContribution && parsedAmount && Number.isFinite(parsedAmount) && parsedAmount > 0
+          (isContribution || isSavings) &&
+          parsedAmount &&
+          Number.isFinite(parsedAmount) &&
+          parsedAmount > 0
             ? parsedAmount
             : undefined,
         status: statusInput,
@@ -417,24 +505,24 @@ export function ChatListSheetModal({
     }
   };
 
-  const handleSubmitPayment = async () => {
-    if (!payFormTarget || !onSubmitPayment || submitting) return;
+  // Member declares payment -> moves immediately to Pending Review
+  const handleDeclarePayment = async () => {
+    if (!declareTarget || !onSubmitPayment || submitting) return;
     const digits = payAmountInput.replace(/[^\d]/g, "");
     const amount = digits ? Math.round(Number(digits)) : 0;
     if (!Number.isFinite(amount) || amount <= 0) {
-      showToast("Enter a valid payment amount.");
+      showToast("Enter a valid amount.");
       return;
     }
     setSubmitting(true);
     try {
       await onSubmitPayment({
-        periodId: payFormTarget.periodId,
-        entryId: payFormTarget.entryId,
-        userId: payFormTarget.userId,
-        memberName: payFormTarget.memberName,
+        periodId: declareTarget.periodId,
+        entryId: declareTarget.entryId,
+        userId: declareTarget.userId,
+        memberName: declareTarget.memberName,
         amount,
         reference: payRefInput.trim() || undefined,
-        proofNote: payProofInput.trim() || undefined,
         actorName: currentUserName,
       });
       if (Platform.OS !== "web") {
@@ -442,16 +530,43 @@ export function ChatListSheetModal({
           Haptics.NotificationFeedbackType.Success,
         ).catch(() => {});
       }
-      setPayFormTarget(null);
-      showToast("Payment submitted for verification");
+      setDeclareTarget(null);
+      showToast("Marked as Pending Review");
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleReview = async (
+  // 1-Click Treasurer Confirmation directly from the Contribution List row!
+  const handleOneClickConfirm = async (rec: IkibinaMemberPeriodRecord) => {
+    if (!onReviewPayment || !perms.canVerifyPayments || submitting) return;
+    const pendingSubs = rec.submissions.filter(
+      (s) => s.status === "submitted" || s.status === "verification",
+    );
+    if (pendingSubs.length === 0) return;
+    setSubmitting(true);
+    try {
+      for (const sub of pendingSubs) {
+        await onReviewPayment({
+          paymentId: sub.id,
+          decision: "paid",
+          actorName: currentUserName,
+        });
+      }
+      if (Platform.OS !== "web") {
+        void Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success,
+        ).catch(() => {});
+      }
+      showToast(`Confirmed ${rec.memberName} as Paid ✓`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleReviewPayment = async (
     paymentId: string,
-    decision: "paid" | "verification" | "rejected",
+    decision: "paid" | "rejected",
     reason?: string,
   ) => {
     if (!onReviewPayment || !perms.canVerifyPayments || submitting) return;
@@ -466,11 +581,7 @@ export function ChatListSheetModal({
       setRejectingPaymentId(null);
       setRejectReasonInput("");
       showToast(
-        decision === "paid"
-          ? "Payment verified and added to totals"
-          : decision === "rejected"
-            ? "Payment rejected"
-            : "Marked under verification",
+        decision === "paid" ? "Payment confirmed ✓" : "Payment rejected",
       );
     } finally {
       setSubmitting(false);
@@ -493,14 +604,14 @@ export function ChatListSheetModal({
   const paidLabel = statusLabelForMode(list.mode, "paid");
   const pendingLabel = statusLabelForMode(list.mode, "pending");
   const declinedLabel = statusLabelForMode(list.mode, "declined");
-
   const periodLabelById = new Map(
     (list.periods ?? []).map((p) => [p.id, p.label]),
   );
 
-  const pendingReviewCount = allPaymentsChrono.filter(
-    (p) => p.status === "submitted" || p.status === "verification",
-  ).length;
+  const pendingReviewCount =
+    selectedPeriodSummary?.awaitingVerificationCount ??
+    dashboard?.awaitingVerificationCount ??
+    0;
 
   return (
     <Modal
@@ -544,18 +655,19 @@ export function ChatListSheetModal({
                 numberOfLines={1}
               >
                 {modeLabel(list.mode)}
-                {isIkibina && list.ikibina
-                  ? ` · ${ikibinaFrequencyLabel(list.ikibina.frequency)} · ${formatListAmountOrZero(list.ikibina.amountPerMember, list.currency)}`
-                  : ""}
-                {list.createdByName ? ` · By ${list.createdByName}` : ""}
+                {isSavings
+                  ? ` · Members: ${list.entries.length}${perms.canVerifyPayments ? " · Treasurer" : ""}`
+                  : list.createdByName
+                    ? ` · By ${list.createdByName}`
+                    : ""}
               </Text>
             </View>
             <View style={styles.headerActions}>
               {perms.canManageSettings && onOpenSettings ? (
                 <Pressable
-                  onPress={() => onOpenSettings(list)}
+                  onPress={() => onOpenSettings(list, "general")}
                   accessibilityRole="button"
-                  accessibilityLabel="Edit list settings"
+                  accessibilityLabel="Edit settings"
                   style={[styles.iconBtn, { backgroundColor: colors.secondary }]}
                 >
                   <Ionicons
@@ -566,23 +678,9 @@ export function ChatListSheetModal({
                 </Pressable>
               ) : null}
               <Pressable
-                onPress={() =>
-                  void handleCopyText(formatChatListSummaryText(list), "Summary")
-                }
-                accessibilityRole="button"
-                accessibilityLabel="Copy list summary"
-                style={[styles.iconBtn, { backgroundColor: colors.secondary }]}
-              >
-                <Ionicons
-                  name="copy-outline"
-                  size={18}
-                  color={colors.foreground}
-                />
-              </Pressable>
-              <Pressable
                 onPress={() => void handleShareSummary()}
                 accessibilityRole="button"
-                accessibilityLabel="Share list summary"
+                accessibilityLabel="Share summary"
                 style={[styles.iconBtn, { backgroundColor: colors.secondary }]}
               >
                 <Ionicons
@@ -616,43 +714,57 @@ export function ChatListSheetModal({
             </View>
           ) : null}
 
-          {/* Ikibina Top Tabs: Overview vs Payments & Verification */}
-          {isIkibina ? (
-            <View style={[styles.tabRow, { borderBottomColor: colors.border }]}>
+          {/* Group Savings Clean 3-Tab Switcher */}
+          {isSavings ? (
+            <View
+              style={[
+                styles.savingsTabTrack,
+                { backgroundColor: colors.secondary },
+              ]}
+            >
               {(
                 [
-                  { id: "overview" as const, label: "Overview & Members" },
                   {
-                    id: "payments" as const,
+                    id: "contributions" as const,
                     label:
                       pendingReviewCount > 0
-                        ? `Payments (${pendingReviewCount})`
-                        : "Payment History",
+                        ? `Contributions (${pendingReviewCount})`
+                        : "Contributions",
+                  },
+                  { id: "payment_info" as const, label: "Payment Info" },
+                  {
+                    id: "members" as const,
+                    label: `Members (${list.entries.length})`,
                   },
                 ]
               ).map((tab) => {
-                const active = ikibinaTab === tab.id;
+                const active = savingsTab === tab.id;
                 return (
                   <Pressable
                     key={tab.id}
-                    onPress={() => setIkibinaTab(tab.id)}
+                    onPress={() => setSavingsTab(tab.id)}
                     style={[
-                      styles.tabBtn,
+                      styles.savingsTabBtn,
                       active && {
-                        borderBottomWidth: 2,
-                        borderBottomColor: colors.primary,
+                        backgroundColor: colors.card,
+                        shadowColor: "#000",
+                        shadowOpacity: 0.08,
+                        shadowRadius: 4,
+                        shadowOffset: { width: 0, height: 1 },
+                        elevation: 2,
                       },
                     ]}
                   >
                     <Text
                       style={[
-                        styles.tabText,
+                        styles.savingsTabText,
                         {
                           color: active
-                            ? colors.primary
+                            ? colors.foreground
                             : colors.mutedForeground,
                         },
                       ]}
+                      numberOfLines={1}
                     >
                       {tab.label}
                     </Text>
@@ -667,318 +779,188 @@ export function ChatListSheetModal({
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.scrollContent}
           >
-            {/* ==================== IKIBINA MODE ==================== */}
-            {isIkibina && dashboard ? (
-              ikibinaTab === "overview" ? (
-                <>
-                  {/* Compact 3-Column Summary Card */}
-                  <View
-                    style={[
-                      styles.kpiCard,
-                      {
-                        backgroundColor: colors.secondary,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                  >
-                    <View style={styles.periodBadgeRow}>
+            {/* ==================== GROUP SAVINGS MODE ==================== */}
+            {isSavings && dashboard ? (
+              <>
+                {/* Always-visible Clean Progress Summary (Total Target | Collected | Progress) */}
+                <View
+                  style={[
+                    styles.kpiCard,
+                    {
+                      backgroundColor: colors.secondary,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <View style={styles.kpiRow}>
+                    <View style={styles.kpiCol}>
                       <Text
                         style={[
-                          styles.periodBadgeText,
-                          { color: colors.foreground },
-                        ]}
-                      >
-                        {selectedPeriodSummary?.period.label ??
-                          dashboard.currentPeriodLabel}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.dueText,
+                          styles.kpiLabel,
                           { color: colors.mutedForeground },
                         ]}
                       >
-                        Due{" "}
-                        {formatShortIsoDate(
-                          selectedPeriodSummary?.period.dueDate ??
-                            dashboard.currentPeriodDueDate,
+                        Total Target
+                      </Text>
+                      <Text
+                        style={[styles.kpiValueSm, { color: colors.foreground }]}
+                        numberOfLines={1}
+                      >
+                        {formatListAmountOrZero(
+                          selectedPeriodSummary?.totalExpected ??
+                            dashboard.totalExpected,
+                          list.currency,
                         )}
                       </Text>
                     </View>
-
-                    <View style={styles.kpiRow}>
-                      <View style={styles.kpiCol}>
-                        <Text
-                          style={[
-                            styles.kpiLabel,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          Collected
-                        </Text>
-                        <Text
-                          style={[styles.kpiValueSm, { color: "#15803D" }]}
-                          numberOfLines={1}
-                        >
-                          {formatListAmountOrZero(
-                            selectedPeriodSummary?.totalConfirmedCollected ??
-                              dashboard.totalConfirmedCollected,
-                            list.currency,
-                          )}
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.kpiDivider,
-                          { backgroundColor: colors.border },
-                        ]}
-                      />
-                      <View style={styles.kpiCol}>
-                        <Text
-                          style={[
-                            styles.kpiLabel,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          Expected
-                        </Text>
-                        <Text
-                          style={[
-                            styles.kpiValueSm,
-                            { color: colors.foreground },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {formatListAmountOrZero(
-                            selectedPeriodSummary?.totalExpected ??
-                              dashboard.totalExpected,
-                            list.currency,
-                          )}
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.kpiDivider,
-                          { backgroundColor: colors.border },
-                        ]}
-                      />
-                      <View style={styles.kpiCol}>
-                        <Text
-                          style={[
-                            styles.kpiLabel,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          Balance
-                        </Text>
-                        <Text
-                          style={[styles.kpiValueSm, { color: "#B45309" }]}
-                          numberOfLines={1}
-                        >
-                          {formatListAmountOrZero(
-                            selectedPeriodSummary?.totalOutstanding ??
-                              dashboard.totalOutstanding,
-                            list.currency,
-                          )}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <View style={styles.kpiBarWrap}>
-                      <View
-                        style={[
-                          styles.progressTrack,
-                          { backgroundColor: colors.border },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.progressFill,
-                            {
-                              width: `${Math.max(
-                                (selectedPeriodSummary?.totalConfirmedCollected ??
-                                  0) > 0
-                                  ? 4
-                                  : 0,
-                                selectedPeriodSummary?.progressPercent ??
-                                  list.progressPercent,
-                              )}%`,
-                              backgroundColor:
-                                (selectedPeriodSummary?.progressPercent ?? 0) >=
-                                100
-                                  ? "#16A34A"
-                                  : colors.primary,
-                            },
-                          ]}
-                        />
-                      </View>
+                    <View
+                      style={[
+                        styles.kpiDivider,
+                        { backgroundColor: colors.border },
+                      ]}
+                    />
+                    <View style={styles.kpiCol}>
                       <Text
                         style={[
-                          styles.kpiPct,
+                          styles.kpiLabel,
                           { color: colors.mutedForeground },
                         ]}
                       >
-                        {selectedPeriodSummary?.paidMembersCount ??
-                          dashboard.paidMembersCount}
-                        /
-                        {selectedPeriodSummary?.totalMembersCount ??
-                          dashboard.totalMembersCount}{" "}
-                        paid
-                        {(selectedPeriodSummary?.awaitingVerificationCount ??
-                          dashboard.awaitingVerificationCount) > 0
-                          ? ` · ${selectedPeriodSummary?.awaitingVerificationCount ?? dashboard.awaitingVerificationCount} awaiting verification`
-                          : ""}
-                        {selectedPeriodSummary?.period.payoutRecipientName
-                          ? ` · Turn: ${selectedPeriodSummary.period.payoutRecipientName}`
-                          : ""}
+                        Collected
+                      </Text>
+                      <Text
+                        style={[styles.kpiValueSm, { color: "#15803D" }]}
+                        numberOfLines={1}
+                      >
+                        {formatListAmountOrZero(
+                          selectedPeriodSummary?.totalConfirmedCollected ??
+                            dashboard.totalConfirmedCollected,
+                          list.currency,
+                        )}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.kpiDivider,
+                        { backgroundColor: colors.border },
+                      ]}
+                    />
+                    <View style={styles.kpiCol}>
+                      <Text
+                        style={[
+                          styles.kpiLabel,
+                          { color: colors.mutedForeground },
+                        ]}
+                      >
+                        Progress
+                      </Text>
+                      <Text
+                        style={[styles.kpiValueSm, { color: colors.primary }]}
+                        numberOfLines={1}
+                      >
+                        {selectedPeriodSummary?.progressPercent ??
+                          list.progressPercent}
+                        %
                       </Text>
                     </View>
                   </View>
 
-                  {/* Compact Payment Info & Rules Strip */}
-                  {list.paymentDetails ||
-                  list.ikibina?.rules ||
-                  list.ikibina?.paymentDeadline ? (
+                  <View
+                    style={[
+                      styles.progressTrack,
+                      { backgroundColor: colors.border },
+                    ]}
+                  >
                     <View
                       style={[
-                        styles.paymentDetailsCard,
+                        styles.progressFill,
                         {
-                          backgroundColor: colors.background,
-                          borderColor: colors.border,
+                          width: `${Math.max(
+                            (selectedPeriodSummary?.totalConfirmedCollected ??
+                              0) > 0
+                              ? 4
+                              : 0,
+                            selectedPeriodSummary?.progressPercent ??
+                              list.progressPercent,
+                          )}%`,
+                          backgroundColor: "#16A34A",
                         },
                       ]}
+                    />
+                  </View>
+
+                  <View style={styles.periodBadgeRow}>
+                    <Text
+                      style={[styles.kpiPct, { color: colors.mutedForeground }]}
+                      numberOfLines={1}
                     >
-                      <View style={styles.accountRow}>
-                        <Pressable
-                          onPress={() => setInfoExpanded((v) => !v)}
-                          style={{ flex: 1, gap: 1 }}
-                        >
-                          <Text
-                            style={[
-                              styles.paymentMethodTitle,
-                              { color: colors.foreground },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {list.paymentDetails
-                              ? `${list.paymentDetails.provider} · ${list.paymentDetails.accountNumber}`
-                              : "Rules & deadline"}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.accountHolderText,
-                              { color: colors.mutedForeground },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {list.paymentDetails
-                              ? list.paymentDetails.accountHolderName
-                              : list.ikibina?.paymentDeadline ||
-                                list.ikibina?.rules}
-                            {list.ikibina?.rules || list.paymentDetails?.branch
-                              ? infoExpanded
-                                ? " · Hide details"
-                                : " · More"
-                              : ""}
-                          </Text>
-                        </Pressable>
-                        {list.paymentDetails ? (
-                          <Pressable
-                            onPress={() =>
-                              void handleCopyText(
-                                list.paymentDetails!.accountNumber,
-                                "Account number",
-                              )
-                            }
-                            style={[
-                              styles.copyAccountBtn,
-                              { backgroundColor: colors.primary },
-                            ]}
-                          >
-                            <Ionicons name="copy" size={12} color="#FFFFFF" />
-                            <Text style={styles.copyAccountText}>Copy</Text>
-                          </Pressable>
-                        ) : null}
-                      </View>
+                      {selectedPeriodSummary?.period.label ??
+                        dashboard.currentPeriodLabel}
+                      {selectedPeriodSummary?.period.payoutRecipientName
+                        ? ` · Turn: ${selectedPeriodSummary.period.payoutRecipientName}`
+                        : ""}
+                    </Text>
+                    <Text
+                      style={[styles.kpiPct, { color: colors.mutedForeground }]}
+                    >
+                      {selectedPeriodSummary?.paidMembersCount ?? 0}/
+                      {selectedPeriodSummary?.totalMembersCount ?? 0} paid
+                    </Text>
+                  </View>
+                </View>
 
-                      {infoExpanded ? (
-                        <View
-                          style={{
-                            paddingTop: 6,
-                            borderTopWidth: StyleSheet.hairlineWidth,
-                            borderTopColor: colors.border,
-                            gap: 4,
-                          }}
+                {/* TAB 1: CONTRIBUTIONS LIST (1-Click Confirm for Treasurer & Quick Declare for Member) */}
+                {savingsTab === "contributions" ? (
+                  <>
+                    {/* Period Selector (when >1 period or Admin/Treasurer can start next period) */}
+                    {(list.resolvedPeriods?.length ?? 0) > 1 ||
+                    (perms.canManageSettings && onOpenNextPeriod) ? (
+                      <View style={styles.periodRowBar}>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={styles.filterRow}
                         >
-                          {list.paymentDetails?.branch ? (
-                            <Text
-                              style={[
-                                styles.rulesText,
-                                { color: colors.mutedForeground },
-                              ]}
-                            >
-                              Branch: {list.paymentDetails.branch}
-                            </Text>
-                          ) : null}
-                          {list.ikibina?.paymentDeadline ? (
-                            <Text
-                              style={[
-                                styles.rulesText,
-                                { color: colors.foreground },
-                              ]}
-                            >
-                              Deadline: {list.ikibina.paymentDeadline}
-                            </Text>
-                          ) : null}
-                          {list.ikibina?.rules ? (
-                            <Text
-                              style={[
-                                styles.rulesText,
-                                { color: colors.mutedForeground },
-                              ]}
-                            >
-                              {list.ikibina.rules}
-                            </Text>
-                          ) : null}
-                          {list.paymentDetails ? (
-                            <Pressable
-                              onPress={() =>
-                                void handleCopyText(
-                                  formatPaymentDetailsCopyText(
-                                    list.paymentDetails!,
-                                    list.currency,
-                                  ),
-                                  "Payment details",
-                                )
-                              }
-                            >
-                              <Text
-                                style={[
-                                  styles.copySmallText,
-                                  { color: colors.primary, marginTop: 2 },
-                                ]}
-                              >
-                                Copy full payment details
-                              </Text>
-                            </Pressable>
-                          ) : null}
-                        </View>
-                      ) : null}
-                    </View>
-                  ) : null}
-
-                  {/* Contribution Periods Selector (only shown if >1 period or Admin can open next) */}
-                  {(list.resolvedPeriods?.length ?? 0) > 1 ||
-                  (perms.canManageSettings && onOpenNextPeriod) ? (
-                    <View style={styles.periodSection}>
-                      <View style={styles.periodSectionHeader}>
-                        <Text
-                          style={[
-                            styles.sectionHeading,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          Periods ({list.resolvedPeriods?.length ?? 1})
-                        </Text>
+                          {[...(list.resolvedPeriods ?? [])]
+                            .reverse()
+                            .map((ps) => {
+                              const active =
+                                ps.period.id ===
+                                selectedPeriodSummary?.period.id;
+                              return (
+                                <Pressable
+                                  key={ps.period.id}
+                                  onPress={() =>
+                                    setSelectedPeriodId(ps.period.id)
+                                  }
+                                  style={[
+                                    styles.filterChip,
+                                    {
+                                      backgroundColor: active
+                                        ? colors.primary
+                                        : colors.secondary,
+                                      borderColor: active
+                                        ? colors.primary
+                                        : colors.border,
+                                    },
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.filterChipText,
+                                      {
+                                        color: active
+                                          ? "#FFFFFF"
+                                          : colors.foreground,
+                                      },
+                                    ]}
+                                  >
+                                    {ps.period.label}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                        </ScrollView>
                         {perms.canManageSettings && onOpenNextPeriod ? (
                           <Pressable
                             disabled={busy || submitting}
@@ -1004,374 +986,93 @@ export function ChatListSheetModal({
                                 { color: colors.primary },
                               ]}
                             >
-                              New period
+                              New
                             </Text>
                           </Pressable>
                         ) : null}
                       </View>
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        contentContainerStyle={styles.filterRow}
-                      >
-                        {[...(list.resolvedPeriods ?? [])].reverse().map((ps) => {
-                          const active =
-                            ps.period.id === selectedPeriodSummary?.period.id;
-                          return (
-                            <Pressable
-                              key={ps.period.id}
-                              onPress={() => setSelectedPeriodId(ps.period.id)}
-                              style={[
-                                styles.filterChip,
-                                {
-                                  backgroundColor: active
-                                    ? colors.primary
-                                    : colors.secondary,
-                                  borderColor: active
-                                    ? colors.primary
-                                    : colors.border,
-                                },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.filterChipText,
-                                  {
-                                    color: active
-                                      ? "#FFFFFF"
-                                      : colors.foreground,
-                                  },
-                                ]}
-                              >
-                                {ps.period.label}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </ScrollView>
-                    </View>
-                  ) : null}
+                    ) : null}
 
-                  {/* Inline Payment Submission Form (supports partial & late payments) */}
-                  {payFormTarget ? (
-                    <View
-                      style={[
-                        styles.formCard,
-                        {
-                          backgroundColor: colors.background,
-                          borderColor: colors.primary,
-                        },
-                      ]}
-                    >
-                      <View style={styles.formHeader}>
-                        <View style={{ flex: 1 }}>
-                          <Text
-                            style={[styles.formTitle, { color: colors.foreground }]}
-                          >
-                            Submit payment · {payFormTarget.memberName}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.formSub,
-                              { color: colors.mutedForeground },
-                            ]}
-                          >
-                            {payFormTarget.periodLabel} · Partial & late payments supported
-                          </Text>
-                        </View>
-                        <Pressable
-                          onPress={() => setPayFormTarget(null)}
-                          hitSlop={8}
-                        >
-                          <Text
-                            style={[
-                              styles.cancelLink,
-                              { color: colors.mutedForeground },
-                            ]}
-                          >
-                            Cancel
-                          </Text>
-                        </Pressable>
-                      </View>
-
-                      <View style={styles.fieldGroup}>
-                        <Text
-                          style={[
-                            styles.fieldLabel,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          Amount paid ({list.currency})
-                        </Text>
-                        <TextInput
-                          value={payAmountInput}
-                          onChangeText={(t) =>
-                            setPayAmountInput(t.replace(/[^\d]/g, ""))
-                          }
-                          placeholder={`e.g. ${payFormTarget.remaining || list.ikibina?.amountPerMember || 10000}`}
-                          placeholderTextColor={colors.mutedForeground}
-                          keyboardType="number-pad"
-                          maxLength={12}
-                          style={[
-                            styles.input,
-                            {
-                              color: colors.foreground,
-                              backgroundColor: colors.card,
-                              borderColor: colors.border,
-                            },
-                          ]}
-                        />
-                      </View>
-
-                      <View style={styles.fieldGroup}>
-                        <Text
-                          style={[
-                            styles.fieldLabel,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          Payment reference (MoMo TXN ID / Bank ref)
-                        </Text>
-                        <TextInput
-                          value={payRefInput}
-                          onChangeText={setPayRefInput}
-                          placeholder="e.g. MP261206.1422.A12345"
-                          placeholderTextColor={colors.mutedForeground}
-                          maxLength={80}
-                          style={[
-                            styles.input,
-                            {
-                              color: colors.foreground,
-                              backgroundColor: colors.card,
-                              borderColor: colors.border,
-                            },
-                          ]}
-                        />
-                      </View>
-
-                      <View style={styles.fieldGroup}>
-                        <Text
-                          style={[
-                            styles.fieldLabel,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          Proof note or receipt link (optional)
-                        </Text>
-                        <TextInput
-                          value={payProofInput}
-                          onChangeText={setPayProofInput}
-                          placeholder="e.g. Paid from 0788... / receipt link"
-                          placeholderTextColor={colors.mutedForeground}
-                          maxLength={140}
-                          style={[
-                            styles.input,
-                            {
-                              color: colors.foreground,
-                              backgroundColor: colors.card,
-                              borderColor: colors.border,
-                            },
-                          ]}
-                        />
-                      </View>
-
-                      <Pressable
-                        disabled={!payAmountInput.trim() || submitting}
-                        onPress={() => void handleSubmitPayment()}
-                        style={({ pressed }) => [
-                          styles.saveBtn,
+                    {/* Quick Inline Declare Payment Bar */}
+                    {declareTarget ? (
+                      <View
+                        style={[
+                          styles.formCard,
                           {
-                            backgroundColor: colors.primary,
-                            opacity:
-                              !payAmountInput.trim() || submitting
-                                ? 0.5
-                                : pressed
-                                  ? 0.85
-                                  : 1,
+                            backgroundColor: colors.background,
+                            borderColor: colors.primary,
                           },
                         ]}
                       >
-                        {submitting ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
-                        ) : (
-                          <>
-                            <Ionicons
-                              name="paper-plane-outline"
-                              size={16}
-                              color="#FFFFFF"
-                            />
-                            <Text style={styles.saveBtnText}>
-                              Submit for Treasurer verification
-                            </Text>
-                          </>
-                        )}
-                      </Pressable>
-                    </View>
-                  ) : null}
-
-                  {/* Add / Edit Participant Form (Creator / Admin only, or self-join) */}
-                  {formOpen ? (
-                    <View
-                      style={[
-                        styles.formCard,
-                        {
-                          backgroundColor: colors.background,
-                          borderColor: colors.primary,
-                        },
-                      ]}
-                    >
-                      <View style={styles.formHeader}>
-                        <Text
-                          style={[styles.formTitle, { color: colors.foreground }]}
-                        >
-                          {editingEntry
-                            ? `Manage ${editingEntry.name}`
-                            : "Add participant"}
-                        </Text>
-                        <Pressable
-                          onPress={() => {
-                            setFormOpen(false);
-                            setEditingEntry(null);
-                          }}
-                          hitSlop={8}
-                        >
+                        <View style={styles.formHeader}>
                           <Text
                             style={[
-                              styles.cancelLink,
-                              { color: colors.mutedForeground },
-                            ]}
-                          >
-                            Cancel
-                          </Text>
-                        </Pressable>
-                      </View>
-
-                      <View style={styles.fieldGroup}>
-                        <Text
-                          style={[
-                            styles.fieldLabel,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          Participant name
-                        </Text>
-                        <TextInput
-                          value={nameInput}
-                          onChangeText={setNameInput}
-                          placeholder="Full name"
-                          placeholderTextColor={colors.mutedForeground}
-                          maxLength={60}
-                          style={[
-                            styles.input,
-                            {
-                              color: colors.foreground,
-                              backgroundColor: colors.card,
-                              borderColor: colors.border,
-                            },
-                          ]}
-                        />
-                      </View>
-
-                      <View style={styles.fieldGroup}>
-                        <Text
-                          style={[
-                            styles.fieldLabel,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          Note (optional)
-                        </Text>
-                        <TextInput
-                          value={noteInput}
-                          onChangeText={setNoteInput}
-                          placeholder="Phone or member note"
-                          placeholderTextColor={colors.mutedForeground}
-                          maxLength={60}
-                          style={[
-                            styles.input,
-                            {
-                              color: colors.foreground,
-                              backgroundColor: colors.card,
-                              borderColor: colors.border,
-                            },
-                          ]}
-                        />
-                      </View>
-
-                      {/* Treasurer Role Assignment (Admin / Creator only) */}
-                      {editingEntry?.userId &&
-                      perms.canManageSettings &&
-                      onSetTreasurer ? (
-                        <Pressable
-                          disabled={submitting}
-                          onPress={() => {
-                            const uid = editingEntry.userId!;
-                            const currently = Boolean(
-                              list.treasurerIds?.includes(uid),
-                            );
-                            setSubmitting(true);
-                            void onSetTreasurer(uid, !currently)
-                              .then(() =>
-                                showToast(
-                                  currently
-                                    ? "Removed Treasurer role"
-                                    : `${editingEntry.name} assigned as Treasurer`,
-                                ),
-                              )
-                              .finally(() => setSubmitting(false));
-                          }}
-                          style={[
-                            styles.treasurerToggleRow,
-                            {
-                              backgroundColor: colors.secondary,
-                              borderColor: colors.border,
-                            },
-                          ]}
-                        >
-                          <Ionicons
-                            name="shield-checkmark-outline"
-                            size={17}
-                            color={colors.primary}
-                          />
-                          <Text
-                            style={[
-                              styles.treasurerToggleText,
+                              styles.formTitle,
                               { color: colors.foreground },
                             ]}
                           >
-                            {list.treasurerIds?.includes(editingEntry.userId)
-                              ? "Revoke Treasurer role"
-                              : "Assign as Treasurer"}
+                            Declare payment · {declareTarget.memberName}
                           </Text>
-                        </Pressable>
-                      ) : null}
-
-                      <View style={styles.formButtons}>
-                        {editingEntry && perms.canRemoveEntry(editingEntry) ? (
                           <Pressable
-                            disabled={submitting}
-                            onPress={() => void handleRemove()}
-                            style={[
-                              styles.removeBtn,
-                              { backgroundColor: "rgba(239, 68, 68, 0.12)" },
-                            ]}
+                            onPress={() => setDeclareTarget(null)}
+                            hitSlop={8}
                           >
-                            <Ionicons
-                              name="trash-outline"
-                              size={17}
-                              color="#EF4444"
-                            />
+                            <Text
+                              style={[
+                                styles.cancelLink,
+                                { color: colors.mutedForeground },
+                              ]}
+                            >
+                              Cancel
+                            </Text>
                           </Pressable>
-                        ) : null}
+                        </View>
+                        <View style={styles.twoCol}>
+                          <TextInput
+                            value={payAmountInput}
+                            onChangeText={(t) =>
+                              setPayAmountInput(t.replace(/[^\d]/g, ""))
+                            }
+                            placeholder={`Amount (${list.currency})`}
+                            placeholderTextColor={colors.mutedForeground}
+                            keyboardType="number-pad"
+                            maxLength={12}
+                            style={[
+                              styles.input,
+                              {
+                                flex: 1,
+                                color: colors.foreground,
+                                backgroundColor: colors.card,
+                                borderColor: colors.border,
+                              },
+                            ]}
+                          />
+                          <TextInput
+                            value={payRefInput}
+                            onChangeText={setPayRefInput}
+                            placeholder="Ref / note (optional)"
+                            placeholderTextColor={colors.mutedForeground}
+                            maxLength={80}
+                            style={[
+                              styles.input,
+                              {
+                                flex: 1.2,
+                                color: colors.foreground,
+                                backgroundColor: colors.card,
+                                borderColor: colors.border,
+                              },
+                            ]}
+                          />
+                        </View>
                         <Pressable
-                          disabled={!nameInput.trim() || submitting}
-                          onPress={() => void handleSaveEntry()}
+                          disabled={!payAmountInput.trim() || submitting}
+                          onPress={() => void handleDeclarePayment()}
                           style={({ pressed }) => [
                             styles.saveBtn,
                             {
                               backgroundColor: colors.primary,
                               opacity:
-                                !nameInput.trim() || submitting
+                                !payAmountInput.trim() || submitting
                                   ? 0.5
                                   : pressed
                                     ? 0.85
@@ -1382,116 +1083,1160 @@ export function ChatListSheetModal({
                           {submitting ? (
                             <ActivityIndicator size="small" color="#FFFFFF" />
                           ) : (
-                            <>
-                              <Ionicons
-                                name="checkmark"
-                                size={17}
-                                color="#FFFFFF"
-                              />
-                              <Text style={styles.saveBtnText}>
-                                {editingEntry
-                                  ? "Save participant"
-                                  : "Add participant"}
-                              </Text>
-                            </>
+                            <Text style={styles.saveBtnText}>
+                              Confirm I’ve Paid (Pending Review)
+                            </Text>
                           )}
                         </Pressable>
                       </View>
-                    </View>
-                  ) : null}
+                    ) : null}
 
-                  {/* Status Filter Chips (shown only when > 4 members to keep UI clean) */}
-                  {(selectedPeriodSummary?.records.length ?? 0) > 4 ? (
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={styles.filterRow}
-                    >
-                      {(
-                        [
-                          "all",
-                          "paid",
-                          "submitted",
-                          "verification",
-                          "pending",
-                          "overdue",
-                          "rejected",
-                        ] as const
-                      ).map((st) => {
-                        const active = ikibinaFilter === st;
-                        const label =
-                          st === "all"
-                            ? `All (${selectedPeriodSummary?.records.length ?? 0})`
-                            : ikibinaStatusLabel(st);
-                        return (
+                    {/* Helper hint for Treasurer / Members */}
+                    {perms.canVerifyPayments && pendingReviewCount > 0 ? (
+                      <View
+                        style={[
+                          styles.hintBanner,
+                          { backgroundColor: "rgba(245, 158, 11, 0.12)" },
+                        ]}
+                      >
+                        <Ionicons
+                          name="flash-outline"
+                          size={15}
+                          color="#B45309"
+                        />
+                        <Text
+                          style={[styles.hintBannerText, { color: "#B45309" }]}
+                        >
+                          Tap any Pending Review status below to confirm in 1
+                          click.
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    {/* Numbered Contribution List Table (# | Member | Amount | Status) */}
+                    {(selectedPeriodSummary?.records.length ?? 0) === 0 ? (
+                      <View style={styles.emptyWrap}>
+                        <Ionicons
+                          name="people-outline"
+                          size={28}
+                          color={colors.mutedForeground}
+                        />
+                        <Text
+                          style={[
+                            styles.emptyTitle,
+                            { color: colors.foreground },
+                          ]}
+                        >
+                          No members added yet
+                        </Text>
+                        {perms.canManageParticipants ? (
                           <Pressable
-                            key={st}
-                            onPress={() => setIkibinaFilter(st)}
+                            onPress={() => setSavingsTab("members")}
                             style={[
-                              styles.filterChip,
+                              styles.inlineLinkBtn,
+                              { backgroundColor: `${colors.primary}18` },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.inlineLinkText,
+                                { color: colors.primary },
+                              ]}
+                            >
+                              + Add members from group
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    ) : (
+                      <View
+                        style={[styles.listBox, { borderColor: colors.border }]}
+                      >
+                        <View
+                          style={[
+                            styles.tableHeader,
+                            {
+                              backgroundColor: colors.secondary,
+                              borderBottomColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.tableHeadText,
+                              { width: 22, color: colors.mutedForeground },
+                            ]}
+                          >
+                            #
+                          </Text>
+                          <Text
+                            style={[
+                              styles.tableHeadText,
+                              { flex: 1, color: colors.mutedForeground },
+                            ]}
+                          >
+                            Member
+                          </Text>
+                          <Text
+                            style={[
+                              styles.tableHeadText,
                               {
-                                backgroundColor: active
-                                  ? colors.primary
-                                  : colors.secondary,
-                                borderColor: active ? colors.primary : colors.border,
+                                width: 76,
+                                textAlign: "right",
+                                color: colors.mutedForeground,
+                              },
+                            ]}
+                          >
+                            Amount
+                          </Text>
+                          <Text
+                            style={[
+                              styles.tableHeadText,
+                              {
+                                width: 112,
+                                textAlign: "right",
+                                color: colors.mutedForeground,
+                              },
+                            ]}
+                          >
+                            Status
+                          </Text>
+                        </View>
+
+                        {(selectedPeriodSummary?.records ?? []).map(
+                          (rec, idx) => {
+                            const isMe = Boolean(
+                              (currentUserId && rec.userId === currentUserId) ||
+                                (myEntry && rec.entryId === myEntry.id),
+                            );
+                            const isPendingReview =
+                              rec.status === "submitted" ||
+                              rec.status === "verification";
+                            const canTreasurerConfirm =
+                              perms.canVerifyPayments && isPendingReview;
+                            const canDeclare =
+                              rec.outstandingBalance > 0 &&
+                              !isPendingReview &&
+                              (isMe || perms.canManageParticipants);
+                            const badge = statusBadgeColors(rec.status);
+
+                            return (
+                              <View
+                                key={rec.entryId}
+                                style={[
+                                  styles.tableRow,
+                                  idx > 0 && {
+                                    borderTopWidth: StyleSheet.hairlineWidth,
+                                    borderTopColor: colors.border,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.rowNum,
+                                    { color: colors.mutedForeground },
+                                  ]}
+                                >
+                                  {idx + 1}
+                                </Text>
+
+                                <View style={{ flex: 1, minWidth: 0 }}>
+                                  <Text
+                                    style={[
+                                      styles.memberName,
+                                      { color: colors.foreground },
+                                    ]}
+                                    numberOfLines={1}
+                                  >
+                                    {rec.memberName}
+                                    {isMe ? " (You)" : ""}
+                                  </Text>
+                                  {rec.verifiedPaidAmount > 0 &&
+                                  rec.outstandingBalance > 0 ? (
+                                    <Text
+                                      style={[
+                                        styles.rowMiniSub,
+                                        { color: colors.mutedForeground },
+                                      ]}
+                                      numberOfLines={1}
+                                    >
+                                      Paid{" "}
+                                      {formatListAmountOrZero(
+                                        rec.verifiedPaidAmount,
+                                        list.currency,
+                                      )}
+                                    </Text>
+                                  ) : null}
+                                </View>
+
+                                <Text
+                                  style={[
+                                    styles.rowAmount,
+                                    { color: colors.foreground },
+                                  ]}
+                                  numberOfLines={1}
+                                >
+                                  {formatListAmountOrZero(
+                                    rec.expectedAmount,
+                                    list.currency,
+                                  )}
+                                </Text>
+
+                                <View style={styles.rowStatusWrap}>
+                                  <Pressable
+                                    disabled={
+                                      busy ||
+                                      submitting ||
+                                      (!canTreasurerConfirm && !canDeclare)
+                                    }
+                                    onPress={() => {
+                                      if (canTreasurerConfirm) {
+                                        void handleOneClickConfirm(rec);
+                                      } else if (canDeclare) {
+                                        openDeclareFor(rec);
+                                      }
+                                    }}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={
+                                      canTreasurerConfirm
+                                        ? `Confirm ${rec.memberName} paid`
+                                        : canDeclare
+                                          ? `Declare payment for ${rec.memberName}`
+                                          : `${rec.memberName} ${ikibinaStatusLabel(rec.status)}`
+                                    }
+                                    style={({ pressed }) => [
+                                      styles.statusPill,
+                                      {
+                                        backgroundColor: badge.bg,
+                                        opacity:
+                                          busy || submitting
+                                            ? 0.5
+                                            : pressed &&
+                                                (canTreasurerConfirm ||
+                                                  canDeclare)
+                                              ? 0.72
+                                              : 1,
+                                      },
+                                    ]}
+                                  >
+                                    <Ionicons
+                                      name={badge.icon}
+                                      size={12}
+                                      color={badge.color}
+                                    />
+                                    <Text
+                                      style={[
+                                        styles.statusPillText,
+                                        { color: badge.color },
+                                      ]}
+                                      numberOfLines={1}
+                                    >
+                                      {ikibinaStatusLabel(rec.status)}
+                                    </Text>
+                                  </Pressable>
+                                </View>
+                              </View>
+                            );
+                          },
+                        )}
+                      </View>
+                    )}
+
+                    {/* Collapsible Payment Log (for inspecting references or rejecting a submission) */}
+                    {allPaymentsChrono.length > 0 ? (
+                      <View
+                        style={[
+                          styles.historyAccordion,
+                          {
+                            backgroundColor: colors.background,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <Pressable
+                          onPress={() => setHistoryOpen((v) => !v)}
+                          style={styles.historyHeader}
+                        >
+                          <Text
+                            style={[
+                              styles.sectionHeading,
+                              { color: colors.foreground },
+                            ]}
+                          >
+                            Payment history ({allPaymentsChrono.length})
+                          </Text>
+                          <Ionicons
+                            name={historyOpen ? "chevron-up" : "chevron-down"}
+                            size={16}
+                            color={colors.mutedForeground}
+                          />
+                        </Pressable>
+
+                        {historyOpen ? (
+                          <View style={styles.historyBody}>
+                            {allPaymentsChrono.map((pm) => {
+                              const badge = statusBadgeColors(pm.status);
+                              const canAct =
+                                perms.canVerifyPayments &&
+                                (pm.status === "submitted" ||
+                                  pm.status === "verification");
+                              const isRejecting = rejectingPaymentId === pm.id;
+                              return (
+                                <View
+                                  key={pm.id}
+                                  style={[
+                                    styles.historyItem,
+                                    { borderTopColor: colors.border },
+                                  ]}
+                                >
+                                  <View style={styles.paymentCardTop}>
+                                    <View style={{ flex: 1 }}>
+                                      <Text
+                                        style={[
+                                          styles.memberName,
+                                          { color: colors.foreground },
+                                        ]}
+                                      >
+                                        {pm.memberName} ·{" "}
+                                        {formatListAmountOrZero(
+                                          pm.amount,
+                                          list.currency,
+                                        )}
+                                      </Text>
+                                      <Text
+                                        style={[
+                                          styles.memberSub,
+                                          { color: colors.mutedForeground },
+                                        ]}
+                                      >
+                                        {periodLabelById.get(pm.periodId) ??
+                                          pm.periodId}
+                                        {pm.reference
+                                          ? ` · Ref: ${pm.reference}`
+                                          : ""}
+                                      </Text>
+                                      {pm.rejectionReason ? (
+                                        <Text
+                                          style={[
+                                            styles.rowMiniSub,
+                                            { color: "#DC2626" },
+                                          ]}
+                                        >
+                                          Rejected: {pm.rejectionReason}
+                                        </Text>
+                                      ) : null}
+                                    </View>
+                                    <View
+                                      style={[
+                                        styles.statusPill,
+                                        { backgroundColor: badge.bg },
+                                      ]}
+                                    >
+                                      <Text
+                                        style={[
+                                          styles.statusPillText,
+                                          { color: badge.color },
+                                        ]}
+                                      >
+                                        {ikibinaStatusLabel(pm.status)}
+                                      </Text>
+                                    </View>
+                                  </View>
+
+                                  {canAct ? (
+                                    isRejecting ? (
+                                      <View style={styles.rejectBox}>
+                                        <TextInput
+                                          value={rejectReasonInput}
+                                          onChangeText={setRejectReasonInput}
+                                          placeholder="Reason (optional)"
+                                          placeholderTextColor={
+                                            colors.mutedForeground
+                                          }
+                                          maxLength={140}
+                                          style={[
+                                            styles.input,
+                                            {
+                                              color: colors.foreground,
+                                              backgroundColor: colors.card,
+                                              borderColor: colors.border,
+                                            },
+                                          ]}
+                                        />
+                                        <View style={styles.reviewActionRow}>
+                                          <Pressable
+                                            onPress={() => {
+                                              setRejectingPaymentId(null);
+                                              setRejectReasonInput("");
+                                            }}
+                                            style={[
+                                              styles.reviewBtn,
+                                              {
+                                                backgroundColor:
+                                                  colors.secondary,
+                                              },
+                                            ]}
+                                          >
+                                            <Text
+                                              style={[
+                                                styles.reviewBtnText,
+                                                { color: colors.foreground },
+                                              ]}
+                                            >
+                                              Cancel
+                                            </Text>
+                                          </Pressable>
+                                          <Pressable
+                                            disabled={submitting}
+                                            onPress={() =>
+                                              void handleReviewPayment(
+                                                pm.id,
+                                                "rejected",
+                                                rejectReasonInput,
+                                              )
+                                            }
+                                            style={[
+                                              styles.reviewBtn,
+                                              { backgroundColor: "#DC2626" },
+                                            ]}
+                                          >
+                                            <Text
+                                              style={[
+                                                styles.reviewBtnText,
+                                                { color: "#FFFFFF" },
+                                              ]}
+                                            >
+                                              Reject
+                                            </Text>
+                                          </Pressable>
+                                        </View>
+                                      </View>
+                                    ) : (
+                                      <View style={styles.reviewActionRow}>
+                                        <Pressable
+                                          disabled={submitting}
+                                          onPress={() =>
+                                            void handleReviewPayment(
+                                              pm.id,
+                                              "paid",
+                                            )
+                                          }
+                                          style={[
+                                            styles.reviewBtn,
+                                            { backgroundColor: "#16A34A" },
+                                          ]}
+                                        >
+                                          <Text
+                                            style={[
+                                              styles.reviewBtnText,
+                                              { color: "#FFFFFF" },
+                                            ]}
+                                          >
+                                            Confirm Paid
+                                          </Text>
+                                        </Pressable>
+                                        <Pressable
+                                          disabled={submitting}
+                                          onPress={() => {
+                                            setRejectingPaymentId(pm.id);
+                                            setRejectReasonInput("");
+                                          }}
+                                          style={[
+                                            styles.reviewBtn,
+                                            {
+                                              backgroundColor:
+                                                "rgba(220, 38, 38, 0.14)",
+                                            },
+                                          ]}
+                                        >
+                                          <Text
+                                            style={[
+                                              styles.reviewBtnText,
+                                              { color: "#DC2626" },
+                                            ]}
+                                          >
+                                            Reject
+                                          </Text>
+                                        </Pressable>
+                                      </View>
+                                    )
+                                  ) : null}
+                                </View>
+                              );
+                            })}
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </>
+                ) : savingsTab === "payment_info" ? (
+                  /* TAB 2: FLEXIBLE PAYMENT INFORMATION CARD */
+                  <>
+                    {list.paymentDetails ? (
+                      <View
+                        style={[
+                          styles.infoTableCard,
+                          {
+                            backgroundColor: colors.background,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.infoTableHeader,
+                            { borderBottomColor: colors.border },
+                          ]}
+                        >
+                          <View style={styles.paymentMethodBadge}>
+                            <Ionicons
+                              name="card-outline"
+                              size={16}
+                              color={colors.primary}
+                            />
+                            <Text
+                              style={[
+                                styles.infoTableTitle,
+                                { color: colors.foreground },
+                              ]}
+                            >
+                              Payment Information
+                            </Text>
+                          </View>
+                          {perms.canManageSettings && onOpenSettings ? (
+                            <Pressable
+                              onPress={() => onOpenSettings(list, "payment")}
+                              hitSlop={8}
+                              accessibilityLabel="Edit payment information"
+                            >
+                              <Ionicons
+                                name="pencil-outline"
+                                size={16}
+                                color={colors.primary}
+                              />
+                            </Pressable>
+                          ) : null}
+                        </View>
+
+                        <View style={styles.infoRow}>
+                          <Text
+                            style={[
+                              styles.infoKey,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            Payment Method
+                          </Text>
+                          <Text
+                            style={[
+                              styles.infoVal,
+                              { color: colors.foreground },
+                            ]}
+                          >
+                            {paymentMethodLabel(list.paymentDetails.method)}
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.infoRow,
+                            {
+                              borderTopWidth: StyleSheet.hairlineWidth,
+                              borderTopColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.infoKey,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            Provider Name
+                          </Text>
+                          <Text
+                            style={[
+                              styles.infoVal,
+                              { color: colors.foreground },
+                            ]}
+                          >
+                            {list.paymentDetails.provider}
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.infoRow,
+                            {
+                              borderTopWidth: StyleSheet.hairlineWidth,
+                              borderTopColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.infoKey,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            Phone / Account / Email
+                          </Text>
+                          <View style={styles.copyInlineWrap}>
+                            <Text
+                              style={[
+                                styles.infoVal,
+                                { color: colors.foreground },
+                              ]}
+                              selectable
+                            >
+                              {list.paymentDetails.accountNumber}
+                            </Text>
+                            <Pressable
+                              onPress={() =>
+                                void handleCopyText(
+                                  list.paymentDetails!.accountNumber,
+                                  "Payment number",
+                                )
+                              }
+                              style={[
+                                styles.copyPillBtn,
+                                { backgroundColor: `${colors.primary}18` },
+                              ]}
+                            >
+                              <Ionicons
+                                name="copy-outline"
+                                size={12}
+                                color={colors.primary}
+                              />
+                              <Text
+                                style={[
+                                  styles.copySmallText,
+                                  { color: colors.primary },
+                                ]}
+                              >
+                                Copy
+                              </Text>
+                            </Pressable>
+                          </View>
+                        </View>
+                        <View
+                          style={[
+                            styles.infoRow,
+                            {
+                              borderTopWidth: StyleSheet.hairlineWidth,
+                              borderTopColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.infoKey,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            Receiver Name
+                          </Text>
+                          <Text
+                            style={[
+                              styles.infoVal,
+                              { color: colors.foreground },
+                            ]}
+                          >
+                            {list.paymentDetails.accountHolderName}
+                          </Text>
+                        </View>
+                        {list.paymentDetails.branch ? (
+                          <View
+                            style={[
+                              styles.infoRow,
+                              {
+                                borderTopWidth: StyleSheet.hairlineWidth,
+                                borderTopColor: colors.border,
                               },
                             ]}
                           >
                             <Text
                               style={[
-                                styles.filterChipText,
-                                { color: active ? "#FFFFFF" : colors.foreground },
+                                styles.infoKey,
+                                { color: colors.mutedForeground },
                               ]}
                             >
-                              {label}
+                              Branch
+                            </Text>
+                            <Text
+                              style={[
+                                styles.infoVal,
+                                { color: colors.foreground },
+                              ]}
+                            >
+                              {list.paymentDetails.branch}
+                            </Text>
+                          </View>
+                        ) : null}
+
+                        <Pressable
+                          onPress={() =>
+                            void handleCopyText(
+                              formatPaymentDetailsCopyText(
+                                list.paymentDetails!,
+                                list.currency,
+                              ),
+                              "All payment details",
+                            )
+                          }
+                          style={[
+                            styles.copyAllBar,
+                            {
+                              backgroundColor: colors.secondary,
+                              borderTopColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <Ionicons
+                            name="copy-outline"
+                            size={14}
+                            color={colors.primary}
+                          />
+                          <Text
+                            style={[
+                              styles.copySmallText,
+                              { color: colors.primary },
+                            ]}
+                          >
+                            Copy all payment details
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <View style={styles.emptyWrap}>
+                        <Ionicons
+                          name="card-outline"
+                          size={28}
+                          color={colors.mutedForeground}
+                        />
+                        <Text
+                          style={[
+                            styles.emptyTitle,
+                            { color: colors.foreground },
+                          ]}
+                        >
+                          No payment details set yet
+                        </Text>
+                        {perms.canManageSettings && onOpenSettings ? (
+                          <Pressable
+                            onPress={() => onOpenSettings(list, "payment")}
+                            style={[
+                              styles.inlineLinkBtn,
+                              { backgroundColor: `${colors.primary}18` },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.inlineLinkText,
+                                { color: colors.primary },
+                              ]}
+                            >
+                              + Add Bank, Mobile Money, or Other
                             </Text>
                           </Pressable>
-                        );
-                      })}
-                    </ScrollView>
-                  ) : null}
+                        ) : null}
+                      </View>
+                    )}
 
-                  {/* Ikibina Member Records */}
-                  {filteredIkibinaRecords.length === 0 ? (
-                    <View style={styles.emptyWrap}>
-                      <Ionicons
-                        name="people-outline"
-                        size={28}
-                        color={colors.mutedForeground}
-                      />
-                      <Text
-                        style={[styles.emptyTitle, { color: colors.foreground }]}
+                    {/* Schedule & Rules Summary */}
+                    {list.ikibina ? (
+                      <View
+                        style={[
+                          styles.rulesBox,
+                          {
+                            backgroundColor: colors.background,
+                            borderColor: colors.border,
+                          },
+                        ]}
                       >
-                        No matching participants
-                      </Text>
-                    </View>
-                  ) : (
+                        <Text
+                          style={[
+                            styles.deadlineLine,
+                            { color: colors.foreground },
+                          ]}
+                        >
+                          Schedule: {ikibinaFrequencyLabel(list.ikibina.frequency)}{" "}
+                          · Default{" "}
+                          {formatListAmountOrZero(
+                            list.ikibina.amountPerMember,
+                            list.currency,
+                          )}
+                          {list.ikibina.paymentDeadline
+                            ? ` · Due ${list.ikibina.paymentDeadline}`
+                            : ""}
+                        </Text>
+                        {list.ikibina.rules ? (
+                          <Text
+                            style={[
+                              styles.rulesText,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            {list.ikibina.rules}
+                          </Text>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </>
+                ) : (
+                  /* TAB 3: MEMBERS & 1-CLICK ADD FROM EXISTING GROUP */
+                  <>
+                    {perms.canManageParticipants ? (
+                      <View
+                        style={[
+                          styles.quickAddCard,
+                          {
+                            backgroundColor: colors.background,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <View style={styles.quickAddHeader}>
+                          <Text
+                            style={[
+                              styles.formTitle,
+                              { color: colors.foreground },
+                            ]}
+                          >
+                            Add from group
+                          </Text>
+                          <Pressable onPress={() => openNewForm(false)}>
+                            <Text
+                              style={[
+                                styles.copySmallText,
+                                { color: colors.primary },
+                              ]}
+                            >
+                              + Manual name
+                            </Text>
+                          </Pressable>
+                        </View>
+
+                        <View style={styles.quickAmtRow}>
+                          <Text
+                            style={[
+                              styles.memberSub,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            Assigned amount ({list.currency}):
+                          </Text>
+                          <TextInput
+                            value={quickMemberAmount}
+                            onChangeText={(t) =>
+                              setQuickMemberAmount(t.replace(/[^\d]/g, ""))
+                            }
+                            placeholder={String(
+                              list.ikibina?.amountPerMember || 0,
+                            )}
+                            placeholderTextColor={colors.mutedForeground}
+                            keyboardType="number-pad"
+                            maxLength={12}
+                            style={[
+                              styles.quickAmtInput,
+                              {
+                                color: colors.foreground,
+                                backgroundColor: colors.card,
+                                borderColor: colors.border,
+                              },
+                            ]}
+                          />
+                        </View>
+
+                        {availableGroupMembers.length > 0 ? (
+                          <View style={styles.quickMemberList}>
+                            {availableGroupMembers.map((gm) => {
+                              const isBusyRow = addingMemberId === gm.userId;
+                              return (
+                                <View
+                                  key={gm.userId}
+                                  style={[
+                                    styles.quickMemberRow,
+                                    { borderTopColor: colors.border },
+                                  ]}
+                                >
+                                  {gm.avatarUrl ? (
+                                    <Image
+                                      source={{ uri: gm.avatarUrl }}
+                                      style={styles.avatarSm}
+                                    />
+                                  ) : (
+                                    <View
+                                      style={[
+                                        styles.avatarFallbackSm,
+                                        {
+                                          backgroundColor: `${colors.primary}18`,
+                                        },
+                                      ]}
+                                    >
+                                      <Text
+                                        style={[
+                                          styles.avatarInitial,
+                                          { color: colors.primary },
+                                        ]}
+                                      >
+                                        {initialsOf(gm.name)}
+                                      </Text>
+                                    </View>
+                                  )}
+                                  <Text
+                                    style={[
+                                      styles.memberName,
+                                      { flex: 1, color: colors.foreground },
+                                    ]}
+                                    numberOfLines={1}
+                                  >
+                                    {gm.name}
+                                  </Text>
+                                  <Pressable
+                                    disabled={Boolean(addingMemberId) || busy}
+                                    onPress={() =>
+                                      void handleQuickAddGroupMember(gm)
+                                    }
+                                    style={({ pressed }) => [
+                                      styles.oneClickAddBtn,
+                                      {
+                                        backgroundColor: colors.primary,
+                                        opacity: isBusyRow
+                                          ? 0.6
+                                          : pressed
+                                            ? 0.85
+                                            : 1,
+                                      },
+                                    ]}
+                                  >
+                                    {isBusyRow ? (
+                                      <ActivityIndicator
+                                        size="small"
+                                        color="#FFFFFF"
+                                      />
+                                    ) : (
+                                      <>
+                                        <Ionicons
+                                          name="add"
+                                          size={14}
+                                          color="#FFFFFF"
+                                        />
+                                        <Text style={styles.oneClickAddText}>
+                                          Add
+                                        </Text>
+                                      </>
+                                    )}
+                                  </Pressable>
+                                </View>
+                              );
+                            })}
+                          </View>
+                        ) : (
+                          <Text
+                            style={[
+                              styles.memberSub,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            All group chat members are already in this savings
+                            list.
+                          </Text>
+                        )}
+                      </View>
+                    ) : null}
+
+                    {/* Manual Add / Edit Member Amount Form */}
+                    {formOpen ? (
+                      <View
+                        style={[
+                          styles.formCard,
+                          {
+                            backgroundColor: colors.background,
+                            borderColor: colors.primary,
+                          },
+                        ]}
+                      >
+                        <View style={styles.formHeader}>
+                          <Text
+                            style={[
+                              styles.formTitle,
+                              { color: colors.foreground },
+                            ]}
+                          >
+                            {editingEntry
+                              ? `Edit ${editingEntry.name}`
+                              : "Add member manually"}
+                          </Text>
+                          <Pressable
+                            onPress={() => {
+                              setFormOpen(false);
+                              setEditingEntry(null);
+                            }}
+                            hitSlop={8}
+                          >
+                            <Text
+                              style={[
+                                styles.cancelLink,
+                                { color: colors.mutedForeground },
+                              ]}
+                            >
+                              Cancel
+                            </Text>
+                          </Pressable>
+                        </View>
+
+                        <View style={styles.twoCol}>
+                          <TextInput
+                            value={nameInput}
+                            onChangeText={setNameInput}
+                            placeholder="Member name"
+                            placeholderTextColor={colors.mutedForeground}
+                            maxLength={60}
+                            style={[
+                              styles.input,
+                              {
+                                flex: 1.3,
+                                color: colors.foreground,
+                                backgroundColor: colors.card,
+                                borderColor: colors.border,
+                              },
+                            ]}
+                          />
+                          <TextInput
+                            value={amountInput}
+                            onChangeText={(t) =>
+                              setAmountInput(t.replace(/[^\d]/g, ""))
+                            }
+                            placeholder={`Amount (${list.currency})`}
+                            placeholderTextColor={colors.mutedForeground}
+                            keyboardType="number-pad"
+                            maxLength={12}
+                            style={[
+                              styles.input,
+                              {
+                                flex: 1,
+                                color: colors.foreground,
+                                backgroundColor: colors.card,
+                                borderColor: colors.border,
+                              },
+                            ]}
+                          />
+                        </View>
+
+                        {editingEntry?.userId &&
+                        perms.isAdminOrCreator &&
+                        onSetTreasurer ? (
+                          <Pressable
+                            disabled={submitting}
+                            onPress={() => {
+                              const uid = editingEntry.userId!;
+                              const currently = Boolean(
+                                list.treasurerIds?.includes(uid),
+                              );
+                              setSubmitting(true);
+                              void onSetTreasurer(uid, !currently)
+                                .then(() =>
+                                  showToast(
+                                    currently
+                                      ? "Removed Treasurer role"
+                                      : `${editingEntry.name} assigned as Treasurer`,
+                                  ),
+                                )
+                                .finally(() => setSubmitting(false));
+                            }}
+                            style={[
+                              styles.treasurerToggleRow,
+                              {
+                                backgroundColor: colors.secondary,
+                                borderColor: colors.border,
+                              },
+                            ]}
+                          >
+                            <Ionicons
+                              name="shield-checkmark-outline"
+                              size={16}
+                              color={colors.primary}
+                            />
+                            <Text
+                              style={[
+                                styles.treasurerToggleText,
+                                { color: colors.foreground },
+                              ]}
+                            >
+                              {list.treasurerIds?.includes(editingEntry.userId)
+                                ? "Revoke Treasurer role"
+                                : "Assign as Treasurer"}
+                            </Text>
+                          </Pressable>
+                        ) : null}
+
+                        <View style={styles.formButtons}>
+                          {editingEntry && perms.canRemoveEntry(editingEntry) ? (
+                            <Pressable
+                              disabled={submitting}
+                              onPress={() => void handleRemove()}
+                              style={[
+                                styles.removeBtn,
+                                { backgroundColor: "rgba(239, 68, 68, 0.12)" },
+                              ]}
+                            >
+                              <Ionicons
+                                name="trash-outline"
+                                size={17}
+                                color="#EF4444"
+                              />
+                            </Pressable>
+                          ) : null}
+                          <Pressable
+                            disabled={!nameInput.trim() || submitting}
+                            onPress={() => void handleSaveEntry()}
+                            style={({ pressed }) => [
+                              styles.saveBtn,
+                              {
+                                backgroundColor: colors.primary,
+                                opacity:
+                                  !nameInput.trim() || submitting
+                                    ? 0.5
+                                    : pressed
+                                      ? 0.85
+                                      : 1,
+                              },
+                            ]}
+                          >
+                            {submitting ? (
+                              <ActivityIndicator size="small" color="#FFFFFF" />
+                            ) : (
+                              <Text style={styles.saveBtnText}>
+                                {editingEntry ? "Save changes" : "Add member"}
+                              </Text>
+                            )}
+                          </Pressable>
+                        </View>
+                      </View>
+                    ) : null}
+
+                    {/* Current Savings Group Members Roster */}
                     <View
                       style={[styles.listBox, { borderColor: colors.border }]}
                     >
-                      {filteredIkibinaRecords.map((rec, idx) => {
-                        const entry = list.entries.find(
-                          (e) => e.id === rec.entryId,
-                        );
+                      {list.entries.map((entry, idx) => {
                         const isMe = Boolean(
-                          (currentUserId && rec.userId === currentUserId) ||
-                            (myEntry && rec.entryId === myEntry.id),
+                          currentUserId && entry.userId === currentUserId,
                         );
                         const isTreas = Boolean(
-                          rec.userId && list.treasurerIds?.includes(rec.userId),
+                          entry.userId &&
+                            list.treasurerIds?.includes(entry.userId),
                         );
+                        const memberAmt =
+                          entry.amount && entry.amount > 0
+                            ? entry.amount
+                            : list.ikibina?.amountPerMember ?? 0;
                         const avatarUri =
                           (isMe ? currentUserAvatarUrl : undefined) ||
-                          resolveAvatar?.(rec.userId) ||
-                          rec.avatarUrl;
-                        const badge = statusBadgeColors(rec.status);
-                        const canPay =
-                          rec.outstandingBalance > 0 &&
-                          (isMe || perms.canManageParticipants);
-
+                          resolveAvatar?.(entry.userId) ||
+                          entry.avatarUrl;
                         return (
                           <View
-                            key={rec.entryId}
+                            key={entry.id}
                             style={[
                               styles.memberRow,
                               idx > 0 && {
@@ -1518,12 +2263,11 @@ export function ChatListSheetModal({
                                     { color: colors.primary },
                                   ]}
                                 >
-                                  {initialsOf(rec.memberName)}
+                                  {initialsOf(entry.name)}
                                 </Text>
                               </View>
                             )}
-
-                            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                            <View style={{ flex: 1, minWidth: 0 }}>
                               <View style={styles.nameBadgeRow}>
                                 <Text
                                   style={[
@@ -1532,7 +2276,7 @@ export function ChatListSheetModal({
                                   ]}
                                   numberOfLines={1}
                                 >
-                                  {rec.memberName}
+                                  {entry.name}
                                   {isMe ? " (You)" : ""}
                                 </Text>
                                 {isTreas ? (
@@ -1559,427 +2303,38 @@ export function ChatListSheetModal({
                                   { color: colors.mutedForeground },
                                 ]}
                               >
-                                Paid{" "}
+                                Contribution:{" "}
                                 {formatListAmountOrZero(
-                                  rec.verifiedPaidAmount,
-                                  list.currency,
-                                )}{" "}
-                                /{" "}
-                                {formatListAmountOrZero(
-                                  rec.expectedAmount,
+                                  memberAmt,
                                   list.currency,
                                 )}
-                                {rec.outstandingBalance > 0
-                                  ? ` · Bal ${formatListAmountOrZero(rec.outstandingBalance, list.currency)}`
-                                  : ""}
                               </Text>
-                              {rec.pendingSubmittedAmount > 0 ? (
-                                <Text
-                                  style={[
-                                    styles.memberPendingNote,
-                                    { color: "#1D4ED8" },
-                                  ]}
-                                >
-                                  {formatListAmountOrZero(
-                                    rec.pendingSubmittedAmount,
-                                    list.currency,
-                                  )}{" "}
-                                  awaiting verification
-                                </Text>
-                              ) : null}
                             </View>
-
-                            <View style={styles.memberRightCol}>
-                              <View
+                            {perms.canManageParticipants ? (
+                              <Pressable
+                                onPress={() => openEditForm(entry)}
                                 style={[
-                                  styles.statusPill,
-                                  { backgroundColor: badge.bg },
+                                  styles.miniIconBtn,
+                                  { backgroundColor: colors.secondary },
                                 ]}
+                                accessibilityLabel={`Edit ${entry.name}`}
                               >
                                 <Ionicons
-                                  name={badge.icon}
-                                  size={12}
-                                  color={badge.color}
+                                  name="create-outline"
+                                  size={15}
+                                  color={colors.foreground}
                                 />
-                                <Text
-                                  style={[
-                                    styles.statusPillText,
-                                    { color: badge.color },
-                                  ]}
-                                >
-                                  {ikibinaStatusLabel(rec.status)}
-                                </Text>
-                              </View>
-                              <View style={styles.memberMiniActions}>
-                                {canPay ? (
-                                  <Pressable
-                                    onPress={() => openPayFormFor(rec)}
-                                    style={[
-                                      styles.miniActionBtn,
-                                      { backgroundColor: `${colors.primary}18` },
-                                    ]}
-                                  >
-                                    <Text
-                                      style={[
-                                        styles.miniActionText,
-                                        { color: colors.primary },
-                                      ]}
-                                    >
-                                      Pay
-                                    </Text>
-                                  </Pressable>
-                                ) : null}
-                                {entry && perms.canManageParticipants ? (
-                                  <Pressable
-                                    onPress={() => openEditForm(entry)}
-                                    hitSlop={6}
-                                    style={[
-                                      styles.miniIconBtn,
-                                      { backgroundColor: colors.secondary },
-                                    ]}
-                                    accessibilityLabel={`Edit ${entry.name}`}
-                                  >
-                                    <Ionicons
-                                      name="create-outline"
-                                      size={14}
-                                      color={colors.foreground}
-                                    />
-                                  </Pressable>
-                                ) : null}
-                              </View>
-                            </View>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  )}
-                </>
-              ) : (
-                /* ==================== IKIBINA PAYMENTS & VERIFICATION TAB ==================== */
-                <>
-                  <View style={styles.segmentRow}>
-                    {(
-                      [
-                        {
-                          id: "pending" as const,
-                          label: `Awaiting Verification (${pendingReviewCount})`,
-                        },
-                        {
-                          id: "all" as const,
-                          label: `All History (${allPaymentsChrono.length})`,
-                        },
-                      ]
-                    ).map((opt) => {
-                      const active = paymentsViewFilter === opt.id;
-                      return (
-                        <Pressable
-                          key={opt.id}
-                          onPress={() => setPaymentsViewFilter(opt.id)}
-                          style={[
-                            styles.segmentBtn,
-                            {
-                              backgroundColor: active
-                                ? colors.primary
-                                : colors.secondary,
-                              borderColor: active ? colors.primary : colors.border,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.segmentText,
-                              { color: active ? "#FFFFFF" : colors.foreground },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {opt.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-
-                  {displayedPayments.length === 0 ? (
-                    <View style={styles.emptyWrap}>
-                      <Ionicons
-                        name="receipt-outline"
-                        size={28}
-                        color={colors.mutedForeground}
-                      />
-                      <Text
-                        style={[styles.emptyTitle, { color: colors.foreground }]}
-                      >
-                        {paymentsViewFilter === "pending"
-                          ? "No payments awaiting verification"
-                          : "No payment submissions yet"}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.emptyHint,
-                          { color: colors.mutedForeground },
-                        ]}
-                      >
-                        {perms.canVerifyPayments
-                          ? "Member payment confirmations will appear here for Treasurer approval."
-                          : "Submit a payment from the Overview tab to see your receipt history here."}
-                      </Text>
-                    </View>
-                  ) : (
-                    <View style={styles.paymentsStack}>
-                      {displayedPayments.map((pm) => {
-                        const badge = statusBadgeColors(pm.status);
-                        const canAct =
-                          perms.canVerifyPayments &&
-                          (pm.status === "submitted" ||
-                            pm.status === "verification");
-                        const isRejecting = rejectingPaymentId === pm.id;
-                        return (
-                          <View
-                            key={pm.id}
-                            style={[
-                              styles.paymentCard,
-                              {
-                                backgroundColor: colors.background,
-                                borderColor: colors.border,
-                              },
-                            ]}
-                          >
-                            <View style={styles.paymentCardTop}>
-                              <View style={{ flex: 1, gap: 2 }}>
-                                <Text
-                                  style={[
-                                    styles.memberName,
-                                    { color: colors.foreground },
-                                  ]}
-                                >
-                                  {pm.memberName} ·{" "}
-                                  {formatListAmountOrZero(
-                                    pm.amount,
-                                    list.currency,
-                                  )}
-                                </Text>
-                                <Text
-                                  style={[
-                                    styles.memberSub,
-                                    { color: colors.mutedForeground },
-                                  ]}
-                                >
-                                  {periodLabelById.get(pm.periodId) ?? pm.periodId}
-                                </Text>
-                              </View>
-                              <View
-                                style={[
-                                  styles.statusPill,
-                                  { backgroundColor: badge.bg },
-                                ]}
-                              >
-                                <Ionicons
-                                  name={badge.icon}
-                                  size={12}
-                                  color={badge.color}
-                                />
-                                <Text
-                                  style={[
-                                    styles.statusPillText,
-                                    { color: badge.color },
-                                  ]}
-                                >
-                                  {ikibinaStatusLabel(pm.status)}
-                                </Text>
-                              </View>
-                            </View>
-
-                            {pm.reference ? (
-                              <Text
-                                style={[
-                                  styles.paymentMeta,
-                                  { color: colors.foreground },
-                                ]}
-                              >
-                                Ref: {pm.reference}
-                              </Text>
-                            ) : null}
-                            {pm.proofNote ? (
-                              <Text
-                                style={[
-                                  styles.paymentMeta,
-                                  { color: colors.mutedForeground },
-                                ]}
-                              >
-                                Proof: {pm.proofNote}
-                              </Text>
-                            ) : null}
-                            {pm.rejectionReason ? (
-                              <Text
-                                style={[
-                                  styles.paymentMeta,
-                                  { color: "#DC2626" },
-                                ]}
-                              >
-                                Rejected: {pm.rejectionReason}
-                              </Text>
-                            ) : null}
-                            {pm.reviewedByName ? (
-                              <Text
-                                style={[
-                                  styles.paymentReviewer,
-                                  { color: colors.mutedForeground },
-                                ]}
-                              >
-                                {pm.status === "paid"
-                                  ? `Verified by ${pm.reviewedByName}`
-                                  : pm.status === "rejected"
-                                    ? `Rejected by ${pm.reviewedByName}`
-                                    : `Reviewed by ${pm.reviewedByName}`}
-                              </Text>
-                            ) : null}
-
-                            {canAct ? (
-                              isRejecting ? (
-                                <View style={styles.rejectBox}>
-                                  <TextInput
-                                    value={rejectReasonInput}
-                                    onChangeText={setRejectReasonInput}
-                                    placeholder="Reason for rejection (optional)"
-                                    placeholderTextColor={colors.mutedForeground}
-                                    maxLength={140}
-                                    style={[
-                                      styles.input,
-                                      {
-                                        color: colors.foreground,
-                                        backgroundColor: colors.card,
-                                        borderColor: colors.border,
-                                      },
-                                    ]}
-                                  />
-                                  <View style={styles.reviewActionRow}>
-                                    <Pressable
-                                      onPress={() => {
-                                        setRejectingPaymentId(null);
-                                        setRejectReasonInput("");
-                                      }}
-                                      style={[
-                                        styles.reviewBtn,
-                                        { backgroundColor: colors.secondary },
-                                      ]}
-                                    >
-                                      <Text
-                                        style={[
-                                          styles.reviewBtnText,
-                                          { color: colors.foreground },
-                                        ]}
-                                      >
-                                        Cancel
-                                      </Text>
-                                    </Pressable>
-                                    <Pressable
-                                      disabled={submitting}
-                                      onPress={() =>
-                                        void handleReview(
-                                          pm.id,
-                                          "rejected",
-                                          rejectReasonInput,
-                                        )
-                                      }
-                                      style={[
-                                        styles.reviewBtn,
-                                        { backgroundColor: "#DC2626" },
-                                      ]}
-                                    >
-                                      <Text
-                                        style={[
-                                          styles.reviewBtnText,
-                                          { color: "#FFFFFF" },
-                                        ]}
-                                      >
-                                        Confirm reject
-                                      </Text>
-                                    </Pressable>
-                                  </View>
-                                </View>
-                              ) : (
-                                <View style={styles.reviewActionRow}>
-                                  <Pressable
-                                    disabled={submitting}
-                                    onPress={() => void handleReview(pm.id, "paid")}
-                                    style={[
-                                      styles.reviewBtn,
-                                      { backgroundColor: "#16A34A" },
-                                    ]}
-                                  >
-                                    <Ionicons
-                                      name="checkmark"
-                                      size={15}
-                                      color="#FFFFFF"
-                                    />
-                                    <Text
-                                      style={[
-                                        styles.reviewBtnText,
-                                        { color: "#FFFFFF" },
-                                      ]}
-                                    >
-                                      Verify
-                                    </Text>
-                                  </Pressable>
-                                  {pm.status === "submitted" ? (
-                                    <Pressable
-                                      disabled={submitting}
-                                      onPress={() =>
-                                        void handleReview(pm.id, "verification")
-                                      }
-                                      style={[
-                                        styles.reviewBtn,
-                                        {
-                                          backgroundColor:
-                                            "rgba(124, 58, 237, 0.14)",
-                                        },
-                                      ]}
-                                    >
-                                      <Text
-                                        style={[
-                                          styles.reviewBtnText,
-                                          { color: "#6D28D9" },
-                                        ]}
-                                      >
-                                        Reviewing
-                                      </Text>
-                                    </Pressable>
-                                  ) : null}
-                                  <Pressable
-                                    disabled={submitting}
-                                    onPress={() => {
-                                      setRejectingPaymentId(pm.id);
-                                      setRejectReasonInput("");
-                                    }}
-                                    style={[
-                                      styles.reviewBtn,
-                                      {
-                                        backgroundColor:
-                                          "rgba(220, 38, 38, 0.14)",
-                                      },
-                                    ]}
-                                  >
-                                    <Text
-                                      style={[
-                                        styles.reviewBtnText,
-                                        { color: "#DC2626" },
-                                      ]}
-                                    >
-                                      Reject
-                                    </Text>
-                                  </Pressable>
-                                </View>
-                              )
+                              </Pressable>
                             ) : null}
                           </View>
                         );
                       })}
                     </View>
-                  )}
-                </>
-              )
+                  </>
+                )}
+              </>
             ) : (
-              /* ==================== ATTENDANCE & LEGACY CONTRIBUTION MODE ==================== */
+              /* ==================== ATTENDANCE & CONTRIBUTION MODE ==================== */
               <>
                 <View
                   style={[
@@ -2027,10 +2382,14 @@ export function ChatListSheetModal({
                           Remaining
                         </Text>
                         <Text
-                          style={[styles.kpiValue, { color: colors.foreground }]}
+                          style={[
+                            styles.kpiValue,
+                            { color: colors.foreground },
+                          ]}
                           numberOfLines={1}
                         >
-                          {list.remainingBalance === 0 && list.totalCollected > 0
+                          {list.remainingBalance === 0 &&
+                          list.totalCollected > 0
                             ? "Settled ✓"
                             : formatListAmountOrZero(
                                 list.remainingBalance,
@@ -2130,63 +2489,186 @@ export function ChatListSheetModal({
                     </View>
                   )}
 
-                  <View style={styles.kpiBarWrap}>
+                  <View
+                    style={[
+                      styles.progressTrack,
+                      { backgroundColor: colors.border },
+                    ]}
+                  >
                     <View
                       style={[
-                        styles.progressTrack,
-                        { backgroundColor: colors.border },
+                        styles.progressFill,
+                        {
+                          width: `${Math.max(list.entries.length > 0 ? 4 : 0, list.progressPercent)}%`,
+                          backgroundColor:
+                            list.progressPercent >= 100
+                              ? "#16A34A"
+                              : colors.primary,
+                        },
                       ]}
-                    >
-                      <View
-                        style={[
-                          styles.progressFill,
-                          {
-                            width: `${Math.max(list.entries.length > 0 ? 4 : 0, list.progressPercent)}%`,
-                            backgroundColor:
-                              list.progressPercent >= 100
-                                ? "#16A34A"
-                                : colors.primary,
-                          },
-                        ]}
-                      />
-                    </View>
-                    <Text
-                      style={[styles.kpiPct, { color: colors.mutedForeground }]}
-                    >
-                      {list.progressPercent}% · {list.entries.length} participants
-                    </Text>
+                    />
                   </View>
                 </View>
 
-                {/* Optional Bank / Mobile Money Details Strip for Contribution Lists */}
-                {isContribution && list.paymentDetails ? (
+                {/* Attendance Venue / Description (Attendance has zero money/payment fields) */}
+                {isAttendance && list.description ? (
                   <View
                     style={[
-                      styles.paymentDetailsCard,
+                      styles.rulesBox,
                       {
                         backgroundColor: colors.background,
                         borderColor: colors.border,
                       },
                     ]}
                   >
-                    <View style={styles.accountRow}>
-                      <View style={{ flex: 1, gap: 1 }}>
+                    <Text
+                      style={[
+                        styles.rulesText,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      {list.description}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {/* Full Payment Information Card for Contribution Lists (Bank / Mobile Money / Other) */}
+                {isContribution ? (
+                  list.paymentDetails ? (
+                    <View
+                      style={[
+                        styles.infoTableCard,
+                        {
+                          backgroundColor: colors.background,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.infoTableHeader,
+                          { borderBottomColor: colors.border },
+                        ]}
+                      >
+                        <View style={styles.paymentMethodBadge}>
+                          <Ionicons
+                            name="card-outline"
+                            size={16}
+                            color={colors.primary}
+                          />
+                          <Text
+                            style={[
+                              styles.infoTableTitle,
+                              { color: colors.foreground },
+                            ]}
+                          >
+                            How to send money
+                          </Text>
+                        </View>
+                        {perms.canManageSettings && onOpenSettings ? (
+                          <Pressable
+                            onPress={() => onOpenSettings(list, "payment")}
+                            hitSlop={8}
+                            accessibilityLabel="Edit payment information"
+                          >
+                            <Ionicons
+                              name="pencil-outline"
+                              size={16}
+                              color={colors.primary}
+                            />
+                          </Pressable>
+                        ) : null}
+                      </View>
+                      <View style={styles.infoRow}>
                         <Text
                           style={[
-                            styles.paymentMethodTitle,
-                            { color: colors.foreground },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {list.paymentDetails.provider} ·{" "}
-                          {list.paymentDetails.accountNumber}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.accountHolderText,
+                            styles.infoKey,
                             { color: colors.mutedForeground },
                           ]}
-                          numberOfLines={1}
+                        >
+                          Method
+                        </Text>
+                        <Text
+                          style={[styles.infoVal, { color: colors.foreground }]}
+                        >
+                          {paymentMethodLabel(list.paymentDetails.method)} ·{" "}
+                          {list.paymentDetails.provider}
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.infoRow,
+                          {
+                            borderTopWidth: StyleSheet.hairlineWidth,
+                            borderTopColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.infoKey,
+                            { color: colors.mutedForeground },
+                          ]}
+                        >
+                          Phone / Account / Email
+                        </Text>
+                        <View style={styles.copyInlineWrap}>
+                          <Text
+                            style={[
+                              styles.infoVal,
+                              { color: colors.foreground },
+                            ]}
+                            selectable
+                          >
+                            {list.paymentDetails.accountNumber}
+                          </Text>
+                          <Pressable
+                            onPress={() =>
+                              void handleCopyText(
+                                list.paymentDetails!.accountNumber,
+                                "Payment number",
+                              )
+                            }
+                            style={[
+                              styles.copyPillBtn,
+                              { backgroundColor: `${colors.primary}18` },
+                            ]}
+                          >
+                            <Ionicons
+                              name="copy-outline"
+                              size={12}
+                              color={colors.primary}
+                            />
+                            <Text
+                              style={[
+                                styles.copySmallText,
+                                { color: colors.primary },
+                              ]}
+                            >
+                              Copy
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                      <View
+                        style={[
+                          styles.infoRow,
+                          {
+                            borderTopWidth: StyleSheet.hairlineWidth,
+                            borderTopColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.infoKey,
+                            { color: colors.mutedForeground },
+                          ]}
+                        >
+                          Receiver
+                        </Text>
+                        <Text
+                          style={[styles.infoVal, { color: colors.foreground }]}
                         >
                           {list.paymentDetails.accountHolderName}
                           {list.paymentDetails.branch
@@ -2194,22 +2676,91 @@ export function ChatListSheetModal({
                             : ""}
                         </Text>
                       </View>
-                      <Pressable
-                        onPress={() =>
-                          void handleCopyText(
-                            list.paymentDetails!.accountNumber,
-                            "Account number",
-                          )
-                        }
+                    </View>
+                  ) : perms.canManageSettings && onOpenSettings ? (
+                    <Pressable
+                      onPress={() => onOpenSettings(list, "payment")}
+                      style={[
+                        styles.inlineLinkBtn,
+                        {
+                          backgroundColor: colors.secondary,
+                          borderWidth: 1,
+                          borderColor: colors.border,
+                          height: 40,
+                          borderRadius: 12,
+                        },
+                      ]}
+                    >
+                      <Text
                         style={[
-                          styles.copyAccountBtn,
-                          { backgroundColor: colors.primary },
+                          styles.inlineLinkText,
+                          { color: colors.primary },
                         ]}
                       >
-                        <Ionicons name="copy" size={12} color="#FFFFFF" />
-                        <Text style={styles.copyAccountText}>Copy</Text>
-                      </Pressable>
-                    </View>
+                        + Add how to receive money (Bank, Mobile Money, Other)
+                      </Text>
+                    </Pressable>
+                  ) : null
+                ) : null}
+
+                {/* 1-Click Add Group Members for Attendance (no amounts) */}
+                {isAttendance &&
+                perms.canManageParticipants &&
+                availableGroupMembers.length > 0 &&
+                !formOpen ? (
+                  <View
+                    style={[
+                      styles.quickAddCard,
+                      {
+                        backgroundColor: colors.background,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sectionHeading,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      Add from group
+                    </Text>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.filterRow}
+                    >
+                      {availableGroupMembers.map((gm) => (
+                        <Pressable
+                          key={gm.userId}
+                          disabled={Boolean(addingMemberId) || busy}
+                          onPress={() => void handleQuickAddGroupMember(gm)}
+                          style={[
+                            styles.filterChip,
+                            {
+                              backgroundColor: colors.secondary,
+                              borderColor: colors.border,
+                              flexDirection: "row",
+                              gap: 4,
+                            },
+                          ]}
+                        >
+                          <Ionicons
+                            name="add"
+                            size={14}
+                            color={colors.primary}
+                          />
+                          <Text
+                            style={[
+                              styles.filterChipText,
+                              { color: colors.foreground },
+                            ]}
+                          >
+                            {gm.name}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </ScrollView>
                   </View>
                 ) : null}
 
@@ -2252,49 +2803,31 @@ export function ChatListSheetModal({
                       </Pressable>
                     </View>
 
-                    <View style={styles.fieldGroup}>
-                      <Text
-                        style={[
-                          styles.fieldLabel,
-                          { color: colors.mutedForeground },
-                        ]}
-                      >
-                        Name
-                      </Text>
-                      <TextInput
-                        value={nameInput}
-                        editable={perms.canManageParticipants || !editingEntry}
-                        onChangeText={setNameInput}
-                        placeholder="Enter name…"
-                        placeholderTextColor={colors.mutedForeground}
-                        maxLength={60}
-                        style={[
-                          styles.input,
-                          {
-                            color: colors.foreground,
-                            backgroundColor: colors.card,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      />
-                    </View>
+                    <TextInput
+                      value={nameInput}
+                      editable={perms.canManageParticipants || !editingEntry}
+                      onChangeText={setNameInput}
+                      placeholder="Enter name…"
+                      placeholderTextColor={colors.mutedForeground}
+                      maxLength={60}
+                      style={[
+                        styles.input,
+                        {
+                          color: colors.foreground,
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    />
 
                     {isContribution ? (
-                      <View style={styles.fieldGroup}>
-                        <Text
-                          style={[
-                            styles.fieldLabel,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          Amount ({list.currency})
-                        </Text>
+                      <View style={{ gap: 6 }}>
                         <TextInput
                           value={amountInput}
                           onChangeText={(t) =>
                             setAmountInput(t.replace(/[^\d]/g, ""))
                           }
-                          placeholder={`e.g. ${list.suggestedAmount || 10000}`}
+                          placeholder={`Amount (${list.currency})`}
                           placeholderTextColor={colors.mutedForeground}
                           keyboardType="number-pad"
                           maxLength={12}
@@ -2345,118 +2878,96 @@ export function ChatListSheetModal({
                       </View>
                     ) : null}
 
-                    <View style={styles.fieldGroup}>
-                      <Text
-                        style={[
-                          styles.fieldLabel,
-                          { color: colors.mutedForeground },
-                        ]}
-                      >
-                        Status
-                      </Text>
-                      <View style={styles.statusChoices}>
-                        {(
-                          isAttendance
-                            ? [
-                                {
-                                  id: "paid" as const,
-                                  label: "Present",
-                                  icon: "checkmark-circle" as const,
-                                  color: "#16A34A",
-                                },
-                                {
-                                  id: "declined" as const,
-                                  label: "Absent",
-                                  icon: "close-circle" as const,
-                                  color: "#DC2626",
-                                },
-                                {
-                                  id: "pending" as const,
-                                  label: "Excused",
-                                  icon: "time-outline" as const,
-                                  color: "#D97706",
-                                },
-                              ]
-                            : [
-                                {
-                                  id: "paid" as const,
-                                  label: paidLabel,
-                                  icon: "checkmark-circle" as const,
-                                  color: "#16A34A",
-                                },
-                                {
-                                  id: "pending" as const,
-                                  label: pendingLabel,
-                                  icon: "time-outline" as const,
-                                  color: "#D97706",
-                                },
-                              ]
-                        ).map((opt) => {
-                          const active = statusInput === opt.id;
-                          return (
-                            <Pressable
-                              key={opt.id}
-                              onPress={() => setStatusInput(opt.id)}
+                    <View style={styles.statusChoices}>
+                      {(
+                        isAttendance
+                          ? [
+                              {
+                                id: "paid" as const,
+                                label: "Present",
+                                icon: "checkmark-circle" as const,
+                                color: "#16A34A",
+                              },
+                              {
+                                id: "declined" as const,
+                                label: "Absent",
+                                icon: "close-circle" as const,
+                                color: "#DC2626",
+                              },
+                              {
+                                id: "pending" as const,
+                                label: "Excused",
+                                icon: "time-outline" as const,
+                                color: "#D97706",
+                              },
+                            ]
+                          : [
+                              {
+                                id: "paid" as const,
+                                label: paidLabel,
+                                icon: "checkmark-circle" as const,
+                                color: "#16A34A",
+                              },
+                              {
+                                id: "pending" as const,
+                                label: pendingLabel,
+                                icon: "time-outline" as const,
+                                color: "#D97706",
+                              },
+                            ]
+                      ).map((opt) => {
+                        const active = statusInput === opt.id;
+                        return (
+                          <Pressable
+                            key={opt.id}
+                            onPress={() => setStatusInput(opt.id)}
+                            style={[
+                              styles.statusChoiceChip,
+                              {
+                                backgroundColor: active
+                                  ? `${opt.color}20`
+                                  : colors.card,
+                                borderColor: active ? opt.color : colors.border,
+                              },
+                            ]}
+                          >
+                            <Ionicons
+                              name={opt.icon}
+                              size={15}
+                              color={
+                                active ? opt.color : colors.mutedForeground
+                              }
+                            />
+                            <Text
                               style={[
-                                styles.statusChoiceChip,
+                                styles.statusChoiceText,
                                 {
-                                  backgroundColor: active
-                                    ? `${opt.color}20`
-                                    : colors.card,
-                                  borderColor: active ? opt.color : colors.border,
+                                  color: active ? opt.color : colors.foreground,
                                 },
                               ]}
                             >
-                              <Ionicons
-                                name={opt.icon}
-                                size={15}
-                                color={active ? opt.color : colors.mutedForeground}
-                              />
-                              <Text
-                                style={[
-                                  styles.statusChoiceText,
-                                  {
-                                    color: active ? opt.color : colors.foreground,
-                                  },
-                                ]}
-                              >
-                                {opt.label}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
+                              {opt.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
                     </View>
 
-                    <View style={styles.fieldGroup}>
-                      <Text
-                        style={[
-                          styles.fieldLabel,
-                          { color: colors.mutedForeground },
-                        ]}
-                      >
-                        Note (optional)
-                      </Text>
-                      <TextInput
-                        value={noteInput}
-                        onChangeText={setNoteInput}
-                        placeholder={
-                          isAttendance
-                            ? "e.g. Arriving 10m late, Travelling…"
-                            : "Optional short note…"
-                        }
-                        placeholderTextColor={colors.mutedForeground}
-                        maxLength={60}
-                        style={[
-                          styles.input,
-                          {
-                            color: colors.foreground,
-                            backgroundColor: colors.card,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      />
-                    </View>
+                    <TextInput
+                      value={noteInput}
+                      onChangeText={setNoteInput}
+                      placeholder="Note (optional)"
+                      placeholderTextColor={colors.mutedForeground}
+                      maxLength={60}
+                      style={[
+                        styles.input,
+                        {
+                          color: colors.foreground,
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    />
 
                     <View style={styles.formButtons}>
                       {editingEntry && perms.canRemoveEntry(editingEntry) ? (
@@ -2494,83 +3005,85 @@ export function ChatListSheetModal({
                         {submitting ? (
                           <ActivityIndicator size="small" color="#FFFFFF" />
                         ) : (
-                          <>
-                            <Ionicons
-                              name="checkmark"
-                              size={17}
-                              color="#FFFFFF"
-                            />
-                            <Text style={styles.saveBtnText}>
-                              {editingEntry ? "Save changes" : "Add to list"}
-                            </Text>
-                          </>
+                          <Text style={styles.saveBtnText}>
+                            {editingEntry ? "Save changes" : "Add to list"}
+                          </Text>
                         )}
                       </Pressable>
                     </View>
                   </View>
                 ) : null}
 
-                {/* Filter Chips */}
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.filterRow}
-                >
-                  {(
-                    [
-                      { id: "all" as const, label: `All (${list.entries.length})` },
-                      {
-                        id: "paid" as const,
-                        label: `${paidLabel} (${list.paidCount})`,
-                      },
-                      ...(isAttendance || list.declinedCount > 0
-                        ? [
-                            {
-                              id: "declined" as const,
-                              label: `${declinedLabel} (${list.declinedCount})`,
-                            },
-                          ]
-                        : []),
-                      {
-                        id: "pending" as const,
-                        label: `${pendingLabel} (${list.pendingCount})`,
-                      },
-                    ]
-                  ).map((tab) => {
-                    const active = filter === tab.id;
-                    return (
-                      <Pressable
-                        key={tab.id}
-                        onPress={() => setFilter(tab.id)}
-                        style={[
-                          styles.filterChip,
-                          {
-                            backgroundColor: active
-                              ? colors.primary
-                              : colors.secondary,
-                            borderColor: active ? colors.primary : colors.border,
-                          },
-                        ]}
-                      >
-                        <Text
+                {/* Filter Chips (shown when > 4 entries) */}
+                {list.entries.length > 4 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.filterRow}
+                  >
+                    {(
+                      [
+                        {
+                          id: "all" as const,
+                          label: `All (${list.entries.length})`,
+                        },
+                        {
+                          id: "paid" as const,
+                          label: `${paidLabel} (${list.paidCount})`,
+                        },
+                        ...(isAttendance || list.declinedCount > 0
+                          ? [
+                              {
+                                id: "declined" as const,
+                                label: `${declinedLabel} (${list.declinedCount})`,
+                              },
+                            ]
+                          : []),
+                        {
+                          id: "pending" as const,
+                          label: `${pendingLabel} (${list.pendingCount})`,
+                        },
+                      ]
+                    ).map((tab) => {
+                      const active = filter === tab.id;
+                      return (
+                        <Pressable
+                          key={tab.id}
+                          onPress={() => setFilter(tab.id)}
                           style={[
-                            styles.filterChipText,
-                            { color: active ? "#FFFFFF" : colors.foreground },
+                            styles.filterChip,
+                            {
+                              backgroundColor: active
+                                ? colors.primary
+                                : colors.secondary,
+                              borderColor: active
+                                ? colors.primary
+                                : colors.border,
+                            },
                           ]}
                         >
-                          {tab.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
+                          <Text
+                            style={[
+                              styles.filterChipText,
+                              {
+                                color: active ? "#FFFFFF" : colors.foreground,
+                              },
+                            ]}
+                          >
+                            {tab.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
 
                 {/* Entries List */}
                 {filteredEntries.length === 0 ? (
                   <View style={styles.emptyWrap}>
                     <Ionicons
                       name="list-outline"
-                      size={30}
+                      size={28}
                       color={colors.mutedForeground}
                     />
                     <Text
@@ -2663,7 +3176,10 @@ export function ChatListSheetModal({
                                     { color: colors.mutedForeground },
                                   ]}
                                 >
-                                  {formatListAmount(entry.amount, list.currency)}
+                                  {formatListAmount(
+                                    entry.amount,
+                                    list.currency,
+                                  )}
                                 </Text>
                               ) : null}
                               {entry.note ? (
@@ -2725,16 +3241,19 @@ export function ChatListSheetModal({
             )}
           </ScrollView>
 
-          {/* Footer Action Bar (Respects Permissions) */}
+          {/* Footer Action Bar */}
           <View style={[styles.footer, { borderTopColor: colors.border }]}>
-            {isIkibina ? (
+            {isSavings ? (
               <View style={styles.footerRow}>
-                {myPeriodRecord && myPeriodRecord.outstandingBalance > 0 ? (
+                {myPeriodRecord &&
+                myPeriodRecord.outstandingBalance > 0 &&
+                myPeriodRecord.status !== "submitted" &&
+                myPeriodRecord.status !== "verification" ? (
                   <Pressable
                     disabled={busy || submitting}
                     onPress={() => {
-                      setIkibinaTab("overview");
-                      openPayFormFor(myPeriodRecord);
+                      setSavingsTab("contributions");
+                      openDeclareFor(myPeriodRecord);
                     }}
                     style={[
                       styles.footerPrimaryBtn,
@@ -2742,17 +3261,19 @@ export function ChatListSheetModal({
                     ]}
                   >
                     <Ionicons
-                      name="wallet-outline"
+                      name="checkmark-circle-outline"
                       size={17}
                       color="#FFFFFF"
                     />
-                    <Text style={styles.footerPrimaryText}>Submit payment</Text>
+                    <Text style={styles.footerPrimaryText}>
+                      Declare payment
+                    </Text>
                   </Pressable>
                 ) : !myEntry ? (
                   <Pressable
                     disabled={busy || submitting}
                     onPress={() => {
-                      setIkibinaTab("overview");
+                      setSavingsTab("members");
                       openNewForm(true);
                     }}
                     style={[
@@ -2772,10 +3293,7 @@ export function ChatListSheetModal({
                 {perms.canManageParticipants ? (
                   <Pressable
                     disabled={busy || submitting}
-                    onPress={() => {
-                      setIkibinaTab("overview");
-                      openNewForm(false);
-                    }}
+                    onPress={() => setSavingsTab("members")}
                     style={[
                       styles.footerSecondaryBtn,
                       {
@@ -2927,17 +3445,24 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
   },
-  tabRow: {
+  savingsTabTrack: {
     flexDirection: "row",
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 18,
-    gap: 16,
+    marginHorizontal: 18,
+    marginBottom: 4,
+    borderRadius: 12,
+    padding: 3,
+    gap: 3,
   },
-  tabBtn: {
-    paddingVertical: 10,
+  savingsTabBtn: {
+    flex: 1,
+    height: 34,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 6,
   },
-  tabText: {
-    fontSize: 13.5,
+  savingsTabText: {
+    fontSize: 12,
     fontFamily: "Inter_600SemiBold",
   },
   scrollContent: {
@@ -2951,34 +3476,6 @@ const styles = StyleSheet.create({
     padding: 13,
     gap: 10,
   },
-  periodBadgeRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-  periodBadgeText: {
-    fontSize: 13,
-    fontFamily: "Inter_700Bold",
-  },
-  dueText: {
-    fontSize: 11.5,
-    fontFamily: "Inter_500Medium",
-  },
-  kpiGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  kpiTile: {
-    width: "48%",
-    flexGrow: 1,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 2,
-  },
   kpiRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -2990,7 +3487,7 @@ const styles = StyleSheet.create({
   },
   kpiDivider: {
     width: StyleSheet.hairlineWidth,
-    height: 30,
+    height: 28,
   },
   kpiLabel: {
     fontSize: 11,
@@ -3004,9 +3501,6 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     fontFamily: "Inter_700Bold",
   },
-  kpiBarWrap: {
-    gap: 5,
-  },
   progressTrack: {
     height: 6,
     borderRadius: 999,
@@ -3016,36 +3510,241 @@ const styles = StyleSheet.create({
     height: "100%",
     borderRadius: 999,
   },
+  periodBadgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
   kpiPct: {
     fontSize: 11.5,
     fontFamily: "Inter_500Medium",
   },
-  personalCard: {
+  periodRowBar: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 12,
+    gap: 8,
   },
-  personalTitle: {
-    fontSize: 13.5,
+  nextPeriodBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    paddingHorizontal: 10,
+    height: 32,
+    borderRadius: 999,
+  },
+  nextPeriodText: {
+    fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
-  personalSub: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
+  hintBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 11,
   },
-  payNowBtn: {
+  hintBannerText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+  },
+  listBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: "hidden",
+  },
+  tableHeader: {
+    flexDirection: "row",
+    alignItems: "center",
     paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 6,
+  },
+  tableHeadText: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    textTransform: "uppercase",
+    letterSpacing: 0.3,
+  },
+  tableRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 6,
+  },
+  rowNum: {
+    width: 22,
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  rowAmount: {
+    width: 76,
+    textAlign: "right",
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  rowStatusWrap: {
+    width: 112,
+    alignItems: "flex-end",
+  },
+  rowMiniSub: {
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+    marginTop: 1,
+  },
+  historyAccordion: {
+    borderRadius: 13,
+    borderWidth: 1,
+    overflow: "hidden",
+  },
+  historyHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 13,
+    height: 42,
+  },
+  historyBody: {
+    paddingHorizontal: 13,
+    paddingBottom: 10,
+  },
+  historyItem: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 9,
+    gap: 6,
+  },
+  infoTableCard: {
+    borderRadius: 15,
+    borderWidth: 1,
+    overflow: "hidden",
+  },
+  infoTableHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  infoTableTitle: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+  },
+  infoRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 10,
+  },
+  infoKey: {
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
+  },
+  infoVal: {
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+    textAlign: "right",
+  },
+  copyInlineWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    flexShrink: 1,
+  },
+  copyPillBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 8,
+    height: 24,
+    borderRadius: 999,
+  },
+  copyAllBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    height: 40,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  quickAddCard: {
+    borderRadius: 15,
+    borderWidth: 1,
+    padding: 13,
+    gap: 10,
+  },
+  quickAddHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  quickAmtRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  quickAmtInput: {
+    width: 116,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+    textAlign: "right",
+  },
+  quickMemberList: {
+    gap: 0,
+  },
+  quickMemberRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingVertical: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  avatarSm: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+  },
+  avatarFallbackSm: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  oneClickAddBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 11,
+    height: 30,
+    borderRadius: 999,
+  },
+  oneClickAddText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+  },
+  inlineLinkBtn: {
+    paddingHorizontal: 14,
     height: 34,
     borderRadius: 999,
     alignItems: "center",
     justifyContent: "center",
+    marginTop: 4,
   },
-  payNowText: {
-    color: "#FFFFFF",
-    fontSize: 12,
+  inlineLinkText: {
+    fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
   paymentDetailsCard: {
@@ -3054,34 +3753,17 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 8,
   },
-  paymentDetailsHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
   paymentMethodBadge: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    flex: 1,
+    gap: 7,
   },
   paymentMethodTitle: {
-    fontSize: 12.5,
+    fontSize: 13,
     fontFamily: "Inter_700Bold",
-    flexShrink: 1,
-  },
-  copySmallBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 9,
-    height: 28,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
   },
   copySmallText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontFamily: "Inter_600SemiBold",
   },
   accountRow: {
@@ -3089,15 +3771,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
   },
-  accountNumText: {
-    fontSize: 15,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: 0.3,
-  },
   accountHolderText: {
     fontSize: 12,
     fontFamily: "Inter_500Medium",
-    marginTop: 1,
   },
   copyAccountBtn: {
     flexDirection: "row",
@@ -3112,24 +3788,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
-  addPaymentDetailsPrompt: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderStyle: "dashed",
-    paddingVertical: 10,
-  },
-  addPaymentDetailsText: {
-    fontSize: 12.5,
-    fontFamily: "Inter_600SemiBold",
-  },
   rulesBox: {
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
-    padding: 11,
+    padding: 12,
     gap: 4,
   },
   deadlineLine: {
@@ -3141,61 +3803,33 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     fontFamily: "Inter_400Regular",
   },
-  periodSection: {
-    gap: 7,
-  },
-  periodSectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
   sectionHeading: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontFamily: "Inter_600SemiBold",
-  },
-  nextPeriodBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    paddingHorizontal: 9,
-    height: 26,
-    borderRadius: 999,
-  },
-  nextPeriodText: {
-    fontSize: 11.5,
-    fontFamily: "Inter_700Bold",
   },
   formCard: {
     borderRadius: 16,
     borderWidth: 1.5,
-    padding: 14,
-    gap: 11,
+    padding: 13,
+    gap: 10,
   },
   formHeader: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
   },
   formTitle: {
-    fontSize: 15,
+    fontSize: 14.5,
     fontFamily: "Inter_700Bold",
-  },
-  formSub: {
-    fontSize: 11.5,
-    fontFamily: "Inter_400Regular",
-    marginTop: 1,
   },
   cancelLink: {
     fontSize: 13,
     fontFamily: "Inter_600SemiBold",
   },
-  fieldGroup: {
-    gap: 5,
-  },
-  fieldLabel: {
-    fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
+  twoCol: {
+    flexDirection: "row",
+    gap: 8,
   },
   input: {
     height: 42,
@@ -3209,7 +3843,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 6,
-    marginTop: 4,
   },
   presetChip: {
     paddingHorizontal: 10,
@@ -3277,7 +3910,7 @@ const styles = StyleSheet.create({
   },
   saveBtnText: {
     color: "#FFFFFF",
-    fontSize: 14,
+    fontSize: 13.5,
     fontFamily: "Inter_700Bold",
   },
   filterRow: {
@@ -3295,28 +3928,6 @@ const styles = StyleSheet.create({
   filterChipText: {
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
-  },
-  segmentRow: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  segmentBtn: {
-    flex: 1,
-    height: 36,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 8,
-  },
-  segmentText: {
-    fontSize: 12.5,
-    fontFamily: "Inter_600SemiBold",
-  },
-  listBox: {
-    borderRadius: 14,
-    borderWidth: 1,
-    overflow: "hidden",
   },
   memberRow: {
     flexDirection: "row",
@@ -3345,7 +3956,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   avatarInitial: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
   nameBadgeRow: {
@@ -3354,7 +3965,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   memberName: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontFamily: "Inter_600SemiBold",
     flexShrink: 1,
   },
@@ -3371,34 +3982,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: "Inter_400Regular",
   },
-  memberPendingNote: {
-    fontSize: 11,
-    fontFamily: "Inter_600SemiBold",
-  },
-  memberRightCol: {
-    alignItems: "flex-end",
-    gap: 5,
-  },
-  memberMiniActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  miniActionBtn: {
-    paddingHorizontal: 9,
-    height: 24,
-    borderRadius: 999,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  miniActionText: {
-    fontSize: 11,
-    fontFamily: "Inter_700Bold",
-  },
   miniIconBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -3406,36 +3993,19 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
     borderRadius: 999,
   },
   statusPillText: {
     fontSize: 11,
     fontFamily: "Inter_700Bold",
   },
-  paymentsStack: {
-    gap: 10,
-  },
-  paymentCard: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 12,
-    gap: 6,
-  },
   paymentCardTop: {
     flexDirection: "row",
     alignItems: "flex-start",
     justifyContent: "space-between",
     gap: 8,
-  },
-  paymentMeta: {
-    fontSize: 12.5,
-    fontFamily: "Inter_500Medium",
-  },
-  paymentReviewer: {
-    fontSize: 11.5,
-    fontFamily: "Inter_400Regular",
   },
   rejectBox: {
     gap: 8,
@@ -3444,35 +4014,30 @@ const styles = StyleSheet.create({
   reviewActionRow: {
     flexDirection: "row",
     gap: 8,
-    marginTop: 4,
+    marginTop: 2,
   },
   reviewBtn: {
     flex: 1,
-    height: 36,
-    borderRadius: 10,
+    height: 34,
+    borderRadius: 9,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 4,
   },
   reviewBtnText: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
   emptyWrap: {
     alignItems: "center",
-    paddingVertical: 26,
+    paddingVertical: 24,
     paddingHorizontal: 16,
     gap: 6,
   },
   emptyTitle: {
     fontSize: 14.5,
     fontFamily: "Inter_700Bold",
-  },
-  emptyHint: {
-    fontSize: 12.5,
-    fontFamily: "Inter_400Regular",
-    textAlign: "center",
   },
   footer: {
     borderTopWidth: StyleSheet.hairlineWidth,

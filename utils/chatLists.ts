@@ -28,7 +28,7 @@ export type IkibinaPaymentStatus =
   | "overdue"
   | "rejected";
 
-export type ListPaymentMethod = "mobile_money" | "bank_account";
+export type ListPaymentMethod = "mobile_money" | "bank_account" | "other";
 
 export type GroupRoleHint = "OWNER" | "ADMIN" | "MEMBER";
 
@@ -654,15 +654,14 @@ export function ikibinaStatusLabel(status: IkibinaPaymentStatus): string {
     case "paid":
       return "Paid";
     case "submitted":
-      return "Submitted";
     case "verification":
-      return "Verification";
+      return "Pending Review";
     case "overdue":
-      return "Overdue";
+      return "Unpaid";
     case "rejected":
       return "Rejected";
     default:
-      return "Pending";
+      return "Unpaid";
   }
 }
 
@@ -710,13 +709,19 @@ export function getChatListPermissions(
     isGroupAdmin,
     isAdminOrCreator,
     isTreasurer,
-    canManageParticipants: isAdminOrCreator,
-    canManageSettings: isAdminOrCreator,
+    canManageParticipants: isAdminOrCreator || isTreasurer,
+    canManageSettings: isAdminOrCreator || isTreasurer,
     canVerifyPayments: isAdminOrCreator || isTreasurer,
-    canEditEntry: (entry) => isAdminOrCreator || isOwnEntry(entry),
+    canEditEntry: (entry) => isAdminOrCreator || isTreasurer || isOwnEntry(entry),
     canRemoveEntry: () => isAdminOrCreator,
-    canSubmitPaymentFor: (entry) => isAdminOrCreator || isOwnEntry(entry),
+    canSubmitPaymentFor: (entry) => isAdminOrCreator || isTreasurer || isOwnEntry(entry),
   };
+}
+
+export function paymentMethodLabel(method: ListPaymentMethod): string {
+  if (method === "bank_account") return "Bank";
+  if (method === "other") return "Other";
+  return "Mobile Money";
 }
 
 export function formatPaymentDetailsCopyText(
@@ -724,7 +729,7 @@ export function formatPaymentDetailsCopyText(
   fallbackCurrency = "RWF",
 ): string {
   const parts: string[] = [
-    details.method === "bank_account" ? "Bank Account" : "Mobile Money",
+    paymentMethodLabel(details.method),
     details.provider,
     details.accountNumber,
     details.accountHolderName,
@@ -824,7 +829,9 @@ function sanitizePaymentDetails(raw: unknown): ListPaymentDetails | undefined {
   const method: ListPaymentMethod =
     methodRaw === "bank_account" || methodRaw === "bank"
       ? "bank_account"
-      : "mobile_money";
+      : methodRaw === "other"
+        ? "other"
+        : "mobile_money";
   const provider = String(obj.provider ?? obj.pv ?? "").trim().slice(0, 80);
   const accountNumber = String(obj.accountNumber ?? obj.an ?? "")
     .trim()
@@ -1011,7 +1018,7 @@ export function computeIkibinaSummary(
   let allTimeConfirmedCollected = 0;
 
   const resolvedPeriods: IkibinaPeriodSummary[] = periods.map((period) => {
-    const expected = Math.max(
+    const defaultExpected = Math.max(
       0,
       Math.round(period.expectedAmountPerMember || settings.amountPerMember || 0),
     );
@@ -1019,6 +1026,10 @@ export function computeIkibinaSummary(
 
     const records: IkibinaMemberPeriodRecord[] = entries
       .map((entry) => {
+        const expected =
+          entry.amount && entry.amount > 0
+            ? Math.round(entry.amount)
+            : defaultExpected;
         const key = `${period.id}::${entry.id}`;
         const subs = [...(paymentsByPeriodEntry.get(key) ?? [])].sort((a, b) =>
           b.submittedAt.localeCompare(a.submittedAt),
@@ -1072,7 +1083,7 @@ export function computeIkibinaSummary(
       })
       .sort((a, b) => ikibinaStatusRank(a.status) - ikibinaStatusRank(b.status));
 
-    const totalExpected = expected * entries.length;
+    const totalExpected = records.reduce((sum, rec) => sum + rec.expectedAmount, 0);
     let totalConfirmedCollected = 0;
     let awaitingVerificationAmount = 0;
     let awaitingVerificationCount = 0;
@@ -2099,6 +2110,11 @@ export function formatChatListSummaryText(list: ResolvedChatList): string {
     lines.push(
       `Collected: ${collected}${goalBit}${remainingBit} (${list.paidCount} paid · ${list.pendingCount} pending)`,
     );
+    if (list.paymentDetails) {
+      lines.push(
+        `Pay via: ${formatPaymentDetailsCopyText(list.paymentDetails, list.currency)}`,
+      );
+    }
   } else if (list.mode === "attendance") {
     lines.push(
       `${list.paidCount} present · ${list.declinedCount} absent · ${list.pendingCount} excused`,

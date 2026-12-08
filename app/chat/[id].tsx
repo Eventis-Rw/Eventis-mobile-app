@@ -99,6 +99,7 @@ import {
   chatMessagePreview,
   DEMO_SELF_ID,
   type ChatContact,
+  type ChatGroupMember,
   type ChatMessage,
 } from "@/services/chatService";
 import {
@@ -1112,8 +1113,28 @@ export default function ConversationScreen() {
   const [createListOpen, setCreateListOpen] = useState(false);
   const [editingListSettings, setEditingListSettings] =
     useState<ResolvedChatList | null>(null);
+  const [editingListFocus, setEditingListFocus] = useState<
+    "general" | "payment"
+  >("general");
+  const [groupMembers, setGroupMembers] = useState<ChatGroupMember[]>([]);
   const [listBannerDismissedId, setListBannerDismissedId] = useState<string | null>(null);
   const [listBusy, setListBusy] = useState(false);
+
+  useEffect(() => {
+    if (!id || !isGroupChat || !listSheetState) return;
+    let active = true;
+    void chat
+      .refreshGroup(id)
+      .then((res) => {
+        if (active && Array.isArray(res?.members)) {
+          setGroupMembers(res.members);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [chat, id, isGroupChat, listSheetState]);
 
   const {
     listsByMessageId,
@@ -3291,12 +3312,14 @@ export default function ConversationScreen() {
       <CreateChatListModal
         visible={createListOpen || Boolean(editingListSettings)}
         editingList={editingListSettings}
+        focusSection={editingListFocus}
         currentUserId={yourUserId}
         currentUserName={yourDisplayName}
         currentUserAvatarUrl={yourAvatarUrl}
         onClose={() => {
           setCreateListOpen(false);
           setEditingListSettings(null);
+          setEditingListFocus("general");
         }}
         onCreate={async (input) => {
           if (!id) return;
@@ -3314,13 +3337,15 @@ export default function ConversationScreen() {
         currentUserName={yourDisplayName}
         currentUserAvatarUrl={yourAvatarUrl}
         groupRole={conversation?.myRole}
+        groupMembers={groupMembers}
         resolveAvatar={resolveMemberAvatar}
         initialMode={listSheetState?.mode ?? "view"}
         initialEntry={listSheetState?.entry ?? null}
         busy={listBusy}
         onClose={() => setListSheetState(null)}
-        onOpenSettings={(target) => {
+        onOpenSettings={(target, section) => {
           setListSheetState(null);
+          setEditingListFocus(section ?? "general");
           setTimeout(() => setEditingListSettings(target), 120);
         }}
         onUpsertEntry={async (payload) => {

@@ -55,22 +55,21 @@ function ikibinaPillPalette(status: IkibinaPaymentStatus, onPrimary: boolean) {
     case "submitted":
     case "verification":
       return {
-        bg: onPrimary ? "rgba(147, 197, 253, 0.26)" : "rgba(37, 99, 235, 0.14)",
-        color: onPrimary ? "#DBEAFE" : "#1D4ED8",
+        bg: onPrimary ? "rgba(253, 224, 71, 0.24)" : "rgba(245, 158, 11, 0.18)",
+        color: onPrimary ? "#FEF08A" : "#B45309",
         icon: "hourglass-outline" as const,
       };
-    case "overdue":
     case "rejected":
       return {
         bg: onPrimary ? "rgba(252, 165, 165, 0.26)" : "rgba(220, 38, 38, 0.14)",
         color: onPrimary ? "#FECACA" : "#DC2626",
-        icon: "alert-circle-outline" as const,
+        icon: "close-circle-outline" as const,
       };
     default:
       return {
-        bg: onPrimary ? "rgba(253, 224, 71, 0.22)" : "rgba(245, 158, 11, 0.14)",
-        color: onPrimary ? "#FEF08A" : "#B45309",
-        icon: "time-outline" as const,
+        bg: onPrimary ? "rgba(252, 165, 165, 0.22)" : "rgba(239, 68, 68, 0.12)",
+        color: onPrimary ? "#FECACA" : "#DC2626",
+        icon: "ellipse-outline" as const,
       };
   }
 }
@@ -275,14 +274,14 @@ export function ChatListCard({
         >
           <View style={styles.totalsRow}>
             <View style={styles.totalCol}>
-              <Text style={[styles.totalLabel, { color: muted }]}>Confirmed</Text>
+              <Text style={[styles.totalLabel, { color: muted }]}>Collected</Text>
               <Text style={[styles.totalValue, { color: fg }]} numberOfLines={1}>
                 {formatListAmountOrZero(dashboard.totalConfirmedCollected, list.currency)}
               </Text>
             </View>
             <View style={[styles.totalDivider, { backgroundColor: rowBorder }]} />
             <View style={styles.totalCol}>
-              <Text style={[styles.totalLabel, { color: muted }]}>Expected</Text>
+              <Text style={[styles.totalLabel, { color: muted }]}>Target</Text>
               <Text style={[styles.totalValue, { color: fg }]} numberOfLines={1}>
                 {formatListAmountOrZero(dashboard.totalExpected, list.currency)}
               </Text>
@@ -386,6 +385,15 @@ export function ChatListCard({
                 ]}
               />
             </View>
+          ) : null}
+          {list.paymentDetails ? (
+            <Text
+              style={[styles.ikibinaMetaText, { color: muted }]}
+              numberOfLines={1}
+            >
+              Pay via {list.paymentDetails.provider} ·{" "}
+              {list.paymentDetails.accountNumber}
+            </Text>
           ) : null}
         </View>
       ) : null}
@@ -880,9 +888,9 @@ export function ChatListCard({
                 >
                   {perms.canVerifyPayments &&
                   (dashboard?.awaitingVerificationCount ?? 0) > 0
-                    ? `Verify (${dashboard?.awaitingVerificationCount})`
+                    ? `Review (${dashboard?.awaitingVerificationCount})`
                     : myEntry
-                      ? "Submit payment"
+                      ? "Declare payment"
                       : "Open"}
                 </Text>
               </Pressable>

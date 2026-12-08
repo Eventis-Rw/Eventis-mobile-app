@@ -37,8 +37,11 @@ const FREQUENCIES: Array<{ id: IkibinaFrequency; label: string }> = [
   { id: "weekly", label: "Weekly" },
   { id: "monthly", label: "Monthly" },
 ];
-const MOBILE_PROVIDERS = ["MTN MoMo", "Airtel Money"];
-const BANK_PROVIDERS = ["Bank of Kigali", "Equity Bank", "I&M Bank", "BPR Bank"];
+const PAYMENT_METHODS: Array<{ id: ListPaymentMethod; label: string }> = [
+  { id: "mobile_money", label: "Mobile Money" },
+  { id: "bank_account", label: "Bank" },
+  { id: "other", label: "Other" },
+];
 
 const CATEGORIES: Array<{
   id: ModalCategory;
@@ -69,6 +72,7 @@ const CATEGORIES: Array<{
 export interface CreateChatListModalProps {
   visible: boolean;
   editingList?: ResolvedChatList | null;
+  focusSection?: "payment" | "general";
   currentUserId?: string;
   currentUserName?: string;
   currentUserAvatarUrl?: string;
@@ -87,6 +91,7 @@ export interface CreateChatListModalProps {
 export function CreateChatListModal({
   visible,
   editingList = null,
+  focusSection = "general",
   currentUserId,
   currentUserName,
   currentUserAvatarUrl,
@@ -125,7 +130,7 @@ export function CreateChatListModal({
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [paymentMethod, setPaymentMethod] =
     useState<ListPaymentMethod>("mobile_money");
-  const [provider, setProvider] = useState("MTN MoMo");
+  const [provider, setProvider] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
   const [accountHolderName, setAccountHolderName] = useState("");
   const [branch, setBranch] = useState("");
@@ -173,9 +178,9 @@ export function CreateChatListModal({
         ),
       );
       const pd = editingList.paymentDetails;
-      setPaymentOpen(Boolean(pd));
+      setPaymentOpen(Boolean(pd) || focusSection === "payment");
       setPaymentMethod(pd?.method ?? "mobile_money");
-      setProvider(pd?.provider || "MTN MoMo");
+      setProvider(pd?.provider || "");
       setAccountNumber(pd?.accountNumber || "");
       setAccountHolderName(pd?.accountHolderName || "");
       setBranch(pd?.branch || "");
@@ -199,11 +204,11 @@ export function CreateChatListModal({
     setPayoutRotationEnabled(false);
     setPaymentOpen(false);
     setPaymentMethod("mobile_money");
-    setProvider("MTN MoMo");
+    setProvider("");
     setAccountNumber("");
     setAccountHolderName(currentUserName || "");
     setBranch("");
-  }, [visible, editingList, currentUserName]);
+  }, [visible, editingList, focusSection, currentUserName]);
 
   const isContribution = category === "contribution";
   const isSavings = category === "ikibina";
@@ -236,11 +241,13 @@ export function CreateChatListModal({
     const cleanNumber = accountNumber.trim();
     const cleanHolder = accountHolderName.trim();
     const cleanProvider = provider.trim();
-    if (!paymentOpen || (!cleanNumber && !cleanHolder)) {
+    if (!paymentOpen || (!cleanProvider && !cleanNumber && !cleanHolder)) {
       return isEditing && !paymentOpen ? null : undefined;
     }
     if (!cleanProvider || !cleanNumber || !cleanHolder) {
-      throw new Error("Add provider, account/phone number, and holder name.");
+      throw new Error(
+        "Fill in provider name, account/phone/email, and receiver name.",
+      );
     }
     return {
       method: paymentMethod,
@@ -362,9 +369,6 @@ export function CreateChatListModal({
       setBusy(false);
     }
   };
-
-  const providerPresets =
-    paymentMethod === "bank_account" ? BANK_PROVIDERS : MOBILE_PROVIDERS;
 
   const submitLabel = isEditing
     ? "Save changes"
@@ -1082,7 +1086,7 @@ export function CreateChatListModal({
                         { color: colors.foreground },
                       ]}
                     >
-                      Bank / Mobile Money details
+                      Payment Information
                     </Text>
                     <Text
                       style={[
@@ -1091,8 +1095,8 @@ export function CreateChatListModal({
                       ]}
                     >
                       {accountNumber.trim()
-                        ? `${provider} · ${accountNumber.trim()}`
-                        : "Optional — let members copy account info"}
+                        ? `${provider.trim() || "Payment"} · ${accountNumber.trim()}`
+                        : "Bank, Mobile Money, PayPal, Wise, or Other"}
                     </Text>
                   </View>
                   <Ionicons
@@ -1110,24 +1114,12 @@ export function CreateChatListModal({
                         { backgroundColor: colors.background },
                       ]}
                     >
-                      {(
-                        [
-                          { id: "mobile_money" as const, label: "Mobile Money" },
-                          { id: "bank_account" as const, label: "Bank Account" },
-                        ]
-                      ).map((opt) => {
+                      {PAYMENT_METHODS.map((opt) => {
                         const active = paymentMethod === opt.id;
                         return (
                           <Pressable
                             key={opt.id}
-                            onPress={() => {
-                              setPaymentMethod(opt.id);
-                              setProvider(
-                                opt.id === "bank_account"
-                                  ? "Bank of Kigali"
-                                  : "MTN MoMo",
-                              );
-                            }}
+                            onPress={() => setPaymentMethod(opt.id)}
                             style={[
                               styles.segmentPill,
                               active && { backgroundColor: colors.primary },
@@ -1150,53 +1142,37 @@ export function CreateChatListModal({
                       })}
                     </View>
 
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={styles.presetRow}
-                    >
-                      {providerPresets.map((preset) => {
-                        const active = provider === preset;
-                        return (
-                          <Pressable
-                            key={preset}
-                            onPress={() => setProvider(preset)}
-                            style={[
-                              styles.presetChip,
-                              {
-                                backgroundColor: active
-                                  ? `${colors.primary}18`
-                                  : colors.card,
-                                borderColor: active
-                                  ? colors.primary
-                                  : colors.border,
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.presetChipText,
-                                {
-                                  color: active
-                                    ? colors.primary
-                                    : colors.foreground,
-                                },
-                              ]}
-                            >
-                              {preset}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </ScrollView>
+                    <TextInput
+                      value={provider}
+                      onChangeText={setProvider}
+                      placeholder={
+                        paymentMethod === "bank_account"
+                          ? "Bank name (e.g. Bank of Kigali, Chase, Barclays)"
+                          : paymentMethod === "mobile_money"
+                            ? "Provider name (e.g. MTN, Airtel, M-Pesa)"
+                            : "Provider name (e.g. PayPal, Wise, Zelle, Cash)"
+                      }
+                      placeholderTextColor={colors.mutedForeground}
+                      maxLength={80}
+                      style={[
+                        styles.compactInput,
+                        {
+                          color: colors.foreground,
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    />
 
                     <TextInput
                       value={accountNumber}
                       onChangeText={setAccountNumber}
                       placeholder={
                         paymentMethod === "bank_account"
-                          ? "Account number"
-                          : "MoMo phone or merchant code"
+                          ? "Account number or IBAN"
+                          : paymentMethod === "mobile_money"
+                            ? "Mobile number or merchant code"
+                            : "Account number, code, handle, or email"
                       }
                       placeholderTextColor={colors.mutedForeground}
                       maxLength={60}
@@ -1212,7 +1188,7 @@ export function CreateChatListModal({
                     <TextInput
                       value={accountHolderName}
                       onChangeText={setAccountHolderName}
-                      placeholder="Account holder name"
+                      placeholder="Receiver name (e.g. Group Treasurer)"
                       placeholderTextColor={colors.mutedForeground}
                       maxLength={80}
                       style={[
@@ -1228,7 +1204,7 @@ export function CreateChatListModal({
                       <TextInput
                         value={branch}
                         onChangeText={setBranch}
-                        placeholder="Branch (optional)"
+                        placeholder="Branch / SWIFT (optional)"
                         placeholderTextColor={colors.mutedForeground}
                         maxLength={80}
                         style={[

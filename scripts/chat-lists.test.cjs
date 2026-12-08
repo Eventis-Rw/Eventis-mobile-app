@@ -660,8 +660,9 @@ test("enforces permissions for Admin, Creator, Treasurer, and Ordinary Members",
     groupRole: "MEMBER",
   });
   assert.equal(treasurerPerms.canVerifyPayments, true);
-  assert.equal(treasurerPerms.canManageParticipants, false);
-  assert.equal(treasurerPerms.canManageSettings, false);
+  assert.equal(treasurerPerms.canManageParticipants, true);
+  assert.equal(treasurerPerms.canManageSettings, true);
+  assert.equal(treasurerPerms.canRemoveEntry(otherEntry), false);
 
   const memberPerms = chatLists.getChatListPermissions(list, {
     userId: "u_member",
@@ -675,4 +676,58 @@ test("enforces permissions for Admin, Creator, Treasurer, and Ordinary Members",
   assert.equal(memberPerms.canEditEntry(otherEntry), false);
   assert.equal(memberPerms.canRemoveEntry(otherEntry), false);
   assert.equal(memberPerms.canRemoveEntry(ownEntry), false);
+});
+
+test("supports per-member custom amounts, global Other payment method, and 3-step Unpaid/Pending Review/Paid labels", () => {
+  assert.equal(chatLists.ikibinaStatusLabel("pending"), "Unpaid");
+  assert.equal(chatLists.ikibinaStatusLabel("submitted"), "Pending Review");
+  assert.equal(chatLists.ikibinaStatusLabel("verification"), "Pending Review");
+  assert.equal(chatLists.ikibinaStatusLabel("paid"), "Paid");
+  assert.equal(chatLists.paymentMethodLabel("other"), "Other");
+  assert.equal(chatLists.paymentMethodLabel("bank_account"), "Bank");
+  assert.equal(chatLists.paymentMethodLabel("mobile_money"), "Mobile Money");
+
+  const msg = {
+    id: "global_1",
+    sentAt: "2026-12-08T08:00:00Z",
+    senderId: "u1",
+    senderName: "Alice",
+    text: chatLists.encodeChatListMessage({
+      id: "lst_global",
+      title: "Team Savings Group",
+      mode: "ikibina",
+      currency: "USD",
+      createdById: "u1",
+      ikibina: {
+        frequency: "monthly",
+        amountPerMember: 100,
+        startDate: "2026-12-01",
+      },
+      paymentDetails: {
+        method: "other",
+        provider: "PayPal",
+        accountNumber: "treasurer@eventis.today",
+        accountHolderName: "Group Treasurer",
+        currency: "USD",
+      },
+      initialEntries: [
+        { id: "e1", name: "Alice M.", amount: 150, status: "pending", userId: "u1" },
+        { id: "e2", name: "Brian K.", status: "pending", userId: "u2" },
+      ],
+    }),
+  };
+
+  const live = chatLists.resolveChatLists(
+    [msg],
+    new Date("2026-12-08T09:00:00Z"),
+  ).listsById.lst_global;
+
+  // Alice has custom $150, Brian defaults to $100 -> Total Target = $250
+  assert.equal(live.ikibinaDashboard.totalExpected, 250);
+  assert.equal(live.paymentDetails.method, "other");
+  assert.equal(live.paymentDetails.provider, "PayPal");
+  assert.match(
+    chatLists.formatPaymentDetailsCopyText(live.paymentDetails, "USD"),
+    /Other · PayPal · treasurer@eventis\.today · Group Treasurer · USD/,
+  );
 });
