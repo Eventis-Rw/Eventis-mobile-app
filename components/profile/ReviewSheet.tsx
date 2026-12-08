@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
@@ -117,17 +118,17 @@ export function ReviewSheet({
   const remaining = REVIEW_COMMENT_MAX - comment.length;
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={saving ? undefined : onClose}>
+    <BlurredSheetModal visible={visible} transparent animationType="slide" onRequestClose={saving ? undefined : onClose}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior="padding"
         automaticOffset={Platform.OS !== "web"}
       >
         <Pressable style={styles.backdrop} onPress={saving ? undefined : onClose} accessibilityLabel="Close" />
-        <View
+        <BlurredSheetSurface
           style={[
             styles.sheet,
-            { backgroundColor: colors.background, borderColor: colors.border, paddingBottom: insets.bottom + 16 },
+            { paddingBottom: insets.bottom + 16 },
           ]}
           accessibilityViewIsModal
         >
@@ -207,9 +208,9 @@ export function ReviewSheet({
               )}
             </Pressable>
           </View>
-        </View>
+        </BlurredSheetSurface>
       </KeyboardAvoidingView>
-    </Modal>
+    </BlurredSheetModal>
   );
 }
 

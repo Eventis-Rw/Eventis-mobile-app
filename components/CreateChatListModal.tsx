@@ -16,6 +16,7 @@ import {
   View,
 } from "react-native";
 
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { ChatDatePicker } from "@/components/ChatDatePicker";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -698,7 +699,7 @@ export function CreateChatListModal({
         : "Create Attendance list";
 
   return (
-    <Modal
+    <BlurredSheetModal
       visible={visible}
       transparent
       animationType="slide"
@@ -714,15 +715,7 @@ export function CreateChatListModal({
           onPress={onClose}
           accessibilityLabel="Close"
         />
-        <View
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-            },
-          ]}
-        >
+        <BlurredSheetSurface style={styles.sheet}>
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
 
           {/* Clean Header (No icon, no subheading) */}
@@ -2573,9 +2566,9 @@ export function CreateChatListModal({
               )}
             </Pressable>
           </View>
-        </View>
+        </BlurredSheetSurface>
       </KeyboardAvoidingView>
-    </Modal>
+    </BlurredSheetModal>
   );
 }
 
@@ -2583,7 +2576,7 @@ const styles = StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: "flex-end",
-    backgroundColor: "rgba(0, 0, 0, 0.54)",
+    backgroundColor: "rgba(0, 0, 0, 0.30)",
   },
   sheet: {
     borderTopLeftRadius: 28,

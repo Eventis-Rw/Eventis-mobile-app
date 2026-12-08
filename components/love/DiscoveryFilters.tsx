@@ -12,6 +12,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -395,7 +396,7 @@ export function FilterChoiceSheet({
   };
 
   return (
-    <Modal
+    <BlurredSheetModal
       visible={visible}
       transparent
       animationType="slide"
@@ -417,14 +418,10 @@ export function FilterChoiceSheet({
           }}
           accessibilityLabel="Close"
         />
-        <View
+        <BlurredSheetSurface
           style={[
             styles.sheet,
-            {
-              backgroundColor: colors.background,
-              borderColor: colors.border,
-              paddingBottom: insets.bottom + 16,
-            },
+            { paddingBottom: insets.bottom + 16 },
           ]}
         >
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
@@ -543,9 +540,9 @@ export function FilterChoiceSheet({
               <Text style={[styles.emptyOptions, { color: colors.mutedForeground }]}>No matches found</Text>
             }
           />
-        </View>
+        </BlurredSheetSurface>
       </KeyboardAvoidingView>
-    </Modal>
+    </BlurredSheetModal>
   );
 }
 

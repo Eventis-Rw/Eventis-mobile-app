@@ -4,6 +4,7 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View
 
 import { InlineError } from "@/components/profile/ProfileSection";
 import type { Event } from "@/constants/events";
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import {
@@ -78,11 +79,11 @@ export function PromotionSheet({ visible, events, initialEventId, onSubmit, onCl
   ];
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={saving ? undefined : onClose}>
+    <BlurredSheetModal visible={visible} transparent animationType="slide" onRequestClose={saving ? undefined : onClose}>
       <View style={styles.flex}>
         <Pressable style={styles.backdrop} onPress={saving ? undefined : onClose} accessibilityLabel="Close" />
-        <View
-          style={[styles.sheet, { backgroundColor: colors.background, borderColor: colors.border, paddingBottom: insets.bottom + 16 }]}
+        <BlurredSheetSurface
+          style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}
           accessibilityViewIsModal
         >
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
@@ -179,9 +180,9 @@ export function PromotionSheet({ visible, events, initialEventId, onSubmit, onCl
               </Pressable>
             </ScrollView>
           )}
-        </View>
+        </BlurredSheetSurface>
       </View>
-    </Modal>
+    </BlurredSheetModal>
   );
 }
 

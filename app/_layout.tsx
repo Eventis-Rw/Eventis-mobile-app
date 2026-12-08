@@ -39,6 +39,7 @@ import { LoveProfilesProvider } from "@/context/LoveProfilesContext";
 import { MyLoveProfileProvider } from "@/context/MyLoveProfileContext";
 import { NotificationsProvider } from "@/context/NotificationsContext";
 import { NotificationPopupHost } from "@/components/NotificationPopup";
+import { AppBlurTargetProvider } from "@/components/BlurredSheet";
 import { FIND_LOVE_ENABLED } from "@/services/findLoveService";
 import { useDevicePush } from "@/hooks/useDevicePush";
 import { useColors } from "@/hooks/useColors";
@@ -200,10 +201,9 @@ function ThemedAppSurface() {
                               <FindLoveProviders>
                                 <BookingsProvider>
                                   <StoriesProvider>
-                                    <View style={{ flex: 1 }}>
+                                    <AppBlurTargetProvider overlay={<NotificationPopupHost />}>
                                       <RootLayoutNav />
-                                      <NotificationPopupHost />
-                                    </View>
+                                    </AppBlurTargetProvider>
                                   </StoriesProvider>
                                 </BookingsProvider>
                               </FindLoveProviders>

@@ -13,6 +13,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -662,14 +663,14 @@ export function AgeRangeSheet({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <BlurredSheetModal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
         style={styles.modalRoot}
         behavior="padding"
         automaticOffset={Platform.OS !== "web"}
       >
         <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
-        <View style={[styles.sheet, { backgroundColor: colors.background, borderColor: colors.border, paddingBottom: insets.bottom + 18 }]}>
+        <BlurredSheetSurface style={[styles.sheet, { paddingBottom: insets.bottom + 18 }]}>
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
           <View style={styles.sheetHeader}>
             <View>
@@ -732,9 +733,9 @@ export function AgeRangeSheet({
               {draftState.ok ? `Show people · ${formatAgeRange(draftState.range)}` : "Enter a valid age range"}
             </Text>
           </Pressable>
-        </View>
+        </BlurredSheetSurface>
       </KeyboardAvoidingView>
-    </Modal>
+    </BlurredSheetModal>
   );
 }
 

@@ -3,6 +3,7 @@ import React, { useMemo, useState } from "react";
 import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { InlineError } from "@/components/profile/ProfileSection";
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import { countryFlag, countryName, LOVE_COUNTRIES } from "@/utils/findLoveProfile";
@@ -59,10 +60,9 @@ export function CountryPicker({ value, onChange, error, disabled }: Props) {
       </Pressable>
       {error ? <InlineError message={error} /> : null}
 
-      <Modal visible={open} transparent animationType="slide" onRequestClose={close}>
+      <BlurredSheetModal visible={open} transparent animationType="slide" onRequestClose={close}>
         <Pressable style={styles.backdrop} onPress={close} accessibilityLabel="Close" />
-        {/* Solid background: the glass `card` colour lets the screen show through and the list is hard to read. */}
-        <View style={[styles.sheet, { backgroundColor: colors.background, borderColor: colors.border, paddingBottom: insets.bottom + 16 }]}>
+        <BlurredSheetSurface style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
           <Text style={[styles.sheetTitle, { color: colors.foreground }]}>Your country</Text>
           <View style={[styles.search, { backgroundColor: colors.input, borderColor: colors.border }]}>
@@ -102,8 +102,8 @@ export function CountryPicker({ value, onChange, error, disabled }: Props) {
               );
             }}
           />
-        </View>
-      </Modal>
+        </BlurredSheetSurface>
+      </BlurredSheetModal>
     </View>
   );
 }

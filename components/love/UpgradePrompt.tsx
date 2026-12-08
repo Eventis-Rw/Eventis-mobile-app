@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Easing, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
+import { BlurredSheetBackdrop, BlurredSheetModal } from "@/components/BlurredSheet";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import type { LoveProfile } from "@/constants/loveProfiles";
@@ -31,13 +32,14 @@ export function UpgradePrompt({
   const colors = useColors();
   const insets = useAppSafeAreaInsets();
   return (
-    <Modal visible={!!username} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <BlurredSheetModal visible={!!username} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={styles.overlay} onPress={onClose} accessibilityLabel="Close" accessibilityRole="button">
         <Pressable
           accessibilityViewIsModal
           onPress={() => undefined}
-          style={[styles.sheet, { backgroundColor: colors.background, borderColor: colors.border, paddingBottom: insets.bottom + 20 }]}
+          style={[styles.sheet, { backgroundColor: "transparent", borderColor: colors.border, paddingBottom: insets.bottom + 20, overflow: "hidden" }]}
         >
+          <BlurredSheetBackdrop />
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
           <View style={styles.iconWrap}>
             <Ionicons name="diamond" size={28} color="#D4A017" />
@@ -67,7 +69,7 @@ export function UpgradePrompt({
           </Pressable>
         </Pressable>
       </Pressable>
-    </Modal>
+    </BlurredSheetModal>
   );
 }
 
@@ -106,14 +108,15 @@ export function ConnectNoteSheet({
   };
 
   return (
-    <Modal visible={!!profile} transparent animationType="slide" onRequestClose={close} statusBarTranslucent>
+    <BlurredSheetModal visible={!!profile} transparent animationType="slide" onRequestClose={close} statusBarTranslucent>
       <KeyboardAvoidingView style={styles.flex} behavior="padding" automaticOffset={Platform.OS !== "web"}>
         <Pressable style={styles.overlay} onPress={close} accessibilityLabel="Close" accessibilityRole="button">
           <Pressable
             accessibilityViewIsModal
             onPress={() => undefined}
-            style={[styles.sheet, styles.noteSheet, { backgroundColor: colors.background, borderColor: colors.border, paddingBottom: insets.bottom + 20 }]}
+            style={[styles.sheet, styles.noteSheet, { backgroundColor: "transparent", borderColor: colors.border, paddingBottom: insets.bottom + 20, overflow: "hidden" }]}
           >
+            <BlurredSheetBackdrop />
             <View style={[styles.handle, styles.noteHandle, { backgroundColor: colors.border }]} />
             <Text style={[styles.title, { color: colors.foreground }]} accessibilityRole="header">
               Connect with {profile?.username}
@@ -155,7 +158,7 @@ export function ConnectNoteSheet({
           </Pressable>
         </Pressable>
       </KeyboardAvoidingView>
-    </Modal>
+    </BlurredSheetModal>
   );
 }
 

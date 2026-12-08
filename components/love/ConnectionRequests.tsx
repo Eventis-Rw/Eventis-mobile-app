@@ -16,6 +16,7 @@ import {
 } from "react-native";
 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
+import { BlurredSheetBackdrop, BlurredSheetModal } from "@/components/BlurredSheet";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import type { LoveProfile } from "@/constants/loveProfiles";
@@ -489,14 +490,15 @@ export function RequestMessageSheet({ profile, onClose }: { profile: LoveProfile
   };
 
   return (
-    <Modal visible={!!profile} transparent animationType="slide" onRequestClose={close} statusBarTranslucent>
+    <BlurredSheetModal visible={!!profile} transparent animationType="slide" onRequestClose={close} statusBarTranslucent>
       <KeyboardAvoidingView style={styles.flex} behavior="padding" automaticOffset={Platform.OS !== "web"}>
         <Pressable style={styles.overlay} onPress={close} accessibilityRole="button" accessibilityLabel="Close">
           <Pressable
             onPress={() => undefined}
             accessibilityViewIsModal
-            style={[styles.sheet, { backgroundColor: colors.background, borderColor: colors.border, paddingBottom: insets.bottom + 18 }]}
+            style={[styles.sheet, { backgroundColor: "transparent", borderColor: colors.border, paddingBottom: insets.bottom + 18, overflow: "hidden" }]}
           >
+            <BlurredSheetBackdrop />
             <View style={[styles.handle, { backgroundColor: colors.border }]} />
             {profile ? (
               <>
@@ -562,7 +564,7 @@ export function RequestMessageSheet({ profile, onClose }: { profile: LoveProfile
           </Pressable>
         </Pressable>
       </KeyboardAvoidingView>
-    </Modal>
+    </BlurredSheetModal>
   );
 }
 
