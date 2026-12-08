@@ -24,6 +24,9 @@ import { useColors } from "@/hooks/useColors";
 import {
   dismissNotificationsForConversation,
   getCachedDeviceNotificationPrefs,
+  loadDeviceNotificationPrefs,
+  subscribeDeviceNotificationPrefs,
+  type DeviceNotificationPrefs,
 } from "@/services/notificationEngine";
 import { stripChatListTags } from "@/utils/chatLists";
 
@@ -51,9 +54,18 @@ function initialsOf(name?: string): string {
 export function NotificationPopupHost() {
   const ctx = useNotificationsOptional();
   const chat = useChatOptional();
-  const popup = ctx?.popup;
-  const message = chat?.notification;
-  const joined = !message ? chat?.contactJoined : null;
+  const [devicePrefs, setDevicePrefs] = useState<DeviceNotificationPrefs>(
+    getCachedDeviceNotificationPrefs,
+  );
+  useEffect(() => {
+    void loadDeviceNotificationPrefs().then(setDevicePrefs);
+    return subscribeDeviceNotificationPrefs(setDevicePrefs);
+  }, []);
+
+  const bannersEnabled = devicePrefs.inAppBanners;
+  const popup = bannersEnabled ? ctx?.popup : null;
+  const message = bannersEnabled ? chat?.notification : null;
+  const joined = bannersEnabled && !message ? chat?.contactJoined : null;
   const visible = Boolean(message || joined || popup);
 
   const colors = useColors();
@@ -119,10 +131,10 @@ export function NotificationPopupHost() {
   useEffect(() => {
     if (!bannerKey || bannerKey === lastHapticKeyRef.current) return;
     lastHapticKeyRef.current = bannerKey;
-    if (Platform.OS !== "web" && getCachedDeviceNotificationPrefs().inAppHaptics) {
+    if (Platform.OS !== "web" && devicePrefs.inAppHaptics) {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
-  }, [bannerKey]);
+  }, [bannerKey, devicePrefs.inAppHaptics]);
 
   // Smart auto-dismiss for chat messages (5.2s) & joined notices (4.5s); paused while replying
   useEffect(() => {

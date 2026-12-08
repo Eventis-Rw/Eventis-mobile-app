@@ -36,6 +36,7 @@ import {
   type UpdateChatListSettingsInput,
   type UpsertChatListEntryInput,
 } from "@/utils/chatLists";
+import { parseGroupCallInvite } from "@/utils/groupCallInvite";
 import {
   chatMessagePreview,
   chatService,
@@ -1423,7 +1424,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           void markConversationRead(conversationId).catch(() => undefined);
         } else {
           if (payload.id) socket?.emit("chat:receipt:delivered", { conversationId, messageId: payload.id });
-          if (!muted) {
+          // Group call invites are handled directly by CallContext (ringtone + MAX-priority incoming call alert);
+          // skip firing a duplicate chat message notification on top of the incoming call.
+          if (!muted && !parseGroupCallInvite(payload.content)) {
             const text = realtimePreview(payload);
             const convo = conversationsRef.current.find(
               (c) => c.id === conversationId,
