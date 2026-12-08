@@ -41,7 +41,13 @@ export async function syncDevicePush(
   await configureNotificationEngine();
   let permission = await notifications.getPermissionsAsync();
   if (permission.status === "undetermined" && askPermission && active()) {
-    permission = await notifications.requestPermissionsAsync();
+    permission = await notifications.requestPermissionsAsync({
+      ios: {
+        allowAlert: true,
+        allowBadge: true,
+        allowSound: true,
+      },
+    });
   }
   if (!active()) return;
   const projectId =

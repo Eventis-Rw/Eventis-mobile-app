@@ -284,17 +284,66 @@ test("presentIncomingCallNotification & dismissIncomingCallNotification handle 1
   assert.equal(ctx.scheduled.length, 2);
   assert.equal(ctx.scheduled[0].identifier, "call_call_42");
   assert.equal(ctx.scheduled[0].content.body, "Incoming video call");
+  assert.equal(ctx.scheduled[0].content.sound, "eventis_ringtone.wav");
   assert.equal(ctx.scheduled[0].content.sticky, true);
   assert.equal(ctx.scheduled[0].content.categoryIdentifier, "incoming_call");
+  assert.equal(ctx.scheduled[0].content.threadIdentifier, "call_conv_dm");
+  assert.equal(ctx.scheduled[0].content.interruptionLevel, "timeSensitive");
   assert.equal(ctx.scheduled[0].trigger.channelId, "incoming_calls");
 
   assert.equal(ctx.scheduled[1].identifier, "call_group-room99");
   assert.equal(ctx.scheduled[1].content.body, "Incoming group voice call");
+  assert.equal(ctx.scheduled[1].content.sound, "eventis_ringtone.wav");
   assert.equal(ctx.scheduled[1].content.data.isGroup, true);
   assert.equal(ctx.scheduled[1].content.data.roomName, "room99");
 
   await ctx.engine.dismissIncomingCallNotification("call_42");
   assert.deepEqual(ctx.dismissed, ["call_call_42"]);
+});
+
+test("app.config.js deduplicates push plugins and sets iOS APNs mode per build profile", () => {
+  const appJson = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "../app.json"), "utf8"),
+  );
+  const appConfig = require(path.join(__dirname, "../app.config.js"));
+
+  const prevProfile = process.env.EAS_BUILD_PROFILE;
+  try {
+    process.env.EAS_BUILD_PROFILE = "development";
+    const devResolved = appConfig({ config: appJson.expo });
+    const devNotifPlugins = devResolved.plugins.filter(
+      (p) => (Array.isArray(p) ? p[0] : p) === "expo-notifications",
+    );
+    const devApplePlugins = devResolved.plugins.filter(
+      (p) => (Array.isArray(p) ? p[0] : p) === "expo-apple-authentication",
+    );
+    assert.equal(devNotifPlugins.length, 1);
+    assert.equal(devApplePlugins.length, 1);
+    assert.equal(devNotifPlugins[0][1].defaultChannel, "messages");
+    assert.equal(devNotifPlugins[0][1].mode, "development");
+    assert.equal(devNotifPlugins[0][1].enableRemoteNotifications, true);
+    assert.equal(devNotifPlugins[0][1].enableBackgroundRemoteNotifications, true);
+    assert.deepEqual(devNotifPlugins[0][1].sounds, [
+      "./assets/sounds/eventis_ringtone.wav",
+    ]);
+
+    process.env.EAS_BUILD_PROFILE = "testflight";
+    const tfResolved = appConfig({ config: appJson.expo });
+    const tfNotifPlugin = tfResolved.plugins.find(
+      (p) => (Array.isArray(p) ? p[0] : p) === "expo-notifications",
+    );
+    assert.equal(tfNotifPlugin[1].mode, "production");
+
+    process.env.EAS_BUILD_PROFILE = "production";
+    const prodResolved = appConfig({ config: appJson.expo });
+    const prodNotifPlugin = prodResolved.plugins.find(
+      (p) => (Array.isArray(p) ? p[0] : p) === "expo-notifications",
+    );
+    assert.equal(prodNotifPlugin[1].mode, "production");
+  } finally {
+    if (prevProfile === undefined) delete process.env.EAS_BUILD_PROFILE;
+    else process.env.EAS_BUILD_PROFILE = prevProfile;
+  }
 });
 
 test("opening a chat dismisses only its delivered notifications and syncAppBadgeCount clamps & deduplicates", async () => {

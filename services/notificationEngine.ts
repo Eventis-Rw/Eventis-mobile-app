@@ -24,6 +24,9 @@ export const NOTIFICATION_ACTIONS = {
   DECLINE_CALL: "decline_call",
 } as const;
 
+/** Bundled native notification ringtone resource for both Android (res/raw) and iOS (App Bundle). */
+export const INCOMING_CALL_SOUND = "eventis_ringtone.wav";
+
 export interface DeviceNotificationPrefs {
   /** Show sender & message body on the lock screen. When false, previews are hidden while locked. */
   lockScreenPreviews: boolean;
@@ -220,7 +223,7 @@ export async function configureAndroidChannels(): Promise<void> {
         name: "Incoming Calls",
         description: "Voice and video calls",
         importance: Notifications.AndroidImportance.MAX,
-        sound: "default",
+        sound: INCOMING_CALL_SOUND,
         enableVibrate: true,
         vibrationPattern: [0, 650, 850, 650],
         lightColor: "#16A34A",
@@ -233,7 +236,7 @@ export async function configureAndroidChannels(): Promise<void> {
       name: "Calls",
       description: "Ongoing and incoming calls",
       importance: Notifications.AndroidImportance.MAX,
-      sound: "default",
+      sound: INCOMING_CALL_SOUND,
       enableVibrate: true,
       vibrationPattern: [0, 650, 850, 650],
       lightColor: "#16A34A",
@@ -409,6 +412,8 @@ export async function presentBackgroundChatNotification(input: {
         body: displayBody,
         sound: prefs.soundEnabled ? "default" : undefined,
         categoryIdentifier: NOTIFICATION_CATEGORIES.CHAT_MESSAGE,
+        threadIdentifier: `chat_${input.conversationId}`,
+        interruptionLevel: "active",
         data: {
           type: isList ? "chat_list" : "chat_message",
           conversationId: input.conversationId,
@@ -459,9 +464,11 @@ export async function presentIncomingCallNotification(input: {
       content: {
         title: input.callerName || "Incoming call",
         body: kindLabel,
-        sound: "default",
+        sound: INCOMING_CALL_SOUND,
         sticky: true,
         categoryIdentifier: NOTIFICATION_CATEGORIES.INCOMING_CALL,
+        threadIdentifier: `call_${input.conversationId}`,
+        interruptionLevel: "timeSensitive",
         data: {
           type: "incoming_call",
           callId: input.callId,

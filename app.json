@@ -170,7 +170,12 @@
         "expo-notifications",
         {
           "color": "#0284C7",
-          "defaultChannel": "messages"
+          "defaultChannel": "messages",
+          "enableRemoteNotifications": true,
+          "enableBackgroundRemoteNotifications": true,
+          "sounds": [
+            "./assets/sounds/eventis_ringtone.wav"
+          ]
         }
       ],
       [

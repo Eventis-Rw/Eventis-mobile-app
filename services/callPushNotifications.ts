@@ -14,11 +14,19 @@ export async function registerForCallPushToken(): Promise<void> {
   try {
     await configureNotificationEngine();
     let settings = await Notifications.getPermissionsAsync();
-    if (!settings.granted) settings = await Notifications.requestPermissionsAsync();
+    if (!settings.granted) {
+      settings = await Notifications.requestPermissionsAsync({
+        ios: {
+          allowAlert: true,
+          allowBadge: true,
+          allowSound: true,
+        },
+      });
+    }
     if (!settings.granted) return;
-    const projectId = Constants.expoConfig?.extra?.eas?.projectId as
-      | string
-      | undefined;
+    const projectId =
+      Constants.easConfig?.projectId ??
+      (Constants.expoConfig?.extra?.eas?.projectId as string | undefined);
     const { data: token } = await Notifications.getExpoPushTokenAsync(
       projectId ? { projectId } : undefined,
     );

@@ -2522,13 +2522,17 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           service === "FINDLOVE" ? "FindLove match" : "Eventis contact";
         updateCall({
           ...latest,
+          status: autoAccept ? "ACCEPTED" : latest.status,
+          ...(autoAccept ? { connectionState: "connecting" as const } : {}),
           service,
           direction: "incoming",
           peerName: contact?.name || fallbackName,
           peerAvatar: contact?.avatarUrl,
-          peerRinging: true,
+          peerRinging: !autoAccept,
         });
-        void sendSignal(latest.id, { type: "ringing" }).catch(() => {});
+        if (!autoAccept) {
+          void sendSignal(latest.id, { type: "ringing" }).catch(() => {});
+        }
         if (autoAccept) {
           void callNotificationActionsRef.current.acceptCall();
         }
@@ -2587,7 +2591,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           conversationId: data.conversationId,
           callerId: "",
           type: data.callType === "VIDEO" ? "VIDEO" : "VOICE",
-          status: "RINGING",
+          status: wantsAutoAccept ? "ACCEPTED" : "RINGING",
+          ...(wantsAutoAccept ? { connectionState: "connecting" as const } : {}),
           startedAt: new Date().toISOString(),
           service: "EVENTIS",
           direction: "incoming",
@@ -2595,7 +2600,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           peerAvatar: conv?.avatarUrl,
           isGroup: true,
           roomName: data.roomName,
-          peerRinging: true,
+          peerRinging: !wantsAutoAccept,
         });
         if (wantsAutoAccept) {
           void callNotificationActionsRef.current.acceptCall();
