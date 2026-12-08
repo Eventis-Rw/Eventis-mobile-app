@@ -1135,42 +1135,110 @@ export class MockChatService implements ChatService {
     const title = input.title.trim();
     if (title.length < 2) throw new Error("Enter a list title.");
     const mode = input.mode ?? "contribution";
+    const isAttendance = mode === "attendance";
+    const creatorUserId = input.selfUserId || DEMO_SELF_ID;
+    const shareUnit =
+      mode === "ikibina" && input.ikibina?.amountPerMember
+        ? Math.max(0, Math.round(input.ikibina.amountPerMember))
+        : mode === "contribution" && input.suggestedAmount
+          ? Math.max(0, Math.round(input.suggestedAmount))
+          : 0;
+    const initialEntries: Array<{
+      id: string;
+      name: string;
+      avatarUrl?: string;
+      amount?: number;
+      shares?: number;
+      status: "paid" | "pending" | "declined";
+      userId?: string;
+    }> = [];
+    const seenUserIds = new Set<string>();
+
+    if (input.includeSelf && input.selfName?.trim()) {
+      seenUserIds.add(creatorUserId);
+      const selfShares =
+        mode === "ikibina"
+          ? Math.max(1, Math.round(input.selfShares || 1))
+          : mode === "contribution" && input.selfShares && input.selfShares > 0
+            ? Math.max(1, Math.round(input.selfShares))
+            : undefined;
+      initialEntries.push({
+        id: createListEntryId(),
+        name: input.selfName.trim(),
+        avatarUrl: input.selfAvatarUrl,
+        amount: isAttendance
+          ? undefined
+          : selfShares && shareUnit > 0
+            ? selfShares * shareUnit
+            : mode === "ikibina"
+              ? input.selfAmount && input.selfAmount > 0
+                ? Math.round(input.selfAmount)
+                : shareUnit
+              : input.selfAmount && input.selfAmount > 0
+                ? Math.round(input.selfAmount)
+                : undefined,
+        shares: selfShares,
+        status: input.selfStatus || (isAttendance ? "paid" : "pending"),
+        userId: creatorUserId,
+      });
+    }
+
+    for (const member of input.initialMembers ?? []) {
+      const cleanName = member.name?.trim();
+      if (!cleanName) continue;
+      if (member.userId && seenUserIds.has(member.userId)) continue;
+      if (member.userId) seenUserIds.add(member.userId);
+      const memberShares =
+        mode === "ikibina"
+          ? Math.max(1, Math.round(member.shares || 1))
+          : mode === "contribution" && member.shares && member.shares > 0
+            ? Math.max(1, Math.round(member.shares))
+            : undefined;
+      initialEntries.push({
+        id: createListEntryId(),
+        name: cleanName,
+        avatarUrl: member.avatarUrl,
+        amount: isAttendance
+          ? undefined
+          : memberShares && shareUnit > 0
+            ? memberShares * shareUnit
+            : mode === "ikibina"
+              ? member.amount && member.amount > 0
+                ? Math.round(member.amount)
+                : shareUnit
+              : member.amount && member.amount > 0
+                ? Math.round(member.amount)
+                : undefined,
+        shares: memberShares,
+        status: isAttendance ? "paid" : "pending",
+        userId: member.userId,
+      });
+    }
+
     const encoded = encodeChatListMessage({
       id: createListId(),
       title,
       mode,
       description: input.description?.trim() || undefined,
-      currency: (input.currency || "RWF").toUpperCase(),
+      eventDate: isAttendance ? input.eventDate : undefined,
+      attendanceLabels: isAttendance ? input.attendanceLabels : undefined,
+      currency: isAttendance ? "" : (input.currency || "RWF").toUpperCase(),
       targetAmount:
-        input.targetAmount && input.targetAmount > 0
+        !isAttendance && input.targetAmount && input.targetAmount > 0
           ? Math.round(input.targetAmount)
           : undefined,
-      suggestedAmount:
-        input.ikibina?.amountPerMember ??
-        (input.suggestedAmount && input.suggestedAmount > 0
-          ? Math.round(input.suggestedAmount)
-          : undefined),
-      createdById: input.selfUserId || DEMO_SELF_ID,
+      suggestedAmount: isAttendance
+        ? undefined
+        : input.ikibina?.amountPerMember ??
+          (input.suggestedAmount && input.suggestedAmount > 0
+            ? Math.round(input.suggestedAmount)
+            : undefined),
+      createdById: creatorUserId,
       createdByName: input.selfName?.trim() || "You",
-      treasurerIds: input.treasurerIds,
-      ikibina: input.ikibina,
-      paymentDetails: input.paymentDetails,
-      initialEntries:
-        input.includeSelf && input.selfName?.trim()
-          ? [
-              {
-                id: createListEntryId(),
-                name: input.selfName.trim(),
-                avatarUrl: input.selfAvatarUrl,
-                amount:
-                  input.selfAmount && input.selfAmount > 0
-                    ? Math.round(input.selfAmount)
-                    : undefined,
-                status: input.selfStatus || (mode === "attendance" ? "paid" : "pending"),
-                userId: input.selfUserId || DEMO_SELF_ID,
-              },
-            ]
-          : [],
+      treasurerIds: isAttendance ? undefined : input.treasurerIds,
+      ikibina: isAttendance ? undefined : input.ikibina,
+      paymentDetails: isAttendance ? undefined : input.paymentDetails,
+      initialEntries,
     });
     return this.sendMessage(conversationId, encoded);
   }
@@ -1188,6 +1256,7 @@ export class MockChatService implements ChatService {
         name: input.name?.trim() || input.actorName || "You",
         avatarUrl: input.avatarUrl,
         amount: input.amount,
+        shares: input.shares,
         status: input.status,
         note: input.note,
         userId: input.userId,
@@ -1256,6 +1325,8 @@ export class MockChatService implements ChatService {
         entryId: "_settings",
         title: patch.title,
         description: patch.description,
+        eventDate: patch.eventDate,
+        attendanceLabels: patch.attendanceLabels,
         currency: patch.currency,
         ikibina: patch.ikibina,
         paymentDetails: patch.paymentDetails,

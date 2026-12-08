@@ -16,6 +16,7 @@ import {
   View,
 } from "react-native";
 
+import { ChatListPayBox } from "@/components/ChatListPayBox";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useChatColors } from "@/hooks/useChatColors";
@@ -23,6 +24,7 @@ import type { ChatGroupMember } from "@/services/chatService";
 import {
   createListEntryId,
   formatChatListSummaryText,
+  formatEventCountdown,
   formatListAmount,
   formatListAmountOrZero,
   formatPaymentDetailsCopyText,
@@ -110,6 +112,7 @@ export interface ChatListSheetModalProps {
     name: string;
     avatarUrl?: string;
     amount?: number;
+    shares?: number;
     status: ChatListEntryStatus;
     note?: string;
     userId?: string;
@@ -162,11 +165,12 @@ export function ChatListSheetModal({
   const [editingEntry, setEditingEntry] = useState<ChatListEntry | null>(null);
   const [nameInput, setNameInput] = useState("");
   const [amountInput, setAmountInput] = useState("");
+  const [sharesInput, setSharesInput] = useState(1);
   const [statusInput, setStatusInput] = useState<ChatListEntryStatus>("paid");
   const [noteInput, setNoteInput] = useState("");
 
-  // Quick 1-click group member add amount draft
-  const [quickMemberAmount, setQuickMemberAmount] = useState("");
+  // Quick 1-click group member add shares draft
+  const [quickMemberShares, setQuickMemberShares] = useState(1);
   const [addingMemberId, setAddingMemberId] = useState<string | null>(null);
 
   // Quick Declare Payment inline bar
@@ -209,18 +213,21 @@ export function ChatListSheetModal({
 
     const activePeriodId = list.ikibinaDashboard?.currentPeriodId ?? "";
     setSelectedPeriodId(activePeriodId);
-    setQuickMemberAmount(
-      list.ikibina?.amountPerMember
-        ? String(list.ikibina.amountPerMember)
-        : list.suggestedAmount
-          ? String(list.suggestedAmount)
-          : "",
-    );
+    setQuickMemberShares(1);
 
     if (list.mode === "ikibina") {
       setSavingsTab(
         initialMode === "add" ? "members" : "contributions",
       );
+      if (initialMode === "add") {
+        setEditingEntry(null);
+        setNameInput(currentUserName || "");
+        setSharesInput(1);
+        setStatusInput("pending");
+        setNoteInput("");
+        setFormOpen(true);
+        return;
+      }
       if (initialMode === "pay" && activePeriodId) {
         const periodSummary = list.resolvedPeriods?.find(
           (p) => p.period.id === activePeriodId,
@@ -294,9 +301,21 @@ export function ChatListSheetModal({
 
   const filteredEntries = useMemo(() => {
     if (!list) return [];
-    if (filter === "all") return list.entries;
-    return list.entries.filter((item) => item.status === filter);
-  }, [filter, list]);
+    const base =
+      filter === "all"
+        ? list.entries
+        : list.entries.filter((item) => item.status === filter);
+    if (list.mode !== "attendance") return base;
+    // Pin the current user's own row to the top so they can immediately confirm Present / Absent
+    const isSelf = (item: ChatListEntry) =>
+      Boolean(
+        (currentUserId && item.userId === currentUserId) ||
+          (currentUserName &&
+            item.name.trim().toLowerCase() ===
+              currentUserName.trim().toLowerCase()),
+      );
+    return [...base].sort((a, b) => Number(isSelf(b)) - Number(isSelf(a)));
+  }, [filter, list, currentUserId, currentUserName]);
 
   const selectedPeriodSummary = useMemo(() => {
     if (!list?.resolvedPeriods?.length) return null;
@@ -364,10 +383,22 @@ export function ChatListSheetModal({
         (myEntry && r.entryId === myEntry.id),
     );
 
+  const shareValue = isSavings ? list.ikibina?.amountPerMember ?? 0 : 0;
+  const usesShares = isSavings;
+
+  const entrySharesOf = (entry: ChatListEntry): number => {
+    if (entry.shares && entry.shares > 0) return Math.max(1, Math.round(entry.shares));
+    if (shareValue > 0 && entry.amount && entry.amount > 0) {
+      return Math.max(1, Math.round(entry.amount / shareValue));
+    }
+    return 1;
+  };
+
   const openNewForm = (prefillMe = true) => {
     setDeclareTarget(null);
     setEditingEntry(null);
     setNameInput(prefillMe ? currentUserName || "" : "");
+    setSharesInput(1);
     setAmountInput(
       isSavings && list.ikibina?.amountPerMember
         ? String(list.ikibina.amountPerMember)
@@ -384,6 +415,7 @@ export function ChatListSheetModal({
     setDeclareTarget(null);
     setEditingEntry(entry);
     setNameInput(entry.name);
+    setSharesInput(entrySharesOf(entry));
     setAmountInput(
       entry.amount && entry.amount > 0
         ? String(entry.amount)
@@ -413,11 +445,12 @@ export function ChatListSheetModal({
     setPayRefInput("");
   };
 
-  // 1-Click Add existing group member with optional custom contribution amount
+  // 1-Click Add existing group member with shares (Group Savings)
   const handleQuickAddGroupMember = async (member: ChatGroupMember) => {
     if (!perms.canManageParticipants || addingMemberId || submitting) return;
-    const digits = quickMemberAmount.replace(/[^\d]/g, "");
-    const parsedAmount = digits ? Math.round(Number(digits)) : undefined;
+    const shares = Math.max(1, Math.round(quickMemberShares));
+    const computedAmount =
+      isSavings && shareValue > 0 ? shares * shareValue : undefined;
     setAddingMemberId(member.userId);
     try {
       await onUpsertEntry({
@@ -425,21 +458,20 @@ export function ChatListSheetModal({
         name: member.name,
         userId: member.userId,
         avatarUrl: member.avatarUrl || undefined,
-        amount:
-          (isSavings || isContribution) &&
-          parsedAmount &&
-          Number.isFinite(parsedAmount) &&
-          parsedAmount > 0
-            ? parsedAmount
-            : undefined,
-        status: isAttendance ? "paid" : "pending",
+        shares: isSavings ? shares : undefined,
+        amount: computedAmount,
+        status: "pending",
       });
       if (Platform.OS !== "web") {
         void Haptics.notificationAsync(
           Haptics.NotificationFeedbackType.Success,
         ).catch(() => {});
       }
-      showToast(`Added ${member.name}`);
+      showToast(
+        isSavings
+          ? `Added ${member.name} (${shares} ${shares === 1 ? "share" : "shares"})`
+          : `Added ${member.name}`,
+      );
     } finally {
       setAddingMemberId(null);
     }
@@ -462,6 +494,17 @@ export function ChatListSheetModal({
 
     const digits = amountInput.replace(/[^\d.]/g, "");
     const parsedAmount = digits ? Math.round(Number(digits)) : undefined;
+    const cleanShares = Math.max(1, Math.round(sharesInput));
+    const finalAmount = usesShares
+      ? shareValue > 0
+        ? cleanShares * shareValue
+        : parsedAmount
+      : isContribution &&
+          parsedAmount &&
+          Number.isFinite(parsedAmount) &&
+          parsedAmount > 0
+        ? parsedAmount
+        : undefined;
     setSubmitting(true);
     try {
       await onUpsertEntry({
@@ -471,13 +514,8 @@ export function ChatListSheetModal({
         avatarUrl: isSelfEntry
           ? currentUserAvatarUrl || editingEntry?.avatarUrl
           : editingEntry?.avatarUrl,
-        amount:
-          (isContribution || isSavings) &&
-          parsedAmount &&
-          Number.isFinite(parsedAmount) &&
-          parsedAmount > 0
-            ? parsedAmount
-            : undefined,
+        shares: usesShares ? cleanShares : undefined,
+        amount: finalAmount,
         status: statusInput,
         note: noteInput.trim(),
       });
@@ -601,9 +639,24 @@ export function ChatListSheetModal({
     await Share.share({ message: summary }).catch(() => {});
   };
 
-  const paidLabel = statusLabelForMode(list.mode, "paid");
-  const pendingLabel = statusLabelForMode(list.mode, "pending");
-  const declinedLabel = statusLabelForMode(list.mode, "declined");
+  const paidLabel = statusLabelForMode(
+    list.mode,
+    "paid",
+    list.attendanceLabels,
+  );
+  const pendingLabel = statusLabelForMode(
+    list.mode,
+    "pending",
+    list.attendanceLabels,
+  );
+  const declinedLabel = statusLabelForMode(
+    list.mode,
+    "declined",
+    list.attendanceLabels,
+  );
+  const eventCountdown = isAttendance
+    ? formatEventCountdown(list.eventDate)
+    : null;
   const periodLabelById = new Map(
     (list.periods ?? []).map((p) => [p.id, p.label]),
   );
@@ -896,6 +949,23 @@ export function ChatListSheetModal({
                     >
                       {selectedPeriodSummary?.period.label ??
                         dashboard.currentPeriodLabel}
+                      {(() => {
+                        const isLatestPeriod =
+                          selectedPeriodSummary?.period.id ===
+                          dashboard.currentPeriodId;
+                        const cd = formatEventCountdown(
+                          selectedPeriodSummary?.period.dueDate ??
+                            dashboard.currentPeriodDueDate,
+                        );
+                        if (!isLatestPeriod || selectedPeriodSummary?.period.closed) {
+                          return " · Closed";
+                        }
+                        if (!cd) return "";
+                        if (cd.isPast) return " · Closed";
+                        if (cd.isToday) return " · Closes today";
+                        if (cd.daysRemaining === 1) return " · Closes tomorrow";
+                        return ` · Closes in ${cd.daysRemaining}d`;
+                      })()}
                       {selectedPeriodSummary?.period.payoutRecipientName
                         ? ` · Turn: ${selectedPeriodSummary.period.payoutRecipientName}`
                         : ""}
@@ -956,6 +1026,9 @@ export function ChatListSheetModal({
                                     ]}
                                   >
                                     {ps.period.label}
+                                    {ps.period.id !== dashboard.currentPeriodId
+                                      ? " (Closed)"
+                                      : ""}
                                   </Text>
                                 </Pressable>
                               );
@@ -1064,6 +1137,17 @@ export function ChatListSheetModal({
                             ]}
                           />
                         </View>
+                        {list.paymentDetails ? (
+                          <ChatListPayBox
+                            details={list.paymentDetails}
+                            currency={list.currency}
+                            amount={
+                              Number(payAmountInput.replace(/[^\d]/g, "")) ||
+                              declareTarget.remaining
+                            }
+                            onToast={showToast}
+                          />
+                        ) : null}
                         <Pressable
                           disabled={!payAmountInput.trim() || submitting}
                           onPress={() => void handleDeclarePayment()}
@@ -1251,22 +1335,23 @@ export function ChatListSheetModal({
                                     {rec.memberName}
                                     {isMe ? " (You)" : ""}
                                   </Text>
-                                  {rec.verifiedPaidAmount > 0 &&
-                                  rec.outstandingBalance > 0 ? (
-                                    <Text
-                                      style={[
-                                        styles.rowMiniSub,
-                                        { color: colors.mutedForeground },
-                                      ]}
-                                      numberOfLines={1}
-                                    >
-                                      Paid{" "}
-                                      {formatListAmountOrZero(
-                                        rec.verifiedPaidAmount,
-                                        list.currency,
-                                      )}
-                                    </Text>
-                                  ) : null}
+                                  <Text
+                                    style={[
+                                      styles.rowMiniSub,
+                                      { color: colors.mutedForeground },
+                                    ]}
+                                    numberOfLines={1}
+                                  >
+                                    {rec.shares}{" "}
+                                    {rec.shares === 1 ? "share" : "shares"}
+                                    {rec.verifiedPaidAmount > 0 &&
+                                    rec.outstandingBalance > 0
+                                      ? ` · Paid ${formatListAmountOrZero(
+                                          rec.verifiedPaidAmount,
+                                          list.currency,
+                                        )}`
+                                      : ""}
+                                  </Text>
                                 </View>
 
                                 <Text
@@ -1570,241 +1655,21 @@ export function ChatListSheetModal({
                     ) : null}
                   </>
                 ) : savingsTab === "payment_info" ? (
-                  /* TAB 2: FLEXIBLE PAYMENT INFORMATION CARD */
+                  /* TAB 2: MTN MoMo / Airtel Money / eKash / Bank / Other Payment Box */
                   <>
                     {list.paymentDetails ? (
-                      <View
-                        style={[
-                          styles.infoTableCard,
-                          {
-                            backgroundColor: colors.background,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.infoTableHeader,
-                            { borderBottomColor: colors.border },
-                          ]}
-                        >
-                          <View style={styles.paymentMethodBadge}>
-                            <Ionicons
-                              name="card-outline"
-                              size={16}
-                              color={colors.primary}
-                            />
-                            <Text
-                              style={[
-                                styles.infoTableTitle,
-                                { color: colors.foreground },
-                              ]}
-                            >
-                              Payment Information
-                            </Text>
-                          </View>
-                          {perms.canManageSettings && onOpenSettings ? (
-                            <Pressable
-                              onPress={() => onOpenSettings(list, "payment")}
-                              hitSlop={8}
-                              accessibilityLabel="Edit payment information"
-                            >
-                              <Ionicons
-                                name="pencil-outline"
-                                size={16}
-                                color={colors.primary}
-                              />
-                            </Pressable>
-                          ) : null}
-                        </View>
-
-                        <View style={styles.infoRow}>
-                          <Text
-                            style={[
-                              styles.infoKey,
-                              { color: colors.mutedForeground },
-                            ]}
-                          >
-                            Payment Method
-                          </Text>
-                          <Text
-                            style={[
-                              styles.infoVal,
-                              { color: colors.foreground },
-                            ]}
-                          >
-                            {paymentMethodLabel(list.paymentDetails.method)}
-                          </Text>
-                        </View>
-                        <View
-                          style={[
-                            styles.infoRow,
-                            {
-                              borderTopWidth: StyleSheet.hairlineWidth,
-                              borderTopColor: colors.border,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.infoKey,
-                              { color: colors.mutedForeground },
-                            ]}
-                          >
-                            Provider Name
-                          </Text>
-                          <Text
-                            style={[
-                              styles.infoVal,
-                              { color: colors.foreground },
-                            ]}
-                          >
-                            {list.paymentDetails.provider}
-                          </Text>
-                        </View>
-                        <View
-                          style={[
-                            styles.infoRow,
-                            {
-                              borderTopWidth: StyleSheet.hairlineWidth,
-                              borderTopColor: colors.border,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.infoKey,
-                              { color: colors.mutedForeground },
-                            ]}
-                          >
-                            Phone / Account / Email
-                          </Text>
-                          <View style={styles.copyInlineWrap}>
-                            <Text
-                              style={[
-                                styles.infoVal,
-                                { color: colors.foreground },
-                              ]}
-                              selectable
-                            >
-                              {list.paymentDetails.accountNumber}
-                            </Text>
-                            <Pressable
-                              onPress={() =>
-                                void handleCopyText(
-                                  list.paymentDetails!.accountNumber,
-                                  "Payment number",
-                                )
-                              }
-                              style={[
-                                styles.copyPillBtn,
-                                { backgroundColor: `${colors.primary}18` },
-                              ]}
-                            >
-                              <Ionicons
-                                name="copy-outline"
-                                size={12}
-                                color={colors.primary}
-                              />
-                              <Text
-                                style={[
-                                  styles.copySmallText,
-                                  { color: colors.primary },
-                                ]}
-                              >
-                                Copy
-                              </Text>
-                            </Pressable>
-                          </View>
-                        </View>
-                        <View
-                          style={[
-                            styles.infoRow,
-                            {
-                              borderTopWidth: StyleSheet.hairlineWidth,
-                              borderTopColor: colors.border,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.infoKey,
-                              { color: colors.mutedForeground },
-                            ]}
-                          >
-                            Receiver Name
-                          </Text>
-                          <Text
-                            style={[
-                              styles.infoVal,
-                              { color: colors.foreground },
-                            ]}
-                          >
-                            {list.paymentDetails.accountHolderName}
-                          </Text>
-                        </View>
-                        {list.paymentDetails.branch ? (
-                          <View
-                            style={[
-                              styles.infoRow,
-                              {
-                                borderTopWidth: StyleSheet.hairlineWidth,
-                                borderTopColor: colors.border,
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.infoKey,
-                                { color: colors.mutedForeground },
-                              ]}
-                            >
-                              Branch
-                            </Text>
-                            <Text
-                              style={[
-                                styles.infoVal,
-                                { color: colors.foreground },
-                              ]}
-                            >
-                              {list.paymentDetails.branch}
-                            </Text>
-                          </View>
-                        ) : null}
-
-                        <Pressable
-                          onPress={() =>
-                            void handleCopyText(
-                              formatPaymentDetailsCopyText(
-                                list.paymentDetails!,
-                                list.currency,
-                              ),
-                              "All payment details",
-                            )
-                          }
-                          style={[
-                            styles.copyAllBar,
-                            {
-                              backgroundColor: colors.secondary,
-                              borderTopColor: colors.border,
-                            },
-                          ]}
-                        >
-                          <Ionicons
-                            name="copy-outline"
-                            size={14}
-                            color={colors.primary}
-                          />
-                          <Text
-                            style={[
-                              styles.copySmallText,
-                              { color: colors.primary },
-                            ]}
-                          >
-                            Copy all payment details
-                          </Text>
-                        </Pressable>
-                      </View>
+                      <ChatListPayBox
+                        details={list.paymentDetails}
+                        currency={list.currency}
+                        amount={
+                          myPeriodRecord && myPeriodRecord.outstandingBalance > 0
+                            ? myPeriodRecord.outstandingBalance
+                            : list.ikibina?.amountPerMember
+                        }
+                        canEdit={Boolean(perms.canManageSettings && onOpenSettings)}
+                        onEdit={() => onOpenSettings?.(list, "payment")}
+                        onToast={showToast}
+                      />
                     ) : (
                       <View style={styles.emptyWrap}>
                         <Ionicons
@@ -1834,7 +1699,7 @@ export function ChatListSheetModal({
                                 { color: colors.primary },
                               ]}
                             >
-                              + Add Bank, Mobile Money, or Other
+                              + Enter payment method (Mobile Money or Bank)
                             </Text>
                           </Pressable>
                         ) : null}
@@ -1859,13 +1724,13 @@ export function ChatListSheetModal({
                           ]}
                         >
                           Schedule: {ikibinaFrequencyLabel(list.ikibina.frequency)}{" "}
-                          · Default{" "}
+                          · 1 share ={" "}
                           {formatListAmountOrZero(
                             list.ikibina.amountPerMember,
                             list.currency,
                           )}
                           {list.ikibina.paymentDeadline
-                            ? ` · Due ${list.ikibina.paymentDeadline}`
+                            ? ` · ${list.ikibina.paymentDeadline}`
                             : ""}
                         </Text>
                         {list.ikibina.rules ? (
@@ -1916,34 +1781,69 @@ export function ChatListSheetModal({
                         </View>
 
                         <View style={styles.quickAmtRow}>
-                          <Text
-                            style={[
-                              styles.memberSub,
-                              { color: colors.mutedForeground },
-                            ]}
-                          >
-                            Assigned amount ({list.currency}):
-                          </Text>
-                          <TextInput
-                            value={quickMemberAmount}
-                            onChangeText={(t) =>
-                              setQuickMemberAmount(t.replace(/[^\d]/g, ""))
-                            }
-                            placeholder={String(
-                              list.ikibina?.amountPerMember || 0,
-                            )}
-                            placeholderTextColor={colors.mutedForeground}
-                            keyboardType="number-pad"
-                            maxLength={12}
-                            style={[
-                              styles.quickAmtInput,
-                              {
-                                color: colors.foreground,
-                                backgroundColor: colors.card,
-                                borderColor: colors.border,
-                              },
-                            ]}
-                          />
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={[
+                                styles.memberSub,
+                                { color: colors.mutedForeground },
+                              ]}
+                            >
+                              Shares ({quickMemberShares}{" "}
+                              {quickMemberShares === 1 ? "share" : "shares"})
+                            </Text>
+                            {shareValue > 0 ? (
+                              <Text
+                                style={[
+                                  styles.rowMiniSub,
+                                  { color: colors.primary },
+                                ]}
+                              >
+                                ={" "}
+                                {formatListAmountOrZero(
+                                  quickMemberShares * shareValue,
+                                  list.currency,
+                                )}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <View style={styles.shareStepper}>
+                            <Pressable
+                              onPress={() =>
+                                setQuickMemberShares((n) => Math.max(1, n - 1))
+                              }
+                              hitSlop={6}
+                              style={[
+                                styles.shareStepBtn,
+                                { backgroundColor: colors.secondary },
+                              ]}
+                            >
+                              <Ionicons
+                                name="remove"
+                                size={15}
+                                color={colors.foreground}
+                              />
+                            </Pressable>
+                            <Text
+                              style={[
+                                styles.shareStepVal,
+                                { color: colors.foreground },
+                              ]}
+                            >
+                              {quickMemberShares}
+                            </Text>
+                            <Pressable
+                              onPress={() =>
+                                setQuickMemberShares((n) => Math.min(99, n + 1))
+                              }
+                              hitSlop={6}
+                              style={[
+                                styles.shareStepBtn,
+                                { backgroundColor: colors.primary },
+                              ]}
+                            >
+                              <Ionicons name="add" size={15} color="#FFFFFF" />
+                            </Pressable>
+                          </View>
                         </View>
 
                         {availableGroupMembers.length > 0 ? (
@@ -2084,42 +1984,86 @@ export function ChatListSheetModal({
                           </Pressable>
                         </View>
 
-                        <View style={styles.twoCol}>
-                          <TextInput
-                            value={nameInput}
-                            onChangeText={setNameInput}
-                            placeholder="Member name"
-                            placeholderTextColor={colors.mutedForeground}
-                            maxLength={60}
-                            style={[
-                              styles.input,
-                              {
-                                flex: 1.3,
-                                color: colors.foreground,
-                                backgroundColor: colors.card,
-                                borderColor: colors.border,
-                              },
-                            ]}
-                          />
-                          <TextInput
-                            value={amountInput}
-                            onChangeText={(t) =>
-                              setAmountInput(t.replace(/[^\d]/g, ""))
-                            }
-                            placeholder={`Amount (${list.currency})`}
-                            placeholderTextColor={colors.mutedForeground}
-                            keyboardType="number-pad"
-                            maxLength={12}
-                            style={[
-                              styles.input,
-                              {
-                                flex: 1,
-                                color: colors.foreground,
-                                backgroundColor: colors.card,
-                                borderColor: colors.border,
-                              },
-                            ]}
-                          />
+                        <TextInput
+                          value={nameInput}
+                          onChangeText={setNameInput}
+                          placeholder="Member name"
+                          placeholderTextColor={colors.mutedForeground}
+                          maxLength={60}
+                          style={[
+                            styles.input,
+                            {
+                              color: colors.foreground,
+                              backgroundColor: colors.card,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        />
+
+                        <View style={styles.quickAmtRow}>
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={[
+                                styles.memberSub,
+                                { color: colors.foreground },
+                              ]}
+                            >
+                              {sharesInput}{" "}
+                              {sharesInput === 1 ? "share" : "shares"}
+                            </Text>
+                            {shareValue > 0 ? (
+                              <Text
+                                style={[
+                                  styles.rowMiniSub,
+                                  { color: colors.primary },
+                                ]}
+                              >
+                                ={" "}
+                                {formatListAmountOrZero(
+                                  sharesInput * shareValue,
+                                  list.currency,
+                                )}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <View style={styles.shareStepper}>
+                            <Pressable
+                              onPress={() =>
+                                setSharesInput((n) => Math.max(1, n - 1))
+                              }
+                              hitSlop={6}
+                              style={[
+                                styles.shareStepBtn,
+                                { backgroundColor: colors.secondary },
+                              ]}
+                            >
+                              <Ionicons
+                                name="remove"
+                                size={15}
+                                color={colors.foreground}
+                              />
+                            </Pressable>
+                            <Text
+                              style={[
+                                styles.shareStepVal,
+                                { color: colors.foreground },
+                              ]}
+                            >
+                              {sharesInput}
+                            </Text>
+                            <Pressable
+                              onPress={() =>
+                                setSharesInput((n) => Math.min(99, n + 1))
+                              }
+                              hitSlop={6}
+                              style={[
+                                styles.shareStepBtn,
+                                { backgroundColor: colors.primary },
+                              ]}
+                            >
+                              <Ionicons name="add" size={15} color="#FFFFFF" />
+                            </Pressable>
+                          </View>
                         </View>
 
                         {editingEntry?.userId &&
@@ -2226,10 +2170,13 @@ export function ChatListSheetModal({
                           entry.userId &&
                             list.treasurerIds?.includes(entry.userId),
                         );
+                        const memberShares = entrySharesOf(entry);
                         const memberAmt =
-                          entry.amount && entry.amount > 0
-                            ? entry.amount
-                            : list.ikibina?.amountPerMember ?? 0;
+                          shareValue > 0
+                            ? memberShares * shareValue
+                            : entry.amount && entry.amount > 0
+                              ? entry.amount
+                              : 0;
                         const avatarUri =
                           (isMe ? currentUserAvatarUrl : undefined) ||
                           resolveAvatar?.(entry.userId) ||
@@ -2303,7 +2250,8 @@ export function ChatListSheetModal({
                                   { color: colors.mutedForeground },
                                 ]}
                               >
-                                Contribution:{" "}
+                                {memberShares}{" "}
+                                {memberShares === 1 ? "share" : "shares"} ·{" "}
                                 {formatListAmountOrZero(
                                   memberAmt,
                                   list.currency,
@@ -2399,59 +2347,202 @@ export function ChatListSheetModal({
                       </View>
                     </View>
                   ) : isAttendance ? (
-                    <View style={styles.kpiRow}>
-                      <View style={styles.kpiCol}>
-                        <Text
+                    <>
+                      {eventCountdown ? (
+                        <View style={styles.periodBadgeRow}>
+                          <View style={styles.eventDateBadge}>
+                            <Ionicons
+                              name="calendar-outline"
+                              size={13}
+                              color={
+                                eventCountdown.isPast ? "#DC2626" : "#0D9488"
+                              }
+                            />
+                            <Text
+                              style={[
+                                styles.eventDateText,
+                                {
+                                  color: eventCountdown.isPast
+                                    ? "#DC2626"
+                                    : "#0D9488",
+                                },
+                              ]}
+                            >
+                              {eventCountdown.dateLabel} ·{" "}
+                              {eventCountdown.countdownLabel}
+                            </Text>
+                          </View>
+                          {perms.canManageSettings && onOpenSettings ? (
+                            <Pressable
+                              onPress={() => onOpenSettings(list, "general")}
+                              hitSlop={8}
+                            >
+                              <Text
+                                style={[
+                                  styles.copySmallText,
+                                  { color: colors.primary },
+                                ]}
+                              >
+                                Edit labels
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      ) : perms.canManageSettings && onOpenSettings ? (
+                        <View style={styles.periodBadgeRow}>
+                          <Text
+                            style={[
+                              styles.kpiPct,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            {paidLabel} / {declinedLabel}
+                          </Text>
+                          <Pressable
+                            onPress={() => onOpenSettings(list, "general")}
+                            hitSlop={8}
+                          >
+                            <Text
+                              style={[
+                                styles.copySmallText,
+                                { color: colors.primary },
+                              ]}
+                            >
+                              Edit labels
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ) : null}
+                      <View style={styles.kpiRow}>
+                        <View style={styles.kpiCol}>
+                          <Text
+                            style={[
+                              styles.kpiLabel,
+                              { color: colors.mutedForeground },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {paidLabel}
+                          </Text>
+                          <Text style={[styles.kpiValue, { color: "#16A34A" }]}>
+                            {list.paidCount}
+                            {list.entries.length > 0 ? (
+                              <Text
+                                style={[
+                                  styles.kpiPctInline,
+                                  { color: colors.mutedForeground },
+                                ]}
+                              >
+                                {" "}
+                                (
+                                {Math.round(
+                                  (list.paidCount / list.entries.length) * 100,
+                                )}
+                                %)
+                              </Text>
+                            ) : null}
+                          </Text>
+                        </View>
+                        <View
                           style={[
-                            styles.kpiLabel,
-                            { color: colors.mutedForeground },
+                            styles.kpiDivider,
+                            { backgroundColor: colors.border },
                           ]}
-                        >
-                          Present
-                        </Text>
-                        <Text style={[styles.kpiValue, { color: "#16A34A" }]}>
-                          {list.paidCount}
-                        </Text>
+                        />
+                        <View style={styles.kpiCol}>
+                          <Text
+                            style={[
+                              styles.kpiLabel,
+                              { color: colors.mutedForeground },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {declinedLabel}
+                          </Text>
+                          <Text style={[styles.kpiValue, { color: "#DC2626" }]}>
+                            {list.declinedCount}
+                            {list.entries.length > 0 ? (
+                              <Text
+                                style={[
+                                  styles.kpiPctInline,
+                                  { color: colors.mutedForeground },
+                                ]}
+                              >
+                                {" "}
+                                (
+                                {Math.round(
+                                  (list.declinedCount / list.entries.length) *
+                                    100,
+                                )}
+                                %)
+                              </Text>
+                            ) : null}
+                          </Text>
+                        </View>
                       </View>
                       <View
                         style={[
-                          styles.kpiDivider,
-                          { backgroundColor: colors.border },
+                          styles.progressTrack,
+                          {
+                            backgroundColor: colors.border,
+                            flexDirection: "row",
+                          },
                         ]}
-                      />
-                      <View style={styles.kpiCol}>
+                      >
+                        {list.entries.length > 0 && list.paidCount > 0 ? (
+                          <View
+                            style={[
+                              styles.progressFill,
+                              {
+                                width: `${Math.round(
+                                  (list.paidCount / list.entries.length) * 100,
+                                )}%`,
+                                backgroundColor: "#16A34A",
+                                borderRadius: 0,
+                              },
+                            ]}
+                          />
+                        ) : null}
+                        {list.entries.length > 0 && list.declinedCount > 0 ? (
+                          <View
+                            style={[
+                              styles.progressFill,
+                              {
+                                width: `${Math.round(
+                                  (list.declinedCount / list.entries.length) *
+                                    100,
+                                )}%`,
+                                backgroundColor: "#DC2626",
+                                borderRadius: 0,
+                              },
+                            ]}
+                          />
+                        ) : null}
+                      </View>
+                      <View style={styles.periodBadgeRow}>
                         <Text
                           style={[
-                            styles.kpiLabel,
+                            styles.kpiPct,
                             { color: colors.mutedForeground },
                           ]}
                         >
-                          Absent
+                          {list.entries.length} member
+                          {list.entries.length === 1 ? "" : "s"}
                         </Text>
-                        <Text style={[styles.kpiValue, { color: "#DC2626" }]}>
-                          {list.declinedCount}
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.kpiDivider,
-                          { backgroundColor: colors.border },
-                        ]}
-                      />
-                      <View style={styles.kpiCol}>
                         <Text
                           style={[
-                            styles.kpiLabel,
-                            { color: colors.mutedForeground },
+                            styles.kpiPct,
+                            { color: "#15803D" },
                           ]}
                         >
-                          Excused
-                        </Text>
-                        <Text style={[styles.kpiValue, { color: "#D97706" }]}>
-                          {list.pendingCount}
+                          {list.entries.length > 0
+                            ? `${Math.round(
+                                (list.paidCount / list.entries.length) * 100,
+                              )}% ${paidLabel.toLowerCase()}`
+                            : `0% ${paidLabel.toLowerCase()}`}
                         </Text>
                       </View>
-                    </View>
+                    </>
                   ) : (
                     <View style={styles.kpiRow}>
                       <View style={styles.kpiCol}>
@@ -2489,25 +2580,27 @@ export function ChatListSheetModal({
                     </View>
                   )}
 
-                  <View
-                    style={[
-                      styles.progressTrack,
-                      { backgroundColor: colors.border },
-                    ]}
-                  >
+                  {!isAttendance ? (
                     <View
                       style={[
-                        styles.progressFill,
-                        {
-                          width: `${Math.max(list.entries.length > 0 ? 4 : 0, list.progressPercent)}%`,
-                          backgroundColor:
-                            list.progressPercent >= 100
-                              ? "#16A34A"
-                              : colors.primary,
-                        },
+                        styles.progressTrack,
+                        { backgroundColor: colors.border },
                       ]}
-                    />
-                  </View>
+                    >
+                      <View
+                        style={[
+                          styles.progressFill,
+                          {
+                            width: `${Math.max(list.entries.length > 0 ? 4 : 0, list.progressPercent)}%`,
+                            backgroundColor:
+                              list.progressPercent >= 100
+                                ? "#16A34A"
+                                : colors.primary,
+                          },
+                        ]}
+                      />
+                    </View>
+                  ) : null}
                 </View>
 
                 {/* Attendance Venue / Description (Attendance has zero money/payment fields) */}
@@ -2532,151 +2625,21 @@ export function ChatListSheetModal({
                   </View>
                 ) : null}
 
-                {/* Full Payment Information Card for Contribution Lists (Bank / Mobile Money / Other) */}
+                {/* MTN MoMo / Airtel Money / eKash / Bank / Other Payment Box for Contribution Lists */}
                 {isContribution ? (
                   list.paymentDetails ? (
-                    <View
-                      style={[
-                        styles.infoTableCard,
-                        {
-                          backgroundColor: colors.background,
-                          borderColor: colors.border,
-                        },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.infoTableHeader,
-                          { borderBottomColor: colors.border },
-                        ]}
-                      >
-                        <View style={styles.paymentMethodBadge}>
-                          <Ionicons
-                            name="card-outline"
-                            size={16}
-                            color={colors.primary}
-                          />
-                          <Text
-                            style={[
-                              styles.infoTableTitle,
-                              { color: colors.foreground },
-                            ]}
-                          >
-                            How to send money
-                          </Text>
-                        </View>
-                        {perms.canManageSettings && onOpenSettings ? (
-                          <Pressable
-                            onPress={() => onOpenSettings(list, "payment")}
-                            hitSlop={8}
-                            accessibilityLabel="Edit payment information"
-                          >
-                            <Ionicons
-                              name="pencil-outline"
-                              size={16}
-                              color={colors.primary}
-                            />
-                          </Pressable>
-                        ) : null}
-                      </View>
-                      <View style={styles.infoRow}>
-                        <Text
-                          style={[
-                            styles.infoKey,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          Method
-                        </Text>
-                        <Text
-                          style={[styles.infoVal, { color: colors.foreground }]}
-                        >
-                          {paymentMethodLabel(list.paymentDetails.method)} ·{" "}
-                          {list.paymentDetails.provider}
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.infoRow,
-                          {
-                            borderTopWidth: StyleSheet.hairlineWidth,
-                            borderTopColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.infoKey,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          Phone / Account / Email
-                        </Text>
-                        <View style={styles.copyInlineWrap}>
-                          <Text
-                            style={[
-                              styles.infoVal,
-                              { color: colors.foreground },
-                            ]}
-                            selectable
-                          >
-                            {list.paymentDetails.accountNumber}
-                          </Text>
-                          <Pressable
-                            onPress={() =>
-                              void handleCopyText(
-                                list.paymentDetails!.accountNumber,
-                                "Payment number",
-                              )
-                            }
-                            style={[
-                              styles.copyPillBtn,
-                              { backgroundColor: `${colors.primary}18` },
-                            ]}
-                          >
-                            <Ionicons
-                              name="copy-outline"
-                              size={12}
-                              color={colors.primary}
-                            />
-                            <Text
-                              style={[
-                                styles.copySmallText,
-                                { color: colors.primary },
-                              ]}
-                            >
-                              Copy
-                            </Text>
-                          </Pressable>
-                        </View>
-                      </View>
-                      <View
-                        style={[
-                          styles.infoRow,
-                          {
-                            borderTopWidth: StyleSheet.hairlineWidth,
-                            borderTopColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.infoKey,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          Receiver
-                        </Text>
-                        <Text
-                          style={[styles.infoVal, { color: colors.foreground }]}
-                        >
-                          {list.paymentDetails.accountHolderName}
-                          {list.paymentDetails.branch
-                            ? ` · ${list.paymentDetails.branch}`
-                            : ""}
-                        </Text>
-                      </View>
-                    </View>
+                    <ChatListPayBox
+                      details={list.paymentDetails}
+                      currency={list.currency}
+                      amount={
+                        Number(amountInput.replace(/[^\d]/g, "")) ||
+                        myEntry?.amount ||
+                        list.suggestedAmount
+                      }
+                      canEdit={Boolean(perms.canManageSettings && onOpenSettings)}
+                      onEdit={() => onOpenSettings?.(list, "payment")}
+                      onToast={showToast}
+                    />
                   ) : perms.canManageSettings && onOpenSettings ? (
                     <Pressable
                       onPress={() => onOpenSettings(list, "payment")}
@@ -2697,71 +2660,10 @@ export function ChatListSheetModal({
                           { color: colors.primary },
                         ]}
                       >
-                        + Add how to receive money (Bank, Mobile Money, Other)
+                        + Enter payment method (Mobile Money or Bank)
                       </Text>
                     </Pressable>
                   ) : null
-                ) : null}
-
-                {/* 1-Click Add Group Members for Attendance (no amounts) */}
-                {isAttendance &&
-                perms.canManageParticipants &&
-                availableGroupMembers.length > 0 &&
-                !formOpen ? (
-                  <View
-                    style={[
-                      styles.quickAddCard,
-                      {
-                        backgroundColor: colors.background,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.sectionHeading,
-                        { color: colors.mutedForeground },
-                      ]}
-                    >
-                      Add from group
-                    </Text>
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={styles.filterRow}
-                    >
-                      {availableGroupMembers.map((gm) => (
-                        <Pressable
-                          key={gm.userId}
-                          disabled={Boolean(addingMemberId) || busy}
-                          onPress={() => void handleQuickAddGroupMember(gm)}
-                          style={[
-                            styles.filterChip,
-                            {
-                              backgroundColor: colors.secondary,
-                              borderColor: colors.border,
-                              flexDirection: "row",
-                              gap: 4,
-                            },
-                          ]}
-                        >
-                          <Ionicons
-                            name="add"
-                            size={14}
-                            color={colors.primary}
-                          />
-                          <Text
-                            style={[
-                              styles.filterChipText,
-                              { color: colors.foreground },
-                            ]}
-                          >
-                            {gm.name}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </ScrollView>
-                  </View>
                 ) : null}
 
                 {/* Add / Edit Entry Form */}
@@ -2884,21 +2786,15 @@ export function ChatListSheetModal({
                           ? [
                               {
                                 id: "paid" as const,
-                                label: "Present",
+                                label: paidLabel,
                                 icon: "checkmark-circle" as const,
                                 color: "#16A34A",
                               },
                               {
                                 id: "declined" as const,
-                                label: "Absent",
+                                label: declinedLabel,
                                 icon: "close-circle" as const,
                                 color: "#DC2626",
-                              },
-                              {
-                                id: "pending" as const,
-                                label: "Excused",
-                                icon: "time-outline" as const,
-                                color: "#D97706",
                               },
                             ]
                           : [
@@ -3039,10 +2935,14 @@ export function ChatListSheetModal({
                               },
                             ]
                           : []),
-                        {
-                          id: "pending" as const,
-                          label: `${pendingLabel} (${list.pendingCount})`,
-                        },
+                        ...(!isAttendance
+                          ? [
+                              {
+                                id: "pending" as const,
+                                label: `${pendingLabel} (${list.pendingCount})`,
+                              },
+                            ]
+                          : []),
                       ]
                     ).map((tab) => {
                       const active = filter === tab.id;
@@ -3102,7 +3002,8 @@ export function ChatListSheetModal({
                       const isPaid = entry.status === "paid";
                       const isDeclined = entry.status === "declined";
                       const isMe = Boolean(
-                        currentUserId && entry.userId === currentUserId,
+                        (currentUserId && entry.userId === currentUserId) ||
+                          (myEntry && entry.id === myEntry.id),
                       );
                       const canEditThis = perms.canEditEntry(entry) || isMe;
                       const avatarUri =
@@ -3125,6 +3026,10 @@ export function ChatListSheetModal({
                           key={entry.id}
                           style={[
                             styles.memberRow,
+                            isAttendance &&
+                              isMe && {
+                                backgroundColor: `${colors.primary}0B`,
+                              },
                             idx > 0 && {
                               borderTopWidth: StyleSheet.hairlineWidth,
                               borderTopColor: colors.border,
@@ -3196,42 +3101,132 @@ export function ChatListSheetModal({
                             </View>
                           </Pressable>
 
-                          <Pressable
-                            disabled={busy || submitting || !canEditThis}
-                            onPress={() =>
-                              void onToggleStatus(
-                                entry,
-                                nextToggleStatus(entry.status, list.mode),
-                              )
-                            }
-                            style={[
-                              styles.statusPill,
-                              {
-                                backgroundColor: pillBg,
-                                opacity: busy || submitting ? 0.55 : 1,
-                              },
-                            ]}
-                          >
-                            <Ionicons
-                              name={
-                                isPaid
-                                  ? "checkmark-circle"
-                                  : isDeclined
-                                    ? "close-circle"
-                                    : "time-outline"
-                              }
-                              size={12}
-                              color={pillColor}
-                            />
-                            <Text
-                              style={[
-                                styles.statusPillText,
-                                { color: pillColor },
+                          {isAttendance && isMe ? (
+                            <Pressable
+                              disabled={busy || submitting}
+                              onPress={() => {
+                                const nextSt = nextToggleStatus(
+                                  entry.status,
+                                  list.mode,
+                                );
+                                const nextLbl = statusLabelForMode(
+                                  list.mode,
+                                  nextSt,
+                                  list.attendanceLabels,
+                                );
+                                setSubmitting(true);
+                                void onUpsertEntry({
+                                  entryId: entry.id,
+                                  name: entry.name,
+                                  userId: currentUserId || entry.userId,
+                                  avatarUrl:
+                                    currentUserAvatarUrl || entry.avatarUrl,
+                                  status: nextSt,
+                                  note: entry.note,
+                                })
+                                  .then(() => {
+                                    if (Platform.OS !== "web") {
+                                      void Haptics.notificationAsync(
+                                        Haptics.NotificationFeedbackType
+                                          .Success,
+                                      ).catch(() => {});
+                                    }
+                                    showToast(`Switched to ${nextLbl}`);
+                                  })
+                                  .finally(() => setSubmitting(false));
+                              }}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Tap to switch to ${statusLabelForMode(list.mode, nextToggleStatus(entry.status, list.mode), list.attendanceLabels)}`}
+                              style={({ pressed }) => [
+                                styles.statusPill,
+                                {
+                                  backgroundColor: isPaid
+                                    ? "#16A34A"
+                                    : isDeclined
+                                      ? "#DC2626"
+                                      : pillBg,
+                                  opacity:
+                                    busy || submitting
+                                      ? 0.55
+                                      : pressed
+                                        ? 0.78
+                                        : 1,
+                                },
                               ]}
                             >
-                              {statusLabelForMode(list.mode, entry.status)}
-                            </Text>
-                          </Pressable>
+                              <Ionicons
+                                name={
+                                  isPaid
+                                    ? "checkmark-circle"
+                                    : isDeclined
+                                      ? "close-circle"
+                                      : "time-outline"
+                                }
+                                size={13}
+                                color={
+                                  isPaid || isDeclined ? "#FFFFFF" : pillColor
+                                }
+                              />
+                              <Text
+                                style={[
+                                  styles.statusPillText,
+                                  {
+                                    color:
+                                      isPaid || isDeclined
+                                        ? "#FFFFFF"
+                                        : pillColor,
+                                  },
+                                ]}
+                              >
+                                {statusLabelForMode(
+                                  list.mode,
+                                  entry.status,
+                                  list.attendanceLabels,
+                                )}
+                              </Text>
+                            </Pressable>
+                          ) : (
+                            <Pressable
+                              disabled={busy || submitting || !canEditThis}
+                              onPress={() =>
+                                void onToggleStatus(
+                                  entry,
+                                  nextToggleStatus(entry.status, list.mode),
+                                )
+                              }
+                              style={[
+                                styles.statusPill,
+                                {
+                                  backgroundColor: pillBg,
+                                  opacity: busy || submitting ? 0.55 : 1,
+                                },
+                              ]}
+                            >
+                              <Ionicons
+                                name={
+                                  isPaid
+                                    ? "checkmark-circle"
+                                    : isDeclined
+                                      ? "close-circle"
+                                      : "time-outline"
+                                }
+                                size={12}
+                                color={pillColor}
+                              />
+                              <Text
+                                style={[
+                                  styles.statusPillText,
+                                  { color: pillColor },
+                                ]}
+                              >
+                                {statusLabelForMode(
+                                  list.mode,
+                                  entry.status,
+                                  list.attendanceLabels,
+                                )}
+                              </Text>
+                            </Pressable>
+                          )}
                         </View>
                       );
                     })}
@@ -3241,9 +3236,10 @@ export function ChatListSheetModal({
             )}
           </ScrollView>
 
-          {/* Footer Action Bar */}
-          <View style={[styles.footer, { borderTopColor: colors.border }]}>
-            {isSavings ? (
+          {/* Footer Action Bar (Attendance auto-includes everyone — no manual Add person footer needed) */}
+          {!isAttendance ? (
+            <View style={[styles.footer, { borderTopColor: colors.border }]}>
+              {isSavings ? (
               <View style={styles.footerRow}>
                 {myPeriodRecord &&
                 myPeriodRecord.outstandingBalance > 0 &&
@@ -3265,9 +3261,7 @@ export function ChatListSheetModal({
                       size={17}
                       color="#FFFFFF"
                     />
-                    <Text style={styles.footerPrimaryText}>
-                      Declare payment
-                    </Text>
+                    <Text style={styles.footerPrimaryText}>Pay now</Text>
                   </Pressable>
                 ) : !myEntry ? (
                   <Pressable
@@ -3318,6 +3312,26 @@ export function ChatListSheetModal({
                   </Pressable>
                 ) : null}
               </View>
+            ) : isAttendance ? (
+              perms.canManageParticipants ? (
+                <View style={styles.footerRow}>
+                  <Pressable
+                    disabled={busy || submitting}
+                    onPress={() => openNewForm(false)}
+                    style={[
+                      styles.footerPrimaryBtn,
+                      { backgroundColor: colors.primary },
+                    ]}
+                  >
+                    <Ionicons
+                      name="person-add-outline"
+                      size={17}
+                      color="#FFFFFF"
+                    />
+                    <Text style={styles.footerPrimaryText}>Add person</Text>
+                  </Pressable>
+                </View>
+              ) : null
             ) : (
               <View style={styles.footerRow}>
                 <Pressable
@@ -3336,13 +3350,7 @@ export function ChatListSheetModal({
                     color="#FFFFFF"
                   />
                   <Text style={styles.footerPrimaryText}>
-                    {myEntry
-                      ? isAttendance
-                        ? "Update my attendance"
-                        : "Update my entry"
-                      : isAttendance
-                        ? "Mark my attendance"
-                        : "Add me to list"}
+                    {myEntry ? "Update my entry" : "Add me to list"}
                   </Text>
                 </Pressable>
                 {perms.canManageParticipants ? (
@@ -3374,7 +3382,8 @@ export function ChatListSheetModal({
                 ) : null}
               </View>
             )}
-          </View>
+            </View>
+          ) : null}
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -3495,6 +3504,19 @@ const styles = StyleSheet.create({
   },
   kpiValue: {
     fontSize: 17,
+    fontFamily: "Inter_700Bold",
+  },
+  kpiPctInline: {
+    fontSize: 11.5,
+    fontFamily: "Inter_500Medium",
+  },
+  eventDateBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  eventDateText: {
+    fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
   kpiValueSm: {
@@ -3689,6 +3711,24 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
+  },
+  shareStepper: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  shareStepBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  shareStepVal: {
+    minWidth: 22,
+    textAlign: "center",
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
   },
   quickAmtInput: {
     width: 116,
@@ -3999,6 +4039,23 @@ const styles = StyleSheet.create({
   },
   statusPillText: {
     fontSize: 11,
+    fontFamily: "Inter_700Bold",
+  },
+  selfAttendRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  selfAttendPill: {
+    height: 30,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  selfAttendPillText: {
+    fontSize: 11.5,
     fontFamily: "Inter_700Bold",
   },
   paymentCardTop: {

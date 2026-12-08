@@ -801,77 +801,149 @@ export class ApiChatService implements ChatService {
     const title = input.title.trim();
     if (title.length < 2) throw new Error("Enter a list title.");
     const mode = input.mode ?? "contribution";
+    const isAttendance = mode === "attendance";
     const currency = (input.currency || "RWF").toUpperCase();
     const targetAmount =
-      input.targetAmount && input.targetAmount > 0
+      !isAttendance && input.targetAmount && input.targetAmount > 0
         ? Math.round(input.targetAmount)
         : undefined;
     const selfAmount =
-      input.selfAmount && input.selfAmount > 0
+      !isAttendance && input.selfAmount && input.selfAmount > 0
         ? Math.round(input.selfAmount)
         : undefined;
     const selfStatus = this.toApiEntryStatus(
-      input.selfStatus || (mode === "attendance" ? "paid" : "pending"),
+      input.selfStatus || (isAttendance ? "paid" : "pending"),
     );
 
-    try {
-      const message = await api.post<ApiMessage>(
-        `/api/v1/chat/conversations/${conversationId}/messages/list`,
-        {
-          title,
-          mode,
-          category: mode,
-          ...(input.description?.trim()
-            ? { description: input.description.trim() }
-            : {}),
-          currency,
-          ...(targetAmount !== undefined ? { targetAmount } : {}),
-          ...(input.ikibina ? { ikibina: input.ikibina } : {}),
-          ...(input.paymentDetails ? { paymentDetails: input.paymentDetails } : {}),
-          ...(input.treasurerIds?.length
-            ? { treasurerIds: input.treasurerIds }
-            : {}),
-          includeSelf: Boolean(input.includeSelf),
-          ...(input.includeSelf && selfAmount !== undefined ? { selfAmount } : {}),
-          ...(input.includeSelf ? { selfStatus } : {}),
-        },
-      );
-      this.messageCache.set(message.id, message);
-      return this.mapMessage(message);
-    } catch (error) {
-      if (!this.isListEndpointUnavailable(error)) throw error;
-      // Graceful fallback until backend extended list endpoints are deployed.
-      const encoded = encodeChatListMessage({
-        id: createListId(),
-        title,
-        mode,
-        description: input.description?.trim() || undefined,
-        currency,
-        targetAmount,
-        suggestedAmount: input.ikibina?.amountPerMember ?? input.suggestedAmount,
-        createdById: input.selfUserId || this.currentUserId(),
-        createdByName: input.selfName?.trim() || undefined,
-        treasurerIds: input.treasurerIds,
-        ikibina: input.ikibina,
-        paymentDetails: input.paymentDetails,
-        initialEntries:
-          input.includeSelf && input.selfName?.trim()
-            ? [
-                {
-                  id: createListEntryId(),
-                  name: input.selfName.trim(),
-                  avatarUrl: input.selfAvatarUrl,
-                  amount: selfAmount,
-                  status:
-                    input.selfStatus ||
-                    (mode === "attendance" ? "paid" : "pending"),
-                  userId: input.selfUserId || this.currentUserId(),
-                },
-              ]
-            : [],
-      });
-      return this.sendMessage(conversationId, encoded);
+    // If the backend only supports legacy Contribution lists (without Attendance / Group Savings / Payment Info / pre-selected members),
+    // gracefully fall back to the structured CRDT message format so Attendance NEVER turns into a money list.
+    const needsExtendedListSupport =
+      mode === "attendance" ||
+      mode === "ikibina" ||
+      Boolean(input.paymentDetails) ||
+      Boolean(input.initialMembers?.length) ||
+      Boolean(input.selfShares);
+
+    if (!needsExtendedListSupport) {
+      try {
+        const message = await api.post<ApiMessage>(
+          `/api/v1/chat/conversations/${conversationId}/messages/list`,
+          {
+            title,
+            mode,
+            category: mode,
+            ...(input.description?.trim()
+              ? { description: input.description.trim() }
+              : {}),
+            currency,
+            ...(targetAmount !== undefined ? { targetAmount } : {}),
+            includeSelf: Boolean(input.includeSelf),
+            ...(input.includeSelf && selfAmount !== undefined ? { selfAmount } : {}),
+            ...(input.includeSelf ? { selfStatus } : {}),
+          },
+        );
+        this.messageCache.set(message.id, message);
+        return this.mapMessage(message);
+      } catch (error) {
+        if (!this.isListEndpointUnavailable(error)) throw error;
+      }
     }
+
+    const creatorUserId = input.selfUserId || this.currentUserId();
+    const shareUnit =
+      mode === "ikibina" && input.ikibina?.amountPerMember
+        ? Math.max(0, Math.round(input.ikibina.amountPerMember))
+        : mode === "contribution" && input.suggestedAmount
+          ? Math.max(0, Math.round(input.suggestedAmount))
+          : 0;
+    const initialEntries: Array<{
+      id: string;
+      name: string;
+      avatarUrl?: string;
+      amount?: number;
+      shares?: number;
+      status: "paid" | "pending" | "declined";
+      userId?: string;
+    }> = [];
+    const seenUserIds = new Set<string>();
+
+    if (input.includeSelf && input.selfName?.trim()) {
+      if (creatorUserId) seenUserIds.add(creatorUserId);
+      const selfShares =
+        mode === "ikibina"
+          ? Math.max(1, Math.round(input.selfShares || 1))
+          : mode === "contribution" && input.selfShares && input.selfShares > 0
+            ? Math.max(1, Math.round(input.selfShares))
+            : undefined;
+      initialEntries.push({
+        id: createListEntryId(),
+        name: input.selfName.trim(),
+        avatarUrl: input.selfAvatarUrl,
+        amount: isAttendance
+          ? undefined
+          : selfShares && shareUnit > 0
+            ? selfShares * shareUnit
+            : mode === "ikibina"
+              ? selfAmount ?? shareUnit
+              : selfAmount,
+        shares: selfShares,
+        status: input.selfStatus || (isAttendance ? "paid" : "pending"),
+        userId: creatorUserId,
+      });
+    }
+
+    for (const member of input.initialMembers ?? []) {
+      const cleanName = member.name?.trim();
+      if (!cleanName) continue;
+      if (member.userId && seenUserIds.has(member.userId)) continue;
+      if (member.userId) seenUserIds.add(member.userId);
+      const memberShares =
+        mode === "ikibina"
+          ? Math.max(1, Math.round(member.shares || 1))
+          : mode === "contribution" && member.shares && member.shares > 0
+            ? Math.max(1, Math.round(member.shares))
+            : undefined;
+      initialEntries.push({
+        id: createListEntryId(),
+        name: cleanName,
+        avatarUrl: member.avatarUrl,
+        amount: isAttendance
+          ? undefined
+          : memberShares && shareUnit > 0
+            ? memberShares * shareUnit
+            : mode === "ikibina"
+              ? member.amount && member.amount > 0
+                ? Math.round(member.amount)
+                : shareUnit
+              : member.amount && member.amount > 0
+                ? Math.round(member.amount)
+                : undefined,
+        shares: memberShares,
+        status: isAttendance ? "paid" : "pending",
+        userId: member.userId,
+      });
+    }
+
+    const encoded = encodeChatListMessage({
+      id: createListId(),
+      title,
+      mode,
+      description: input.description?.trim() || undefined,
+      eventDate: isAttendance ? input.eventDate : undefined,
+      attendanceLabels: isAttendance ? input.attendanceLabels : undefined,
+      currency: isAttendance ? "" : currency,
+      targetAmount,
+      suggestedAmount: isAttendance
+        ? undefined
+        : input.ikibina?.amountPerMember ?? input.suggestedAmount,
+      createdById: creatorUserId,
+      createdByName: input.selfName?.trim() || undefined,
+      treasurerIds: isAttendance ? undefined : input.treasurerIds,
+      ikibina: isAttendance ? undefined : input.ikibina,
+      paymentDetails: isAttendance ? undefined : input.paymentDetails,
+      initialEntries,
+    });
+    return this.sendMessage(conversationId, encoded);
   }
 
   async upsertMyListEntry(
@@ -879,11 +951,13 @@ export class ApiChatService implements ChatService {
     list: ResolvedChatList,
     input: UpsertChatListEntryInput,
   ): Promise<ChatMessage> {
+    const isAttendance = list.mode === "attendance";
+    const safeAmount = isAttendance ? undefined : input.amount;
     const isSelf = !input.userId || input.userId === this.currentUserId();
     if (list.source === "api") {
       try {
         const body = {
-          ...(input.amount !== undefined ? { amount: Math.round(input.amount) } : {}),
+          ...(safeAmount !== undefined ? { amount: Math.round(safeAmount) } : {}),
           status: this.toApiEntryStatus(input.status),
           ...(input.note !== undefined ? { note: input.note.trim() || null } : {}),
           ...(input.name?.trim() ? { displayName: input.name.trim() } : {}),
@@ -921,7 +995,8 @@ export class ApiChatService implements ChatService {
         entryId: input.entryId || createListEntryId(),
         name: input.name?.trim() || input.actorName || "Member",
         avatarUrl: input.avatarUrl,
-        amount: input.amount,
+        amount: safeAmount,
+        shares: isAttendance ? undefined : input.shares,
         status: input.status,
         note: input.note,
         userId: input.userId,
@@ -964,6 +1039,7 @@ export class ApiChatService implements ChatService {
         op:
           patch.name !== undefined ||
           patch.amount !== undefined ||
+          patch.shares !== undefined ||
           patch.note !== undefined
             ? "upsert"
             : "status",
@@ -971,6 +1047,7 @@ export class ApiChatService implements ChatService {
         name: patch.name?.trim() || entry.name,
         avatarUrl: entry.avatarUrl,
         amount: patch.amount !== undefined ? patch.amount : entry.amount,
+        shares: patch.shares !== undefined ? patch.shares : entry.shares,
         status: patch.status ?? entry.status,
         note: patch.note !== undefined ? patch.note : entry.note,
         userId: entry.userId,
@@ -1024,6 +1101,10 @@ export class ApiChatService implements ChatService {
             ...(patch.description !== undefined
               ? { description: patch.description.trim() || null }
               : {}),
+            ...(patch.eventDate !== undefined ? { eventDate: patch.eventDate || null } : {}),
+            ...(patch.attendanceLabels
+              ? { attendanceLabels: patch.attendanceLabels }
+              : {}),
             ...(patch.currency ? { currency: patch.currency.toUpperCase() } : {}),
             ...(patch.ikibina ? { ikibina: patch.ikibina } : {}),
             ...(patch.paymentDetails !== undefined
@@ -1046,6 +1127,8 @@ export class ApiChatService implements ChatService {
         entryId: "_settings",
         title: patch.title,
         description: patch.description,
+        eventDate: patch.eventDate,
+        attendanceLabels: patch.attendanceLabels,
         currency: patch.currency,
         ikibina: patch.ikibina,
         paymentDetails: patch.paymentDetails,

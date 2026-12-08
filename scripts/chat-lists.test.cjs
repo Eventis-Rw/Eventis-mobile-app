@@ -339,12 +339,12 @@ test("maps backend ApiChatListPayload cleanly and adopts API-backed lists direct
 });
 
 
-test("Attendance lists track Present, Absent, and Excused statuses cleanly", () => {
+test("Attendance lists track Present, Absent, and Pending statuses cleanly", () => {
   assert.equal(chatLists.statusLabelForMode("attendance", "paid"), "Present");
   assert.equal(chatLists.statusLabelForMode("attendance", "declined"), "Absent");
-  assert.equal(chatLists.statusLabelForMode("attendance", "pending"), "Excused");
+  assert.equal(chatLists.statusLabelForMode("attendance", "pending"), "Pending");
   assert.equal(chatLists.nextToggleStatus("paid", "attendance"), "declined");
-  assert.equal(chatLists.nextToggleStatus("declined", "attendance"), "pending");
+  assert.equal(chatLists.nextToggleStatus("declined", "attendance"), "paid");
   assert.equal(chatLists.nextToggleStatus("pending", "attendance"), "paid");
 
   const listMsg = {
@@ -375,7 +375,7 @@ test("Attendance lists track Present, Absent, and Excused statuses cleanly", () 
   assert.equal(live.pendingCount, 1);
   assert.match(
     chatLists.formatChatListSummaryText(live),
-    /1 present · 1 absent · 1 excused/,
+    /1 present · 1 absent · 1 pending/,
   );
 });
 
@@ -730,4 +730,211 @@ test("supports per-member custom amounts, global Other payment method, and 3-ste
     chatLists.formatPaymentDetailsCopyText(live.paymentDetails, "USD"),
     /Other · PayPal · treasurer@eventis\.today · Group Treasurer · USD/,
   );
+});
+
+
+test("builds MTN MoMo, Airtel Money, and eKash dial options dynamically from payment details", () => {
+  // 1. MTN MoMo phone -> direct MTN USSD with amount + Airtel Money via eKash
+  const mtnOpts = chatLists.buildListPayOptions(
+    {
+      method: "mobile_money",
+      provider: "MTN",
+      accountNumber: "+250 788 123 456",
+      accountHolderName: "Pacific",
+      currency: "RWF",
+    },
+    10000,
+    "RWF",
+  );
+  assert.equal(mtnOpts.length, 2);
+  assert.equal(mtnOpts[0].brand, "mtn");
+  assert.equal(mtnOpts[0].ussdCode, "*182*1*1*0788123456*10000#");
+  assert.equal(mtnOpts[1].brand, "airtel");
+  assert.equal(mtnOpts[1].badge, "eKash");
+  assert.equal(mtnOpts[1].ussdCode, "*500*1*2#");
+
+  // 2. Airtel Money merchant code -> direct Airtel USSD + MTN via eKash
+  const airtelOpts = chatLists.buildListPayOptions(
+    {
+      method: "mobile_money",
+      provider: "Airtel Money",
+      accountNumber: "33918481",
+      accountHolderName: "Group Treasurer",
+      currency: "RWF",
+    },
+    5000,
+    "RWF",
+  );
+  assert.equal(airtelOpts[0].brand, "airtel");
+  assert.equal(airtelOpts[0].ussdCode, "*185*9*33918481*5000#");
+  assert.equal(airtelOpts[1].brand, "mtn");
+  assert.equal(airtelOpts[1].badge, "eKash");
+  assert.equal(airtelOpts[1].ussdCode, "*182*1*2#");
+
+  // 3. Bank Account (RWF) -> Bank Transfer + MTN eKash + Airtel eKash
+  const bankOpts = chatLists.buildListPayOptions(
+    {
+      method: "bank_account",
+      provider: "Bank of Kigali",
+      accountNumber: "00040-00123456-78",
+      accountHolderName: "Kigali Savings",
+      currency: "RWF",
+    },
+    undefined,
+    "RWF",
+  );
+  assert.equal(bankOpts.length, 3);
+  assert.equal(bankOpts[0].brand, "bank");
+  assert.equal(bankOpts[1].badge, "eKash");
+  assert.equal(bankOpts[2].badge, "eKash");
+
+  // 4. Global Other (PayPal USD) -> single clean Copy option, no Rwanda USSD
+  const globalOpts = chatLists.buildListPayOptions(
+    {
+      method: "other",
+      provider: "PayPal",
+      accountNumber: "treasurer@eventis.today",
+      accountHolderName: "Group Treasurer",
+      currency: "USD",
+    },
+    100,
+    "USD",
+  );
+  assert.equal(globalOpts.length, 1);
+  assert.equal(globalOpts[0].brand, "other");
+  assert.equal(globalOpts[0].ussdCode, undefined);
+});
+
+test("Attendance planned eventDate countdown & custom status labels encode, resolve, and update cleanly", () => {
+  const fixedNow = new Date("2026-12-08T10:00:00Z");
+  const todayCd = chatLists.formatEventCountdown("2026-12-08", fixedNow);
+  assert.equal(todayCd.countdownLabel, "Today");
+  assert.equal(todayCd.daysRemaining, 0);
+
+  const tomorrowCd = chatLists.formatEventCountdown("2026-12-09", fixedNow);
+  assert.equal(tomorrowCd.countdownLabel, "Tomorrow");
+  assert.equal(tomorrowCd.daysRemaining, 1);
+
+  const futureCd = chatLists.formatEventCountdown("2026-12-15", fixedNow);
+  assert.equal(futureCd.countdownLabel, "In 7 days");
+  assert.equal(futureCd.dateLabel, "Dec 15");
+
+  const pastCd = chatLists.formatEventCountdown("2026-12-05", fixedNow);
+  assert.equal(pastCd.countdownLabel, "3 days ago");
+  assert.equal(pastCd.isPast, true);
+
+  const createMsg = {
+    id: "m1",
+    sentAt: "2026-12-08T08:00:00Z",
+    senderId: "u1",
+    senderName: "Pacific",
+    text: chatLists.encodeChatListMessage({
+      id: "lst_att_custom",
+      title: "Saturday Choir Practice",
+      mode: "attendance",
+      description: "Kigali Heights",
+      eventDate: "2026-12-15",
+      attendanceLabels: { positive: "Available", negative: "Not available" },
+      currency: "",
+      initialEntries: [
+        { id: "e1", name: "Pacific", status: "paid", userId: "u1" },
+        { id: "e2", name: "Aline", status: "paid", userId: "u2" },
+      ],
+    }),
+  };
+
+  const toggleOp = {
+    id: "m2",
+    sentAt: "2026-12-08T08:05:00Z",
+    senderId: "u2",
+    senderName: "Aline",
+    text: chatLists.encodeChatListOp(
+      {
+        listId: "lst_att_custom",
+        op: "status",
+        entryId: "e2",
+        name: "Aline",
+        status: "declined",
+        userId: "u2",
+      },
+      { listTitle: "Saturday Choir Practice", mode: "attendance" },
+    ),
+  };
+
+  const updateLabelsOp = {
+    id: "m3",
+    sentAt: "2026-12-08T08:10:00Z",
+    senderId: "u1",
+    senderName: "Pacific",
+    text: chatLists.encodeChatListOp(
+      {
+        listId: "lst_att_custom",
+        op: "update_settings",
+        entryId: "_settings",
+        eventDate: "2026-12-20",
+        attendanceLabels: { positive: "True", negative: "False" },
+      },
+      { listTitle: "Saturday Choir Practice", mode: "attendance" },
+    ),
+  };
+
+  const { listsById } = chatLists.resolveChatLists([
+    createMsg,
+    toggleOp,
+    updateLabelsOp,
+  ]);
+  const live = listsById.lst_att_custom;
+  assert.equal(live.eventDate, "2026-12-20");
+  assert.deepEqual(live.attendanceLabels, { positive: "True", negative: "False" });
+  assert.equal(
+    chatLists.statusLabelForMode("attendance", "paid", live.attendanceLabels),
+    "True",
+  );
+  assert.equal(
+    chatLists.statusLabelForMode("attendance", "declined", live.attendanceLabels),
+    "False",
+  );
+  assert.equal(live.paidCount, 1);
+  assert.equal(live.declinedCount, 1);
+});
+
+test("Group Savings calculates member expected amounts from number of shares × amount per share", () => {
+  const createMsg = {
+    id: "m1",
+    sentAt: "2026-12-08T08:00:00Z",
+    senderId: "u1",
+    senderName: "Pacific",
+    text: chatLists.encodeChatListMessage({
+      id: "lst_shares",
+      title: "Kigali Monthly Savings",
+      mode: "ikibina",
+      currency: "RWF",
+      ikibina: {
+        frequency: "monthly",
+        amountPerMember: 10000, // 1 share = 10,000 RWF
+        startDate: "2026-12-01",
+      },
+      initialEntries: [
+        { id: "e1", name: "Pacific", shares: 2, status: "pending", userId: "u1" },
+        { id: "e2", name: "Aline", shares: 1, status: "pending", userId: "u2" },
+        { id: "e3", name: "Eric", shares: 3, status: "pending", userId: "u3" },
+      ],
+    }),
+  };
+
+  const { listsById } = chatLists.resolveChatLists(
+    [createMsg],
+    new Date("2026-12-08T10:00:00Z"),
+  );
+  const live = listsById.lst_shares;
+  const recs = live.resolvedPeriods[0].records;
+  const byId = Object.fromEntries(recs.map((r) => [r.entryId, r]));
+
+  assert.equal(byId.e1.shares, 2);
+  assert.equal(byId.e1.expectedAmount, 20000);
+  assert.equal(byId.e2.shares, 1);
+  assert.equal(byId.e2.expectedAmount, 10000);
+  assert.equal(byId.e3.shares, 3);
+  assert.equal(byId.e3.expectedAmount, 30000);
+  assert.equal(live.ikibinaDashboard.totalExpected, 60000);
 });
