@@ -28,7 +28,7 @@ export type IkibinaPaymentStatus =
   | "overdue"
   | "rejected";
 
-export type ListPaymentMethod = "mobile_money" | "bank_account";
+export type ListPaymentMethod = "mobile_money" | "bank_account" | "other";
 
 export type GroupRoleHint = "OWNER" | "ADMIN" | "MEMBER";
 
@@ -89,6 +89,7 @@ export type IkibinaMemberPeriodRecord = {
   userId?: string;
   memberName: string;
   avatarUrl?: string;
+  shares: number;
   expectedAmount: number;
   verifiedPaidAmount: number;
   pendingSubmittedAmount: number;
@@ -127,11 +128,17 @@ export type IkibinaDashboardSummary = {
   payoutRecipientName?: string;
 };
 
+export type AttendanceStatusLabels = {
+  positive: string;
+  negative: string;
+};
+
 export type ChatListEntry = {
   id: string;
   name: string;
   avatarUrl?: string;
   amount?: number;
+  shares?: number;
   status: ChatListEntryStatus;
   note?: string;
   userId?: string;
@@ -148,6 +155,8 @@ export type ChatListDefinition = {
   targetAmount?: number;
   suggestedAmount?: number;
   description?: string;
+  eventDate?: string;
+  attendanceLabels?: AttendanceStatusLabels;
   createdById?: string;
   createdByName?: string;
   createdAt: string;
@@ -161,6 +170,7 @@ export type ChatListDefinition = {
     name: string;
     avatarUrl?: string;
     amount?: number;
+    shares?: number;
     status: ChatListEntryStatus;
     note?: string;
     userId?: string;
@@ -182,6 +192,7 @@ export type ChatListOp = {
   name?: string;
   avatarUrl?: string;
   amount?: number;
+  shares?: number;
   status?: ChatListEntryStatus;
   note?: string;
   userId?: string;
@@ -189,6 +200,8 @@ export type ChatListOp = {
   // Extended Ikibina / settings fields
   title?: string;
   description?: string;
+  eventDate?: string;
+  attendanceLabels?: AttendanceStatusLabels;
   currency?: string;
   ikibina?: IkibinaSettings;
   paymentDetails?: ListPaymentDetails | null;
@@ -244,6 +257,8 @@ export type CreateChatListInput = {
   title: string;
   mode?: ChatListMode;
   description?: string;
+  eventDate?: string;
+  attendanceLabels?: AttendanceStatusLabels;
   currency?: string;
   targetAmount?: number;
   suggestedAmount?: number;
@@ -252,7 +267,15 @@ export type CreateChatListInput = {
   selfUserId?: string;
   selfAvatarUrl?: string;
   selfAmount?: number;
+  selfShares?: number;
   selfStatus?: ChatListEntryStatus;
+  initialMembers?: Array<{
+    userId?: string;
+    name: string;
+    avatarUrl?: string;
+    amount?: number;
+    shares?: number;
+  }>;
   ikibina?: IkibinaSettings;
   paymentDetails?: ListPaymentDetails;
   treasurerIds?: string[];
@@ -261,6 +284,8 @@ export type CreateChatListInput = {
 export type UpdateChatListSettingsInput = {
   title?: string;
   description?: string;
+  eventDate?: string;
+  attendanceLabels?: AttendanceStatusLabels;
   currency?: string;
   ikibina?: IkibinaSettings;
   paymentDetails?: ListPaymentDetails | null;
@@ -293,6 +318,7 @@ export type UpsertChatListEntryInput = {
   userId?: string;
   avatarUrl?: string;
   amount?: number;
+  shares?: number;
   status: ChatListEntryStatus;
   note?: string;
   actorName?: string;
@@ -301,6 +327,7 @@ export type UpsertChatListEntryInput = {
 export type UpdateChatListEntryInput = {
   name?: string;
   amount?: number;
+  shares?: number;
   status?: ChatListEntryStatus;
   note?: string;
   actorName?: string;
@@ -313,6 +340,7 @@ export type ApiChatListEntryPayload = {
   displayName?: string | null;
   avatarUrl?: string | null;
   amount?: number | null;
+  shares?: number | null;
   status?: string | null;
   note?: string | null;
   updatedAt?: string | null;
@@ -327,6 +355,8 @@ export type ApiChatListPayload = {
   targetAmount?: number | null;
   suggestedAmount?: number | null;
   description?: string | null;
+  eventDate?: string | null;
+  attendanceLabels?: AttendanceStatusLabels | null;
   createdById?: string | null;
   createdByName?: string | null;
   createdAt?: string | null;
@@ -476,6 +506,68 @@ export function formatShortIsoDate(iso: string): string {
   const dt = parseIsoDate(iso);
   if (!dt) return iso;
   return `${SHORT_MONTHS[dt.getUTCMonth()]} ${dt.getUTCDate()}, ${dt.getUTCFullYear()}`;
+}
+
+export function addDaysIsoDate(days: number, now: Date = new Date()): string {
+  const base = parseIsoDate(todayIsoDate(now)) ?? now;
+  const target = addDaysUtc(base, days);
+  return todayIsoDate(target);
+}
+
+export type EventDateCountdown = {
+  isoDate: string;
+  dateLabel: string;
+  countdownLabel: string;
+  daysRemaining: number;
+  isToday: boolean;
+  isPast: boolean;
+};
+
+/**
+ * Formats a planned event date + live day countdown (using the event's planned date,
+ * never the list creation timestamp).
+ */
+export function formatEventCountdown(
+  eventDate?: string | null,
+  now: Date = new Date(),
+): EventDateCountdown | null {
+  const dt = parseIsoDate(eventDate);
+  if (!dt) return null;
+  const isoDate = todayIsoDate(dt);
+  const todayDt = parseIsoDate(todayIsoDate(now)) ?? now;
+  const daysRemaining = Math.round(
+    (dt.getTime() - todayDt.getTime()) / (24 * 60 * 60 * 1000),
+  );
+  const dateLabel = `${SHORT_MONTHS[dt.getUTCMonth()]} ${dt.getUTCDate()}`;
+  let countdownLabel: string;
+  if (daysRemaining === 0) {
+    countdownLabel = "Today";
+  } else if (daysRemaining === 1) {
+    countdownLabel = "Tomorrow";
+  } else if (daysRemaining > 1) {
+    countdownLabel = `In ${daysRemaining} days`;
+  } else if (daysRemaining === -1) {
+    countdownLabel = "1 day ago";
+  } else {
+    countdownLabel = `${Math.abs(daysRemaining)} days ago`;
+  }
+  return {
+    isoDate,
+    dateLabel,
+    countdownLabel,
+    daysRemaining,
+    isToday: daysRemaining === 0,
+    isPast: daysRemaining < 0,
+  };
+}
+
+export function attendanceLabelsOf(
+  labels?: AttendanceStatusLabels | null,
+): AttendanceStatusLabels {
+  return {
+    positive: labels?.positive?.trim().slice(0, 24) || "Present",
+    negative: labels?.negative?.trim().slice(0, 24) || "Absent",
+  };
 }
 
 function formatPeriodLabel(
@@ -633,11 +725,13 @@ export function formatListAmountOrZero(amount: number | undefined, currency = "R
 export function statusLabelForMode(
   mode: ChatListMode,
   status: ChatListEntryStatus,
+  attendanceLabels?: AttendanceStatusLabels | null,
 ): string {
   if (mode === "attendance") {
-    if (status === "paid") return "Present";
-    if (status === "declined") return "Absent";
-    return "Excused";
+    const labels = attendanceLabelsOf(attendanceLabels);
+    if (status === "paid") return labels.positive;
+    if (status === "declined") return labels.negative;
+    return "Pending";
   }
   if (mode === "checklist") {
     if (status === "paid") return "Done";
@@ -654,15 +748,14 @@ export function ikibinaStatusLabel(status: IkibinaPaymentStatus): string {
     case "paid":
       return "Paid";
     case "submitted":
-      return "Submitted";
     case "verification":
-      return "Verification";
+      return "Pending Review";
     case "overdue":
-      return "Overdue";
+      return "Unpaid";
     case "rejected":
       return "Rejected";
     default:
-      return "Pending";
+      return "Unpaid";
   }
 }
 
@@ -684,9 +777,7 @@ export function nextToggleStatus(
   mode?: ChatListMode,
 ): ChatListEntryStatus {
   if (mode === "attendance") {
-    if (current === "paid") return "declined";
-    if (current === "declined") return "pending";
-    return "paid";
+    return current === "paid" ? "declined" : "paid";
   }
   return current === "paid" ? "pending" : "paid";
 }
@@ -710,13 +801,322 @@ export function getChatListPermissions(
     isGroupAdmin,
     isAdminOrCreator,
     isTreasurer,
-    canManageParticipants: isAdminOrCreator,
-    canManageSettings: isAdminOrCreator,
+    canManageParticipants: isAdminOrCreator || isTreasurer,
+    canManageSettings: isAdminOrCreator || isTreasurer,
     canVerifyPayments: isAdminOrCreator || isTreasurer,
-    canEditEntry: (entry) => isAdminOrCreator || isOwnEntry(entry),
+    canEditEntry: (entry) => isAdminOrCreator || isTreasurer || isOwnEntry(entry),
     canRemoveEntry: () => isAdminOrCreator,
-    canSubmitPaymentFor: (entry) => isAdminOrCreator || isOwnEntry(entry),
+    canSubmitPaymentFor: (entry) => isAdminOrCreator || isTreasurer || isOwnEntry(entry),
   };
+}
+
+export function paymentMethodLabel(method: ListPaymentMethod): string {
+  if (method === "bank_account") return "Bank";
+  if (method === "other") return "Other";
+  return "Mobile Money";
+}
+
+export type RwandaMobileAccountKind = "phone" | "code";
+
+export type PaymentValidationResult =
+  | { valid: true; normalizedAccount: string }
+  | { valid: false; error: string };
+
+export const RWANDA_BANK_DIGIT_HINTS: Record<string, string> = {
+  "Bank of Kigali": "15 digits (e.g. 000400012345678)",
+  "Equity Bank": "13 digits (e.g. 4002100123456)",
+  "I&M Bank": "10–16 digits",
+  "BPR Bank": "11–16 digits",
+  "Access Bank": "10–16 digits",
+  "NCBA Bank": "10–16 digits",
+};
+
+/**
+ * Validates Rwandan payment details strictly before publishing a Contribution or Group Savings list:
+ * - Mobile Money Phone: digits only, exactly 10 digits (MTN: 078/079, Airtel: 072/073)
+ * - Mobile Money Code: telecom-specific pay/merchant code, 4–16 alphanumeric characters (letters + digits allowed)
+ * - Bank Account: digits only, 10–16 digits following Rwandan bank account format
+ */
+export function validateRwandaPaymentDetails(input: {
+  method: ListPaymentMethod;
+  provider: string;
+  mobileAccountKind?: RwandaMobileAccountKind;
+  accountNumber: string;
+  accountHolderName: string;
+}): PaymentValidationResult {
+  const provider = input.provider.trim();
+  const holder = input.accountHolderName.trim();
+  const rawAccount = input.accountNumber.trim();
+
+  if (!provider) {
+    return { valid: false, error: "Select a payment provider." };
+  }
+  if (holder.length < 2) {
+    return { valid: false, error: "Enter the receiver name." };
+  }
+  if (!rawAccount) {
+    return {
+      valid: false,
+      error:
+        input.method === "bank_account"
+          ? "Enter the bank account number (digits only)."
+          : input.mobileAccountKind === "code"
+            ? `Enter the ${provider} merchant/pay code.`
+            : `Enter a 10-digit ${provider} phone number.`,
+    };
+  }
+
+  if (input.method === "bank_account") {
+    if (/[^\d]/.test(rawAccount)) {
+      return {
+        valid: false,
+        error: "Bank account number must contain digits only.",
+      };
+    }
+    if (rawAccount.length < 10 || rawAccount.length > 16) {
+      return {
+        valid: false,
+        error: "Enter a valid Rwandan bank account number (10 to 16 digits).",
+      };
+    }
+    return { valid: true, normalizedAccount: rawAccount };
+  }
+
+  const isMtn = /mtn|momo/i.test(provider);
+  const isAirtel = /airtel/i.test(provider);
+  const kind: RwandaMobileAccountKind =
+    input.mobileAccountKind ??
+    (/[A-Za-z]/.test(rawAccount) || rawAccount.length < 10 ? "code" : "phone");
+
+  if (kind === "phone") {
+    if (/[^\d]/.test(rawAccount)) {
+      return {
+        valid: false,
+        error: "Phone number must contain digits only (no spaces or letters).",
+      };
+    }
+    if (rawAccount.length !== 10) {
+      return {
+        valid: false,
+        error: "Rwandan phone number must be exactly 10 digits.",
+      };
+    }
+    if (isMtn && !/^07[89]\d{7}$/.test(rawAccount)) {
+      return {
+        valid: false,
+        error: "MTN MoMo number must be 10 digits starting with 078 or 079.",
+      };
+    }
+    if (isAirtel && !/^07[23]\d{7}$/.test(rawAccount)) {
+      return {
+        valid: false,
+        error: "Airtel Money number must be 10 digits starting with 072 or 073.",
+      };
+    }
+    if (!isMtn && !isAirtel && !/^07[2389]\d{7}$/.test(rawAccount)) {
+      return {
+        valid: false,
+        error: "Enter a valid 10-digit Rwandan mobile money number (078/079/073/072).",
+      };
+    }
+    return { valid: true, normalizedAccount: rawAccount };
+  }
+
+  // Mobile Money Merchant / Pay Code (alphanumeric characters allowed, adapts to telecom)
+  const normalizedCode = rawAccount.replace(/\s+/g, "").toUpperCase();
+  if (!/^[A-Z0-9]{4,16}$/.test(normalizedCode)) {
+    return {
+      valid: false,
+      error: `${provider} code must be 4 to 16 letters or digits.`,
+    };
+  }
+  return { valid: true, normalizedAccount: normalizedCode };
+}
+
+export type ListPayOption = {
+  id: string;
+  brand: "mtn" | "airtel" | "bank" | "other";
+  title: string;
+  badge?: string;
+  ussdCode?: string;
+  copyValue: string;
+  copyLabel: string;
+  subtitle: string;
+  viaEkash?: boolean;
+};
+
+function normalizeRwandaPhoneDigits(raw: string): string {
+  const digits = raw.replace(/[^\d]/g, "");
+  if (digits.startsWith("250") && digits.length === 12) {
+    return `0${digits.slice(3)}`;
+  }
+  return digits;
+}
+
+/**
+ * Builds dialable MTN MoMo, Airtel Money, eKash cross-network, Bank, or Other
+ * payment options dynamically from the list's configured payment details.
+ */
+export function buildListPayOptions(
+  details: ListPaymentDetails,
+  amount?: number,
+  fallbackCurrency = "RWF",
+): ListPayOption[] {
+  const cleanAccount = details.accountNumber.trim();
+  const provider = details.provider.trim();
+  const holder = details.accountHolderName.trim();
+  const cur = (details.currency || fallbackCurrency || "RWF").toUpperCase();
+  const roundedAmount =
+    amount && Number.isFinite(amount) && amount > 0 ? Math.round(amount) : undefined;
+  const amtPart = roundedAmount ? `*${roundedAmount}` : "";
+  const isRawUssd = cleanAccount.startsWith("*") && cleanAccount.endsWith("#");
+  const isAlphanumericCode =
+    /^[A-Za-z0-9]{4,16}$/.test(cleanAccount) &&
+    (/[A-Za-z]/.test(cleanAccount) || cleanAccount.length !== 10);
+  const localDigits = normalizeRwandaPhoneDigits(cleanAccount);
+  const isMtnPhone = !isAlphanumericCode && /^07[89]\d{7}$/.test(localDigits);
+  const isAirtelPhone =
+    !isAlphanumericCode && /^07[23]\d{7}$/.test(localDigits);
+  const isNumericShortCode = !isAlphanumericCode && /^\d{4,8}$/.test(localDigits);
+  const codeToken = isAlphanumericCode
+    ? cleanAccount.toUpperCase()
+    : isNumericShortCode
+      ? localDigits
+      : "";
+
+  if (details.method === "mobile_money") {
+    const isMtn =
+      /mtn|momo/i.test(provider) || (isMtnPhone && !/airtel/i.test(provider));
+    const isAirtel =
+      /airtel/i.test(provider) || (isAirtelPhone && !/mtn|momo/i.test(provider));
+
+    if (isMtn) {
+      const directUssd = isRawUssd
+        ? cleanAccount
+        : isMtnPhone
+          ? `*182*1*1*${localDigits}${amtPart}#`
+          : codeToken
+            ? `*182*8*1*${codeToken}${amtPart}#`
+            : "*182#";
+      return [
+        {
+          id: "mtn-direct",
+          brand: "mtn",
+          title: "MTN MoMo",
+          ussdCode: directUssd,
+          copyValue: isRawUssd ? cleanAccount : directUssd,
+          copyLabel: "USSD code",
+          subtitle: `${holder} · ${cleanAccount}`,
+        },
+        {
+          id: "airtel-ekash",
+          brand: "airtel",
+          title: "Airtel Money",
+          badge: "eKash",
+          ussdCode: "*500*1*2#",
+          copyValue: cleanAccount,
+          copyLabel: "recipient number",
+          subtitle: `Pay ${cleanAccount} via eKash`,
+          viaEkash: true,
+        },
+      ];
+    }
+
+    if (isAirtel) {
+      const directUssd = isRawUssd
+        ? cleanAccount
+        : isAirtelPhone
+          ? `*500*1*1*${localDigits}${amtPart}#`
+          : codeToken
+            ? `*185*9*${codeToken}${amtPart}#`
+            : "*500#";
+      return [
+        {
+          id: "airtel-direct",
+          brand: "airtel",
+          title: "Airtel Money",
+          ussdCode: directUssd,
+          copyValue: isRawUssd ? cleanAccount : directUssd,
+          copyLabel: "USSD code",
+          subtitle: `${holder} · ${cleanAccount}`,
+        },
+        {
+          id: "mtn-ekash",
+          brand: "mtn",
+          title: "MTN MoMo",
+          badge: "eKash",
+          ussdCode: "*182*1*2#",
+          copyValue: cleanAccount,
+          copyLabel: "recipient number",
+          subtitle: `Pay ${cleanAccount} via eKash`,
+          viaEkash: true,
+        },
+      ];
+    }
+
+    return [
+      {
+        id: "momo-generic",
+        brand: "other",
+        title: provider || "Mobile Money",
+        ussdCode: isRawUssd ? cleanAccount : undefined,
+        copyValue: cleanAccount,
+        copyLabel: "payment number",
+        subtitle: `${holder} · ${cleanAccount}`,
+      },
+    ];
+  }
+
+  if (details.method === "bank_account") {
+    const options: ListPayOption[] = [
+      {
+        id: "bank-transfer",
+        brand: "bank",
+        title: provider || "Bank Account",
+        copyValue: cleanAccount,
+        copyLabel: "account number",
+        subtitle: `${holder}${details.branch ? ` · ${details.branch}` : ""}`,
+      },
+    ];
+    if (cur === "RWF") {
+      options.push(
+        {
+          id: "bank-mtn-ekash",
+          brand: "mtn",
+          title: "MTN MoMo",
+          badge: "eKash",
+          ussdCode: "*182*1*2#",
+          copyValue: cleanAccount,
+          copyLabel: "account number",
+          subtitle: `Send to ${provider || "bank"} via eKash`,
+          viaEkash: true,
+        },
+        {
+          id: "bank-airtel-ekash",
+          brand: "airtel",
+          title: "Airtel Money",
+          badge: "eKash",
+          ussdCode: "*500*1*2#",
+          copyValue: cleanAccount,
+          copyLabel: "account number",
+          subtitle: `Send to ${provider || "bank"} via eKash`,
+          viaEkash: true,
+        },
+      );
+    }
+    return options;
+  }
+
+  return [
+    {
+      id: "other-direct",
+      brand: "other",
+      title: provider || "Other Payment",
+      copyValue: cleanAccount,
+      copyLabel: "payment info",
+      subtitle: `${holder} · ${cleanAccount}`,
+    },
+  ];
 }
 
 export function formatPaymentDetailsCopyText(
@@ -724,7 +1124,7 @@ export function formatPaymentDetailsCopyText(
   fallbackCurrency = "RWF",
 ): string {
   const parts: string[] = [
-    details.method === "bank_account" ? "Bank Account" : "Mobile Money",
+    paymentMethodLabel(details.method),
     details.provider,
     details.accountNumber,
     details.accountHolderName,
@@ -817,6 +1217,20 @@ function sanitizeIkibinaSettings(raw: unknown): IkibinaSettings | undefined {
   };
 }
 
+function sanitizeAttendanceLabels(
+  raw: unknown,
+): AttendanceStatusLabels | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const positive = String(obj.positive ?? obj.p ?? "").trim().slice(0, 24);
+  const negative = String(obj.negative ?? obj.n ?? "").trim().slice(0, 24);
+  if (!positive && !negative) return undefined;
+  return {
+    positive: positive || "Present",
+    negative: negative || "Absent",
+  };
+}
+
 function sanitizePaymentDetails(raw: unknown): ListPaymentDetails | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const obj = raw as Record<string, unknown>;
@@ -824,7 +1238,9 @@ function sanitizePaymentDetails(raw: unknown): ListPaymentDetails | undefined {
   const method: ListPaymentMethod =
     methodRaw === "bank_account" || methodRaw === "bank"
       ? "bank_account"
-      : "mobile_money";
+      : methodRaw === "other"
+        ? "other"
+        : "mobile_money";
   const provider = String(obj.provider ?? obj.pv ?? "").trim().slice(0, 80);
   const accountNumber = String(obj.accountNumber ?? obj.an ?? "")
     .trim()
@@ -1011,7 +1427,7 @@ export function computeIkibinaSummary(
   let allTimeConfirmedCollected = 0;
 
   const resolvedPeriods: IkibinaPeriodSummary[] = periods.map((period) => {
-    const expected = Math.max(
+    const shareValue = Math.max(
       0,
       Math.round(period.expectedAmountPerMember || settings.amountPerMember || 0),
     );
@@ -1019,6 +1435,21 @@ export function computeIkibinaSummary(
 
     const records: IkibinaMemberPeriodRecord[] = entries
       .map((entry) => {
+        const explicitShares =
+          entry.shares && Number.isFinite(entry.shares) && entry.shares > 0
+            ? Math.max(1, Math.round(entry.shares))
+            : undefined;
+        const shares =
+          explicitShares ??
+          (shareValue > 0 && entry.amount && entry.amount > 0
+            ? Math.max(1, Math.round(entry.amount / shareValue))
+            : 1);
+        const expected =
+          explicitShares && shareValue > 0
+            ? explicitShares * shareValue
+            : entry.amount && entry.amount > 0
+              ? Math.round(entry.amount)
+              : shares * shareValue;
         const key = `${period.id}::${entry.id}`;
         const subs = [...(paymentsByPeriodEntry.get(key) ?? [])].sort((a, b) =>
           b.submittedAt.localeCompare(a.submittedAt),
@@ -1062,6 +1493,7 @@ export function computeIkibinaSummary(
           userId: entry.userId,
           memberName: entry.name,
           avatarUrl: entry.avatarUrl,
+          shares,
           expectedAmount: expected,
           verifiedPaidAmount,
           pendingSubmittedAmount,
@@ -1072,7 +1504,7 @@ export function computeIkibinaSummary(
       })
       .sort((a, b) => ikibinaStatusRank(a.status) - ikibinaStatusRank(b.status));
 
-    const totalExpected = expected * entries.length;
+    const totalExpected = records.reduce((sum, rec) => sum + rec.expectedAmount, 0);
     let totalConfirmedCollected = 0;
     let awaitingVerificationAmount = 0;
     let awaitingVerificationCount = 0;
@@ -1185,6 +1617,12 @@ export function mapApiChatList(
         name: (entry.name || entry.displayName || "Member").trim() || "Member",
         avatarUrl: resolvedAvatar || undefined,
         amount: sanitizeAmount(entry.amount ?? undefined),
+        shares:
+          typeof entry.shares === "number" &&
+          Number.isFinite(entry.shares) &&
+          entry.shares > 0
+            ? Math.max(1, Math.round(entry.shares))
+            : undefined,
         status: sanitizeStatus(entry.status),
         note: entry.note?.trim() || undefined,
         userId: entry.userId || undefined,
@@ -1292,6 +1730,8 @@ export function mapApiChatList(
     suggestedAmount:
       mode === "ikibina" ? ikibina?.amountPerMember ?? suggestedAmount : suggestedAmount,
     description: raw.description?.trim() || undefined,
+    eventDate: parseIsoDate(raw.eventDate) ? raw.eventDate!.slice(0, 10) : undefined,
+    attendanceLabels: sanitizeAttendanceLabels(raw.attendanceLabels),
     createdById: raw.createdById || undefined,
     createdByName: raw.createdByName?.trim() || undefined,
     createdAt: raw.createdAt || new Date().toISOString(),
@@ -1365,6 +1805,11 @@ export function encodeChatListMessage(def: Omit<ChatListDefinition, "createdAt">
   if (def.targetAmount && def.targetAmount > 0) compact.g = Math.round(def.targetAmount);
   if (def.suggestedAmount && def.suggestedAmount > 0) compact.p = Math.round(def.suggestedAmount);
   if (def.description?.trim()) compact.d = def.description.trim().slice(0, 180);
+  if (def.eventDate && parseIsoDate(def.eventDate)) compact.ed = def.eventDate.slice(0, 10);
+  if (def.attendanceLabels) {
+    const cleanLabels = attendanceLabelsOf(def.attendanceLabels);
+    compact.al = { p: cleanLabels.positive, n: cleanLabels.negative };
+  }
   if (def.createdById?.trim()) compact.ci = def.createdById.trim();
   if (def.createdByName?.trim()) compact.cb = def.createdByName.trim().slice(0, 50);
   if (def.treasurerIds?.length) compact.tr = def.treasurerIds.slice(0, 12);
@@ -1373,16 +1818,19 @@ export function encodeChatListMessage(def: Omit<ChatListDefinition, "createdAt">
   const pd = compactPaymentDetails(def.paymentDetails);
   if (pd) compact.pd = pd;
   if (def.initialEntries?.length) {
-    compact.e = def.initialEntries.slice(0, 20).map((entry) => {
+    const capped = def.initialEntries.slice(0, 100);
+    const keepAvatars = capped.length <= 25;
+    compact.e = capped.map((entry) => {
       const item: Record<string, unknown> = {
         i: entry.id,
         n: entry.name.trim().slice(0, 60),
         s: entry.status,
       };
       if (entry.amount && entry.amount > 0) item.a = Math.round(entry.amount);
+      if (entry.shares && entry.shares > 0) item.sh = Math.max(1, Math.round(entry.shares));
       if (entry.note?.trim()) item.o = entry.note.trim().slice(0, 60);
       if (entry.userId) item.u = entry.userId;
-      if (entry.avatarUrl?.trim()) item.av = entry.avatarUrl.trim().slice(0, 300);
+      if (keepAvatars && entry.avatarUrl?.trim()) item.av = entry.avatarUrl.trim().slice(0, 300);
       return item;
     });
   }
@@ -1405,6 +1853,7 @@ export function encodeChatListOp(
   };
   if (op.name?.trim()) compact.n = op.name.trim().slice(0, 60);
   if (op.amount !== undefined && op.amount >= 0) compact.a = Math.round(op.amount);
+  if (op.shares !== undefined && op.shares > 0) compact.sh = Math.max(1, Math.round(op.shares));
   if (op.status) compact.s = op.status;
   if (op.note !== undefined) compact.o = op.note.trim().slice(0, 60);
   if (op.userId) compact.u = op.userId;
@@ -1413,6 +1862,13 @@ export function encodeChatListOp(
 
   if (op.title?.trim()) compact.t = op.title.trim().slice(0, 100);
   if (op.description !== undefined) compact.d = op.description.trim().slice(0, 180);
+  if (op.eventDate !== undefined) {
+    compact.ed = op.eventDate && parseIsoDate(op.eventDate) ? op.eventDate.slice(0, 10) : "";
+  }
+  if (op.attendanceLabels) {
+    const cleanLabels = attendanceLabelsOf(op.attendanceLabels);
+    compact.al = { p: cleanLabels.positive, n: cleanLabels.negative };
+  }
   if (op.currency?.trim()) compact.c = op.currency.trim().toUpperCase().slice(0, 6);
   const ik = compactIkibina(op.ikibina);
   if (ik) compact.ik = ik;
@@ -1518,6 +1974,10 @@ export function parseChatListMessage(
         id: item.i as string,
         name: String(item.n).trim(),
         amount: sanitizeAmount(item.a),
+        shares:
+          typeof item.sh === "number" && Number.isFinite(item.sh) && item.sh > 0
+            ? Math.max(1, Math.round(item.sh))
+            : undefined,
         status: sanitizeStatus(item.s),
         note: typeof item.o === "string" && item.o.trim() ? item.o.trim() : undefined,
         userId: typeof item.u === "string" ? item.u : undefined,
@@ -1542,6 +2002,11 @@ export function parseChatListMessage(
       suggestedAmount: sanitizeAmount(parsed.p) ?? ikibina?.amountPerMember,
       description:
         typeof parsed.d === "string" && parsed.d.trim() ? parsed.d.trim() : undefined,
+      eventDate:
+        typeof parsed.ed === "string" && parseIsoDate(parsed.ed)
+          ? parsed.ed.slice(0, 10)
+          : undefined,
+      attendanceLabels: sanitizeAttendanceLabels(parsed.al),
       createdById:
         (typeof parsed.ci === "string" && parsed.ci.trim()) ||
         fallbackMeta?.senderId,
@@ -1594,6 +2059,12 @@ export function parseChatListOp(raw: string | null | undefined): ChatListOp | nu
       entryId: parsed.e,
       name: typeof parsed.n === "string" ? parsed.n.trim() : undefined,
       amount: parsed.a === undefined ? undefined : sanitizeAmount(parsed.a),
+      shares:
+        typeof parsed.sh === "number" &&
+        Number.isFinite(parsed.sh) &&
+        parsed.sh > 0
+          ? Math.max(1, Math.round(parsed.sh))
+          : undefined,
       status: parsed.s ? sanitizeStatus(parsed.s) : undefined,
       note: typeof parsed.o === "string" ? parsed.o.trim() : undefined,
       userId: typeof parsed.u === "string" ? parsed.u : undefined,
@@ -1604,6 +2075,13 @@ export function parseChatListOp(raw: string | null | undefined): ChatListOp | nu
       actorName: typeof parsed.an === "string" ? parsed.an.trim() : undefined,
       title: typeof parsed.t === "string" ? parsed.t.trim() : undefined,
       description: typeof parsed.d === "string" ? parsed.d.trim() : undefined,
+      eventDate:
+        typeof parsed.ed === "string"
+          ? parseIsoDate(parsed.ed)
+            ? parsed.ed.slice(0, 10)
+            : ""
+          : undefined,
+      attendanceLabels: sanitizeAttendanceLabels(parsed.al),
       currency:
         typeof parsed.c === "string" && parsed.c.trim()
           ? parsed.c.trim().toUpperCase()
@@ -1720,6 +2198,7 @@ export function resolveChatLists<T extends MinimalListMessage>(
               ? msg.senderAvatarUrl
               : undefined),
           amount: init.amount,
+          shares: init.shares,
           status: init.status,
           note: init.note,
           userId: init.userId,
@@ -1787,6 +2266,7 @@ export function resolveChatLists<T extends MinimalListMessage>(
         const name = op.name || existing?.name || actorName;
         const status = op.status ?? existing?.status ?? "pending";
         const amount = op.amount !== undefined ? op.amount : existing?.amount;
+        const shares = op.shares !== undefined ? op.shares : existing?.shares;
         const note =
           op.note !== undefined ? op.note || undefined : existing?.note;
         const nextEntry: ChatListEntry = {
@@ -1799,6 +2279,7 @@ export function resolveChatLists<T extends MinimalListMessage>(
               ? msg.senderAvatarUrl
               : undefined),
           amount,
+          shares,
           status,
           note,
           userId: op.userId ?? existing?.userId ?? msg.senderId,
@@ -1823,6 +2304,17 @@ export function resolveChatLists<T extends MinimalListMessage>(
           ...(op.title ? { title: op.title } : {}),
           ...(op.description !== undefined
             ? { description: op.description || undefined }
+            : {}),
+          ...(op.eventDate !== undefined
+            ? {
+                eventDate:
+                  op.eventDate && parseIsoDate(op.eventDate)
+                    ? op.eventDate.slice(0, 10)
+                    : undefined,
+              }
+            : {}),
+          ...(op.attendanceLabels
+            ? { attendanceLabels: op.attendanceLabels }
             : {}),
           ...(op.currency ? { currency: op.currency } : {}),
           ...(op.ikibina
@@ -2099,9 +2591,21 @@ export function formatChatListSummaryText(list: ResolvedChatList): string {
     lines.push(
       `Collected: ${collected}${goalBit}${remainingBit} (${list.paidCount} paid · ${list.pendingCount} pending)`,
     );
+    if (list.paymentDetails) {
+      lines.push(
+        `Pay via: ${formatPaymentDetailsCopyText(list.paymentDetails, list.currency)}`,
+      );
+    }
   } else if (list.mode === "attendance") {
+    const labels = attendanceLabelsOf(list.attendanceLabels);
+    const cd = formatEventCountdown(list.eventDate);
+    if (cd) {
+      lines.push(`Event date: ${cd.dateLabel} (${cd.countdownLabel})`);
+    }
+    const pendingBit =
+      list.pendingCount > 0 ? ` · ${list.pendingCount} pending` : "";
     lines.push(
-      `${list.paidCount} present · ${list.declinedCount} absent · ${list.pendingCount} excused`,
+      `${list.paidCount} ${labels.positive.toLowerCase()} · ${list.declinedCount} ${labels.negative.toLowerCase()}${pendingBit}`,
     );
   } else {
     lines.push(
@@ -2121,7 +2625,7 @@ export function formatChatListSummaryText(list: ResolvedChatList): string {
           : "";
       const note = entry.note ? ` (${entry.note})` : "";
       lines.push(
-        `${index + 1}. ${entry.name}${amt} ${icon} ${statusLabelForMode(list.mode, entry.status)}${note}`,
+        `${index + 1}. ${entry.name}${amt} ${icon} ${statusLabelForMode(list.mode, entry.status, list.attendanceLabels)}${note}`,
       );
     });
   }

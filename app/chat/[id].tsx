@@ -99,6 +99,7 @@ import {
   chatMessagePreview,
   DEMO_SELF_ID,
   type ChatContact,
+  type ChatGroupMember,
   type ChatMessage,
 } from "@/services/chatService";
 import {
@@ -184,6 +185,7 @@ function MessageBubble({
       name: string;
       avatarUrl?: string;
       amount?: number;
+      shares?: number;
       status: ChatListEntryStatus;
     },
   ) => Promise<void>;
@@ -1112,8 +1114,28 @@ export default function ConversationScreen() {
   const [createListOpen, setCreateListOpen] = useState(false);
   const [editingListSettings, setEditingListSettings] =
     useState<ResolvedChatList | null>(null);
+  const [editingListFocus, setEditingListFocus] = useState<
+    "general" | "payment"
+  >("general");
+  const [groupMembers, setGroupMembers] = useState<ChatGroupMember[]>([]);
   const [listBannerDismissedId, setListBannerDismissedId] = useState<string | null>(null);
   const [listBusy, setListBusy] = useState(false);
+
+  useEffect(() => {
+    if (!id || !isGroupChat) return;
+    let active = true;
+    void chat
+      .refreshGroup(id)
+      .then((res) => {
+        if (active && Array.isArray(res?.members)) {
+          setGroupMembers(res.members);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [chat, id, isGroupChat, listSheetState, createListOpen]);
 
   const {
     listsByMessageId,
@@ -1176,6 +1198,7 @@ export default function ConversationScreen() {
         name: string;
         avatarUrl?: string;
         amount?: number;
+        shares?: number;
         status: ChatListEntryStatus;
       },
     ) => {
@@ -1185,6 +1208,7 @@ export default function ConversationScreen() {
           name: payload.name,
           avatarUrl: payload.avatarUrl || yourAvatarUrl,
           amount: payload.amount,
+          shares: payload.shares,
           status: payload.status,
           userId: yourUserId,
           actorName: yourDisplayName,
@@ -3291,15 +3315,48 @@ export default function ConversationScreen() {
       <CreateChatListModal
         visible={createListOpen || Boolean(editingListSettings)}
         editingList={editingListSettings}
+        focusSection={editingListFocus}
         currentUserId={yourUserId}
         currentUserName={yourDisplayName}
         currentUserAvatarUrl={yourAvatarUrl}
+        groupMembers={groupMembers}
         onClose={() => {
           setCreateListOpen(false);
           setEditingListSettings(null);
+          setEditingListFocus("general");
         }}
         onCreate={async (input) => {
           if (!id) return;
+          if (
+            input.mode === "attendance" &&
+            isGroupChat &&
+            (!input.initialMembers || input.initialMembers.length === 0)
+          ) {
+            let roster = groupMembers;
+            if (!roster.length) {
+              try {
+                const res = await chat.refreshGroup(id);
+                if (Array.isArray(res?.members)) {
+                  roster = res.members;
+                  setGroupMembers(res.members);
+                }
+              } catch {
+                // fallback to creator-only if group roster fails to load
+              }
+            }
+            const autoMembers = roster
+              .filter((m) => m.userId && m.name?.trim() && m.userId !== yourUserId)
+              .map((m) => ({
+                userId: m.userId,
+                name: m.name.trim(),
+                avatarUrl: m.avatarUrl || undefined,
+              }));
+            await chat.createList(id, {
+              ...input,
+              initialMembers: autoMembers.length ? autoMembers : input.initialMembers,
+            });
+            return;
+          }
           await chat.createList(id, input);
         }}
         onSaveSettings={async (targetList, patch) => {
@@ -3314,13 +3371,15 @@ export default function ConversationScreen() {
         currentUserName={yourDisplayName}
         currentUserAvatarUrl={yourAvatarUrl}
         groupRole={conversation?.myRole}
+        groupMembers={groupMembers}
         resolveAvatar={resolveMemberAvatar}
         initialMode={listSheetState?.mode ?? "view"}
         initialEntry={listSheetState?.entry ?? null}
         busy={listBusy}
         onClose={() => setListSheetState(null)}
-        onOpenSettings={(target) => {
+        onOpenSettings={(target, section) => {
           setListSheetState(null);
+          setEditingListFocus(section ?? "general");
           setTimeout(() => setEditingListSettings(target), 120);
         }}
         onUpsertEntry={async (payload) => {
@@ -3331,6 +3390,7 @@ export default function ConversationScreen() {
               name: payload.name,
               avatarUrl: payload.avatarUrl,
               amount: payload.amount,
+              shares: payload.shares,
               status: payload.status,
               note: payload.note,
               userId:

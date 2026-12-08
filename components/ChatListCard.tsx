@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import React, { useState } from "react";
 import {
@@ -15,6 +16,7 @@ import {
 import { useChatColors } from "@/hooks/useChatColors";
 import {
   createListEntryId,
+  formatEventCountdown,
   formatListAmount,
   formatListAmountOrZero,
   getChatListPermissions,
@@ -55,22 +57,21 @@ function ikibinaPillPalette(status: IkibinaPaymentStatus, onPrimary: boolean) {
     case "submitted":
     case "verification":
       return {
-        bg: onPrimary ? "rgba(147, 197, 253, 0.26)" : "rgba(37, 99, 235, 0.14)",
-        color: onPrimary ? "#DBEAFE" : "#1D4ED8",
+        bg: onPrimary ? "rgba(253, 224, 71, 0.24)" : "rgba(245, 158, 11, 0.18)",
+        color: onPrimary ? "#FEF08A" : "#B45309",
         icon: "hourglass-outline" as const,
       };
-    case "overdue":
     case "rejected":
       return {
         bg: onPrimary ? "rgba(252, 165, 165, 0.26)" : "rgba(220, 38, 38, 0.14)",
         color: onPrimary ? "#FECACA" : "#DC2626",
-        icon: "alert-circle-outline" as const,
+        icon: "close-circle-outline" as const,
       };
     default:
       return {
-        bg: onPrimary ? "rgba(253, 224, 71, 0.22)" : "rgba(245, 158, 11, 0.14)",
-        color: onPrimary ? "#FEF08A" : "#B45309",
-        icon: "time-outline" as const,
+        bg: onPrimary ? "rgba(252, 165, 165, 0.22)" : "rgba(239, 68, 68, 0.12)",
+        color: onPrimary ? "#FECACA" : "#DC2626",
+        icon: "ellipse-outline" as const,
       };
   }
 }
@@ -90,6 +91,7 @@ export interface ChatListCardProps {
     name: string;
     avatarUrl?: string;
     amount?: number;
+    shares?: number;
     status: ChatListEntryStatus;
   }) => Promise<void>;
   onOpenSheet: (initialAction?: {
@@ -129,6 +131,17 @@ export function ChatListCard({
   const [amountDraft, setAmountDraft] = useState("");
   const [statusDraft, setStatusDraft] = useState<ChatListEntryStatus>("pending");
   const [savingInline, setSavingInline] = useState(false);
+  const [copiedPayment, setCopiedPayment] = useState(false);
+
+  const handleCopyPaymentNumber = async () => {
+    if (!list.paymentDetails?.accountNumber) return;
+    await Clipboard.setStringAsync(list.paymentDetails.accountNumber).catch(() => {});
+    if (Platform.OS !== "web") {
+      void Haptics.selectionAsync().catch(() => {});
+    }
+    setCopiedPayment(true);
+    setTimeout(() => setCopiedPayment(false), 2000);
+  };
 
   const fg = onPrimary ? "#FFFFFF" : colors.foreground;
   const muted = onPrimary ? "rgba(255,255,255,0.78)" : colors.mutedForeground;
@@ -141,8 +154,13 @@ export function ChatListCard({
   const isIkibina = list.mode === "ikibina";
   const isAttendance = list.mode === "attendance";
   const isContribution = list.mode === "contribution";
-  const previewEntries = list.entries.slice(0, MAX_INLINE_ROWS);
-  const hiddenCount = Math.max(0, list.entries.length - MAX_INLINE_ROWS);
+  const orderedEntries =
+    isAttendance && myEntry
+      ? [myEntry, ...list.entries.filter((e) => e.id !== myEntry.id)]
+      : list.entries;
+  const maxRows = isAttendance ? 15 : MAX_INLINE_ROWS;
+  const previewEntries = orderedEntries.slice(0, maxRows);
+  const hiddenCount = Math.max(0, list.entries.length - maxRows);
 
   const dashboard = list.ikibinaDashboard;
   const currentPeriodSummary =
@@ -154,9 +172,33 @@ export function ChatListCard({
     MAX_INLINE_ROWS,
   );
 
-  const paidLabel = statusLabelForMode(list.mode, "paid");
-  const pendingLabel = statusLabelForMode(list.mode, "pending");
-  const declinedLabel = statusLabelForMode(list.mode, "declined");
+  const paidLabel = statusLabelForMode(list.mode, "paid", list.attendanceLabels);
+  const pendingLabel = statusLabelForMode(
+    list.mode,
+    "pending",
+    list.attendanceLabels,
+  );
+  const declinedLabel = statusLabelForMode(
+    list.mode,
+    "declined",
+    list.attendanceLabels,
+  );
+  const eventCountdown = isAttendance
+    ? formatEventCountdown(list.eventDate)
+    : null;
+  const savingsCloseCountdown =
+    isIkibina && dashboard?.currentPeriodDueDate
+      ? formatEventCountdown(dashboard.currentPeriodDueDate)
+      : null;
+  const savingsCloseLabel = savingsCloseCountdown
+    ? savingsCloseCountdown.isPast
+      ? "Closed"
+      : savingsCloseCountdown.isToday
+        ? "Closes today"
+        : savingsCloseCountdown.daysRemaining === 1
+          ? "Closes tomorrow"
+          : `Closes in ${savingsCloseCountdown.daysRemaining}d`
+    : "";
 
   const collectedText = formatListAmountOrZero(list.totalCollected, list.currency);
   const remainingText = formatListAmountOrZero(list.remainingBalance, list.currency);
@@ -208,6 +250,17 @@ export function ChatListCard({
     }
   };
 
+  const totalAttendance = list.entries.length;
+  const respondedAttendance = list.paidCount + list.declinedCount;
+  const presentPct =
+    totalAttendance > 0
+      ? Math.round((list.paidCount / totalAttendance) * 100)
+      : 0;
+  const absentPct =
+    totalAttendance > 0
+      ? Math.round((list.declinedCount / totalAttendance) * 100)
+      : 0;
+
   const showProgressBar =
     isIkibina ||
     (isContribution &&
@@ -217,9 +270,11 @@ export function ChatListCard({
     list.entries.length > 0;
 
   const headerSubtitle = isIkibina
-    ? `${ikibinaFrequencyLabel(list.ikibina?.frequency ?? "monthly")} · ${dashboard?.currentPeriodLabel ?? "Period 1"}`
+    ? `${dashboard?.currentPeriodLabel ?? "Period 1"}${savingsCloseLabel ? ` · ${savingsCloseLabel}` : ""}`
     : isAttendance
-      ? `${list.paidCount} present · ${list.declinedCount} absent · ${list.pendingCount} excused`
+      ? eventCountdown
+        ? `${eventCountdown.dateLabel} · ${eventCountdown.countdownLabel}`
+        : `${list.paidCount} ${paidLabel.toLowerCase()} · ${list.declinedCount} ${declinedLabel.toLowerCase()}`
       : `${list.paidCount} ${paidLabel.toLowerCase()} · ${list.pendingCount} ${pendingLabel.toLowerCase()}${
           list.targetAmount
             ? ` · Goal ${formatListAmount(list.targetAmount, list.currency)}`
@@ -275,14 +330,14 @@ export function ChatListCard({
         >
           <View style={styles.totalsRow}>
             <View style={styles.totalCol}>
-              <Text style={[styles.totalLabel, { color: muted }]}>Confirmed</Text>
+              <Text style={[styles.totalLabel, { color: muted }]}>Collected</Text>
               <Text style={[styles.totalValue, { color: fg }]} numberOfLines={1}>
                 {formatListAmountOrZero(dashboard.totalConfirmedCollected, list.currency)}
               </Text>
             </View>
             <View style={[styles.totalDivider, { backgroundColor: rowBorder }]} />
             <View style={styles.totalCol}>
-              <Text style={[styles.totalLabel, { color: muted }]}>Expected</Text>
+              <Text style={[styles.totalLabel, { color: muted }]}>Target</Text>
               <Text style={[styles.totalValue, { color: fg }]} numberOfLines={1}>
                 {formatListAmountOrZero(dashboard.totalExpected, list.currency)}
               </Text>
@@ -333,6 +388,53 @@ export function ChatListCard({
               </View>
             ) : null}
           </View>
+          {list.paymentDetails ? (
+            <View
+              style={[
+                styles.payToStrip,
+                {
+                  borderTopColor: rowBorder,
+                },
+              ]}
+            >
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text
+                  style={[styles.payToTitle, { color: fg }]}
+                  numberOfLines={1}
+                >
+                  Pay to: {list.paymentDetails.provider} ·{" "}
+                  {list.paymentDetails.accountNumber}
+                </Text>
+                <Text
+                  style={[styles.payToSub, { color: muted }]}
+                  numberOfLines={1}
+                >
+                  {list.paymentDetails.accountHolderName}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => void handleCopyPaymentNumber()}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Copy payment number"
+                style={({ pressed }) => [
+                  styles.payCopyBtn,
+                  {
+                    backgroundColor: onPrimary
+                      ? "rgba(255,255,255,0.18)"
+                      : colors.card,
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={copiedPayment ? "checkmark" : "copy-outline"}
+                  size={12}
+                  color={accent}
+                />
+              </Pressable>
+            </View>
+          ) : null}
         </Pressable>
       ) : null}
 
@@ -387,7 +489,164 @@ export function ChatListCard({
               />
             </View>
           ) : null}
+          {list.paymentDetails ? (
+            <View
+              style={[
+                styles.payToStrip,
+                {
+                  borderTopColor: rowBorder,
+                },
+              ]}
+            >
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text
+                  style={[styles.payToTitle, { color: fg }]}
+                  numberOfLines={1}
+                >
+                  Pay to: {list.paymentDetails.provider} ·{" "}
+                  {list.paymentDetails.accountNumber}
+                </Text>
+                <Text
+                  style={[styles.payToSub, { color: muted }]}
+                  numberOfLines={1}
+                >
+                  {list.paymentDetails.accountHolderName}
+                  {list.paymentDetails.branch
+                    ? ` · ${list.paymentDetails.branch}`
+                    : ""}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => void handleCopyPaymentNumber()}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Copy payment number"
+                style={({ pressed }) => [
+                  styles.payCopyBtn,
+                  {
+                    backgroundColor: onPrimary
+                      ? "rgba(255,255,255,0.18)"
+                      : colors.card,
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={copiedPayment ? "checkmark" : "copy-outline"}
+                  size={12}
+                  color={accent}
+                />
+              </Pressable>
+              <Pressable
+                onPress={() => onOpenSheet({ mode: "pay" })}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Pay now"
+                style={({ pressed }) => [
+                  styles.payCopyBtn,
+                  {
+                    backgroundColor: onPrimary ? "#FFFFFF" : colors.primary,
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="wallet-outline"
+                  size={12}
+                  color={onPrimary ? colors.primary : "#FFFFFF"}
+                />
+                <Text
+                  style={[
+                    styles.payCopyText,
+                    { color: onPrimary ? colors.primary : "#FFFFFF" },
+                  ]}
+                >
+                  Pay
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
         </View>
+      ) : null}
+
+      {/* Attendance Live KPI Box */}
+      {isAttendance ? (
+        <Pressable
+          onPress={() => onOpenSheet({ mode: "view" })}
+          style={[styles.summaryBox, { backgroundColor: surfaceBg }]}
+        >
+          <View style={styles.totalsRow}>
+            <View style={styles.totalCol}>
+              <Text
+                style={[styles.totalLabel, { color: muted }]}
+                numberOfLines={1}
+              >
+                {paidLabel}
+              </Text>
+              <Text
+                style={[
+                  styles.totalValue,
+                  { color: onPrimary ? "#BBF7D0" : "#15803D" },
+                ]}
+                numberOfLines={1}
+              >
+                {list.paidCount} ({presentPct}%)
+              </Text>
+            </View>
+            <View style={[styles.totalDivider, { backgroundColor: rowBorder }]} />
+            <View style={styles.totalCol}>
+              <Text
+                style={[styles.totalLabel, { color: muted }]}
+                numberOfLines={1}
+              >
+                {declinedLabel}
+              </Text>
+              <Text
+                style={[
+                  styles.totalValue,
+                  { color: onPrimary ? "#FECACA" : "#DC2626" },
+                ]}
+                numberOfLines={1}
+              >
+                {list.declinedCount} ({absentPct}%)
+              </Text>
+            </View>
+          </View>
+          {totalAttendance > 0 ? (
+            <View
+              style={[
+                styles.progressTrack,
+                styles.segmentedTrack,
+                { backgroundColor: trackBg },
+              ]}
+            >
+              {presentPct > 0 ? (
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      width: `${presentPct}%`,
+                      backgroundColor: onPrimary ? "#86EFAC" : "#16A34A",
+                      borderRadius: 0,
+                    },
+                  ]}
+                />
+              ) : null}
+              {absentPct > 0 ? (
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      width: `${absentPct}%`,
+                      backgroundColor: onPrimary ? "#FCA5A5" : "#DC2626",
+                      borderRadius: 0,
+                    },
+                  ]}
+                />
+              ) : null}
+            </View>
+          ) : null}
+        </Pressable>
       ) : null}
 
       {/* Ikibina Member Period Rows */}
@@ -449,15 +708,15 @@ export function ChatListCard({
                           </Text>
                         ) : null}
                       </View>
-                      {rec.verifiedPaidAmount > 0 && rec.outstandingBalance > 0 ? (
-                        <Text
-                          style={[styles.entryAmount, { color: muted }]}
-                          numberOfLines={1}
-                        >
-                          {formatListAmountOrZero(rec.verifiedPaidAmount, list.currency)} /{" "}
-                          {formatListAmountOrZero(rec.expectedAmount, list.currency)}
-                        </Text>
-                      ) : null}
+                      <Text
+                        style={[styles.entryAmount, { color: muted }]}
+                        numberOfLines={1}
+                      >
+                        {rec.shares} {rec.shares === 1 ? "share" : "shares"} ·{" "}
+                        {rec.verifiedPaidAmount > 0 && rec.outstandingBalance > 0
+                          ? `${formatListAmountOrZero(rec.verifiedPaidAmount, list.currency)} / ${formatListAmountOrZero(rec.expectedAmount, list.currency)}`
+                          : formatListAmountOrZero(rec.expectedAmount, list.currency)}
+                      </Text>
                     </View>
                   </View>
                   <View style={[styles.statusPill, { backgroundColor: palette.bg }]}>
@@ -492,7 +751,11 @@ export function ChatListCard({
               (isMe ? currentUserAvatarUrl : undefined) ||
               resolveAvatar?.(entry.userId) ||
               entry.avatarUrl;
-            const statusLabel = statusLabelForMode(list.mode, entry.status);
+            const statusLabel = statusLabelForMode(
+              list.mode,
+              entry.status,
+              list.attendanceLabels,
+            );
             const pillBg = isPaid
               ? onPrimary
                 ? "rgba(134, 239, 172, 0.24)"
@@ -533,11 +796,15 @@ export function ChatListCard({
               >
                 <Pressable
                   onPress={() =>
-                    isMe
-                      ? openInlineEditor()
-                      : perms.canManageParticipants
-                        ? onOpenSheet({ mode: "edit", entry })
+                    isAttendance
+                      ? isMe
+                        ? onQuickToggleStatus(entry)
                         : onOpenSheet({ mode: "view" })
+                      : isMe
+                        ? openInlineEditor()
+                        : perms.canManageParticipants
+                          ? onOpenSheet({ mode: "edit", entry })
+                          : onOpenSheet({ mode: "view" })
                   }
                   style={styles.entryMainPress}
                   accessibilityRole="button"
@@ -598,7 +865,7 @@ export function ChatListCard({
                   }}
                   hitSlop={6}
                   accessibilityRole="button"
-                  accessibilityLabel={`Mark ${entry.name} as ${statusLabelForMode(list.mode, nextToggleStatus(entry.status, list.mode))}`}
+                  accessibilityLabel={`Mark ${entry.name} as ${statusLabelForMode(list.mode, nextToggleStatus(entry.status, list.mode), list.attendanceLabels)}`}
                   style={({ pressed }) => [
                     styles.statusPill,
                     {
@@ -689,6 +956,77 @@ export function ChatListCard({
 
           {isContribution ? (
             <>
+              {list.paymentDetails ? (
+                <View
+                  style={[
+                    styles.inlinePayToBox,
+                    {
+                      borderColor: rowBorder,
+                      backgroundColor: onPrimary
+                        ? "rgba(255,255,255,0.1)"
+                        : colors.card,
+                    },
+                  ]}
+                >
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text
+                      style={[styles.payToTitle, { color: fg }]}
+                      numberOfLines={1}
+                    >
+                      Send to {list.paymentDetails.provider} ·{" "}
+                      {list.paymentDetails.accountNumber}
+                    </Text>
+                    <Text
+                      style={[styles.payToSub, { color: muted }]}
+                      numberOfLines={1}
+                    >
+                      {list.paymentDetails.accountHolderName}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => void handleCopyPaymentNumber()}
+                    hitSlop={6}
+                    style={[
+                      styles.payCopyBtn,
+                      {
+                        backgroundColor: onPrimary
+                          ? "rgba(255,255,255,0.18)"
+                          : colors.secondary,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={copiedPayment ? "checkmark" : "copy-outline"}
+                      size={12}
+                      color={accent}
+                    />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => onOpenSheet({ mode: "pay" })}
+                    hitSlop={6}
+                    style={[
+                      styles.payCopyBtn,
+                      {
+                        backgroundColor: onPrimary ? "#FFFFFF" : colors.primary,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name="wallet-outline"
+                      size={12}
+                      color={onPrimary ? colors.primary : "#FFFFFF"}
+                    />
+                    <Text
+                      style={[
+                        styles.payCopyText,
+                        { color: onPrimary ? colors.primary : "#FFFFFF" },
+                      ]}
+                    >
+                      Pay
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
               <TextInput
                 autoFocus
                 value={amountDraft}
@@ -750,7 +1088,6 @@ export function ChatListCard({
                 ? [
                     { id: "paid" as const, label: paidLabel, icon: "checkmark-circle" as const },
                     { id: "declined" as const, label: declinedLabel, icon: "close-circle" as const },
-                    { id: "pending" as const, label: pendingLabel, icon: "time-outline" as const },
                   ]
                 : [
                     { id: "paid" as const, label: paidLabel, icon: "checkmark-circle" as const },
@@ -834,6 +1171,30 @@ export function ChatListCard({
             )}
           </Pressable>
         </View>
+      ) : isAttendance ? (
+        hiddenCount > 0 ? (
+          <View style={styles.actionsRow}>
+            <Pressable
+              disabled={busy}
+              onPress={() => onOpenSheet({ mode: "view" })}
+              accessibilityRole="button"
+              accessibilityLabel={`View all ${list.entries.length} members`}
+              style={({ pressed }) => [
+                styles.secondaryBtn,
+                {
+                  flex: 1,
+                  backgroundColor: surfaceBg,
+                  borderColor: rowBorder,
+                  opacity: pressed ? 0.78 : 1,
+                },
+              ]}
+            >
+              <Text style={[styles.secondaryBtnText, { color: fg }]}>
+                +{hiddenCount} more members
+              </Text>
+            </Pressable>
+          </View>
+        ) : null
       ) : (
         /* Compact Footer Actions */
         <View style={styles.actionsRow}>
@@ -849,7 +1210,7 @@ export function ChatListCard({
                         ? "verify"
                         : myEntry
                           ? "pay"
-                          : "view",
+                          : "add",
                   })
                 }
                 accessibilityRole="button"
@@ -867,7 +1228,9 @@ export function ChatListCard({
                     perms.canVerifyPayments &&
                     (dashboard?.awaitingVerificationCount ?? 0) > 0
                       ? "shield-checkmark-outline"
-                      : "wallet-outline"
+                      : myEntry
+                        ? "wallet-outline"
+                        : "person-add-outline"
                   }
                   size={15}
                   color={onPrimary ? colors.primary : "#FFFFFF"}
@@ -880,10 +1243,10 @@ export function ChatListCard({
                 >
                   {perms.canVerifyPayments &&
                   (dashboard?.awaitingVerificationCount ?? 0) > 0
-                    ? `Verify (${dashboard?.awaitingVerificationCount})`
+                    ? `Review (${dashboard?.awaitingVerificationCount})`
                     : myEntry
-                      ? "Submit payment"
-                      : "Open"}
+                      ? "Pay now"
+                      : "Join list"}
                 </Text>
               </Pressable>
               <Pressable
@@ -933,13 +1296,7 @@ export function ChatListCard({
                     { color: onPrimary ? colors.primary : "#FFFFFF" },
                   ]}
                 >
-                  {myEntry
-                    ? isAttendance
-                      ? "Update status"
-                      : "Update mine"
-                    : isAttendance
-                      ? "Mark attendance"
-                      : "Add me to the list"}
+                  {myEntry ? "Update mine" : "Add me to the list"}
                 </Text>
               </Pressable>
 
@@ -1038,6 +1395,24 @@ const styles = StyleSheet.create({
     height: 4.5,
     borderRadius: 999,
     overflow: "hidden",
+  },
+  segmentedTrack: {
+    flexDirection: "row",
+  },
+  attendanceQuickBtn: {
+    flex: 1,
+    height: 36,
+    borderRadius: 11,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+  },
+  attendanceQuickText: {
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
   },
   progressFill: {
     height: "100%",
@@ -1191,6 +1566,41 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontFamily: "Inter_600SemiBold",
   },
+  inlineShareBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  inlineShareTitle: {
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
+  },
+  inlineShareSub: {
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+  },
+  inlineStepper: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  inlineStepBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  inlineStepVal: {
+    minWidth: 18,
+    textAlign: "center",
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+  },
   presetRow: {
     flexDirection: "row",
     gap: 6,
@@ -1269,5 +1679,42 @@ const styles = StyleSheet.create({
   secondaryBtnText: {
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
+  },
+  payToStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingTop: 7,
+    marginTop: 2,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  inlinePayToBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  payToTitle: {
+    fontSize: 11.5,
+    fontFamily: "Inter_700Bold",
+  },
+  payToSub: {
+    fontSize: 10.5,
+    fontFamily: "Inter_500Medium",
+  },
+  payCopyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 8,
+    height: 24,
+    borderRadius: 999,
+  },
+  payCopyText: {
+    fontSize: 10.5,
+    fontFamily: "Inter_700Bold",
   },
 });

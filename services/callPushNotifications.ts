@@ -2,35 +2,31 @@ import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 
+import { configureNotificationEngine } from "@/services/notificationEngine";
 import { api } from "@/utils/apiClient";
-
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
 
 /**
  * Registers this device for "incoming call" push alerts and sends the token
- * to the backend. Best-effort: calls still ring live over the socket while
- * the app is foregrounded, this only reaches a backgrounded app.
+ * to the backend. Uses the unified notificationEngine so channels and
+ * foreground handlers never conflict across modules.
  */
 export async function registerForCallPushToken(): Promise<void> {
   try {
-    if (Platform.OS === "android") {
-      await Notifications.setNotificationChannelAsync("calls", {
-        name: "Calls",
-        importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 250, 250, 250],
+    await configureNotificationEngine();
+    let settings = await Notifications.getPermissionsAsync();
+    if (!settings.granted) {
+      settings = await Notifications.requestPermissionsAsync({
+        ios: {
+          allowAlert: true,
+          allowBadge: true,
+          allowSound: true,
+        },
       });
     }
-    let settings = await Notifications.getPermissionsAsync();
-    if (!settings.granted) settings = await Notifications.requestPermissionsAsync();
     if (!settings.granted) return;
-    const projectId = Constants.expoConfig?.extra?.eas?.projectId as string | undefined;
+    const projectId =
+      Constants.easConfig?.projectId ??
+      (Constants.expoConfig?.extra?.eas?.projectId as string | undefined);
     const { data: token } = await Notifications.getExpoPushTokenAsync(
       projectId ? { projectId } : undefined,
     );

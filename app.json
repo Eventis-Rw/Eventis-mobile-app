@@ -75,7 +75,10 @@
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.VIBRATE",
+        "android.permission.USE_FULL_SCREEN_INTENT"
       ],
       "package": "com.nzizaprince5.mobile",
       "softwareKeyboardLayoutMode": "resize"
@@ -163,7 +166,18 @@
       "expo-image",
       "expo-status-bar",
       "expo-asset",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "color": "#0284C7",
+          "defaultChannel": "messages",
+          "enableRemoteNotifications": true,
+          "enableBackgroundRemoteNotifications": true,
+          "sounds": [
+            "./assets/sounds/eventis_ringtone.wav"
+          ]
+        }
+      ],
       [
         "expo-build-properties",
         {

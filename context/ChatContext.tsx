@@ -15,9 +15,17 @@ import { AppState, Linking, Platform, Share } from "react-native";
 import { io, type Socket } from "socket.io-client";
 
 import { useAuth } from "@/context/AuthContext";
+import { useNotificationsOptional } from "@/context/NotificationsContext";
 import { createApiChatService, resolveAvatarUrl } from "@/services/apiChatService";
 import {
+  getCachedDeviceNotificationPrefs,
+  presentBackgroundChatNotification,
+  setActiveNotificationConversation,
+  syncAppBadgeCount,
+} from "@/services/notificationEngine";
+import {
   mapApiChatList,
+  stripChatListTags,
   type ApiChatListPayload,
   type ChatListEntry,
   type CreateChatListInput,
@@ -28,6 +36,7 @@ import {
   type UpdateChatListSettingsInput,
   type UpsertChatListEntryInput,
 } from "@/utils/chatLists";
+import { parseGroupCallInvite } from "@/utils/groupCallInvite";
 import {
   chatMessagePreview,
   chatService,
@@ -105,7 +114,9 @@ interface IncomingRealtimeActivity {
 function realtimePreview(payload: IncomingRealtimeMessage) {
   const content = payload.content?.trim();
   if (content) {
-    const clean = stripRichMessageTags(stripGroupCallTag(content));
+    const clean = stripChatListTags(
+      stripRichMessageTags(stripGroupCallTag(content)),
+    );
     if (extractSharedEventId(clean)) return "📅 Shared an event";
     return clean || "New message";
   }
@@ -367,11 +378,32 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const dismissContactJoined = useCallback(() => setContactJoined(null), []);
   const activeConversation = useRef<string | null>(null);
   const conversationsRef = useRef<ChatConversation[]>(conversations);
+  const contactsRef = useRef<ChatContact[]>(contacts);
+  const notificationsCtx = useNotificationsOptional();
   useEffect(() => {
     conversationsRef.current = conversations;
   }, [conversations]);
+  useEffect(() => {
+    contactsRef.current = contacts;
+  }, [contacts]);
+
+  // Keep OS app icon badge (iOS & Android launchers) in sync with real unread count
+  useEffect(() => {
+    if (!user) {
+      void syncAppBadgeCount(0);
+      return;
+    }
+    const chatUnread = conversations.reduce(
+      (sum, c) => sum + (c.muted ? 0 : Math.max(0, c.unreadCount || 0)),
+      0,
+    );
+    const generalUnread = Math.max(0, notificationsCtx?.unreadCount ?? 0);
+    void syncAppBadgeCount(chatUnread + generalUnread);
+  }, [conversations, notificationsCtx?.unreadCount, user]);
+
   const setActiveConversation = useCallback((id: string | null) => {
     activeConversation.current = id;
+    setActiveNotificationConversation(id);
     if (id) setNotification(current => current?.conversationId === id ? null : current);
   }, []);
   const dismissNotification = useCallback((expected?: NonNullable<ChatContextValue["notification"]>) => {
@@ -1392,13 +1424,47 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           void markConversationRead(conversationId).catch(() => undefined);
         } else {
           if (payload.id) socket?.emit("chat:receipt:delivered", { conversationId, messageId: payload.id });
-          if (!muted) {
+          // Group call invites are handled directly by CallContext (ringtone + MAX-priority incoming call alert);
+          // skip firing a duplicate chat message notification on top of the incoming call.
+          if (!muted && !parseGroupCallInvite(payload.content)) {
             const text = realtimePreview(payload);
-            setNotification(previous => ({
-              conversationId, senderId: payload.senderId, text,
-              previews: previous?.conversationId === conversationId
-                ? [...(previous.previews ?? [previous.text]), text].slice(-3) : [text],
-            }));
+            const convo = conversationsRef.current.find(
+              (c) => c.id === conversationId,
+            );
+            const isGroup = convo?.isGroup === true;
+            const senderContact = payload.senderId
+              ? contactsRef.current.find((c) => c.id === payload.senderId)
+              : undefined;
+            const convoContact = convo
+              ? contactsRef.current.find((c) => c.id === convo.contactId)
+              : undefined;
+            const senderName = senderContact?.name || convoContact?.name;
+            const title = isGroup
+              ? convo?.title || convoContact?.name || "Group chat"
+              : senderName || "New message";
+
+            if (AppState.currentState !== "active") {
+              // Phone is locked or app is backgrounded -> deliver native lock-screen alert
+              void presentBackgroundChatNotification({
+                messageId: payload.id,
+                conversationId,
+                title,
+                body: payload.content || text,
+                senderName,
+                isGroup,
+                userId: user.id,
+              });
+            } else if (getCachedDeviceNotificationPrefs().inAppBanners) {
+              setNotification((previous) => ({
+                conversationId,
+                senderId: payload.senderId,
+                text,
+                previews:
+                  previous?.conversationId === conversationId
+                    ? [...(previous.previews ?? [previous.text]), text].slice(-3)
+                    : [text],
+              }));
+            }
           }
         }
       }

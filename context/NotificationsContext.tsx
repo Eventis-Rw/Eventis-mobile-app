@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState } from "react-native";
 
 import { useAuth } from "@/context/AuthContext";
+import { subscribeForegroundPush } from "@/services/notificationEngine";
 import {
   fetchNotifications,
   markAllNotificationsRead,
@@ -109,11 +110,15 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     const id = setInterval(() => {
       void refresh();
     }, POLL_INTERVAL_MS);
+    const unsubPush = subscribeForegroundPush(() => {
+      void refresh();
+    });
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "active") void refresh();
     });
     return () => {
       clearInterval(id);
+      unsubPush();
       sub.remove();
     };
   }, [enabled, refresh]);
