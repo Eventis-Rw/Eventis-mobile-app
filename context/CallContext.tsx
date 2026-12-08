@@ -43,6 +43,12 @@ import {
   prepareLiveMedia,
   stopLiveMedia,
 } from "@/services/liveMedia";
+import {
+  configureNotificationEngine,
+  dismissIncomingCallNotification,
+  NOTIFICATION_ACTIONS,
+  presentIncomingCallNotification,
+} from "@/services/notificationEngine";
 import { API_BASE, api, getToken } from "@/utils/apiClient";
 import {
   formatGroupCallInvite,
@@ -428,6 +434,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const callKitCallIdRef = useRef<string | null>(null);
   const callKitUuidRef = useRef<string | null>(null);
   const callKitAnsweredByNativeRef = useRef(false);
+  const activeIncomingNotifCallIdRef = useRef<string | null>(null);
 
   const clearPreviewTimers = useCallback(() => {
     for (const timer of previewTimersRef.current.splice(0)) clearTimeout(timer);
@@ -493,17 +500,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
   useCallTones(toneMode, speakerEnabled, incomingRingMeta);
 
-  // Ensure Android has a high-priority incoming calls notification channel with default phone ring/alert sound.
+  // Ensure notification engine, Android MAX-priority incoming_calls channel, and Answer/Decline actions are registered.
   useEffect(() => {
-    if (Platform.OS !== "android") return;
-    void Notifications.setNotificationChannelAsync("incoming_calls", {
-      name: "Incoming Calls",
-      importance: Notifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 650, 850, 650],
-      enableVibrate: true,
-      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-      bypassDnd: true,
-    }).catch(() => {});
+    if (Platform.OS === "web") return;
+    void configureNotificationEngine().catch(() => {});
   }, []);
 
   const sendSignal = useCallback(
@@ -613,6 +613,11 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
   const cleanup = useCallback(async () => {
     clearPreviewTimers();
+    const notifCallId = activeIncomingNotifCallIdRef.current ?? callRef.current?.id;
+    activeIncomingNotifCallIdRef.current = null;
+    if (notifCallId) {
+      void dismissIncomingCallNotification(notifCallId);
+    }
     const nativeUuid = callKitUuidRef.current;
     callKitCallIdRef.current = null;
     callKitUuidRef.current = null;
@@ -1128,6 +1133,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     async (status: "REJECTED" | "CANCELLED" | "ENDED") => {
       const active = callRef.current;
       if (!active) return;
+      if (activeIncomingNotifCallIdRef.current === active.id) {
+        activeIncomingNotifCallIdRef.current = null;
+      }
+      void dismissIncomingCallNotification(active.id);
 
       // Group / LiveKit call OR Expo Go preview: leaving cleanly closes the overlay locally.
       if (active.isGroup || active.isPreview) {
@@ -1624,6 +1633,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const acceptCall = useCallback(async () => {
     const active = callRef.current;
     if (!active || active.direction !== "incoming") return;
+    if (activeIncomingNotifCallIdRef.current === active.id) {
+      activeIncomingNotifCallIdRef.current = null;
+    }
+    void dismissIncomingCallNotification(active.id);
     const defaultSpeaker = active.type === "VIDEO";
     setSpeakerEnabled(defaultSpeaker);
     setCameraEnabled(active.type === "VIDEO");
@@ -2317,6 +2330,22 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             peerAvatar: contact?.avatarUrl,
             peerRinging: true,
           });
+          // When phone is locked/backgrounded (and native iOS CallKit isn't already showing the system call screen),
+          // fire a MAX-priority lock-screen incoming-call notification with Answer / Decline buttons.
+          if (
+            AppState.currentState !== "active" &&
+            !(Platform.OS === "ios" && isNativeCallRingAvailable)
+          ) {
+            activeIncomingNotifCallIdRef.current = incoming.id;
+            void presentIncomingCallNotification({
+              callId: incoming.id,
+              conversationId: incoming.conversationId,
+              callerName: contact?.name || fallbackName,
+              callType: incoming.type,
+              isGroup: false,
+              userId: user.id,
+            });
+          }
           // Acknowledge receipt to the caller so their screen transitions from "Calling…" to "Ringing…".
           void handlers
             .sendSignal(incoming.id, { type: "ringing" })
@@ -2351,8 +2380,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           const avatar = isGroupConv
             ? conversation?.avatarUrl
             : sender?.avatarUrl;
+          const groupCallId = `group-${invite.roomName}`;
           socketHandlersRef.current.updateCall({
-            id: `group-${invite.roomName}`,
+            id: groupCallId,
             conversationId: payload.conversationId,
             callerId: payload.senderId || "",
             type: invite.type,
@@ -2366,6 +2396,21 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             roomName: invite.roomName,
             peerRinging: true,
           });
+          if (
+            AppState.currentState !== "active" &&
+            !(Platform.OS === "ios" && isNativeCallRingAvailable)
+          ) {
+            activeIncomingNotifCallIdRef.current = groupCallId;
+            void presentIncomingCallNotification({
+              callId: groupCallId,
+              conversationId: payload.conversationId,
+              callerName: title,
+              callType: invite.type,
+              isGroup: true,
+              roomName: invite.roomName,
+              userId: user.id,
+            });
+          }
         },
       );
 
@@ -2408,6 +2453,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
               updated.status,
             )
           ) {
+            void dismissIncomingCallNotification(updated.id);
             void untrackPendingCallId(updated.id);
             if (updated.status === "MISSED") {
               void chatRef.current
@@ -2442,9 +2488,24 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(timer);
   }, [call?.id, call?.isGroup, call?.isPreview, call?.status, call?.connectionState, syncActiveCallStatus]);
 
+  const callNotificationActionsRef = useRef({ acceptCall, finish });
+  callNotificationActionsRef.current = { acceptCall, finish };
+
   const presentIncomingCallFromPush = useCallback(
-    async (callId: string) => {
-      if (!user || user.isDemo || callRef.current) return;
+    async (callId: string, autoAccept = false) => {
+      if (!user || user.isDemo) return;
+      if (callRef.current) {
+        if (
+          autoAccept &&
+          callRef.current.id === callId &&
+          callRef.current.direction === "incoming" &&
+          callRef.current.status === "RINGING"
+        ) {
+          void callNotificationActionsRef.current.acceptCall();
+        }
+        return;
+      }
+      if (callId.startsWith("group-")) return;
       try {
         const latest = await api.get<ChatCall & { service?: CallService }>(
           `/api/v1/chat/calls/${callId}`,
@@ -2468,6 +2529,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           peerRinging: true,
         });
         void sendSignal(latest.id, { type: "ringing" }).catch(() => {});
+        if (autoAccept) {
+          void callNotificationActionsRef.current.acceptCall();
+        }
       } catch {
         // The call may already have ended by the time the notification was tapped.
       }
@@ -2477,18 +2541,69 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (Platform.OS === "web") return;
-    const handledIds = new Set<string>();
+    const handledKeys = new Set<string>();
     const handle = (
       response: Notifications.NotificationResponse | null | undefined,
     ) => {
       const id = response?.notification?.request?.identifier;
-      if (!id || handledIds.has(id)) return;
-      handledIds.add(id);
+      const actionId = response?.actionIdentifier ?? "";
+      const key = `${id}:${actionId}`;
+      if (!id || handledKeys.has(key)) return;
+      handledKeys.add(key);
       const data = response?.notification?.request?.content?.data as
-        | { type?: string; callId?: string }
+        | {
+            type?: string;
+            callId?: string;
+            conversationId?: string;
+            callType?: "VOICE" | "VIDEO";
+            isGroup?: boolean;
+            roomName?: string;
+          }
         | undefined;
-      if (data?.type === "incoming_call" && data.callId)
-        void presentIncomingCallFromPush(data.callId);
+      if (data?.type !== "incoming_call" || !data.callId) return;
+
+      void dismissIncomingCallNotification(data.callId);
+
+      // Lock-screen Decline button: stop live ringing immediately if app is alive in memory.
+      if (actionId === NOTIFICATION_ACTIONS.DECLINE_CALL) {
+        if (callRef.current?.id === data.callId) {
+          void callNotificationActionsRef.current.finish("REJECTED");
+        }
+        return;
+      }
+
+      const wantsAutoAccept = actionId === NOTIFICATION_ACTIONS.ANSWER_CALL;
+
+      // Group call invite tapped / answered from lock screen while app was warm
+      if (
+        data.isGroup &&
+        data.roomName &&
+        data.conversationId &&
+        !callRef.current
+      ) {
+        const conv = chatRef.current.getConversation(data.conversationId);
+        updateCall({
+          id: data.callId,
+          conversationId: data.conversationId,
+          callerId: "",
+          type: data.callType === "VIDEO" ? "VIDEO" : "VOICE",
+          status: "RINGING",
+          startedAt: new Date().toISOString(),
+          service: "EVENTIS",
+          direction: "incoming",
+          peerName: conv?.title || "Group call",
+          peerAvatar: conv?.avatarUrl,
+          isGroup: true,
+          roomName: data.roomName,
+          peerRinging: true,
+        });
+        if (wantsAutoAccept) {
+          void callNotificationActionsRef.current.acceptCall();
+        }
+        return;
+      }
+
+      void presentIncomingCallFromPush(data.callId, wantsAutoAccept);
     };
     void Notifications.getLastNotificationResponseAsync()
       .then(handle)
@@ -2496,7 +2611,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     const subscription =
       Notifications.addNotificationResponseReceivedListener(handle);
     return () => subscription.remove();
-  }, [presentIncomingCallFromPush]);
+  }, [presentIncomingCallFromPush, updateCall]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {

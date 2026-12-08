@@ -431,6 +431,76 @@ export async function presentBackgroundChatNotification(input: {
 }
 
 /**
+ * Fires a MAX-priority lock-screen Incoming Call notification (with Answer & Decline
+ * buttons) when a 1-on-1 or group call arrives while the phone is locked/backgrounded.
+ */
+export async function presentIncomingCallNotification(input: {
+  callId: string;
+  conversationId: string;
+  callerName: string;
+  callType: "VOICE" | "VIDEO";
+  isGroup?: boolean;
+  roomName?: string;
+  userId?: string;
+}): Promise<void> {
+  if (!supportsNativeNotifications) return;
+  if (AppState.currentState === "active") return;
+  try {
+    const Notifications = await import("expo-notifications");
+    const kindLabel = input.isGroup
+      ? input.callType === "VIDEO"
+        ? "Incoming group video call"
+        : "Incoming group voice call"
+      : input.callType === "VIDEO"
+        ? "Incoming video call"
+        : "Incoming voice call";
+    await Notifications.scheduleNotificationAsync({
+      identifier: `call_${input.callId}`,
+      content: {
+        title: input.callerName || "Incoming call",
+        body: kindLabel,
+        sound: "default",
+        sticky: true,
+        categoryIdentifier: NOTIFICATION_CATEGORIES.INCOMING_CALL,
+        data: {
+          type: "incoming_call",
+          callId: input.callId,
+          conversationId: input.conversationId,
+          callType: input.callType,
+          isGroup: Boolean(input.isGroup),
+          ...(input.roomName ? { roomName: input.roomName } : {}),
+          ...(input.userId ? { userId: input.userId } : {}),
+        },
+      },
+      trigger:
+        Platform.OS === "android"
+          ? { channelId: NOTIFICATION_CHANNELS.INCOMING_CALLS }
+          : null,
+    });
+  } catch {
+    // Best-effort
+  }
+}
+
+/**
+ * Dismisses the lock-screen Incoming Call notification as soon as the call
+ * is answered, declined, cancelled, or ended.
+ */
+export async function dismissIncomingCallNotification(
+  callId: string,
+): Promise<void> {
+  if (!supportsNativeNotifications || !callId) return;
+  try {
+    const Notifications = await import("expo-notifications");
+    await Notifications.dismissNotificationAsync(`call_${callId}`).catch(
+      () => {},
+    );
+  } catch {
+    // ignore
+  }
+}
+
+/**
  * Dismisses all delivered OS lock-screen / tray notifications belonging to a conversation
  * as soon as the user opens or marks that conversation read.
  */

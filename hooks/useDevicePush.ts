@@ -119,9 +119,11 @@ export function useDevicePush(userId?: string) {
         typeof data.callId === "string" &&
         data.callId
       ) {
-        await api
-          .post(`/api/v1/chat/calls/${data.callId}/decline`, {})
-          .catch(() => {});
+        if (!data.callId.startsWith("group-")) {
+          await api
+            .patch(`/api/v1/chat/calls/${data.callId}`, { status: "REJECTED" })
+            .catch(() => {});
+        }
         await n.dismissNotificationAsync(notifId).catch(() => {});
         return;
       }
