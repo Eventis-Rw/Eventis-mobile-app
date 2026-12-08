@@ -1136,6 +1136,18 @@ export class MockChatService implements ChatService {
     if (title.length < 2) throw new Error("Enter a list title.");
     const mode = input.mode ?? "contribution";
     const isAttendance = mode === "attendance";
+    if (!isAttendance) {
+      if (input.selfAmount !== undefined && input.selfAmount < 0) {
+        throw new Error("Contribution amount cannot be negative.");
+      }
+      if (
+        input.initialMembers?.some(
+          (m) => m.amount !== undefined && m.amount < 0,
+        )
+      ) {
+        throw new Error("Member contribution amounts cannot be negative.");
+      }
+    }
     const creatorUserId = input.selfUserId || DEMO_SELF_ID;
     const shareUnit =
       mode === "ikibina" && input.ikibina?.amountPerMember
@@ -1248,6 +1260,13 @@ export class MockChatService implements ChatService {
     list: ResolvedChatList,
     input: UpsertChatListEntryInput,
   ): Promise<ChatMessage> {
+    if (
+      list.mode !== "attendance" &&
+      input.amount !== undefined &&
+      input.amount < 0
+    ) {
+      throw new Error("Contribution amount cannot be negative.");
+    }
     const content = encodeChatListOp(
       {
         listId: list.id,
@@ -1273,6 +1292,13 @@ export class MockChatService implements ChatService {
     entry: ChatListEntry,
     patch: UpdateChatListEntryInput,
   ): Promise<ChatMessage> {
+    if (
+      list.mode !== "attendance" &&
+      patch.amount !== undefined &&
+      patch.amount < 0
+    ) {
+      throw new Error("Contribution amount cannot be negative.");
+    }
     const content = encodeChatListOp(
       {
         listId: list.id,

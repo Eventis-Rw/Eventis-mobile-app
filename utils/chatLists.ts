@@ -816,6 +816,123 @@ export function paymentMethodLabel(method: ListPaymentMethod): string {
   return "Mobile Money";
 }
 
+export type RwandaMobileAccountKind = "phone" | "code";
+
+export type PaymentValidationResult =
+  | { valid: true; normalizedAccount: string }
+  | { valid: false; error: string };
+
+export const RWANDA_BANK_DIGIT_HINTS: Record<string, string> = {
+  "Bank of Kigali": "15 digits (e.g. 000400012345678)",
+  "Equity Bank": "13 digits (e.g. 4002100123456)",
+  "I&M Bank": "10–16 digits",
+  "BPR Bank": "11–16 digits",
+  "Access Bank": "10–16 digits",
+  "NCBA Bank": "10–16 digits",
+};
+
+/**
+ * Validates Rwandan payment details strictly before publishing a Contribution or Group Savings list:
+ * - Mobile Money Phone: digits only, exactly 10 digits (MTN: 078/079, Airtel: 072/073)
+ * - Mobile Money Code: telecom-specific pay/merchant code, 4–16 alphanumeric characters (letters + digits allowed)
+ * - Bank Account: digits only, 10–16 digits following Rwandan bank account format
+ */
+export function validateRwandaPaymentDetails(input: {
+  method: ListPaymentMethod;
+  provider: string;
+  mobileAccountKind?: RwandaMobileAccountKind;
+  accountNumber: string;
+  accountHolderName: string;
+}): PaymentValidationResult {
+  const provider = input.provider.trim();
+  const holder = input.accountHolderName.trim();
+  const rawAccount = input.accountNumber.trim();
+
+  if (!provider) {
+    return { valid: false, error: "Select a payment provider." };
+  }
+  if (holder.length < 2) {
+    return { valid: false, error: "Enter the receiver name." };
+  }
+  if (!rawAccount) {
+    return {
+      valid: false,
+      error:
+        input.method === "bank_account"
+          ? "Enter the bank account number (digits only)."
+          : input.mobileAccountKind === "code"
+            ? `Enter the ${provider} merchant/pay code.`
+            : `Enter a 10-digit ${provider} phone number.`,
+    };
+  }
+
+  if (input.method === "bank_account") {
+    if (/[^\d]/.test(rawAccount)) {
+      return {
+        valid: false,
+        error: "Bank account number must contain digits only.",
+      };
+    }
+    if (rawAccount.length < 10 || rawAccount.length > 16) {
+      return {
+        valid: false,
+        error: "Enter a valid Rwandan bank account number (10 to 16 digits).",
+      };
+    }
+    return { valid: true, normalizedAccount: rawAccount };
+  }
+
+  const isMtn = /mtn|momo/i.test(provider);
+  const isAirtel = /airtel/i.test(provider);
+  const kind: RwandaMobileAccountKind =
+    input.mobileAccountKind ??
+    (/[A-Za-z]/.test(rawAccount) || rawAccount.length < 10 ? "code" : "phone");
+
+  if (kind === "phone") {
+    if (/[^\d]/.test(rawAccount)) {
+      return {
+        valid: false,
+        error: "Phone number must contain digits only (no spaces or letters).",
+      };
+    }
+    if (rawAccount.length !== 10) {
+      return {
+        valid: false,
+        error: "Rwandan phone number must be exactly 10 digits.",
+      };
+    }
+    if (isMtn && !/^07[89]\d{7}$/.test(rawAccount)) {
+      return {
+        valid: false,
+        error: "MTN MoMo number must be 10 digits starting with 078 or 079.",
+      };
+    }
+    if (isAirtel && !/^07[23]\d{7}$/.test(rawAccount)) {
+      return {
+        valid: false,
+        error: "Airtel Money number must be 10 digits starting with 072 or 073.",
+      };
+    }
+    if (!isMtn && !isAirtel && !/^07[2389]\d{7}$/.test(rawAccount)) {
+      return {
+        valid: false,
+        error: "Enter a valid 10-digit Rwandan mobile money number (078/079/073/072).",
+      };
+    }
+    return { valid: true, normalizedAccount: rawAccount };
+  }
+
+  // Mobile Money Merchant / Pay Code (alphanumeric characters allowed, adapts to telecom)
+  const normalizedCode = rawAccount.replace(/\s+/g, "").toUpperCase();
+  if (!/^[A-Z0-9]{4,16}$/.test(normalizedCode)) {
+    return {
+      valid: false,
+      error: `${provider} code must be 4 to 16 letters or digits.`,
+    };
+  }
+  return { valid: true, normalizedAccount: normalizedCode };
+}
+
 export type ListPayOption = {
   id: string;
   brand: "mtn" | "airtel" | "bank" | "other";
@@ -853,10 +970,19 @@ export function buildListPayOptions(
     amount && Number.isFinite(amount) && amount > 0 ? Math.round(amount) : undefined;
   const amtPart = roundedAmount ? `*${roundedAmount}` : "";
   const isRawUssd = cleanAccount.startsWith("*") && cleanAccount.endsWith("#");
+  const isAlphanumericCode =
+    /^[A-Za-z0-9]{4,16}$/.test(cleanAccount) &&
+    (/[A-Za-z]/.test(cleanAccount) || cleanAccount.length !== 10);
   const localDigits = normalizeRwandaPhoneDigits(cleanAccount);
-  const isMtnPhone = /^07[89]\d{7}$/.test(localDigits);
-  const isAirtelPhone = /^07[23]\d{7}$/.test(localDigits);
-  const isShortCode = /^\d{4,8}$/.test(localDigits);
+  const isMtnPhone = !isAlphanumericCode && /^07[89]\d{7}$/.test(localDigits);
+  const isAirtelPhone =
+    !isAlphanumericCode && /^07[23]\d{7}$/.test(localDigits);
+  const isNumericShortCode = !isAlphanumericCode && /^\d{4,8}$/.test(localDigits);
+  const codeToken = isAlphanumericCode
+    ? cleanAccount.toUpperCase()
+    : isNumericShortCode
+      ? localDigits
+      : "";
 
   if (details.method === "mobile_money") {
     const isMtn =
@@ -869,8 +995,8 @@ export function buildListPayOptions(
         ? cleanAccount
         : isMtnPhone
           ? `*182*1*1*${localDigits}${amtPart}#`
-          : isShortCode
-            ? `*182*8*1*${localDigits}${amtPart}#`
+          : codeToken
+            ? `*182*8*1*${codeToken}${amtPart}#`
             : "*182#";
       return [
         {
@@ -901,8 +1027,8 @@ export function buildListPayOptions(
         ? cleanAccount
         : isAirtelPhone
           ? `*500*1*1*${localDigits}${amtPart}#`
-          : isShortCode
-            ? `*185*9*${localDigits}${amtPart}#`
+          : codeToken
+            ? `*185*9*${codeToken}${amtPart}#`
             : "*500#";
       return [
         {

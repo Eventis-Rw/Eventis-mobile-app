@@ -802,6 +802,27 @@ export class ApiChatService implements ChatService {
     if (title.length < 2) throw new Error("Enter a list title.");
     const mode = input.mode ?? "contribution";
     const isAttendance = mode === "attendance";
+    if (!isAttendance) {
+      if (input.selfAmount !== undefined && input.selfAmount < 0) {
+        throw new Error("Contribution amount cannot be negative.");
+      }
+      if (input.targetAmount !== undefined && input.targetAmount < 0) {
+        throw new Error("Target amount cannot be negative.");
+      }
+      if (
+        input.ikibina?.amountPerMember !== undefined &&
+        input.ikibina.amountPerMember <= 0
+      ) {
+        throw new Error("Amount per share must be greater than zero.");
+      }
+      if (
+        input.initialMembers?.some(
+          (m) => m.amount !== undefined && m.amount < 0,
+        )
+      ) {
+        throw new Error("Member contribution amounts cannot be negative.");
+      }
+    }
     const currency = (input.currency || "RWF").toUpperCase();
     const targetAmount =
       !isAttendance && input.targetAmount && input.targetAmount > 0
@@ -952,6 +973,9 @@ export class ApiChatService implements ChatService {
     input: UpsertChatListEntryInput,
   ): Promise<ChatMessage> {
     const isAttendance = list.mode === "attendance";
+    if (!isAttendance && input.amount !== undefined && input.amount < 0) {
+      throw new Error("Contribution amount cannot be negative.");
+    }
     const safeAmount = isAttendance ? undefined : input.amount;
     const isSelf = !input.userId || input.userId === this.currentUserId();
     if (list.source === "api") {
@@ -1013,6 +1037,13 @@ export class ApiChatService implements ChatService {
     entry: ChatListEntry,
     patch: UpdateChatListEntryInput,
   ): Promise<ChatMessage> {
+    if (
+      list.mode !== "attendance" &&
+      patch.amount !== undefined &&
+      patch.amount < 0
+    ) {
+      throw new Error("Contribution amount cannot be negative.");
+    }
     if (list.source === "api") {
       try {
         const message = await api.patch<ApiMessage>(

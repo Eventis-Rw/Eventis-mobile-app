@@ -938,3 +938,92 @@ test("Group Savings calculates member expected amounts from number of shares × 
   assert.equal(byId.e3.expectedAmount, 30000);
   assert.equal(live.ikibinaDashboard.totalExpected, 60000);
 });
+
+test("validates Rwandan 10-digit phones, alphanumeric telecom codes, and digits-only bank numbers", () => {
+  // Valid MTN 10-digit phone (078 / 079)
+  assert.equal(
+    chatLists.validateRwandaPaymentDetails({
+      method: "mobile_money",
+      provider: "MTN MoMo",
+      mobileAccountKind: "phone",
+      accountNumber: "0788123456",
+      accountHolderName: "Pacific",
+    }).valid,
+    true,
+  );
+  // Reject Airtel prefix on MTN MoMo
+  assert.equal(
+    chatLists.validateRwandaPaymentDetails({
+      method: "mobile_money",
+      provider: "MTN MoMo",
+      mobileAccountKind: "phone",
+      accountNumber: "0738123456",
+      accountHolderName: "Pacific",
+    }).valid,
+    false,
+  );
+  // Reject non-digits or wrong length on phone
+  assert.equal(
+    chatLists.validateRwandaPaymentDetails({
+      method: "mobile_money",
+      provider: "Airtel Money",
+      mobileAccountKind: "phone",
+      accountNumber: "073812345",
+      accountHolderName: "Pacific",
+    }).valid,
+    false,
+  );
+  // Valid Airtel 10-digit phone (072 / 073)
+  assert.equal(
+    chatLists.validateRwandaPaymentDetails({
+      method: "mobile_money",
+      provider: "Airtel Money",
+      mobileAccountKind: "phone",
+      accountNumber: "0738123456",
+      accountHolderName: "Pacific",
+    }).valid,
+    true,
+  );
+  // Valid mixed alphanumeric telecom merchant/pay code
+  const codeCheck = chatLists.validateRwandaPaymentDetails({
+    method: "mobile_money",
+    provider: "MTN MoMo",
+    mobileAccountKind: "code",
+    accountNumber: "mt123ab",
+    accountHolderName: "Kigali Group",
+  });
+  assert.equal(codeCheck.valid, true);
+  assert.equal(codeCheck.normalizedAccount, "MT123AB");
+  const codeOpts = chatLists.buildListPayOptions(
+    {
+      method: "mobile_money",
+      provider: "MTN MoMo",
+      accountNumber: codeCheck.normalizedAccount,
+      accountHolderName: "Kigali Group",
+      currency: "RWF",
+    },
+    10000,
+    "RWF",
+  );
+  assert.equal(codeOpts[0].ussdCode, "*182*8*1*MT123AB*10000#");
+
+  // Bank: digits only, 10-16 digits
+  assert.equal(
+    chatLists.validateRwandaPaymentDetails({
+      method: "bank_account",
+      provider: "Bank of Kigali",
+      accountNumber: "000400012345678",
+      accountHolderName: "Kigali Savings",
+    }).valid,
+    true,
+  );
+  assert.equal(
+    chatLists.validateRwandaPaymentDetails({
+      method: "bank_account",
+      provider: "Bank of Kigali",
+      accountNumber: "00040-00123-78",
+      accountHolderName: "Kigali Savings",
+    }).valid,
+    false,
+  );
+});

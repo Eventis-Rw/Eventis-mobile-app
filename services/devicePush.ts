@@ -2,6 +2,10 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import { Platform } from "react-native";
 import {
+  configureNotificationEngine,
+  syncAppBadgeCount,
+} from "@/services/notificationEngine";
+import {
   registerPushToken,
   removePushToken,
 } from "@/services/notificationService";
@@ -34,18 +38,7 @@ export async function syncDevicePush(
     return;
 
   const notifications = await import("expo-notifications");
-  if (Platform.OS === "android") {
-    await notifications.setNotificationChannelAsync("eventis", {
-      name: "Eventis notifications",
-      importance: notifications.AndroidImportance.HIGH,
-      lockscreenVisibility: notifications.AndroidNotificationVisibility.PRIVATE,
-    });
-    await notifications.setNotificationChannelAsync("calls", {
-      name: "Calls",
-      importance: notifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 250, 250, 250],
-    });
-  }
+  await configureNotificationEngine();
   let permission = await notifications.getPermissionsAsync();
   if (permission.status === "undetermined" && askPermission && active()) {
     permission = await notifications.requestPermissionsAsync();
@@ -91,4 +84,5 @@ export async function unregisterDevicePush() {
   await pendingWrite.catch(() => {});
   const token = await AsyncStorage.getItem(STORAGE_KEY);
   if (token) await forgetDeviceToken(token);
+  await syncAppBadgeCount(0);
 }

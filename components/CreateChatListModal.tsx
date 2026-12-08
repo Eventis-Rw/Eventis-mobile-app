@@ -26,13 +26,16 @@ import {
   attendanceLabelsOf,
   formatListAmount,
   parseIsoDate,
+  RWANDA_BANK_DIGIT_HINTS,
   todayIsoDate,
+  validateRwandaPaymentDetails,
   type ChatListEntryStatus,
   type CreateChatListInput,
   type IkibinaFrequency,
   type ListPaymentDetails,
   type ListPaymentMethod,
   type ResolvedChatList,
+  type RwandaMobileAccountKind,
   type UpdateChatListSettingsInput,
 } from "@/utils/chatLists";
 
@@ -287,10 +290,12 @@ export function CreateChatListModal({
   const [rules, setRules] = useState("");
   const [payoutRotationEnabled, setPayoutRotationEnabled] = useState(false);
 
-  // Optional collapsible: Bank / Mobile Money details (Contribution & Group Savings)
-  const [paymentOpen, setPaymentOpen] = useState(false);
+  // Mandatory Bank / Mobile Money details (Contribution & Group Savings)
+  const [paymentOpen, setPaymentOpen] = useState(true);
   const [paymentMethod, setPaymentMethod] =
     useState<ListPaymentMethod>("mobile_money");
+  const [mobileAccountKind, setMobileAccountKind] =
+    useState<RwandaMobileAccountKind>("phone");
   const [provider, setProvider] = useState("MTN MoMo");
   const [accountNumber, setAccountNumber] = useState("");
   const [accountHolderName, setAccountHolderName] = useState("");
@@ -351,15 +356,22 @@ export function CreateChatListModal({
         ),
       );
       const pd = editingList.paymentDetails;
-      setPaymentOpen(Boolean(pd) || focusSection === "payment");
+      setPaymentOpen(true);
       setPaymentMethod(
         pd?.method === "bank_account" ? "bank_account" : "mobile_money",
+      );
+      const existingAcc = pd?.accountNumber || "";
+      setMobileAccountKind(
+        existingAcc &&
+          (/[A-Za-z]/.test(existingAcc) || existingAcc.replace(/[^\d]/g, "").length !== 10)
+          ? "code"
+          : "phone",
       );
       setProvider(
         pd?.provider ||
           (pd?.method === "bank_account" ? "Bank of Kigali" : "MTN MoMo"),
       );
-      setAccountNumber(pd?.accountNumber || "");
+      setAccountNumber(existingAcc);
       setAccountHolderName(pd?.accountHolderName || "");
       setBranch(pd?.branch || "");
       return;
@@ -391,8 +403,9 @@ export function CreateChatListModal({
     setStartDate(todayIsoDate());
     setRules("");
     setPayoutRotationEnabled(false);
-    setPaymentOpen(false);
+    setPaymentOpen(true);
     setPaymentMethod("mobile_money");
+    setMobileAccountKind("phone");
     setProvider("MTN MoMo");
     setAccountNumber("");
     setAccountHolderName(currentUserName || "");
@@ -411,10 +424,29 @@ export function CreateChatListModal({
   const activeShareAmount = isSavings ? parsedSavingsAmount : 0;
   const usesShares = isSavings;
 
+  const paymentValidation = useMemo(() => {
+    if (isAttendance) return { valid: true as const, normalizedAccount: "" };
+    return validateRwandaPaymentDetails({
+      method: paymentMethod,
+      provider,
+      mobileAccountKind,
+      accountNumber,
+      accountHolderName,
+    });
+  }, [
+    isAttendance,
+    paymentMethod,
+    provider,
+    mobileAccountKind,
+    accountNumber,
+    accountHolderName,
+  ]);
+
   const canSubmit =
     title.trim().length >= 2 &&
     (!isSavings ||
       (Number.isFinite(parsedSavingsAmount) && parsedSavingsAmount > 0)) &&
+    (isAttendance || paymentValidation.valid) &&
     !busy;
 
   const inputStyle = (fieldKey: string) => [
@@ -429,21 +461,23 @@ export function CreateChatListModal({
 
   const buildPaymentDetails = (): ListPaymentDetails | null | undefined => {
     if (isAttendance) return undefined;
-    const cleanNumber = accountNumber.trim();
     const cleanHolder = accountHolderName.trim();
     const cleanProvider = provider.trim();
-    if (!paymentOpen || (!cleanProvider && !cleanNumber && !cleanHolder)) {
-      return isEditing && !paymentOpen ? null : undefined;
-    }
-    if (!cleanProvider || !cleanNumber || !cleanHolder) {
-      throw new Error(
-        "Fill in provider name, account/phone/email, and receiver name.",
-      );
+    const check = validateRwandaPaymentDetails({
+      method: paymentMethod,
+      provider: cleanProvider,
+      mobileAccountKind,
+      accountNumber,
+      accountHolderName: cleanHolder,
+    });
+    if (!check.valid) {
+      setPaymentOpen(true);
+      throw new Error(check.error);
     }
     return {
       method: paymentMethod,
       provider: cleanProvider,
-      accountNumber: cleanNumber,
+      accountNumber: check.normalizedAccount,
       accountHolderName: cleanHolder,
       ...(paymentMethod === "bank_account" && branch.trim()
         ? { branch: branch.trim() }
@@ -2067,14 +2101,17 @@ export function CreateChatListModal({
               </View>
             ) : null}
 
-            {/* ========== OPTIONAL BANK / MOMO DETAILS (Contribution & Group Savings) ========== */}
+            {/* ========== MANDATORY BANK / MOMO DETAILS (Contribution & Group Savings) ========== */}
             {!isAttendance ? (
               <View
                 style={[
                   styles.accordion,
                   {
                     backgroundColor: colors.secondary,
-                    borderColor: colors.border,
+                    borderColor:
+                      !paymentValidation.valid && accountNumber.trim().length > 0
+                        ? "#DC2626"
+                        : colors.border,
                   },
                 ]}
               >
@@ -2095,14 +2132,39 @@ export function CreateChatListModal({
                     />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text
-                      style={[
-                        styles.accordionTitle,
-                        { color: colors.foreground },
-                      ]}
-                    >
-                      Enter payment method
-                    </Text>
+                    <View style={styles.paymentTitleRow}>
+                      <Text
+                        style={[
+                          styles.accordionTitle,
+                          { color: colors.foreground },
+                        ]}
+                      >
+                        Enter payment method
+                      </Text>
+                      <View
+                        style={[
+                          styles.requiredBadge,
+                          {
+                            backgroundColor: paymentValidation.valid
+                              ? "rgba(22, 163, 74, 0.14)"
+                              : "rgba(220, 38, 38, 0.12)",
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.requiredBadgeText,
+                            {
+                              color: paymentValidation.valid
+                                ? "#15803D"
+                                : "#DC2626",
+                            },
+                          ]}
+                        >
+                          {paymentValidation.valid ? "Ready" : "Required"}
+                        </Text>
+                      </View>
+                    </View>
                     <Text
                       style={[
                         styles.accordionMeta,
@@ -2136,6 +2198,7 @@ export function CreateChatListModal({
                             key={opt.id}
                             onPress={() => {
                               setPaymentMethod(opt.id);
+                              setAccountNumber("");
                               setProvider(
                                 opt.id === "bank_account"
                                   ? "Bank of Kigali"
@@ -2165,79 +2228,140 @@ export function CreateChatListModal({
                     </View>
 
                     {paymentMethod === "mobile_money" ? (
-                      <View style={styles.twoCol}>
-                        {(
-                          [
-                            {
-                              id: "MTN MoMo",
-                              logo: MTN_LOGO,
-                              logoBg: "#FFCC00",
-                              hint: "*182#",
-                            },
-                            {
-                              id: "Airtel Money",
-                              logo: AIRTEL_LOGO,
-                              logoBg: "#FFFFFF",
-                              hint: "*500#",
-                            },
-                          ] as const
-                        ).map((net) => {
-                          const active =
-                            provider.toLowerCase().includes(
-                              net.id === "MTN MoMo" ? "mtn" : "airtel",
-                            );
-                          return (
-                            <Pressable
-                              key={net.id}
-                              onPress={() => setProvider(net.id)}
-                              style={[
-                                styles.momoProviderBtn,
-                                {
-                                  backgroundColor: active
-                                    ? `${colors.primary}14`
-                                    : colors.card,
-                                  borderColor: active
-                                    ? colors.primary
-                                    : colors.border,
-                                  borderWidth: active ? 1.5 : 1,
-                                },
-                              ]}
-                            >
-                              <View
+                      <>
+                        <View style={styles.twoCol}>
+                          {(
+                            [
+                              {
+                                id: "MTN MoMo",
+                                logo: MTN_LOGO,
+                                logoBg: "#FFCC00",
+                                hint:
+                                  mobileAccountKind === "code"
+                                    ? "*182*8*1#"
+                                    : "078 / 079",
+                              },
+                              {
+                                id: "Airtel Money",
+                                logo: AIRTEL_LOGO,
+                                logoBg: "#FFFFFF",
+                                hint:
+                                  mobileAccountKind === "code"
+                                    ? "*185*9#"
+                                    : "073 / 072",
+                              },
+                            ] as const
+                          ).map((net) => {
+                            const active =
+                              provider.toLowerCase().includes(
+                                net.id === "MTN MoMo" ? "mtn" : "airtel",
+                              );
+                            return (
+                              <Pressable
+                                key={net.id}
+                                onPress={() => setProvider(net.id)}
                                 style={[
-                                  styles.momoLogoWrap,
-                                  { backgroundColor: net.logoBg },
+                                  styles.momoProviderBtn,
+                                  {
+                                    backgroundColor: active
+                                      ? `${colors.primary}14`
+                                      : colors.card,
+                                    borderColor: active
+                                      ? colors.primary
+                                      : colors.border,
+                                    borderWidth: active ? 1.5 : 1,
+                                  },
                                 ]}
                               >
-                                <Image
-                                  source={net.logo}
-                                  style={styles.momoLogo}
-                                  resizeMode="contain"
-                                />
-                              </View>
-                              <View style={{ flex: 1, minWidth: 0 }}>
+                                <View
+                                  style={[
+                                    styles.momoLogoWrap,
+                                    { backgroundColor: net.logoBg },
+                                  ]}
+                                >
+                                  <Image
+                                    source={net.logo}
+                                    style={styles.momoLogo}
+                                    resizeMode="contain"
+                                  />
+                                </View>
+                                <View style={{ flex: 1, minWidth: 0 }}>
+                                  <Text
+                                    style={[
+                                      styles.momoLabel,
+                                      { color: colors.foreground },
+                                    ]}
+                                    numberOfLines={1}
+                                  >
+                                    {net.id}
+                                  </Text>
+                                  <Text
+                                    style={[
+                                      styles.momoHint,
+                                      { color: colors.mutedForeground },
+                                    ]}
+                                  >
+                                    {net.hint}
+                                  </Text>
+                                </View>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+
+                        {/* Phone (10 digits only) vs Telecom Merchant / Pay Code (alphanumeric) */}
+                        <View style={styles.twoCol}>
+                          {(
+                            [
+                              { id: "phone" as const, label: "Phone (10 digits)" },
+                              {
+                                id: "code" as const,
+                                label: /airtel/i.test(provider)
+                                  ? "Airtel Pay Code"
+                                  : "MTN MoMoPay Code",
+                              },
+                            ] as const
+                          ).map((kind) => {
+                            const active = mobileAccountKind === kind.id;
+                            return (
+                              <Pressable
+                                key={kind.id}
+                                onPress={() => {
+                                  if (mobileAccountKind !== kind.id) {
+                                    setMobileAccountKind(kind.id);
+                                    setAccountNumber("");
+                                  }
+                                }}
+                                style={[
+                                  styles.kindChip,
+                                  {
+                                    backgroundColor: active
+                                      ? `${colors.primary}18`
+                                      : colors.card,
+                                    borderColor: active
+                                      ? colors.primary
+                                      : colors.border,
+                                  },
+                                ]}
+                              >
                                 <Text
                                   style={[
-                                    styles.momoLabel,
-                                    { color: colors.foreground },
+                                    styles.presetChipText,
+                                    {
+                                      color: active
+                                        ? colors.primary
+                                        : colors.foreground,
+                                    },
                                   ]}
                                   numberOfLines={1}
                                 >
-                                  {net.id}
+                                  {kind.label}
                                 </Text>
-                                <Text
-                                  style={[
-                                    styles.momoHint,
-                                    { color: colors.mutedForeground },
-                                  ]}
-                                >
-                                  {net.hint}
-                                </Text>
-                              </View>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </>
                     ) : (
                       <>
                         <ScrollView
@@ -2299,23 +2423,67 @@ export function CreateChatListModal({
 
                     <TextInput
                       value={accountNumber}
-                      onChangeText={setAccountNumber}
+                      onChangeText={(v) => {
+                        if (paymentMethod === "bank_account") {
+                          setAccountNumber(v.replace(/[^\d]/g, "").slice(0, 16));
+                        } else if (mobileAccountKind === "phone") {
+                          setAccountNumber(v.replace(/[^\d]/g, "").slice(0, 10));
+                        } else {
+                          setAccountNumber(
+                            v.replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 16),
+                          );
+                        }
+                      }}
+                      keyboardType={
+                        paymentMethod === "bank_account" ||
+                        mobileAccountKind === "phone"
+                          ? "number-pad"
+                          : "default"
+                      }
+                      autoCapitalize={
+                        paymentMethod === "mobile_money" &&
+                        mobileAccountKind === "code"
+                          ? "characters"
+                          : "none"
+                      }
                       placeholder={
                         paymentMethod === "bank_account"
-                          ? "Bank account number"
-                          : "Phone (078.../073...) or merchant code"
+                          ? `Account number — ${RWANDA_BANK_DIGIT_HINTS[provider] ?? "10–16 digits"}`
+                          : mobileAccountKind === "phone"
+                            ? /airtel/i.test(provider)
+                              ? "073XXXXXXX or 072XXXXXXX (10 digits)"
+                              : "078XXXXXXX or 079XXXXXXX (10 digits)"
+                            : /airtel/i.test(provider)
+                              ? "Airtel code (e.g. 33918481 or AR12B)"
+                              : "MTN MoMoPay code (e.g. 182450 or MT12A)"
                       }
                       placeholderTextColor={placeholderColor}
-                      maxLength={60}
+                      maxLength={
+                        paymentMethod === "bank_account"
+                          ? 16
+                          : mobileAccountKind === "phone"
+                            ? 10
+                            : 16
+                      }
                       style={[
                         styles.compactInput,
                         {
                           color: colors.foreground,
                           backgroundColor: colors.card,
-                          borderColor: colors.border,
+                          borderColor:
+                            accountNumber.trim().length > 0 &&
+                            !paymentValidation.valid
+                              ? "#DC2626"
+                              : colors.border,
                         },
                       ]}
                     />
+                    {accountNumber.trim().length > 0 &&
+                    !paymentValidation.valid ? (
+                      <Text style={styles.fieldErrorHint}>
+                        {paymentValidation.error}
+                      </Text>
+                    ) : null}
                     <TextInput
                       value={accountHolderName}
                       onChangeText={setAccountHolderName}
@@ -2887,6 +3055,36 @@ const styles = StyleSheet.create({
   presetChipText: {
     fontSize: 11.5,
     fontFamily: "Inter_600SemiBold",
+  },
+  paymentTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  requiredBadge: {
+    paddingHorizontal: 7,
+    height: 19,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  requiredBadgeText: {
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+  },
+  kindChip: {
+    flex: 1,
+    height: 31,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+  },
+  fieldErrorHint: {
+    fontSize: 11.5,
+    color: "#DC2626",
+    fontFamily: "Inter_500Medium",
   },
   switchRow: {
     flexDirection: "row",
