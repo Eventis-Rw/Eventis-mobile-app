@@ -357,9 +357,14 @@ export function LiveRecharge({ balance, onDone, onBalanceChange }: {
         <View style={{ gap: 12, alignItems: "center" }}>
           <Ionicons name={step.ok ? "checkmark-circle" : "alert-circle"} size={40} color={step.ok ? "#22C55E" : c.red} />
           <Text style={[s.body, { textAlign: "center" }]}>{step.message}</Text>
+          {step.retry?.type === "check" ? (
+            <Text style={[s.body, { fontSize: 12, textAlign: "center" }]}>
+              Don't start a new purchase — this one is still waiting on Mobile Money and may still go through.
+            </Text>
+          ) : null}
           <View style={[s.row, { gap: 10 }]}>
             {step.retry ? <LiveButton label={step.retry.type === "check" ? "Check again" : "Try again"} onPress={retryNow} /> : null}
-            <LiveButton secondary label="Back to packages" onPress={reset} />
+            {step.retry?.type !== "check" ? <LiveButton secondary label="Back to packages" onPress={reset} /> : null}
           </View>
         </View>
       ) : (
