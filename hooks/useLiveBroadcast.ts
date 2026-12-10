@@ -504,14 +504,22 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
           );
         setRoom(rtc);
         update(modelRef.current);
+        // The very first data-channel publish on a brand-new connection negotiates
+        // LiveKit's "Publisher" transport for the first time (no media track is
+        // attached yet), which is more failure-prone than later sends — confirmed
+        // directly in livekit-client's own source (ensureDataTransportConnected).
+        // A failure here must never abort the whole connection: the heartbeat
+        // below retries this same send every 5s, and receiving the room's data
+        // (including the host's own periodic broadcast) happens over a separate
+        // subscriber transport that doesn't depend on this succeeding at all.
         if (session.sample && coordinates()) {
           receivedSnapshot = true;
           setReady(true);
-          await broadcast();
+          await broadcast().catch(fail);
         }
         if (isHost) {
           setReady(true);
-          await broadcast();
+          await broadcast().catch(fail);
           // Starting a broadcast is the explicit consent action. Viewers never publish automatically.
           const mediaErrors: string[] = [];
           try {
@@ -540,7 +548,8 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
             return;
           }
           if (backgrounded) await stopPublishing();
-        } else if (!coordinates()) await send({ type: "hello" }, coordinator());
+        } else if (!coordinates())
+          await send({ type: "hello" }, coordinator()).catch(fail);
         if (disposed) return;
         channel.current = {
           disconnect,
