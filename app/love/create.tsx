@@ -28,7 +28,7 @@ export default function CreateLoveProfileScreen() {
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const { user } = useAuth();
-  const { myProfile, status, save, verification, onboardingStep, error, reload, phoneConfirmation, confirmPhone, resetPhoneConfirmation } = useMyLoveProfile();
+  const { myProfile, status, save, verification, onboardingStep, error, reload, phoneConfirmation, confirmPhone, resetPhoneConfirmation, sessionStatus, sessionError, retrySession } = useMyLoveProfile();
 
   const [values, setValues] = useState<LoveProfileFormValues>({ username: "", photoUrls: [], accountType: "public" });
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -63,6 +63,18 @@ export default function CreateLoveProfileScreen() {
           actionLabel="Sign in"
           onAction={() => router.replace("/auth/login" as any)}
         />
+      </LoveScreenShell>
+    );
+  }
+
+  if (sessionStatus === "error") {
+    // Without this branch, a session that fails to restore (sessionStatus never reaches
+    // "active") leaves ensureLoaded()'s guard permanently unmet, so `status` never leaves
+    // "idle" — this screen would otherwise show "Checking your FindLove profile…" forever
+    // with no way to recover.
+    return (
+      <LoveScreenShell title="Create profile" onBack={back}>
+        <SectionState kind="error" message={sessionError ?? "We couldn't open FindLove. Please try again."} onRetry={() => void retrySession()} />
       </LoveScreenShell>
     );
   }

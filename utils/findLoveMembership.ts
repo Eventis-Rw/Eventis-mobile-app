@@ -22,6 +22,13 @@ export interface LoveMembership {
   status: LoveMembershipStatus;
   /** ISO timestamp. Privileges end at this moment. */
   expiresAt?: string;
+  /** Billing period of the plan behind an active membership, when the server knows it. */
+  planInterval?: MembershipInterval;
+  /**
+   * With no active membership: the most recent plan that already ran out (status is then
+   * "expired"), so the plan screen can say what ended and offer the same plan again.
+   */
+  previous?: { type: LoveAccountType; interval?: MembershipInterval; endedAt: string };
 }
 
 /** A member who hasn't paid for any plan yet. Public until they choose otherwise. */
@@ -105,6 +112,14 @@ export function activeAccountType(membership: LoveMembership | undefined, now: n
   return membership?.type === "private" && hasActiveMembership(membership, now) ? "private" : "public";
 }
 
+/** Whole days left until `expiresAt`, rounded up; 0 once it has passed. */
+export function membershipDaysLeft(expiresAt: string | undefined, now: number = Date.now()): number | null {
+  if (!expiresAt) return null;
+  const ends = Date.parse(expiresAt);
+  if (Number.isNaN(ends)) return null;
+  return Math.max(0, Math.ceil((ends - now) / 86_400_000));
+}
+
 /** Reads a membership from the API. Anything unclear falls back to unpaid Public, never to Private or paid. */
 export function normalizeMembership(value: unknown): LoveMembership {
   if (!value || typeof value !== "object") return UNPAID_MEMBERSHIP;
@@ -113,7 +128,27 @@ export function normalizeMembership(value: unknown): LoveMembership {
   const status: LoveMembershipStatus =
     source.status === "active" || source.status === "expired" ? source.status : "pending_payment";
   const expiresAt = typeof source.expiresAt === "string" && source.expiresAt ? source.expiresAt : undefined;
-  return { type, status, ...(expiresAt ? { expiresAt } : {}) };
+  const planInterval = asInterval(source.planInterval);
+  const prev = source.previous as Record<string, unknown> | undefined;
+  const previous =
+    prev && typeof prev === "object" && typeof prev.endedAt === "string" && prev.endedAt
+      ? {
+          type: (prev.type === "private" ? "private" : "public") as LoveAccountType,
+          endedAt: prev.endedAt,
+          ...(asInterval(prev.interval) ? { interval: asInterval(prev.interval) } : {}),
+        }
+      : undefined;
+  return {
+    type,
+    status,
+    ...(expiresAt ? { expiresAt } : {}),
+    ...(planInterval ? { planInterval } : {}),
+    ...(previous ? { previous } : {}),
+  };
+}
+
+function asInterval(value: unknown): MembershipInterval | undefined {
+  return value === "week" || value === "month" || value === "year" ? value : undefined;
 }
 
 export type ConnectDecision = { allowed: true } | { allowed: false; reason: "upgrade_required" };

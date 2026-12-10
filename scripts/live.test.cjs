@@ -6,7 +6,7 @@ const ts = require('typescript');
 const source = fs.readFileSync(path.join(__dirname, '../services/liveState.ts'), 'utf8');
 const api = {};
 new Function('exports', ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(api);
-const { createLiveState, reduceLive, activeRooms, tickLiveState, refreshLiveSamples, liveEligibility, LIVE_LIMITS } = api;
+const { createLiveState, reduceLive, activeRooms, tickLiveState, refreshLiveSamples, LIVE_LIMITS } = api;
 const now = Date.UTC(2026, 9, 27, 12);
 const host = { id: 'host', name: 'Host' }, viewer = { id: 'viewer', name: 'Viewer' };
 const draft = { title: 'Our room', mode: 'voice', chatEnabled: true, giftsEnabled: true };
@@ -22,13 +22,9 @@ function fixture() {
   run(viewer, { type: 'join' });
   return { run, roomId, get state() { return state; }, get room() { return state.rooms.find(r => r.id === roomId); } };
 }
-test('eligibility combines all free criteria; verification never bypasses safety', () => {
-  const facts = { views: 500, publishedEvents: 1, joinedAt: now - 7 * 86400000, safetyApproved: true, suspended: false, verifiedOrganizer: false };
-  assert.equal(liveEligibility(facts, now).eligible, true);
-  for (const change of [{ views: 499 }, { publishedEvents: 0 }, { joinedAt: now }, { joinedAt: NaN }, { safetyApproved: false }, { suspended: true }]) assert.equal(liveEligibility({ ...facts, ...change }, now).eligible, false);
-  assert.equal(liveEligibility({ ...facts, views: 0, verifiedOrganizer: true }, now).eligible, true);
-  assert.equal(liveEligibility({ ...facts, verifiedOrganizer: true, suspended: true }, now).eligible, false);
-});
+// Live-hosting eligibility is now server-authoritative (see services/liveHostAccessService.ts,
+// GET /api/v1/live/host-access/me) rather than a pure client function, so there is no
+// client-side `liveEligibility` left to unit test here.
 test('creation is immutable, rejects empty titles and repeated/daily sessions', () => {
   const original = stateWithSpace();
   const next = reduceLive(original, host, { type: 'start', draft }, now);
@@ -74,7 +70,7 @@ test('host can reject requests; declined invitations cannot later be accepted', 
   assert.throws(() => f.run(viewer, { type: 'acceptInvite' }), /no longer/);
 });
 test('chat enforces moderation, membership, rate and length; block removes stage access', () => {
-  const f = fixture(); f.run(viewer, { type: 'message', text: ' Hello ' }); assert.equal(f.room.messages[0].text, 'Hello');
+  const f = fixture(); f.run(viewer, { type: 'message', text: ' Hello ' }); assert.equal(f.room.messages.find(m => m.kind !== 'system').text, 'Hello');
   assert.throws(() => f.run(viewer, { type: 'message', text: 'spam' }), /wait/);
   f.run(host, { type: 'mute', person: viewer }); assert.throws(() => f.run(viewer, { type: 'message', text: 'Hi' }, now + 2000), /muted/);
   f.run(host, { type: 'unmute', person: viewer });
@@ -171,7 +167,7 @@ test('repeated sample refreshes keep one card each and preserve current chat wit
   assert.equal(state.rooms[0].previewViewers, 1200);
   assert.equal(state.rooms[0].audience.length, 1);
   assert.equal(state.rooms.length, 5);
-  assert.equal(state.rooms.find(room => room.id === 'sample_0').messages[0].text, 'Still here');
+  assert.equal(state.rooms.find(room => room.id === 'sample_0').messages.find(m => m.kind !== 'system').text, 'Still here');
   assert.equal(state.rooms[0].endsAt, now + 2000 + LIVE_LIMITS.durationMs);
   const room = state.rooms[0];
   state.rooms = [...Array.from({ length: 4 }, (_, i) => ({ ...room, id: `custom_${i}`, host: { id: `host_${i}`, name: 'Host' } })), ...state.rooms];

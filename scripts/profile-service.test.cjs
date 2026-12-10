@@ -187,8 +187,8 @@ test("phone codes require six digits and the demo accepts any six digits", async
   assert.match(profile.validatePhoneCode("12a456"), /6-digit/);
   const request = await profile.requestPhoneVerification("+250 788 123 456");
   assert.equal(request.resendAfterSeconds, profile.PHONE_CODE_RESEND_SECONDS);
-  assert.equal((await profile.confirmPhoneVerification("+250 788 123 456", "000000")).isPhoneVerified, true);
-  const ok = await profile.confirmPhoneVerification("+250 788 123 456", "482135");
+  assert.equal((await profile.confirmPhoneVerification(request.id, "+250 788 123 456", "000000")).isPhoneVerified, true);
+  const ok = await profile.confirmPhoneVerification(request.id, "+250 788 123 456", "482135");
   assert.equal(ok.isPhoneVerified, true);
 });
 
@@ -523,9 +523,9 @@ test("account deletion re-checks identity on the verified channel", async () => 
   assert.equal(email.channel, "email");
   assert.equal(email.destination, "al•••@eventis.rw");
 
-  await assert.rejects(security.verifyDeletionCode("12"), /6-digit/);
-  await assert.rejects(security.verifyDeletionCode(profile.DEMO_WRONG_CODE), /isn't right/);
-  assert.match(await security.verifyDeletionCode("482135"), /^demo_deletion_/);
+  await assert.rejects(security.requestAccountDeletion(sms.id, profile.DEMO_WRONG_CODE, "DELETE"), /isn't right/);
+  const confirmed = await security.requestAccountDeletion(sms.id, "482135", "DELETE");
+  assert.ok(confirmed.scheduledPurgeAt);
 });
 
 test("type-to-confirm needs the exact phrase", async () => {
@@ -533,7 +533,7 @@ test("type-to-confirm needs the exact phrase", async () => {
   assert.equal(security.matchesDeletePhrase(" DELETE "), true);
   assert.equal(security.matchesDeletePhrase("delete"), false);
   assert.equal(security.matchesDeletePhrase("DELET"), false);
-  await assert.rejects(security.requestAccountDeletion("token", "delete"), /Type DELETE/);
+  await assert.rejects(security.requestAccountDeletion("token", "482135", "delete"), /Type DELETE/);
 });
 
 test("new passwords are checked before they're sent", () => {

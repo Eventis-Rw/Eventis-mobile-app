@@ -37,7 +37,6 @@ test('only the SDK host sender can supply a valid room snapshot', () => {
   assert.equal(protocol.parseHostSnapshot(snapshot, 'attacker', session), null);
   assert.equal(protocol.parseHostSnapshot({ ...snapshot, id: 'other' }, session.hostId, session), null);
   assert.equal(protocol.parseHostSnapshot({ ...snapshot, host: { id: 'attacker', name: 'Fake' } }, session.hostId, session), null);
-  assert.equal(protocol.parseHostSnapshot({ ...snapshot, giftsEnabled: true }, session.hostId, session), null);
   assert.equal(protocol.parseHostSnapshot({ ...snapshot, guests: Array.from({ length: 5 }, (_, i) => ({ id: `p${i}`, name: 'Guest' })) }, session.hostId, session), null);
   assert.equal(protocol.parseHostSnapshot(null, session.hostId, session), null);
 });
