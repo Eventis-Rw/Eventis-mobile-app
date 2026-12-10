@@ -228,6 +228,10 @@ export interface RemoteOrganiserSubscription {
   startsAt: string | null;
   expiresAt: string | null;
   postsRemaining: number | null;
+  /** Present only when this subscription was paid for through a tracked PaymentIntent
+   * (automatic Paypack checkout) — null for manual/admin-activated subscriptions. */
+  paymentId: string | null;
+  paymentStatus: string | null;
 }
 
 function normalizeRemoteSubscription(value: unknown): RemoteOrganiserSubscription | null {
@@ -238,6 +242,7 @@ function normalizeRemoteSubscription(value: unknown): RemoteOrganiserSubscriptio
   const status = ["PENDING", "ACTIVE", "EXPIRED", "CANCELLED"].includes(String(row.status))
     ? (row.status as RemoteOrganiserSubscription["status"])
     : "PENDING";
+  const payment = row.payment && typeof row.payment === "object" ? (row.payment as Record<string, unknown>) : null;
   return {
     id,
     planId: String(row.planId ?? ""),
@@ -245,6 +250,8 @@ function normalizeRemoteSubscription(value: unknown): RemoteOrganiserSubscriptio
     startsAt: typeof row.startsAt === "string" ? row.startsAt : null,
     expiresAt: typeof row.expiresAt === "string" ? row.expiresAt : null,
     postsRemaining: typeof row.postsRemaining === "number" ? row.postsRemaining : null,
+    paymentId: payment && typeof payment.id === "string" ? payment.id : null,
+    paymentStatus: payment && typeof payment.status === "string" ? payment.status : null,
   };
 }
 

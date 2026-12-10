@@ -9,8 +9,10 @@ import Animated, { FadeIn } from "react-native-reanimated";
 
 import { OrganiserAtmosphere } from "@/components/OrganiserAtmosphere";
 import { OrganiserFlowHeader } from "@/components/OrganiserFlowHeader";
+import { AutomaticFindLoveCheckout } from "@/components/payments/AutomaticFindLoveCheckout";
 import { CoverImageCropper } from "@/components/media/CoverImageCropper";
 import { LoveScreenShell } from "@/components/love/LoveScreenShell";
+import { CurrentPlanCard, membershipPlanInterval } from "@/components/love/CurrentPlanCard";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import { Section } from "@/components/love/LoveProfileForm";
 import { COUNTRIES, PhoneInput, type Country } from "@/components/PhoneInput";
@@ -20,6 +22,7 @@ import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import { useOrganiserPalette } from "@/hooks/useOrganiserPalette";
+import { usePaymentMode } from "@/hooks/usePaymentMode";
 import { describeError } from "@/services/organiserService";
 import { apiFetchInstallmentPlans, apiFindInstallmentPlan, type ApiInstallmentPlan } from "@/services/findLoveApi";
 import {
@@ -117,9 +120,40 @@ function splitPhone(phone?: string): { country: Country; local: string } {
  *    screenshot, wait for admin review).
  *  - DemoMembershipCheckout (flag off): the original local demo, untouched.
  */
+/**
+ * Which of ManualMembershipCheckout / AutomaticFindLoveCheckout renders is decided by the
+ * admin's live payment-mode switch (GET /api/v1/payments/mode?platform=findlove), never by
+ * anything the client chooses — see docs/guides/paypack-subscriptions.md in Eventis-api.
+ */
 export default function LoveMembershipScreen() {
-  return USE_FINDLOVE_API ? <ManualMembershipCheckout /> : <DemoMembershipCheckout />;
+  const router = useRouter();
+  const { mode, recheck, retry } = usePaymentMode("findlove", USE_FINDLOVE_API);
+
+  if (!USE_FINDLOVE_API) return <DemoMembershipCheckout />;
+  if (mode === "loading") {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+        <ActivityIndicator />
+      </View>
+    );
+  }
+  if (mode === "error") {
+    return (
+      <LoveScreenShell
+        title="Membership"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/love" as any))}
+      >
+        <SectionState kind="error" message="We couldn't check how payments work right now." onRetry={retry} />
+      </LoveScreenShell>
+    );
+  }
+  return mode === "automatic" ? (
+    <AutomaticFindLoveCheckout />
+  ) : (
+    <ManualMembershipCheckout onPaymentModeMaybeChanged={recheck} />
+  );
 }
+
 
 // ---------------------------------------------------------------------------
 // Real flow: manual payment (pick plan -> pick method & pay -> upload receipt -> submitted)
@@ -136,19 +170,28 @@ function formatWholeAmount(amountMinor: string): string {
   }
 }
 
-function ManualMembershipCheckout() {
+function ManualMembershipCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeMaybeChanged: () => Promise<void> | undefined }) {
   const colors = useColors();
   const palette = useOrganiserPalette();
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const { from, interval } = useLocalSearchParams<{ from?: string; interval?: string; accountType?: string }>();
   const { user } = useAuth();
-  const { myProfile, status, hasMembership, reload } = useMyLoveProfile();
+  const { myProfile, status, error, hasMembership, reload, sessionStatus, sessionError, retrySession } = useMyLoveProfile();
 
   const [period, setPeriod] = useState<MembershipInterval>(
     MEMBERSHIP_INTERVALS.find((option) => option.id === interval)?.id ?? "month",
   );
   const [step, setStep] = useState<RealStep>("plan");
+  // Once the profile is in, start on the plan the member has (or last had) — unless the
+  // link that opened this screen already chose a period.
+  const presetPeriodDone = React.useRef(false);
+  useEffect(() => {
+    if (presetPeriodDone.current || !myProfile) return;
+    presetPeriodDone.current = true;
+    const current = membershipPlanInterval(myProfile.membership);
+    if (!MEMBERSHIP_INTERVALS.some((option) => option.id === interval) && current) setPeriod(current);
+  }, [myProfile, interval]);
   const [resolvingPlan, setResolvingPlan] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
   const [realPlan, setRealPlan] = useState<ApiInstallmentPlan | null>(null);
@@ -242,7 +285,23 @@ function ManualMembershipCheckout() {
   if (!user || status !== "ready" || !myProfile) {
     return (
       <LoveScreenShell title="Membership" onBack={leave}>
-        {status === "loading" || status === "idle" ? (
+        {sessionStatus === "error" ? (
+          // Without this branch, a session that fails to restore (sessionStatus never
+          // reaches "active") leaves ensureLoaded()'s guard permanently unmet, so `status`
+          // never leaves "idle" — this screen would otherwise show "Loading your
+          // membership…" forever with no way to recover.
+          <SectionState
+            kind="error"
+            message={sessionError ?? "We couldn't open FindLove. Please try again."}
+            onRetry={() => void retrySession()}
+          />
+        ) : status === "error" ? (
+          <SectionState
+            kind="error"
+            message={error ?? "We couldn't load your membership. Please try again."}
+            onRetry={() => void reload()}
+          />
+        ) : status === "loading" || status === "idle" ? (
           <SectionState kind="loading" message="Loading your membership…" />
         ) : (
           <SectionState
@@ -270,14 +329,17 @@ function ManualMembershipCheckout() {
   const plan = planFor(type, period);
   const periodLabel = periodLabelFor(period);
 
+  const currentInterval = membershipPlanInterval(myProfile.membership);
+
   // Order plans with Monthly (Recommended) first, matching organiser subscribe screen
   const orderedIntervals: MembershipInterval[] = ["month", "week", "year"];
 
-  const goToMethods = async () => {
+  const goToMethods = async (intervalId: MembershipInterval = period) => {
+    setPeriod(intervalId);
     setPlanError(null);
     setResolvingPlan(true);
     try {
-      const found = plan ?? (await apiFindInstallmentPlan(type, period));
+      const found = planFor(type, intervalId) ?? (await apiFindInstallmentPlan(type, intervalId));
       if (!found) {
         setPlanError("This plan isn't available right now. Try a different billing period.");
         return;
@@ -394,6 +456,10 @@ function ManualMembershipCheckout() {
     } catch (err) {
       setSubmitError(describeError(err, "We couldn't submit your payment. Please try again."));
       setDuplicatePayment(isDuplicateManualPaymentError(err));
+      // The admin may have switched FindLove to Automatic while this screen was open; the
+      // server then refuses screenshot submissions, and re-reading the mode swaps in the
+      // automatic checkout.
+      void onPaymentModeMaybeChanged();
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     } finally {
       setSubmitting(false);
@@ -879,20 +945,25 @@ function ManualMembershipCheckout() {
         contentContainerStyle={[styles.orgContent, { paddingBottom: insets.bottom + 40 }]}
         showsVerticalScrollIndicator={false}
       >
-        {hasMembership ? (
-          <View style={[styles.activeBanner, { backgroundColor: palette.surface, borderColor: palette.line, borderWidth: 1 }]}>
-            <Ionicons name="checkmark-circle" size={18} color={colors.success} />
-            <Text style={[styles.activeBannerText, { color: palette.text }]}>
-              You already have an active {TYPE_LABEL[myProfile.membership.type]} membership
-              {myProfile.membership.expiresAt ? ` until ${formatDateOfBirth(myProfile.membership.expiresAt.slice(0, 10))}` : ""}.
-            </Text>
-          </View>
-        ) : null}
+        <CurrentPlanCard
+          membership={myProfile.membership}
+          hasMembership={hasMembership}
+          renewDisabled={resolvingPlan || planCatalogLoading}
+          onRenew={
+            currentInterval && planFor(type, currentInterval)
+              ? () => void goToMethods(currentInterval)
+              : undefined
+          }
+        />
 
         <View style={styles.orgHeaderBlock}>
-          <Text style={[styles.orgHeading, { color: palette.text }]}>Choose your Private access</Text>
+          <Text style={[styles.orgHeading, { color: palette.text }]}>
+            {hasMembership ? "Extend or change your plan" : currentInterval ? "Renew your Private access" : "Choose your Private access"}
+          </Text>
           <Text style={[styles.orgSubtitle, { color: palette.muted }]}>
-            Public accounts connect with Public members for free. Upgrade to Private with Mobile Money to connect with anyone.
+            {hasMembership
+              ? "Pick any period below. It starts when your current plan ends."
+              : "Public accounts connect with Public members for free. Upgrade to Private with Mobile Money to connect with anyone."}
           </Text>
         </View>
 
@@ -957,7 +1028,11 @@ function ManualMembershipCheckout() {
                     ]}
                   >
                     <View style={styles.gridCardTopRow}>
-                      {isRecommended ? (
+                      {intervalId === currentInterval ? (
+                        <View style={[styles.heroBadgePill, { backgroundColor: hasMembership ? palette.positive : palette.muted }]}>
+                          <Text style={styles.heroBadgeText}>{hasMembership ? "CURRENT" : "LAST PLAN"}</Text>
+                        </View>
+                      ) : isRecommended ? (
                         <View style={[styles.heroBadgePill, { backgroundColor: palette.accent }]}>
                           <Text style={styles.heroBadgeText}>RECOMMENDED</Text>
                         </View>
@@ -1048,7 +1123,9 @@ function ManualMembershipCheckout() {
           {resolvingPlan || planCatalogLoading ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={styles.orgPrimaryBtnText}>Continue</Text>
+            <Text style={styles.orgPrimaryBtnText}>
+              {currentInterval === period ? (hasMembership ? "Extend this plan" : "Renew this plan") : "Continue"}
+            </Text>
           )}
         </Pressable>
       </ScrollView>
@@ -1075,7 +1152,7 @@ function DemoMembershipCheckout() {
   const router = useRouter();
   const { from, interval } = useLocalSearchParams<{ from?: string; interval?: string }>();
   const { user } = useAuth();
-  const { myProfile, status, accountType, hasMembership, buyMembership, reload } = useMyLoveProfile();
+  const { myProfile, status, error, accountType, hasMembership, buyMembership, reload, sessionStatus, sessionError, retrySession } = useMyLoveProfile();
 
   const initialPhone = splitPhone(user?.phone);
   const [method, setMethod] = useState<LovePaymentMethod>("mtn_momo");
@@ -1106,7 +1183,23 @@ function DemoMembershipCheckout() {
   if (!user || status !== "ready" || !myProfile) {
     return (
       <LoveScreenShell title="Membership" onBack={leave}>
-        {status === "loading" || status === "idle" ? (
+        {sessionStatus === "error" ? (
+          // Without this branch, a session that fails to restore (sessionStatus never
+          // reaches "active") leaves ensureLoaded()'s guard permanently unmet, so `status`
+          // never leaves "idle" — this screen would otherwise show "Loading your
+          // membership…" forever with no way to recover.
+          <SectionState
+            kind="error"
+            message={sessionError ?? "We couldn't open FindLove. Please try again."}
+            onRetry={() => void retrySession()}
+          />
+        ) : status === "error" ? (
+          <SectionState
+            kind="error"
+            message={error ?? "We couldn't load your membership. Please try again."}
+            onRetry={() => void reload()}
+          />
+        ) : status === "loading" || status === "idle" ? (
           <SectionState kind="loading" message="Loading your membership…" />
         ) : (
           <SectionState

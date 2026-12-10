@@ -23,6 +23,7 @@ import {
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
 
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
+import { AutomaticOrganiserCheckout } from "@/components/payments/AutomaticOrganiserCheckout";
 import { OrganiserSurface } from "@/components/OrganiserSurface";
 import { OrganiserFlowHeader } from "@/components/OrganiserFlowHeader";
 import { OrganiserAtmosphere } from "@/components/OrganiserAtmosphere";
@@ -32,6 +33,7 @@ import { ReceiptPhotoPicker } from "@/components/payments/ReceiptPhotoPicker";
 import { COUNTRIES, PhoneInput, type Country } from "@/components/PhoneInput";
 import { useAuth } from "@/context/AuthContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
+import { usePaymentMode } from "@/hooks/usePaymentMode";
 import { useOrganiserColors } from "@/hooks/useOrganiserPalette";
 import { useOrganiserPalette } from "@/hooks/useOrganiserPalette";
 import {
@@ -136,9 +138,38 @@ const formatDate = (date: Date) => date.toLocaleDateString("en-GB", { day: "nume
  *    manual-payment flow (pick a method, pay out of band, upload a
  *    screenshot, wait for admin review).
  *  - DemoSubscribeCheckout (flag off): the original local demo, untouched.
+ *
+ * Which of ManualSubscribeCheckout / AutomaticOrganiserCheckout renders is decided by the
+ * admin's live payment-mode switch (GET /api/v1/payments/mode?platform=organiser), never by
+ * anything the client chooses — see docs/guides/paypack-subscriptions.md in Eventis-api.
  */
 export default function OrganiserSubscribeScreen() {
-  return USE_ORGANISER_API ? <ManualSubscribeCheckout /> : <DemoSubscribeCheckout />;
+  const palette = useOrganiserPalette();
+  const { mode, recheck, retry } = usePaymentMode("organiser", USE_ORGANISER_API);
+
+  if (!USE_ORGANISER_API) return <DemoSubscribeCheckout />;
+  if (mode === "loading") {
+    return (
+      <View style={styles.root}>
+        <ActivityIndicator style={StyleSheet.absoluteFill} />
+      </View>
+    );
+  }
+  if (mode === "error") {
+    return (
+      <View style={[styles.root, { backgroundColor: palette.canvas, alignItems: "center", justifyContent: "center", padding: 24, gap: 12 }]}>
+        <Text style={{ textAlign: "center", color: palette.muted }}>We couldn't check how payments work right now.</Text>
+        <Pressable onPress={retry} accessibilityRole="button" style={{ paddingVertical: 10, paddingHorizontal: 18 }}>
+          <Text style={{ fontFamily: "Inter_700Bold", color: palette.accent }}>Try again</Text>
+        </Pressable>
+      </View>
+    );
+  }
+  return mode === "automatic" ? (
+    <AutomaticOrganiserCheckout />
+  ) : (
+    <ManualSubscribeCheckout onPaymentModeMaybeChanged={recheck} />
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -147,7 +178,7 @@ export default function OrganiserSubscribeScreen() {
 
 type RealStep = "plan" | "method" | "upload" | "result";
 
-function ManualSubscribeCheckout() {
+function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeMaybeChanged: () => Promise<void> | undefined }) {
   const colors = useOrganiserColors();
   const palette = useOrganiserPalette();
   const insets = useAppSafeAreaInsets();
@@ -411,6 +442,7 @@ function ManualSubscribeCheckout() {
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (error) {
       setSubmitError(describeError(error, "We couldn't submit your payment. Please try again."));
+      void onPaymentModeMaybeChanged();
       setDuplicatePayment(isDuplicateManualPaymentError(error));
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     } finally {

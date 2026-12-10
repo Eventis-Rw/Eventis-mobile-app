@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { AppState } from "react-native";
 
 import type { MyLoveProfile, MyLoveProfileInput } from "@/constants/loveProfiles";
 import { useAuth } from "@/context/AuthContext";
@@ -52,6 +53,10 @@ interface MyLoveProfileContextValue {
   /** Starts the first load. Safe to call repeatedly. */
   ensureLoaded: () => void;
   reload: () => Promise<void>;
+  /** Like reload(), but never flips `status` to "loading" — for background resume polling
+   * (see the AppState effect below) where a visible loading flicker would be worse than a
+   * brief staleness. Safe to call repeatedly; in-flight calls dedupe into one promise. */
+  refreshMembershipStatus: () => Promise<void>;
   /** Creates or updates the profile. Throws so the form can show the error. */
   save: (input: MyLoveProfileInput) => Promise<MyLoveProfile>;
   /** Whose connection rules apply now: Private only with an active, paid Private membership. */
@@ -188,6 +193,48 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
     if (sessionStatus === "active" && userId && loadedFor.current !== userId) void reload();
   }, [userId, reload, sessionStatus]);
 
+  const membershipRefreshInFlight = useRef<Promise<void> | null>(null);
+  const refreshMembershipStatus = useCallback(async () => {
+    if (membershipRefreshInFlight.current) return membershipRefreshInFlight.current;
+    const run = async () => {
+      if (!userId || sessionStatus !== "active" || loadedFor.current !== userId) return;
+      const revision = profileRevision.current;
+      try {
+        const [profile, ageCheck] = await Promise.all([fetchMyLoveProfile(userId), fetchAgeVerification(userId)]);
+        if (currentUser.current !== userId || revision !== profileRevision.current) return;
+        setMyProfile(profile);
+        setVerification(ageCheck);
+      } catch (err) {
+        console.warn("Could not refresh FindLove membership status:", err);
+      }
+    };
+    const pending = run().finally(() => {
+      membershipRefreshInFlight.current = null;
+    });
+    membershipRefreshInFlight.current = pending;
+    return pending;
+  }, [userId, sessionStatus]);
+
+  // Picks up an automatic (Paypack) membership payment confirming in the background,
+  // the same way AuthContext.refreshOrganiserSubscription does for the organiser portal:
+  // an immediate check, then every 30s while the app is foregrounded, plus an immediate
+  // re-check whenever the app comes back to the foreground. Quiet (no loading flicker).
+  useEffect(() => {
+    if (!userId || sessionStatus !== "active") return;
+    const check = () => void refreshMembershipStatus();
+    check();
+    const timer = setInterval(() => {
+      if (AppState.currentState === "active") check();
+    }, 30_000);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") check();
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, [userId, sessionStatus, refreshMembershipStatus]);
+
   const confirmPhone = useCallback(async (phone: string, code: string) => {
     if (!userId || sessionStatus !== "active") throw new Error("Sign in to FindLove first.");
     const confirmation = await confirmFindLovePhonePreview(userId, phone, code);
@@ -290,6 +337,7 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
       error,
       ensureLoaded,
       reload,
+      refreshMembershipStatus,
       save,
       accountType,
       hasMembership,
@@ -302,7 +350,7 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
       refreshVerification,
       resetDemoVerification,
     }),
-    [sessionStatus, sessionError, retrySession, signIn, signOut, phoneConfirmation, confirmPhone, resetPhoneConfirmation, myProfile, status, error, ensureLoaded, reload, save, accountType, hasMembership, canInteract, onboardingStep, requiresPayment, buyPlan, verification, submitVerification, refreshVerification, resetDemoVerification],
+    [sessionStatus, sessionError, retrySession, signIn, signOut, phoneConfirmation, confirmPhone, resetPhoneConfirmation, myProfile, status, error, ensureLoaded, reload, refreshMembershipStatus, save, accountType, hasMembership, canInteract, onboardingStep, requiresPayment, buyPlan, verification, submitVerification, refreshVerification, resetDemoVerification],
   );
 
   return <MyLoveProfileContext.Provider value={value}>{children}</MyLoveProfileContext.Provider>;
