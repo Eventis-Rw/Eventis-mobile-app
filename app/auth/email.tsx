@@ -384,6 +384,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginTop: 8,
   },
-  submitText: { color: "#fff", fontSize: 16, fontFamily: "Inter_700Bold" },
+  submitText: { color: "#141108", fontSize: 16, fontFamily: "Inter_700Bold" },
   link: { textAlign: "center", paddingVertical: 8, fontSize: 14 },
 });

@@ -27,6 +27,7 @@ import { useCall } from "@/context/CallContext";
 import { useChat } from "@/context/ChatContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useChatColors } from "@/hooks/useChatColors";
+import { EventisShareIcon } from "@/components/icons/EventisActionIcons";
 import {
   DEMO_SELF_ID,
   type ChatConversation,
@@ -61,6 +62,11 @@ export default function GroupInfoScreen() {
   const [editIsPublic, setEditIsPublic] = useState(true);
   const [editRequiresApproval, setEditRequiresApproval] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [conversation?.avatarUrl]);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -239,33 +245,74 @@ export default function GroupInfoScreen() {
       automaticOffset={Platform.OS !== "web"}
     >
       <View style={[styles.root, { backgroundColor: colors.background }]}>
-        <View style={[styles.header, { paddingTop: insets.top + 4, borderBottomColor: colors.border }]}>
-          <Pressable onPress={back} accessibilityRole="button" accessibilityLabel="Back" style={styles.icon}>
-            <Ionicons name="chevron-back" size={27} color={colors.foreground} />
+        <View style={[styles.header, { paddingTop: insets.top + 8, borderBottomColor: colors.border }]}>
+          <Pressable
+            onPress={back}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+            style={({ pressed }) => [
+              styles.headerCircleBtn,
+              {
+                backgroundColor: colors.secondary,
+                borderColor: colors.border,
+                opacity: pressed ? 0.78 : 1,
+              },
+            ]}
+          >
+            <Ionicons name="chevron-back" size={20} color={colors.foreground} />
           </Pressable>
           <Text style={[styles.headerTitle, { color: colors.foreground }]}>Group info</Text>
           {isAdmin ? (
-            <Pressable onPress={openEdit} accessibilityRole="button" accessibilityLabel="Edit group" style={styles.icon}>
-              <Ionicons name="create-outline" size={22} color={colors.primary} />
+            <Pressable
+              onPress={openEdit}
+              accessibilityRole="button"
+              accessibilityLabel="Edit group"
+              style={({ pressed }) => [
+                styles.headerCircleBtn,
+                {
+                  backgroundColor: colors.secondary,
+                  borderColor: colors.border,
+                  opacity: pressed ? 0.78 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="create-outline" size={18} color={colors.primary} />
             </Pressable>
           ) : (
-            <View style={styles.icon} />
+            <View style={{ width: 40, height: 40 }} />
           )}
         </View>
 
         <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
           <View style={styles.profile}>
             <Pressable onPress={isAdmin ? () => void changeAvatar() : undefined} disabled={!isAdmin}>
-              {conversation.avatarUrl ? (
-                <Image source={{ uri: conversation.avatarUrl }} style={styles.avatar} />
+              {conversation.avatarUrl && !avatarFailed ? (
+                <View style={[styles.avatar, { overflow: "hidden", backgroundColor: colors.secondary }]}>
+                  <Image
+                    source={{ uri: conversation.avatarUrl }}
+                    style={styles.avatarImg}
+                    resizeMode="cover"
+                    onError={() => setAvatarFailed(true)}
+                  />
+                </View>
               ) : (
-                <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: colors.secondary }]}>
-                  <Ionicons name="people" size={34} color={colors.mutedForeground} />
+                <View
+                  style={[
+                    styles.avatar,
+                    styles.avatarFallback,
+                    {
+                      backgroundColor: "rgba(245, 184, 46, 0.14)",
+                      borderWidth: 1,
+                      borderColor: "rgba(245, 184, 46, 0.32)",
+                    },
+                  ]}
+                >
+                  <Ionicons name="people" size={34} color={colors.primary} />
                 </View>
               )}
               {isAdmin ? (
                 <View style={[styles.avatarEditBadge, { backgroundColor: colors.primary }]}>
-                  <Ionicons name="camera" size={13} color="#FFFFFF" />
+                  <Ionicons name="camera" size={13} color={colors.primaryForeground} />
                 </View>
               ) : null}
             </Pressable>
@@ -463,11 +510,7 @@ export default function GroupInfoScreen() {
                   accessibilityRole="button"
                   style={[styles.actionRow, { borderBottomColor: colors.border }]}
                 >
-                  <Ionicons
-                    name="share-social-outline"
-                    size={20}
-                    color={colors.primary}
-                  />
+                  <EventisShareIcon size={20} color={colors.primary} />
                   <Text style={[styles.actionRowLabel, { color: colors.foreground }]}>
                     Share invite via any app
                   </Text>
@@ -517,7 +560,7 @@ export default function GroupInfoScreen() {
                     onPress={() => void run(() => chat.approveJoinRequest(id!, request.userId))}
                     style={[styles.pillBtn, { backgroundColor: colors.primary }]}
                   >
-                    <Text style={styles.pillBtnText}>Approve</Text>
+                    <Text style={[styles.pillBtnText, { color: colors.primaryForeground }]}>Approve</Text>
                   </Pressable>
                   <Pressable
                     disabled={busy}
@@ -713,9 +756,9 @@ export default function GroupInfoScreen() {
                 style={[styles.modalActionBtn, { backgroundColor: colors.primary }]}
               >
                 {busy ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
+                  <ActivityIndicator size="small" color={colors.primaryForeground} />
                 ) : (
-                  <Text style={{ color: "#FFFFFF", fontFamily: "Inter_600SemiBold" }}>Save</Text>
+                  <Text style={{ color: colors.primaryForeground, fontFamily: "Inter_700Bold" }}>Save</Text>
                 )}
               </Pressable>
             </View>
@@ -730,17 +773,27 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   header: {
-    minHeight: 52,
+    minHeight: 56,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 4,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  headerCircleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   icon: { width: 50, height: 50, alignItems: "center", justifyContent: "center" },
-  headerTitle: { fontFamily: "Inter_600SemiBold", fontSize: 17 },
+  headerTitle: { fontFamily: "Inter_700Bold", fontSize: 18 },
   profile: { alignItems: "center", paddingVertical: 24, paddingHorizontal: 20, gap: 6 },
   avatar: { width: 96, height: 96, borderRadius: 48 },
+  avatarImg: { width: "100%", height: "100%", borderRadius: 48 },
   avatarFallback: { alignItems: "center", justifyContent: "center" },
   avatarEditBadge: {
     position: "absolute",
@@ -799,7 +852,7 @@ const styles = StyleSheet.create({
   memberAvatar: { width: 38, height: 38, borderRadius: 19 },
   memberName: { flex: 1, fontSize: 14.5, fontFamily: "Inter_500Medium" },
   pillBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, marginLeft: 6 },
-  pillBtnText: { color: "#FFFFFF", fontSize: 12.5, fontFamily: "Inter_600SemiBold" },
+  pillBtnText: { color: "#141108", fontSize: 12.5, fontFamily: "Inter_700Bold" },
   leaveRow: {
     flexDirection: "row",
     alignItems: "center",

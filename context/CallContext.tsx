@@ -93,6 +93,9 @@ export type ActiveCall = ChatCall & {
   connectionState?: "connecting" | "connected" | "failed";
 };
 
+/** Maximum number of people allowed in an Eventis group call (matches WhatsApp's 32-person cap). */
+export const MAX_GROUP_CALL_PARTICIPANTS = 32;
+
 export type GroupCallParticipant = {
   id: string;
   name: string;
@@ -1445,6 +1448,20 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       const active = callRef.current;
       if (!active) throw new Error("Start a call before adding people.");
 
+      const uniqueCount = new Set([
+        ...groupParticipants.map((p) => p.id),
+        ...invitedContacts.map((c) => c.id),
+      ]).size;
+      const effectiveCount = Math.max(uniqueCount, active.isGroup ? 1 : 2);
+      const alreadyTracked =
+        groupParticipants.some((p) => p.id === contact.id) ||
+        invitedContacts.some((c) => c.id === contact.id);
+      if (!alreadyTracked && effectiveCount >= MAX_GROUP_CALL_PARTICIPANTS) {
+        throw new Error(
+          `Group calls support up to ${MAX_GROUP_CALL_PARTICIPANTS} people.`,
+        );
+      }
+
       // Expo Go UI Preview: immediately upgrade to Group Grid, show "Ringing…" tile, then connect after 2.2s.
       if (active.isPreview) {
         clearPreviewTimers();
@@ -1974,6 +1991,20 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       } finally {
         screenShareBusyRef.current = false;
       }
+      return;
+    }
+
+    // Screen sharing requires an active video call (user must switch from audio to video first).
+    if (active.type !== "VIDEO") {
+      updateCall({
+        ...active,
+        error: "Switch to a video call first to share your screen.",
+      });
+      setTimeout(() => {
+        if (callRef.current?.id === active.id) {
+          updateCall({ ...callRef.current, error: undefined });
+        }
+      }, 3200);
       return;
     }
 

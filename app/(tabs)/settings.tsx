@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import React from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { EventisHeader } from "@/components/EventisHeader";
 import { GlassSurface } from "@/components/GlassSurface";
 import { AccountActions } from "@/components/settings/AccountActions";
 import { AccountSettings, AccountSummary } from "@/components/settings/AccountSettings";
@@ -32,26 +33,11 @@ export default function SettingsScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <View
-        style={[
-          styles.header,
-          { paddingTop: headerTop + 8, backgroundColor: colors.background, borderBottomColor: colors.border },
-        ]}
-      >
-        <Pressable
-          onPress={() => (router.canGoBack() ? router.back() : router.replace("/" as any))}
-          hitSlop={8}
-          style={[styles.iconBtn, { backgroundColor: colors.secondary, borderColor: colors.border }]}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-        >
-          <Ionicons name="chevron-back" size={20} color={colors.foreground} />
-        </Pressable>
-        <Text style={[styles.title, { color: colors.foreground }]} accessibilityRole="header">
-          Settings
-        </Text>
-        <View style={styles.iconSpacer} />
-      </View>
+      <EventisHeader
+        title="Settings"
+        align="center"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/" as any))}
+      />
 
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: Platform.OS === "web" ? 104 : 110 }]}
@@ -85,7 +71,7 @@ export default function SettingsScreen() {
                 style={({ pressed }) => [styles.signIn, { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 }]}
                 accessibilityRole="button"
               >
-                <Text style={styles.signInText}>Sign in / Register</Text>
+                <Text style={[styles.signInText, { color: colors.primaryForeground }]}>Sign in / Register</Text>
               </Pressable>
             </GlassSurface>
             <PreferenceSettings />
@@ -116,7 +102,7 @@ const styles = StyleSheet.create({
   guest: { alignItems: "center", padding: 20, gap: 8, borderRadius: 22 },
   guestTitle: { fontSize: 17, fontFamily: "Inter_700Bold", textAlign: "center" },
   guestText: { fontSize: 14, lineHeight: 20, fontFamily: "Inter_400Regular", textAlign: "center" },
-  signIn: { marginTop: 6, paddingHorizontal: 24, minHeight: 48, justifyContent: "center", borderRadius: 14 },
-  signInText: { color: "#FFFFFF", fontSize: 15, fontFamily: "Inter_600SemiBold" },
+  signIn: { marginTop: 8, paddingHorizontal: 28, minHeight: 48, justifyContent: "center", borderRadius: 999 },
+  signInText: { color: "#141108", fontSize: 15, fontFamily: "Inter_700Bold" },
   version: { fontSize: 12, fontFamily: "Inter_400Regular", textAlign: "center" },
 });

@@ -1,4 +1,4 @@
-export type ChatActivityKind = "typing" | "recording";
+export type ChatActivityKind = "typing" | "recording" | "recording_video";
 
 export interface ChatActivityEntry {
   conversationId: string;
@@ -39,8 +39,8 @@ export function pruneExpiredActivities(
 }
 
 /**
- * Formats a concise WhatsApp-style status hint for typing or recording voice notes
- * in both 1-on-1 chats and group chats.
+ * Formats a concise WhatsApp-style status hint for typing, recording voice notes,
+ * or recording videos in both 1-on-1 chats and group chats.
  */
 export function formatChatActivityLabel(
   entries: readonly ChatActivityEntry[] | undefined,
@@ -49,12 +49,16 @@ export function formatChatActivityLabel(
 ): { label: string; kind: ChatActivityKind } | null {
   if (!entries || entries.length === 0) return null;
 
+  const recordingVideo = entries.filter((e) => e.kind === "recording_video");
   const recording = entries.filter((e) => e.kind === "recording");
   const typing = entries.filter((e) => e.kind === "typing");
 
   if (!isGroup) {
+    if (recordingVideo.length > 0) {
+      return { label: "Recording video…", kind: "recording_video" };
+    }
     if (recording.length > 0) {
-      return { label: "Recording audio…", kind: "recording" };
+      return { label: "Recording voice note…", kind: "recording" };
     }
     if (typing.length > 0) {
       return { label: "Typing…", kind: "typing" };
@@ -75,15 +79,33 @@ export function formatChatActivityLabel(
     return `${nameOf(list[0])} and ${list.length - 1} others ${pluralVerb}`;
   };
 
+  if (recordingVideo.length > 0 && recording.length > 0) {
+    return {
+      label: `${nameOf(recordingVideo[0])} is recording a video, ${nameOf(recording[0])} is recording a voice note…`,
+      kind: "recording_video",
+    };
+  }
+  if (recordingVideo.length > 0 && typing.length > 0) {
+    return {
+      label: `${nameOf(recordingVideo[0])} is recording a video, ${nameOf(typing[0])} is typing…`,
+      kind: "recording_video",
+    };
+  }
+  if (recordingVideo.length > 0) {
+    return {
+      label: formatNames(recordingVideo, "is recording a video…", "are recording videos…"),
+      kind: "recording_video",
+    };
+  }
   if (recording.length > 0 && typing.length > 0) {
     return {
-      label: `${nameOf(recording[0])} is recording audio, ${nameOf(typing[0])} is typing…`,
+      label: `${nameOf(recording[0])} is recording a voice note, ${nameOf(typing[0])} is typing…`,
       kind: "recording",
     };
   }
   if (recording.length > 0) {
     return {
-      label: formatNames(recording, "is recording audio…", "are recording audio…"),
+      label: formatNames(recording, "is recording a voice note…", "are recording voice notes…"),
       kind: "recording",
     };
   }

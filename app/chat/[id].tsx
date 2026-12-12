@@ -1,5 +1,6 @@
 import { MessageReactions, ReactionPicker } from "@/components/MessageReactions";
 import Constants, { ExecutionEnvironment } from "expo-constants";
+import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { mediaUnavailableReason } from "@/services/liveMedia";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -11,6 +12,7 @@ import {
 } from "expo-audio";
 import * as Clipboard from "expo-clipboard";
 import * as DocumentPicker from "expo-document-picker";
+import { File } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { type ComponentRef,
@@ -43,9 +45,30 @@ import {
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
+import Animated, {
+  useAnimatedStyle,
+  type SharedValue,
+} from "react-native-reanimated";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
+import { BlurredSheetBackdrop } from "@/components/BlurredSheet";
+import { hapticLight, hapticTick } from "@/utils/haptics";
 import { ChatActionSheet, type ChatAction } from "@/components/ChatActionSheet";
+import { ChatActivityBubble, type ActivityActor } from "@/components/ChatActivityBubble";
+import {
+  ChatBlurBackdrop,
+  ChatBlurTarget,
+  ChatWallpaper,
+} from "@/components/ChatWallpaper";
+import { useChatAppearance, type ChatTheme } from "@/utils/chatThemes";
+import {
+  encodeViewOnceContent,
+  isViewOnceContent,
+  markViewOnceOpened,
+  readOpenedViewOnceIds,
+  stripViewOnceTag,
+} from "@/utils/viewOnce";
+import { localFileExists } from "@/utils/openChatDocument";
 import {
   canDeleteForEveryone,
   canEditMessage,
@@ -54,6 +77,11 @@ import {
   formatRemainingTimeWindow,
 } from "@/utils/messageActions";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
+import { ChatDocumentCard } from "@/components/ChatDocumentCard";
+import {
+  ChatDocumentViewerModal,
+  type ViewingChatDocument,
+} from "@/components/ChatDocumentViewerModal";
 import { ChatEmojiPicker } from "@/components/ChatEmojiPicker";
 import { ChatEventCard } from "@/components/ChatEventCard";
 import { ChatListCard } from "@/components/ChatListCard";
@@ -85,6 +113,7 @@ import {
 } from "@/components/MediaPreviewModal";
 import { VoiceNoteBubble } from "@/components/VoiceNoteBubble";
 import { WhatsAppAttachmentDrawer } from "@/components/WhatsAppAttachmentDrawer";
+import { WhatsAppCameraModal } from "@/components/WhatsAppCameraModal";
 import { useAuth } from "@/context/AuthContext";
 import { useChat } from "@/context/ChatContext";
 import { useCall } from "@/context/CallContext";
@@ -128,9 +157,48 @@ type ComposerMedia = {
   height?: number;
 };
 
-function MessageBubble({
+function nameInitials(name?: string | null): string {
+  const parts = (name ?? "")
+    .replace(/^@+/, "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0].charAt(0)}${parts[parts.length - 1].charAt(0)}`.toUpperCase();
+  }
+  return parts[0]?.charAt(0).toUpperCase() || "?";
+}
+
+const SwipeReplyAction = React.memo(function SwipeReplyAction({
+  progress,
+  accent,
+  grouped,
+}: {
+  progress: SharedValue<number>;
+  accent: string;
+  grouped: boolean;
+}) {
+  const animStyle = useAnimatedStyle(() => {
+    const p = Math.min(1, Math.max(0, progress.value));
+    return {
+      opacity: p < 0.08 ? 0 : p,
+      transform: [{ scale: 0.5 + 0.5 * p }],
+    };
+  });
+
+  return (
+    <View style={[styles.swipeReply, { paddingTop: grouped ? 2 : 9 }]}>
+      <Animated.View style={[styles.swipeReplyBadge, animStyle]}>
+        <MaterialCommunityIcons name="reply" size={18} color={accent} />
+      </Animated.View>
+    </View>
+  );
+});
+
+const MessageBubble = React.memo(function MessageBubble({
   message: summary,
   previous,
+  next,
   isGroupChat = false,
   resolveSender,
   onActions,
@@ -154,9 +222,18 @@ function MessageBubble({
   onQuickToggleListStatus,
   onInlineSaveListEntry,
   onOpenListSheet,
+  onOpenDocument,
+  openingDoc = false,
+  viewOnceOpened = false,
+  viewOnceLoading = false,
+  onOpenViewOnce,
+  chatTheme,
+  messageFontSize = 15,
+  messageLineHeight = 21,
 }: {
   message: ChatMessage;
   previous?: ChatMessage;
+  next?: ChatMessage;
   isGroupChat?: boolean;
   resolveSender?: (userId: string) => ChatContact | undefined;
   onActions: (message: ChatMessage) => void;
@@ -196,6 +273,14 @@ function MessageBubble({
       entry?: ChatListEntry;
     },
   ) => void;
+  onOpenDocument?: (message: ChatMessage) => void;
+  openingDoc?: boolean;
+  viewOnceOpened?: boolean;
+  viewOnceLoading?: boolean;
+  onOpenViewOnce?: (message: ChatMessage) => void;
+  chatTheme: ChatTheme;
+  messageFontSize?: number;
+  messageLineHeight?: number;
 }) {
   const colors = useChatColors();
   const [attempt, setAttempt] = useState(0);
@@ -221,12 +306,32 @@ function MessageBubble({
     }
     return undefined;
   }, [message, resolvedList]);
+  const isViewOncePhoto = useMemo(
+    () =>
+      !message.deleted &&
+      isViewOnceContent(message.text) &&
+      Boolean(
+        message.imageUri ||
+          message.attachmentMimeType?.startsWith("image/") ||
+          summary.attachmentDeferred,
+      ),
+    [
+      message.attachmentMimeType,
+      message.deleted,
+      message.imageUri,
+      message.text,
+      summary.attachmentDeferred,
+    ],
+  );
   const displayMessageText = useMemo(() => {
     const base = sharedEventId ? stripSharedEventBoilerplate(message.text) : message.text;
-    return stripChatListTags(base);
+    return stripViewOnceTag(stripChatListTags(base));
   }, [message.text, sharedEventId]);
   const groupCallInvite = useMemo(() => parseGroupCallInvite(message.text), [message.text]);
-  const showActions = () => onActions(message);
+  const showActions = () => {
+    hapticLight();
+    onActions(message);
+  };
   const swipe = useRef<SwipeableMethods>(null);
   const own = message.direction === "outgoing";
   const sameDay =
@@ -234,14 +339,124 @@ function MessageBubble({
   const grouped =
     sameDay &&
     previous.direction === message.direction &&
+    (!isGroupChat || previous.senderId === message.senderId) &&
     Date.parse(message.sentAt) - Date.parse(previous.sentAt) < 300000;
+  const sameDayNext =
+    next && dayLabel(next.sentAt) === dayLabel(message.sentAt);
+  const groupedWithNext =
+    sameDayNext &&
+    next.direction === message.direction &&
+    (!isGroupChat || next.senderId === message.senderId) &&
+    Date.parse(next.sentAt) - Date.parse(message.sentAt) < 300000;
+  const showTail = !groupedWithNext;
   const senderContact = !own && isGroupChat && message.senderId && resolveSender ? resolveSender(message.senderId) : undefined;
   const senderName = message.senderName || senderContact?.name || contactName;
   const senderAvatar = message.senderAvatarUrl || senderContact?.avatarUrl;
   const showSenderInfo = isGroupChat && !own && (!sameDay || !previous || previous.direction === "outgoing" || previous.senderId !== message.senderId);
-  const bubbleTextColor = own ? colors.outgoingText : colors.incomingText;
-  const bubbleMetaColor = own ? colors.outgoingMeta : colors.incomingMeta;
+  const bubbleTextColor = own ? chatTheme.outgoingText : chatTheme.incomingText;
+  const bubbleMetaColor = own ? chatTheme.outgoingMeta : chatTheme.incomingMeta;
+  const receiptColor = own ? chatTheme.outgoingReceipt : colors.receipt;
   const senderColor = groupSenderColor(message.senderId || senderName, colors.isDark);
+  const formattedTime = new Date(message.sentAt).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+  const isPureSharedEvent =
+    Boolean(sharedEventId) &&
+    !displayMessageText &&
+    !message.replyTo &&
+    !message.forwarded;
+  const isPureImage =
+    !message.deleted &&
+    !isViewOncePhoto &&
+    Boolean(message.imageUri) &&
+    !displayMessageText &&
+    !message.replyTo &&
+    !message.storyReply &&
+    !message.forwarded &&
+    !showSenderInfo &&
+    !sharedEventId &&
+    !message.poll &&
+    !effectiveList;
+  const hasLink = Boolean(
+    displayMessageText && /(https?:\/\/\S+|www\.\S+)/i.test(displayMessageText),
+  );
+  const isDocumentAttachment = Boolean(
+    message.fileUri ||
+      (message.attachmentMimeType &&
+        !message.attachmentMimeType.startsWith("image/") &&
+        !message.attachmentMimeType.startsWith("audio/") &&
+        !message.attachmentMimeType.startsWith("video/")),
+  );
+  const isPureDocument =
+    !message.deleted &&
+    isDocumentAttachment &&
+    !displayMessageText &&
+    !message.replyTo &&
+    !message.storyReply &&
+    !message.forwarded;
+  const showMediaReplyButton =
+    replyEnabled &&
+    !message.deleted &&
+    !isViewOncePhoto &&
+    Boolean(
+      message.imageUri ||
+        message.videoUri ||
+        isDocumentAttachment ||
+        sharedEventId ||
+        hasLink,
+    );
+  const isInlineMetaEligible =
+    !message.deleted &&
+    !isViewOncePhoto &&
+    Boolean(displayMessageText) &&
+    !message.callInfo &&
+    !message.imageUri &&
+    !message.audioUri &&
+    !message.videoUri &&
+    !message.fileUri &&
+    !message.poll &&
+    !sharedEventId &&
+    !groupCallInvite &&
+    !effectiveList &&
+    !(summary.attachmentDeferred && !resolved) &&
+    !message.attachmentError;
+
+  const metaRow = (
+    <View
+      pointerEvents="none"
+      style={
+        isInlineMetaEligible || message.deleted
+          ? styles.metaInlineFlow
+          : styles.meta
+      }
+    >
+      {!message.deleted && message.editedAt ? (
+        <Text style={[styles.timestamp, { color: bubbleMetaColor }]}>
+          Edited
+        </Text>
+      ) : null}
+      <Text style={[styles.timestamp, { color: bubbleMetaColor }]}>
+        {formattedTime}
+      </Text>
+      {own && !message.deleted ? (
+        <MaterialCommunityIcons
+          accessibilityLabel={`Message status: ${message.status}`}
+          name={
+            message.status === "pending"
+              ? "clock-outline"
+              : ["delivered", "read"].includes(message.status)
+                ? "check-all"
+                : "check"
+          }
+          size={14}
+          color={message.status === "read" ? receiptColor : bubbleMetaColor}
+          style={styles.receiptIcon}
+        />
+      ) : null}
+    </View>
+  );
 
   return (
     <View>
@@ -251,8 +466,8 @@ function MessageBubble({
             style={[
               styles.dayPill,
               {
-                backgroundColor: colors.datePillBg,
-                borderColor: colors.isDark ? colors.border : "rgba(0,0,0,0.06)",
+                backgroundColor: chatTheme.datePillBg,
+                borderColor: chatTheme.datePillBorder,
               },
             ]}
           >
@@ -264,13 +479,20 @@ function MessageBubble({
       ) : null}
       <ReanimatedSwipeable
         ref={swipe}
-        enabled={replyEnabled}
+        enabled={replyEnabled && !message.deleted}
         friction={2}
         leftThreshold={32}
         overshootLeft={false}
         overshootRight={false}
-        renderLeftActions={() => <View style={styles.swipeReply} />}
+        renderLeftActions={(progress) => (
+          <SwipeReplyAction
+            progress={progress}
+            accent={chatTheme.accent}
+            grouped={Boolean(grouped)}
+          />
+        )}
         onSwipeableOpen={() => {
+          hapticLight();
           swipe.current?.close();
           onReply(message);
         }}
@@ -280,19 +502,39 @@ function MessageBubble({
             styles.messageRow,
             {
               justifyContent: own ? "flex-end" : "flex-start",
+              alignItems: "center",
               marginTop: grouped ? 2 : 9,
             },
           ]}
         >
+          {showMediaReplyButton && own ? (
+            <Pressable
+              onPress={() => onReply(message)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Reply to this message"
+              style={({ pressed }) => [
+                styles.mediaReplyBtn,
+                styles.mediaReplyBtnLeft,
+                { opacity: pressed ? 0.68 : 1 },
+              ]}
+            >
+              <MaterialCommunityIcons
+                name="reply"
+                size={16}
+                color={chatTheme.accent}
+              />
+            </Pressable>
+          ) : null}
           {!own && isGroupChat ? (
             <View style={styles.bubbleAvatarWrap}>
               {showSenderInfo ? (
                 senderAvatar ? (
-                  <Image source={{ uri: senderAvatar }} style={styles.bubbleAvatar} />
+                  <Image source={{ uri: senderAvatar }} style={styles.bubbleAvatar} resizeMode="cover" />
                 ) : (
                   <View style={[styles.bubbleAvatar, { backgroundColor: colors.secondary, alignItems: "center", justifyContent: "center" }]}>
                     <Text style={{ fontSize: 10, fontFamily: "Inter_700Bold", color: senderColor }}>
-                      {senderName.charAt(0).toUpperCase()}
+                      {nameInitials(senderName)}
                     </Text>
                   </View>
                 )
@@ -304,47 +546,178 @@ function MessageBubble({
           <View
             style={[
               styles.bubbleColumn,
-              { alignItems: own ? "flex-end" : "flex-start" },
+              showMediaReplyButton && styles.bubbleColumnWithAction,
+              {
+                alignItems: own ? "flex-end" : "flex-start",
+              },
             ]}
           >
             <Pressable
               onLongPress={showActions}
-            onPress={
-              message.imageUri
-                ? () => onImage(message.imageUri!)
-                : Platform.OS === "web"
-                  ? showActions
-                  : undefined
-            }
-            delayLongPress={300}
-            accessibilityRole="button"
-            accessibilityLabel={`${own ? "You" : contactName}: ${chatMessagePreview(message)}`}
-            accessibilityHint="Long press for message actions"
-            onAccessibilityTap={showActions}
-            accessibilityActions={[
-              { name: "activate", label: "Message actions" },
-            ]}
-            onAccessibilityAction={showActions}
-            style={[
-              styles.bubble,
-              {
-                backgroundColor: highlighted
-                  ? colors.highlight
-                  : own
-                    ? colors.outgoing
-                    : colors.incoming,
-                borderColor: !own && colors.isDark ? "rgba(255,255,255,0.06)" : "transparent",
-                borderWidth: !own && colors.isDark ? StyleSheet.hairlineWidth : 0,
-                borderTopRightRadius: own && !grouped ? 3 : 15,
-                borderTopLeftRadius: !own && !grouped ? 3 : 15,
-              },
-            ]}
-          >
+              onPress={
+                isViewOncePhoto
+                  ? () => {
+                      if (!own && viewOnceOpened) return;
+                      onOpenViewOnce?.(message);
+                    }
+                  : isDocumentAttachment
+                    ? () => onOpenDocument?.(message)
+                    : message.imageUri
+                      ? () => onImage(message.imageUri!)
+                      : Platform.OS === "web"
+                        ? showActions
+                        : undefined
+              }
+              delayLongPress={300}
+              accessibilityRole="button"
+              accessibilityLabel={`${own ? "You" : contactName}: ${chatMessagePreview(message)}`}
+              accessibilityHint="Long press for message actions"
+              onAccessibilityTap={showActions}
+              accessibilityActions={[
+                { name: "activate", label: "Message actions" },
+              ]}
+              onAccessibilityAction={showActions}
+              style={[
+                styles.bubbleOuter,
+                isPureImage && styles.bubbleOuterStandaloneMedia,
+                {
+                  borderColor: highlighted
+                    ? chatTheme.accent
+                    : isPureImage
+                      ? "transparent"
+                      : own
+                        ? chatTheme.outgoingBorder
+                        : chatTheme.incomingBorder,
+                  borderWidth: highlighted
+                    ? 1.5
+                    : isPureImage
+                      ? 0
+                      : StyleSheet.hairlineWidth,
+                  borderBottomRightRadius: own && showTail && !isPureImage ? 6 : 20,
+                  borderBottomLeftRadius: !own && showTail && !isPureImage ? 6 : 20,
+                },
+              ]}
+            >
+              {isPureImage ? (
+                <View style={styles.standaloneImageWrap}>
+                  <Image
+                    source={{ uri: message.imageUri! }}
+                    style={styles.standaloneImage}
+                    resizeMode="cover"
+                  />
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={["transparent", "rgba(0, 0, 0, 0.48)"]}
+                    style={styles.standaloneImageScrim}
+                  />
+                  <View pointerEvents="none" style={styles.standaloneImageMeta}>
+                    <Text style={styles.standaloneImageTime}>
+                      {formattedTime}
+                    </Text>
+                    {own ? (
+                      <MaterialCommunityIcons
+                        accessibilityLabel={`Message status: ${message.status}`}
+                        name={
+                          message.status === "pending"
+                            ? "clock-outline"
+                            : ["delivered", "read"].includes(message.status)
+                              ? "check-all"
+                              : "check"
+                        }
+                        size={14}
+                        color={
+                          message.status === "read"
+                            ? chatTheme.outgoingReceipt
+                            : "rgba(255, 255, 255, 0.9)"
+                        }
+                        style={styles.receiptIcon}
+                      />
+                    ) : null}
+                  </View>
+                </View>
+              ) : (
+              <LinearGradient
+                colors={
+                  highlighted
+                    ? [colors.highlight, colors.highlight]
+                    : own
+                      ? chatTheme.outgoingGradient
+                      : chatTheme.incomingGradient
+                }
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={[
+                  styles.bubble,
+                  (isPureSharedEvent || isPureDocument) &&
+                    styles.bubbleMediaCompact,
+                ]}
+              >
             {showSenderInfo ? (
               <Text style={[styles.bubbleSenderName, { color: senderColor }]}>
                 {senderName}
               </Text>
             ) : null}
+            {message.deleted ? (
+              <View style={styles.deletedMessageRow}>
+                <Ionicons
+                  name="ban-outline"
+                  size={15}
+                  color={bubbleMetaColor}
+                />
+                <Text style={[styles.deletedMessageText, { color: bubbleMetaColor }]}>
+                  {own ? "You deleted this message" : "This message was deleted"}
+                </Text>
+                {metaRow}
+              </View>
+            ) : isViewOncePhoto ? (
+              <View style={styles.viewOnceBubbleRow}>
+                <View
+                  style={[
+                    styles.viewOnceCircle,
+                    !own && viewOnceOpened
+                      ? styles.viewOnceCircleOpened
+                      : {
+                          borderColor: chatTheme.accent,
+                          backgroundColor: `${chatTheme.accent}1F`,
+                        },
+                  ]}
+                >
+                  {viewOnceLoading ? (
+                    <ActivityIndicator size="small" color={chatTheme.accent} />
+                  ) : (
+                    <Text
+                      style={[
+                        styles.viewOnceCircleText,
+                        {
+                          color:
+                            !own && viewOnceOpened
+                              ? bubbleMetaColor
+                              : chatTheme.accent,
+                        },
+                      ]}
+                    >
+                      1
+                    </Text>
+                  )}
+                </View>
+                <Text
+                  style={[
+                    styles.viewOnceLabel,
+                    !own && viewOnceOpened && styles.viewOnceLabelOpened,
+                    {
+                      color:
+                        !own && viewOnceOpened
+                          ? bubbleMetaColor
+                          : bubbleTextColor,
+                    },
+                  ]}
+                >
+                  {!own && viewOnceOpened ? "Opened" : "Photo"}
+                </Text>
+                {metaRow}
+              </View>
+            ) : (
+            <>
             {message.forwarded ? (
               <Text
                 style={[styles.smallText, { color: bubbleMetaColor }]}
@@ -395,14 +768,7 @@ function MessageBubble({
                   accessibilityLabel={`${callTitle}, ${callSubtitle}`}
                   style={({ pressed }) => [
                     styles.callCard,
-                    {
-                      backgroundColor: own
-                        ? "rgba(0,0,0,0.16)"
-                        : colors.isDark
-                          ? "rgba(255,255,255,0.06)"
-                          : "rgba(2,132,199,0.06)",
-                      opacity: pressed ? 0.8 : 1,
-                    },
+                    { opacity: pressed ? 0.78 : 1 },
                   ]}
                 >
                   <View style={[styles.callMessageIconWrap, { backgroundColor: iconBg }]}>
@@ -429,23 +795,9 @@ function MessageBubble({
                       {callTitle}
                     </Text>
                     <View style={styles.callSubRow}>
-                      <Ionicons
-                        name={
-                          isMissed
-                            ? "arrow-down"
-                            : own
-                              ? "arrow-up"
-                              : "arrow-down"
-                        }
-                        size={11}
-                        color={isMissed ? (own ? "#FECACA" : "#EF4444") : bubbleMetaColor}
-                        style={{
-                          transform: [{ rotate: own ? "45deg" : "-45deg" }],
-                        }}
-                      />
                       <Text
                         numberOfLines={1}
-                        style={[styles.smallText, { color: bubbleMetaColor }]}
+                        style={[styles.callDurationText, { color: bubbleMetaColor }]}
                       >
                         {callSubtitle}
                       </Text>
@@ -460,23 +812,11 @@ function MessageBubble({
                 ? `Replied to ${sr.ownerName || contactName}'s story`
                 : "Replied to your story";
               return (
-                <View
-                  style={[
-                    styles.storyReplyCard,
-                    {
-                      backgroundColor: own
-                        ? "rgba(0,0,0,0.18)"
-                        : colors.isDark
-                          ? "rgba(255,255,255,0.06)"
-                          : "rgba(2,132,199,0.07)",
-                      borderLeftColor: own ? "#FFFFFF" : colors.primary,
-                    },
-                  ]}
-                >
+                <View style={styles.storyReplyCard}>
                   <View style={styles.storyReplyBody}>
                     <View style={styles.storyReplyHeader}>
                       <Ionicons
-                        name="sparkles"
+                        name="play-circle-outline"
                         size={12}
                         color={own ? "#FFFFFF" : colors.primary}
                       />
@@ -542,30 +882,25 @@ function MessageBubble({
               );
             })() : null}
             {message.replyTo ? (
-              <View
-                style={[
-                  styles.quote,
-                  {
-                    backgroundColor: own ? "rgba(0,0,0,0.18)" : colors.secondary,
-                    borderLeftColor: own ? "#FFFFFF" : colors.primary,
-                  },
-                ]}
-              >
+              <View style={styles.quote}>
+                <View style={styles.quoteAuthorRow}>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.quoteAuthor,
+                      { color: own ? chatTheme.accent : colors.primary },
+                    ]}
+                  >
+                    {message.replyTo.direction === "outgoing"
+                      ? "You"
+                      : contactName}
+                  </Text>
+                </View>
                 <Text
-                  style={[
-                    styles.quoteAuthor,
-                    { color: own ? "#FFFFFF" : colors.primary },
-                  ]}
-                >
-                  {message.replyTo.direction === "outgoing"
-                    ? "You"
-                    : contactName}
-                </Text>
-                <Text
-                  numberOfLines={2}
+                  numberOfLines={3}
                   style={[
                     styles.quoteText,
-                    { color: own ? "rgba(255,255,255,0.9)" : colors.foreground },
+                    { color: "rgba(248, 250, 252, 0.86)" },
                   ]}
                 >
                   {stripChatListTags(message.replyTo.text) || "Attachment"}
@@ -586,7 +921,7 @@ function MessageBubble({
                 onPrimary={own}
               />
             ) : null}
-            {summary.attachmentDeferred && !resolved ? <Text style={[styles.smallText, { color: colors.mutedForeground }]}>
+            {summary.attachmentDeferred && !resolved && !isDocumentAttachment ? <Text style={[styles.smallText, { color: colors.mutedForeground }]}>
               {chatMessagePreview({ ...summary, text: "" })} · Loading…
             </Text> : null}
             {message.attachmentError ? (
@@ -599,86 +934,15 @@ function MessageBubble({
             {message.videoUri ? (
               <ChatVideoBubble uri={message.videoUri} />
             ) : null}
-            {message.fileUri ||
-            (message.attachmentMimeType &&
-              !message.imageUri &&
-              !message.audioUri &&
-              !message.videoUri &&
-              !message.attachmentMimeType.startsWith("image/") &&
-              !message.attachmentMimeType.startsWith("audio/") &&
-              !message.attachmentMimeType.startsWith("video/") &&
-              !summary.attachmentDeferred) ? (
-              <Pressable
-                onPress={() => {
-                  const uri = message.fileUri;
-                  if (!uri) return;
-                  if (Platform.OS === "web") {
-                    void Linking.openURL(uri).catch(() => {});
-                  } else {
-                    void Share.share({
-                      title: message.attachmentName || "Document",
-                      message: message.attachmentName || "Document",
-                      url: uri,
-                    }).catch(() => {
-                      void Linking.openURL(uri).catch(() => {});
-                    });
-                  }
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={`Open document ${message.attachmentName || "File"}`}
-                style={({ pressed }) => [
-                  styles.documentBubble,
-                  {
-                    backgroundColor: own
-                      ? "rgba(255,255,255,0.14)"
-                      : colors.secondary,
-                    borderColor: own ? "rgba(255,255,255,0.22)" : colors.border,
-                    opacity: pressed ? 0.78 : 1,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.documentBubbleIcon,
-                    {
-                      backgroundColor: own
-                        ? "rgba(255,255,255,0.2)"
-                        : `${colors.primary}18`,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="document-text-outline"
-                    size={20}
-                    color={own ? "#FFFFFF" : colors.primary}
-                  />
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.documentBubbleName, { color: bubbleTextColor }]}
-                  >
-                    {message.attachmentName || "Document"}
-                  </Text>
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.documentBubbleMeta, { color: bubbleMetaColor }]}
-                  >
-                    {message.attachmentSizeBytes
-                      ? `${
-                          message.attachmentSizeBytes >= 1024 * 1024
-                            ? `${(message.attachmentSizeBytes / (1024 * 1024)).toFixed(1)} MB`
-                            : `${Math.max(1, Math.round(message.attachmentSizeBytes / 1024))} KB`
-                        } · Tap to open`
-                      : "Tap to open"}
-                  </Text>
-                </View>
-                <Ionicons
-                  name="open-outline"
-                  size={15}
-                  color={bubbleMetaColor}
-                />
-              </Pressable>
+            {isDocumentAttachment ? (
+              <ChatDocumentCard
+                fileUri={message.fileUri}
+                fileName={message.attachmentName}
+                mimeType={message.attachmentMimeType}
+                sizeBytes={message.attachmentSizeBytes}
+                opening={openingDoc}
+                onPress={() => onOpenDocument?.(message)}
+              />
             ) : null}
             {groupCallInvite ? (
               <View style={styles.groupCallCard}>
@@ -729,6 +993,7 @@ function MessageBubble({
                   uid ? resolveSender?.(uid)?.avatarUrl || undefined : undefined
                 }
                 onPrimary={own}
+                chatTheme={chatTheme}
                 busy={listBusy}
                 onQuickToggleStatus={(entry) =>
                   onQuickToggleListStatus?.(effectiveList, entry)
@@ -739,9 +1004,36 @@ function MessageBubble({
                 onOpenSheet={(action) => onOpenListSheet?.(effectiveList, action)}
               />
             ) : displayMessageText && !message.callInfo ? (
-              <Text style={[styles.messageText, { color: bubbleTextColor }]}>
-                {displayMessageText}
-              </Text>
+              isInlineMetaEligible ? (
+                <View style={styles.inlineTextRow}>
+                  <Text
+                    style={[
+                      styles.messageText,
+                      {
+                        color: bubbleTextColor,
+                        fontSize: messageFontSize,
+                        lineHeight: messageLineHeight,
+                      },
+                    ]}
+                  >
+                    {displayMessageText}
+                  </Text>
+                  {metaRow}
+                </View>
+              ) : (
+                <Text
+                  style={[
+                    styles.messageText,
+                    {
+                      color: bubbleTextColor,
+                      fontSize: messageFontSize,
+                      lineHeight: messageLineHeight,
+                    },
+                  ]}
+                >
+                  {displayMessageText}
+                </Text>
+              )
             ) : null}
             {sharedEventId ? (
               <ChatEventCard eventId={sharedEventId} onPrimary={own} />
@@ -756,46 +1048,11 @@ function MessageBubble({
                 onPrimary={own}
               />
             ) : null}
-            <View style={styles.meta}>
-              {message.editedAt ? (
-                <Text
-                  style={[styles.timestamp, { color: bubbleMetaColor }]}
-                >
-                  edited
-                </Text>
-              ) : null}
-              <Text
-                style={[
-                  styles.timestamp,
-                  {
-                    color: bubbleMetaColor,
-                  },
-                ]}
-              >
-                {new Date(message.sentAt).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-              </Text>
-              {own ? (
-                <MaterialCommunityIcons
-                  accessibilityLabel={`Message status: ${message.status}`}
-                  name={
-                    message.status === "pending"
-                      ? "clock-outline"
-                      : ["delivered", "read"].includes(message.status)
-                        ? "check-all"
-                        : "check"
-                  }
-                  size={15}
-                  color={
-                    message.status === "read"
-                      ? colors.outgoingReceipt
-                      : bubbleMetaColor
-                  }
-                />
-              ) : null}
-            </View>
+            {!isInlineMetaEligible ? metaRow : null}
+            </>
+            )}
+            </LinearGradient>
+              )}
             </Pressable>
             <MessageReactions
               reactions={message.deleted ? [] : message.reactions}
@@ -804,11 +1061,30 @@ function MessageBubble({
               onPress={showActions}
             />
           </View>
+          {showMediaReplyButton && !own ? (
+            <Pressable
+              onPress={() => onReply(message)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Reply to this message"
+              style={({ pressed }) => [
+                styles.mediaReplyBtn,
+                styles.mediaReplyBtnRight,
+                { opacity: pressed ? 0.68 : 1 },
+              ]}
+            >
+              <MaterialCommunityIcons
+                name="reply"
+                size={16}
+                color={chatTheme.accent}
+              />
+            </Pressable>
+          ) : null}
         </View>
       </ReanimatedSwipeable>
     </View>
   );
-}
+});
 
 export default function ConversationScreen() {
   const { id, messageId, openSearch, openAddMembers } = useLocalSearchParams<{
@@ -825,6 +1101,12 @@ export default function ConversationScreen() {
     useChatBottomInset(keyboardVisible);
   const chat = useChat();
   const { user } = useAuth();
+  const [headerAvatarFailed, setHeaderAvatarFailed] = useState(false);
+  const { appearance, theme: chatTheme, textMetrics } = useChatAppearance();
+  const chatBlurTarget = useRef<ComponentRef<typeof View> | null>(null);
+  const [topOverlayHeight, setTopOverlayHeight] = useState(() => insets.top + 56);
+  const [bottomDockHeight, setBottomDockHeight] = useState(() => bottomInset + 56);
+  const sendPressInAtRef = useRef(0);
   const yourUserId = chat.isDemoMode ? DEMO_SELF_ID : user?.id;
   const resolveVoterName = useCallback(
     (userId: string) => chat.getContact(userId)?.name ?? "Someone",
@@ -864,6 +1146,10 @@ export default function ConversationScreen() {
   const isGroupChat = Boolean(
     conversation?.isGroup || contact?.isGroup || contact?.id.startsWith("group:"),
   );
+  const headerAvatarUri = conversation?.avatarUrl || contact?.avatarUrl;
+  useEffect(() => {
+    setHeaderAvatarFailed(false);
+  }, [headerAvatarUri]);
 
   const contactDisplayName = isGroupChat
     ? conversation?.title || contact?.name || "Group Chat"
@@ -1072,6 +1358,7 @@ export default function ConversationScreen() {
   });
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [recordingActive, setRecordingActive] = useState(false);
+  const [recordingVideoActive, setRecordingVideoActive] = useState(false);
   const [recorderState, setRecorderState] = useState(() => audioRecorder.getStatus());
   useEffect(() => {
     if (!recordingActive) return;
@@ -1085,10 +1372,27 @@ export default function ConversationScreen() {
   const [media, setMedia] = useState<ComposerMedia | null>(null);
   const [pendingMediaItems, setPendingMediaItems] = useState<PreviewMediaItem[]>([]);
   const [sendingPreviewMedia, setSendingPreviewMedia] = useState(false);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const [quickReplyOpen, setQuickReplyOpen] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [openedViewOnceIds, setOpenedViewOnceIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [viewOnceViewer, setViewOnceViewer] = useState<{
+    messageId: string;
+    uri: string;
+    senderName: string;
+    caption?: string;
+  } | null>(null);
+  const [loadingViewOnceId, setLoadingViewOnceId] = useState<string | null>(
+    null,
+  );
+  const [openingDocId, setOpeningDocId] = useState<string | null>(null);
+  const [docViewer, setDocViewer] = useState<ViewingChatDocument | null>(null);
   const [selected, setSelected] = useState<ChatMessage | null>(null);
+  const [reactionPickerExpanded, setReactionPickerExpanded] = useState(false);
+  const [deleteStepActive, setDeleteStepActive] = useState(false);
   const [menu, setMenu] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<ChatMenuAnchor>();
   const [groupCallMenu, setGroupCallMenu] = useState(false);
@@ -1297,11 +1601,35 @@ export default function ConversationScreen() {
   };
   const { loadMessages, markConversationRead, setActiveConversation, setChatActivity } = chat;
   const activityHint = id ? chat.getActivityHint(id, isGroupChat) : null;
+  const activityActors = useMemo<ActivityActor[]>(() => {
+    if (!id) return [];
+    const entries = chat.getActivityEntries(id);
+    if (entries.length > 0) {
+      return entries.map((entry) => {
+        const peer = chat.getContact(entry.userId);
+        return {
+          id: entry.userId,
+          name: peer?.name || entry.userName || contactDisplayName || "Someone",
+          avatarUrl: peer?.avatarUrl || (!isGroupChat ? headerAvatarUri : undefined),
+        };
+      });
+    }
+    if (chat.typingConversationId === id && contact) {
+      return [
+        {
+          id: contact.id,
+          name: contactDisplayName || contact.name,
+          avatarUrl: headerAvatarUri,
+        },
+      ];
+    }
+    return [];
+  }, [chat, contact, contactDisplayName, headerAvatarUri, id, isGroupChat]);
   const typingStopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Emit live "typing" activity when typing in 1-on-1 or group chats, auto-stopping after idle.
   useEffect(() => {
-    if (!id || recordingActive || contact?.blocked) return;
+    if (!id || recordingActive || recordingVideoActive || contact?.blocked) return;
     if (typingStopTimer.current) {
       clearTimeout(typingStopTimer.current);
       typingStopTimer.current = null;
@@ -1320,7 +1648,7 @@ export default function ConversationScreen() {
         typingStopTimer.current = null;
       }
     };
-  }, [composer, contact?.blocked, editing, id, recordingActive, setChatActivity]);
+  }, [composer, contact?.blocked, editing, id, recordingActive, recordingVideoActive, setChatActivity]);
 
   // Emit live "recording" activity with a periodic heartbeat while recording a voice note.
   useEffect(() => {
@@ -1334,6 +1662,19 @@ export default function ConversationScreen() {
       setChatActivity(id, null);
     };
   }, [contact?.blocked, id, recordingActive, setChatActivity]);
+
+  // Emit live "recording_video" activity with a periodic heartbeat while capturing a video.
+  useEffect(() => {
+    if (!id || !recordingVideoActive || contact?.blocked) return;
+    setChatActivity(id, "recording_video");
+    const heartbeat = setInterval(() => {
+      setChatActivity(id, "recording_video");
+    }, 2200);
+    return () => {
+      clearInterval(heartbeat);
+      setChatActivity(id, null);
+    };
+  }, [contact?.blocked, id, recordingVideoActive, setChatActivity]);
 
   // Always clear our typing/recording activity when leaving the conversation screen.
   useEffect(() => {
@@ -1452,7 +1793,9 @@ export default function ConversationScreen() {
   async function send() {
     if ((!composer.trim() && !media) || busy || !contact || contact.blocked)
       return;
+    hapticLight();
     const text = composer.trim();
+    if (id) setChatActivity(id, null);
     setBusy(true);
     setError(null);
     setComposer("");
@@ -1664,7 +2007,121 @@ export default function ConversationScreen() {
     });
   }
 
-  async function sendPendingMedia(caption: string) {
+  async function recordVideo() {
+    setEmojiOpen(false);
+    setAttachOpen(false);
+    await run(async () => {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        throw new Error("Allow camera access to record a video.");
+      }
+      setRecordingVideoActive(true);
+      if (id && !contact?.blocked) {
+        setChatActivity(id, "recording_video");
+      }
+      try {
+        const result = await ImagePicker.launchCameraAsync({
+          mediaTypes: ["videos"],
+          videoMaxDuration: 60,
+          videoQuality: ImagePicker.UIImagePickerControllerQualityType.Medium,
+          quality: 0.75,
+        });
+        if (result.canceled || !result.assets?.length) return;
+        const mapped = assetToPreviewItem(result.assets[0], false, "Record");
+        setPendingMediaItems([mapped]);
+      } finally {
+        setRecordingVideoActive(false);
+        if (id) {
+          setChatActivity(id, null);
+        }
+      }
+    });
+  }
+
+  useEffect(() => {
+    let active = true;
+    void readOpenedViewOnceIds(yourUserId).then((ids) => {
+      if (active) setOpenedViewOnceIds(ids);
+    });
+    return () => {
+      active = false;
+    };
+  }, [yourUserId]);
+
+  const handleOpenViewOnce = useCallback(
+    async (msg: ChatMessage) => {
+      if (msg.direction === "outgoing") {
+        setNotice("You sent a view once photo — only the recipient can open it once.");
+        return;
+      }
+      if (openedViewOnceIds.has(msg.id) || loadingViewOnceId === msg.id) return;
+      setLoadingViewOnceId(msg.id);
+      try {
+        let uri = msg.imageUri;
+        if (!uri) {
+          const loaded = await chat.loadAttachment(msg.id);
+          uri = loaded.imageUri;
+        }
+        if (!uri) {
+          setNotice("This photo could not be loaded. Please try again.");
+          return;
+        }
+        const nextOpened = await markViewOnceOpened(yourUserId, msg.id);
+        setOpenedViewOnceIds(nextOpened);
+        const sender = msg.senderName || contactDisplayName || "Photo";
+        const caption = stripViewOnceTag(stripChatListTags(msg.text));
+        setViewOnceViewer({
+          messageId: msg.id,
+          uri,
+          senderName: sender,
+          caption: caption || undefined,
+        });
+      } catch {
+        setNotice("Couldn't open this photo. Please try again.");
+      } finally {
+        setLoadingViewOnceId(null);
+      }
+    },
+    [chat, contactDisplayName, loadingViewOnceId, openedViewOnceIds, yourUserId],
+  );
+
+  const openDocument = useCallback(
+    async (msg: ChatMessage) => {
+      if (openingDocId === msg.id) return;
+      setOpeningDocId(msg.id);
+      try {
+        let uri = msg.fileUri;
+        if (!uri || !localFileExists(uri)) {
+          const loaded = await chat.loadAttachment(msg.id);
+          uri = loaded.fileUri ?? loaded.imageUri ?? loaded.videoUri;
+        }
+        if (!uri) {
+          setNotice("Couldn't download this document. Please try again.");
+          return;
+        }
+        setDocViewer({
+          name: msg.attachmentName || "Document",
+          uri,
+          mimeType: msg.attachmentMimeType,
+          sizeBytes: msg.attachmentSizeBytes,
+        });
+      } catch (cause) {
+        setNotice(
+          cause instanceof Error && cause.message
+            ? cause.message
+            : "Couldn't open this document.",
+        );
+      } finally {
+        setOpeningDocId(null);
+      }
+    },
+    [chat, openingDocId],
+  );
+
+  async function sendPendingMedia(
+    caption: string,
+    options?: { viewOnce?: boolean },
+  ) {
     if (!pendingMediaItems.length || sendingPreviewMedia || !contact || contact.blocked) {
       return;
     }
@@ -1680,7 +2137,12 @@ export default function ConversationScreen() {
     try {
       for (let i = 0; i < itemsToSend.length; i += 1) {
         const item = itemsToSend[i];
-        await chat.sendMessage(id, i === 0 ? caption : "", {
+        const rawCaption = i === 0 ? caption : "";
+        const itemText =
+          options?.viewOnce && item.kind === "image"
+            ? encodeViewOnceContent(rawCaption)
+            : rawCaption;
+        await chat.sendMessage(id, itemText, {
           imageUri: item.kind === "image" ? item.uri : undefined,
           videoUri: item.kind === "video" ? item.uri : undefined,
           videoDurationMs:
@@ -1712,6 +2174,15 @@ export default function ConversationScreen() {
       setSendingPreviewMedia(false);
     }
   }
+
+  const openCameraGallery = () => {
+    if (busy || editing) return;
+    Keyboard.dismiss();
+    setEmojiOpen(false);
+    setAttachOpen(false);
+    setQuickReplyOpen(false);
+    setCameraModalOpen(true);
+  };
 
   const openAttachments = () => {
     if (busy || editing) return;
@@ -1941,13 +2412,27 @@ export default function ConversationScreen() {
   const selectedList = selected
     ? listsByMessageId[selected.id] ?? selected.list
     : undefined;
-  const selectedCopyableText = selected
+  const selectedIsViewOnce = Boolean(selected && isViewOnceContent(selected.text));
+  const selectedCopyableText = selected && !selectedIsViewOnce
     ? selectedList
       ? formatChatListSummaryText(selectedList)
-      : stripChatListTags(selected.text)
+      : stripViewOnceTag(stripChatListTags(selected.text))
     : "";
   const messageActions: ChatAction[] = selected
-    ? [
+    ? selected.deleted
+      ? [
+          {
+            label: "Delete",
+            icon: "trash-outline" as const,
+            destructive: true,
+            keepOpen: true,
+            onPress: () => {
+              setReactionPickerExpanded(false);
+              setDeleteStepActive(true);
+            },
+          },
+        ]
+      : [
         ...(selectedList
           ? [
               {
@@ -1977,20 +2462,25 @@ export default function ConversationScreen() {
                 onPress: () =>
                   void run(async () => {
                     await Clipboard.setStringAsync(selectedCopyableText);
+                    hapticTick();
                     setNotice(selectedList ? "List summary copied" : "Message copied");
                   }),
               },
             ]
           : []),
-        {
-          label: "Forward",
-          icon: "arrow-redo-outline",
-          onPress: () =>
-            router.push({
-              pathname: "/chat/forward",
-              params: { conversationId: id, messageId: selected.id },
-            } as never),
-        },
+        ...(!selectedIsViewOnce
+          ? [
+              {
+                label: "Forward",
+                icon: "arrow-redo-outline" as const,
+                onPress: () =>
+                  router.push({
+                    pathname: "/chat/forward",
+                    params: { conversationId: id, messageId: selected.id },
+                  } as never),
+              },
+            ]
+          : []),
         ...(selectedCopyableText
           ? [
               {
@@ -2003,6 +2493,7 @@ export default function ConversationScreen() {
           : []),
         ...(selected.direction === "outgoing" &&
         selected.text &&
+        !selectedIsViewOnce &&
         !selectedList &&
         !isChatListMessage(selected.text) &&
         canEditMessage(selected.sentAt)
@@ -2028,46 +2519,15 @@ export default function ConversationScreen() {
               },
             ]
           : []),
-        ...(selected.direction === "outgoing" &&
-        !chat.isDemoMode &&
-        canDeleteForEveryone(selected.sentAt)
-          ? [
-              {
-                label: (() => {
-                  const left = formatRemainingTimeWindow(
-                    selected.sentAt,
-                    DELETE_FOR_EVERYONE_WINDOW_MS,
-                  );
-                  return left
-                    ? `Delete for everyone (${left})`
-                    : "Delete for everyone";
-                })(),
-                icon: "trash-outline" as const,
-                destructive: true,
-                onPress: () =>
-                  setConfirm({
-                    title: "Delete for everyone?",
-                    description:
-                      "This permanently deletes the message for everyone in the chat.",
-                    action: () => chat.deleteMessage(id, selected.id),
-                  }),
-              },
-            ]
-          : []),
         {
-          label: "Delete for me",
-          icon: "eye-off-outline" as const,
+          label: "Delete",
+          icon: "trash-outline" as const,
           destructive: true,
-          onPress: () =>
-            setConfirm({
-              title: "Delete for you?",
-              description:
-                "This removes the message from your chat on this device only.",
-              action: () =>
-                chat.isDemoMode
-                  ? chat.deleteMessage(id, selected.id)
-                  : chat.deleteMessageForMe(id, selected.id),
-            }),
+          keepOpen: true,
+          onPress: () => {
+            setReactionPickerExpanded(false);
+            setDeleteStepActive(true);
+          },
         },
         {
           label: "Report message",
@@ -2099,25 +2559,46 @@ export default function ConversationScreen() {
 
   if (chat.isLoading && (!contact || !conversation))
     return (
-      <View style={[styles.root, { backgroundColor: colors.wallpaper }]}>
-        <View style={[styles.header, { paddingTop: insets.top + 4, backgroundColor: colors.glass, borderBottomColor: colors.border }]}>
-          <Pressable onPress={back} accessibilityRole="button" accessibilityLabel="Back to conversations" style={styles.iconButton}>
-            <Ionicons name="chevron-back" size={26} color={colors.foreground} />
-          </Pressable>
-          <Text style={[styles.title, { color: colors.foreground }]}>Conversation</Text>
+      <View style={[styles.root, { backgroundColor: chatTheme.wallpaperBase }]}>
+        <View style={[styles.workspace, { backgroundColor: chatTheme.wallpaperBase }]}>
+          <ChatWallpaper theme={chatTheme} showPattern={appearance.showWallpaperPattern} customWallpaperUri={appearance.customWallpaperUri} wallpaperDim={appearance.wallpaperDim} wallpaperOpacity={appearance.wallpaperOpacity} />
+          <View
+            style={[
+              styles.header,
+              { paddingTop: insets.top + 8 },
+            ]}
+          >
+            <ChatBlurBackdrop
+              intensity={42}
+              tintColor="rgba(10, 11, 16, 0.18)"
+            />
+            <Pressable
+              onPress={back}
+              accessibilityRole="button"
+              accessibilityLabel="Back to conversations"
+              style={({ pressed }) => [
+                styles.headerBackBtn,
+                { opacity: pressed ? 0.72 : 1 },
+              ]}
+            >
+              <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
+            </Pressable>
+            <Text style={[styles.title, { color: colors.foreground }]}>Conversation</Text>
+          </View>
+          <ActivityIndicator accessibilityLabel="Loading conversation" color={chatTheme.accent} style={{ marginTop: 20 }} />
         </View>
-        <ActivityIndicator accessibilityLabel="Loading conversation" color={colors.primary} style={{ marginTop: 16 }} />
       </View>
     );
   if (!contact || !conversation)
     return (
-      <View style={[styles.center, { backgroundColor: colors.background }]}>
-        <Ionicons name="chatbubble-outline" size={38} color={colors.primary} />
+      <View style={[styles.center, { backgroundColor: chatTheme.wallpaperBase }]}>
+        <ChatWallpaper theme={chatTheme} showPattern={appearance.showWallpaperPattern} customWallpaperUri={appearance.customWallpaperUri} wallpaperDim={appearance.wallpaperDim} wallpaperOpacity={appearance.wallpaperOpacity} />
+        <Ionicons name="chatbubble-outline" size={38} color={chatTheme.accent} />
         <Text style={[styles.title, { color: colors.foreground }]}>
           Conversation unavailable
         </Text>
         <Pressable onPress={back} accessibilityRole="button">
-          <Text style={{ color: colors.primary }}>Back to chats</Text>
+          <Text style={{ color: chatTheme.accent }}>Back to chats</Text>
         </Pressable>
       </View>
     );
@@ -2126,1033 +2607,1321 @@ export default function ConversationScreen() {
     <View
       ref={viewport}
       onLayout={measureViewport}
-      style={[styles.root, { backgroundColor: colors.background }]}
+      style={[styles.root, { backgroundColor: chatTheme.wallpaperBase }]}
     >
-      <View style={[styles.workspace, { backgroundColor: colors.wallpaper }]}>
-        <View
-          style={[
-            styles.header,
-            {
-              paddingTop: insets.top + 4,
-              borderBottomColor: colors.border,
-              backgroundColor: colors.glass,
-            },
-          ]}
-        >
-          <Pressable
-            onPress={back}
-            accessibilityRole="button"
-            accessibilityLabel="Back to conversations"
-            style={styles.iconButton}
-          >
-            <Ionicons name="chevron-back" size={26} color={colors.foreground} />
-          </Pressable>
-          <Pressable
-            onPress={() =>
-              isGroupChat
-                ? router.push({
-                    pathname: "/chat/group-info",
-                    params: { id },
-                  })
-                : router.push({
-                    pathname: "/chat/contact/[id]",
-                    params: { id: contact.id, conversationId: id },
-                  })
-            }
-            accessibilityRole="button"
-            accessibilityLabel={
-              isGroupChat
-                ? `View ${contactDisplayName} group info`
-                : `View ${contact.name}'s contact details`
-            }
-            style={styles.profile}
-          >
-            <View style={styles.avatarWrap}>
-              {(conversation?.avatarUrl || contact.avatarUrl) ? (
-                <Image source={{ uri: conversation?.avatarUrl || contact.avatarUrl }} style={styles.avatar} />
-              ) : (
-                <View style={[styles.avatar, styles.avatarFallback]}>
-                  <Ionicons
-                    name={isGroupChat ? "people" : "person"}
-                    size={20}
-                    color={colors.mutedForeground}
-                  />
-                </View>
-              )}
-              {!isGroupChat && contact.isOnline !== undefined ? (
-                <View
-                  style={[
-                    styles.presenceDot,
-                    {
-                      backgroundColor: contact.isOnline
-                        ? colors.success
-                        : colors.mutedForeground,
-                      borderColor: colors.background,
-                    },
-                  ]}
-                />
-              ) : null}
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text
-                style={[styles.title, { color: colors.foreground }]}
-                numberOfLines={1}
-              >
-                {contactDisplayName}
-              </Text>
-              {activityHint && !contact.blocked ? (
-                <View style={styles.headerActivityRow}>
-                  {activityHint.kind === "recording" ? (
-                    <Ionicons
-                      name="mic"
-                      size={12}
-                      color={colors.primary}
-                    />
-                  ) : null}
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.smallText,
-                      { color: colors.primary, fontFamily: "Inter_600SemiBold" },
-                    ]}
-                  >
-                    {activityHint.label}
-                  </Text>
-                </View>
-              ) : (
-                <Text
-                  numberOfLines={1}
-                  style={[styles.smallText, { color: colors.mutedForeground }]}
-                >
-                  {isGroupChat
-                    ? `${conversation.memberCount ?? contact.memberCount ?? 2} members`
-                    : contact.blocked
-                      ? chat.isDemoMode
-                        ? "Blocked on this device"
-                        : "Blocked"
-                      : chat.isDemoMode
-                        ? contact.isOnline
-                          ? "Online · demo"
-                          : "Offline · demo"
-                        : contact.isOnline === undefined
-                          ? "On Eventis"
-                          : contact.isOnline
-                            ? "Online"
-                            : "Offline"}
-                </Text>
-              )}
-            </View>
-          </Pressable>
-          <View
-            style={[
-              styles.callPillBar,
-              {
-                backgroundColor: colors.secondary,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <Pressable
-              onPress={() => startCall("VIDEO")}
-              accessibilityRole="button"
-              accessibilityLabel={`Video call ${contactDisplayName}`}
-              style={({ pressed }) => [
-                styles.callPillBtn,
-                pressed && { opacity: 0.65 },
-              ]}
-            >
-              <Ionicons
-                name="videocam-outline"
-                size={20}
-                color={colors.foreground}
-              />
-            </Pressable>
-            <View
-              style={[
-                styles.callPillDivider,
-                { backgroundColor: colors.border },
-              ]}
-            />
-            <Pressable
-              onPress={() => startCall("VOICE")}
-              accessibilityRole="button"
-              accessibilityLabel={`Audio call ${contactDisplayName}`}
-              style={({ pressed }) => [
-                styles.callPillBtn,
-                pressed && { opacity: 0.65 },
-              ]}
-            >
-              <Ionicons
-                name="call-outline"
-                size={18}
-                color={colors.foreground}
-              />
-            </Pressable>
-          </View>
-        </View>
-        {searchOpen ? (
-          <View style={[styles.searchRow, { backgroundColor: colors.input }]}>
-            <TextInput
-              autoFocus
-              value={query}
-              onChangeText={(value) => {
-                setQuery(value);
-                setMatchIndex(0);
-              }}
-              placeholder="Search this conversation"
-              placeholderTextColor={colors.mutedForeground}
-              style={[styles.searchInput, { color: colors.foreground }]}
-              accessibilityLabel="Search messages"
-            />
-            <Text
-              accessibilityLiveRegion="polite"
-              style={{ color: colors.mutedForeground, fontSize: 11 }}
-            >
-              {query.trim()
-                ? matches.length
-                  ? `${Math.min(matchIndex + 1, matches.length)}/${matches.length}`
-                  : "No results"
-                : ""}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Older match"
-              disabled={!matches.length || matchIndex >= matches.length - 1}
-              onPress={() => setMatchIndex((index) => index + 1)}
-              style={styles.searchArrow}
-            >
-              <Ionicons
-                name="chevron-up"
-                size={21}
-                color={
-                  matchIndex >= matches.length - 1
-                    ? colors.disabled
-                    : colors.foreground
-                }
-              />
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Newer match"
-              disabled={!matches.length || matchIndex === 0}
-              onPress={() => setMatchIndex((index) => index - 1)}
-              style={styles.searchArrow}
-            >
-              <Ionicons
-                name="chevron-down"
-                size={21}
-                color={matchIndex === 0 ? colors.disabled : colors.foreground}
-              />
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setQuery("");
-                setSearchOpen(false);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Close message search"
-            >
-              <Ionicons name="close" size={23} color={colors.foreground} />
-            </Pressable>
-          </View>
-        ) : null}
-        {error ? (
-          <Pressable
-            onPress={() => void run(() => loadMessages(id))}
-            accessibilityRole="button"
-            style={[styles.notice, { backgroundColor: colors.secondary }]}
-          >
-            <Text
-              accessibilityLiveRegion="polite"
-              style={{ color: colors.destructive }}
-            >
-              {error} Tap to reload.
-            </Text>
-          </Pressable>
-        ) : null}
-        {activeGroupCallInvite ? (
-          <View style={styles.ongoingCallBanner}>
-            <View style={styles.ongoingCallLeft}>
-              <View style={styles.ongoingCallDot} />
-              <Ionicons
-                name={activeGroupCallInvite.type === "VIDEO" ? "videocam" : "call"}
-                size={16}
-                color="#FFFFFF"
-              />
-              <Text numberOfLines={1} style={styles.ongoingCallText}>
-                {activeGroupCallInvite.type === "VIDEO"
-                  ? "Ongoing group video call"
-                  : "Ongoing group voice call"}
-              </Text>
-            </View>
-            <Pressable
-              onPress={() => joinGroupCallInvite(activeGroupCallInvite)}
-              accessibilityRole="button"
-              accessibilityLabel="Join ongoing call"
-              style={({ pressed }) => [
-                styles.ongoingCallJoinPill,
-                { opacity: pressed ? 0.8 : 1 },
-              ]}
-            >
-              <Text style={styles.ongoingCallJoinText}>Join</Text>
-            </Pressable>
-          </View>
-        ) : null}
-        {latestActiveList && listBannerDismissedId !== latestActiveList.id ? (
-          <View
-            style={[
-              styles.activeListBanner,
-              {
-                backgroundColor: colors.card,
-                borderBottomColor: colors.border,
-              },
-            ]}
-          >
-            <Pressable
-              onPress={() => handleOpenListSheet(latestActiveList, { mode: "view" })}
-              style={styles.activeListBannerMain}
-              accessibilityRole="button"
-              accessibilityLabel={`Open active list ${latestActiveList.title}`}
-            >
-              <View
-                style={[
-                  styles.activeListBannerIcon,
-                  { backgroundColor: `${colors.primary}18` },
-                ]}
-              >
-                <Ionicons
-                  name={
-                    latestActiveList.mode === "contribution"
-                      ? "wallet-outline"
-                      : latestActiveList.mode === "attendance"
-                        ? "people-outline"
-                        : "checkbox-outline"
-                  }
-                  size={15}
-                  color={colors.primary}
-                />
-              </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.activeListBannerTitle, { color: colors.foreground }]}
-                >
-                  {latestActiveList.title}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.activeListBannerSub, { color: colors.mutedForeground }]}
-                >
-                  {latestActiveList.mode === "contribution"
-                    ? `${formatListAmount(latestActiveList.totalCollected, latestActiveList.currency) || `0 ${latestActiveList.currency}`} collected${latestActiveList.remainingBalance > 0 ? ` · ${formatListAmount(latestActiveList.remainingBalance, latestActiveList.currency)} left` : ""} · ${latestActiveList.paidCount} paid`
-                    : `${latestActiveList.paidCount} ${statusLabelForMode(latestActiveList.mode, "paid").toLowerCase()} · ${latestActiveList.pendingCount} ${statusLabelForMode(latestActiveList.mode, "pending").toLowerCase()}`}
-                </Text>
-              </View>
-              <View
-                style={[
-                  styles.activeListBannerPill,
-                  { backgroundColor: colors.primary },
-                ]}
-              >
-                <Text style={styles.activeListBannerPillText}>Open</Text>
-              </View>
-            </Pressable>
-            <Pressable
-              onPress={() => setListBannerDismissedId(latestActiveList.id)}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Hide active list banner"
-              style={styles.activeListBannerClose}
-            >
-              <Ionicons name="close" size={16} color={colors.mutedForeground} />
-            </Pressable>
-          </View>
-        ) : null}
-        {notice ? (
-          <Text
-            accessibilityLiveRegion="polite"
-            style={[
-              styles.notice,
-              { backgroundColor: colors.secondary, color: colors.foreground },
-            ]}
-          >
-            {notice}
-          </Text>
-        ) : null}
+      <View style={[styles.workspace, { backgroundColor: chatTheme.wallpaperBase }]}>
         <KeyboardAvoidingView
           style={{ flex: 1 }}
           behavior="padding"
           automaticOffset={Platform.OS !== "web"}
         >
-          <View style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-            <FlatList
-              ref={list}
-              style={{ flex: 1 }}
-              inverted
-              initialNumToRender={12}
-              maxToRenderPerBatch={8}
-              windowSize={5}
-              data={messages}
-              keyExtractor={(message) => message.id}
-              renderItem={({ item, index }) => (
-                <MessageBubble
-                  message={item}
-                  contactName={contactDisplayName || "Chat"}
-                  isGroupChat={isGroupChat}
-                  resolveSender={(userId) => chat.getContact(userId)}
-                  previous={messages[index + 1]}
-                  highlighted={item.id === highlightedId}
-                  replyEnabled={!contact.blocked && item.status !== "pending"}
-                  onReply={message => {
-                    setEmojiOpen(false);
-                    setAttachOpen(false);
-                    setQuickReplyOpen(false);
-                    setReply(message);
-                    setEditing(null);
-                    setTimeout(() => input.current?.focus(), 60);
-                  }}
-                  onActions={message => {
-                    if (message.status !== "pending") setSelected(message);
-                  }}
-                  onImage={setImagePreview}
-                  loadAttachment={chat.loadAttachment}
-                  onCallBack={startCall}
-                  onJoinGroupCall={joinGroupCallInvite}
-                  yourUserId={yourUserId}
-                  yourDisplayName={yourDisplayName}
-                  yourAvatarUrl={yourAvatarUrl}
-                  resolveVoterName={resolveVoterName}
-                  onVotePoll={votePollOption}
-                  onRetractPollVote={retractPollVote}
-                  resolvedList={listsByMessageId[item.id]}
-                  groupRole={conversation?.myRole}
-                  listBusy={listBusy}
-                  onQuickToggleListStatus={handleQuickToggleListStatus}
-                  onInlineSaveListEntry={handleInlineSaveListEntry}
-                  onOpenListSheet={handleOpenListSheet}
+          <View style={styles.chatStage}>
+            <ChatBlurTarget targetRef={chatBlurTarget} style={styles.canvasFill}>
+              <ChatWallpaper theme={chatTheme} showPattern={appearance.showWallpaperPattern} customWallpaperUri={appearance.customWallpaperUri} wallpaperDim={appearance.wallpaperDim} wallpaperOpacity={appearance.wallpaperOpacity} />
+              <FlatList
+                ref={list}
+                style={{ flex: 1 }}
+                inverted
+                initialNumToRender={12}
+                maxToRenderPerBatch={8}
+                windowSize={5}
+                data={messages}
+                keyExtractor={(message) => message.id}
+                renderItem={({ item, index }) => (
+                  <MessageBubble
+                    message={item}
+                    contactName={contactDisplayName || "Chat"}
+                    isGroupChat={isGroupChat}
+                    resolveSender={(userId) => chat.getContact(userId)}
+                    previous={messages[index + 1]}
+                    next={messages[index - 1]}
+                    highlighted={item.id === highlightedId}
+                    replyEnabled={!contact.blocked && item.status !== "pending"}
+                    onReply={message => {
+                      setEmojiOpen(false);
+                      setAttachOpen(false);
+                      setQuickReplyOpen(false);
+                      setReply(message);
+                      setEditing(null);
+                      setTimeout(() => input.current?.focus(), 60);
+                    }}
+                    onActions={message => {
+                      if (message.status !== "pending") setSelected(message);
+                    }}
+                    onImage={setImagePreview}
+                    loadAttachment={chat.loadAttachment}
+                    onCallBack={startCall}
+                    onJoinGroupCall={joinGroupCallInvite}
+                    yourUserId={yourUserId}
+                    yourDisplayName={yourDisplayName}
+                    yourAvatarUrl={yourAvatarUrl}
+                    resolveVoterName={resolveVoterName}
+                    onVotePoll={votePollOption}
+                    onRetractPollVote={retractPollVote}
+                    resolvedList={listsByMessageId[item.id]}
+                    groupRole={conversation?.myRole}
+                    listBusy={listBusy}
+                    onQuickToggleListStatus={handleQuickToggleListStatus}
+                    onInlineSaveListEntry={handleInlineSaveListEntry}
+                    onOpenListSheet={handleOpenListSheet}
+                    onOpenDocument={(msg) => void openDocument(msg)}
+                    openingDoc={openingDocId === item.id}
+                    viewOnceOpened={openedViewOnceIds.has(item.id)}
+                    viewOnceLoading={loadingViewOnceId === item.id}
+                    onOpenViewOnce={(msg) => void handleOpenViewOnce(msg)}
+                    chatTheme={chatTheme}
+                    messageFontSize={textMetrics.fontSize}
+                    messageLineHeight={textMetrics.lineHeight}
+                  />
+                )}
+                ListHeaderComponent={
+                  activityHint && !contact.blocked ? (
+                    <ChatActivityBubble
+                      kind={activityHint.kind}
+                      label={activityHint.label}
+                      actors={activityActors}
+                    />
+                  ) : undefined
+                }
+                ListFooterComponent={
+                  <View style={styles.encryptionHeaderWrap}>
+                    <View style={styles.encryptionCard}>
+                      <View style={styles.encryptionTitleRow}>
+                        <Ionicons
+                          name="lock-closed"
+                          size={11}
+                          color={chatTheme.accent}
+                        />
+                        <Text style={styles.encryptionCardTitle}>
+                          Private chat
+                        </Text>
+                      </View>
+                      <Text style={styles.encryptionCardText}>
+                        Messages are private between you and this chat. Eventis only reviews messages if reported.
+                      </Text>
+                    </View>
+                  </View>
+                }
+                contentContainerStyle={[
+                  styles.messages,
+                  {
+                    justifyContent: "flex-end",
+                    paddingTop: bottomDockHeight + 8,
+                    paddingBottom: topOverlayHeight + 10,
+                  },
+                ]}
+                automaticallyAdjustContentInsets={false}
+                contentInsetAdjustmentBehavior="never"
+                keyboardShouldPersistTaps="always"
+                keyboardDismissMode="interactive"
+                viewabilityConfig={viewabilityConfig}
+                onViewableItemsChanged={onViewableItemsChanged}
+                onScrollBeginDrag={showFloatingDateBriefly}
+                onMomentumScrollBegin={showFloatingDateBriefly}
+                onScroll={(event) => {
+                  nearBottom.current = event.nativeEvent.contentOffset.y < 120;
+                  setShowLatest(!nearBottom.current);
+                  if (event.nativeEvent.contentOffset.y > 24) {
+                    showFloatingDateBriefly();
+                  }
+                }}
+                scrollEventThrottle={100}
+                onContentSizeChange={() => {
+                  if (nearBottom.current && !highlightedId)
+                    list.current?.scrollToOffset({ offset: 0, animated: false });
+                }}
+                onLayout={() => {
+                  if (nearBottom.current && !highlightedId)
+                    list.current?.scrollToOffset({ offset: 0, animated: false });
+                }}
+                onScrollToIndexFailed={({ index, averageItemLength }) => {
+                  list.current?.scrollToOffset({
+                    offset: averageItemLength * index,
+                    animated: false,
+                  });
+                  // Variable-height rows are measured in batches. Give the list
+                  // time to mount earlier history before requesting an exact jump.
+                  if (jumpAttempts.current++ < 20) {
+                    jumpRetry.current = setTimeout(jumpToTarget, 250);
+                  }
+                }}
+                ListEmptyComponent={loadingHistory && !error ? <ActivityIndicator accessibilityLabel="Loading messages" color={chatTheme.accent} /> :
+                  <View style={styles.center}>
+                    <Ionicons
+                      name="chatbubbles-outline"
+                      size={36}
+                      color={chatTheme.accent}
+                    />
+                    <Text style={[styles.title, { color: colors.foreground }]}>
+                      {query
+                        ? "No matching messages"
+                        : `Say hello to ${contact.name.split(" ")[0]}`}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.smallText,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      {query
+                        ? "Try a different word or phrase."
+                        : "Start a conversation about your next shared experience."}
+                    </Text>
+                  </View>
+                }
+              />
+            </ChatBlurTarget>
+
+            <View
+              pointerEvents="box-none"
+              style={styles.topOverlay}
+              onLayout={(event) => {
+                const nextHeight = Math.round(event.nativeEvent.layout.height);
+                if (nextHeight > 0 && Math.abs(nextHeight - topOverlayHeight) > 1) {
+                  setTopOverlayHeight(nextHeight);
+                }
+              }}
+            >
+              <View
+                style={[
+                  styles.header,
+                  { paddingTop: insets.top + 8 },
+                ]}
+              >
+                <ChatBlurBackdrop
+                  targetRef={chatBlurTarget}
+                  intensity={44}
+                  tintColor={chatTheme.barTint}
+                  isLight={chatTheme.isLight}
                 />
-              )}
-              ListFooterComponent={
-                <View style={styles.encryptionHeaderWrap}>
-                  <View
-                    style={[
-                      styles.encryptionCard,
-                      {
-                        backgroundColor: colors.encryptionBg,
-                        borderColor: colors.isDark
-                          ? "rgba(0, 163, 255, 0.22)"
-                          : "rgba(2, 132, 199, 0.20)",
-                      },
+                <Pressable
+                  onPress={back}
+                  accessibilityRole="button"
+                  accessibilityLabel="Back to conversations"
+                  hitSlop={8}
+                  style={({ pressed }) => [
+                    styles.headerBackBtn,
+                    { opacity: pressed ? 0.72 : 1 },
+                  ]}
+                >
+                  <Ionicons name="chevron-back" size={22} color={chatTheme.headerFg} />
+                </Pressable>
+                <Pressable
+                  onPress={() =>
+                    isGroupChat
+                      ? router.push({
+                          pathname: "/chat/group-info",
+                          params: { id },
+                        })
+                      : router.push({
+                          pathname: "/chat/contact/[id]",
+                          params: { id: contact.id, conversationId: id },
+                        })
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    isGroupChat
+                      ? `View ${contactDisplayName} group info`
+                      : `View ${contact.name}'s contact details`
+                  }
+                  style={({ pressed }) => [
+                    styles.profile,
+                    { opacity: pressed ? 0.8 : 1 },
+                  ]}
+                >
+                  <View style={styles.avatarWrap}>
+                    {headerAvatarUri && !headerAvatarFailed ? (
+                      <View style={styles.avatar}>
+                        <Image
+                          source={{ uri: headerAvatarUri }}
+                          style={styles.avatarImg}
+                          resizeMode="cover"
+                          onError={() => setHeaderAvatarFailed(true)}
+                        />
+                      </View>
+                    ) : (
+                      <View
+                        style={[
+                          styles.avatar,
+                          styles.avatarFallback,
+                          {
+                            backgroundColor: isGroupChat
+                              ? "rgba(245, 184, 46, 0.16)"
+                              : "rgba(255, 255, 255, 0.08)",
+                            borderColor: isGroupChat
+                              ? "rgba(245, 184, 46, 0.36)"
+                              : "rgba(255, 255, 255, 0.14)",
+                          },
+                        ]}
+                      >
+                        {isGroupChat ? (
+                          <Ionicons
+                            name="people"
+                            size={19}
+                            color={chatTheme.accent}
+                          />
+                        ) : (
+                          <Text style={styles.avatarInitialsText}>
+                            {nameInitials(contactDisplayName)}
+                          </Text>
+                        )}
+                      </View>
+                    )}
+                    {!isGroupChat && !contact.blocked && contact.isOnline ? (
+                      <View style={styles.headerPresenceDot} />
+                    ) : null}
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text
+                      style={[styles.title, { color: chatTheme.headerFg }]}
+                      numberOfLines={1}
+                    >
+                      {contactDisplayName}
+                    </Text>
+                    {activityHint && !contact.blocked ? (
+                      <View style={styles.headerActivityRow}>
+                        <Ionicons
+                          name={
+                            activityHint.kind === "recording_video"
+                              ? "videocam"
+                              : activityHint.kind === "recording"
+                                ? "mic"
+                                : "ellipsis-horizontal"
+                          }
+                          size={12}
+                          color={chatTheme.accent}
+                        />
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.headerSubtitle,
+                            { color: chatTheme.accent, fontFamily: "Inter_600SemiBold" },
+                          ]}
+                        >
+                          {activityHint.label}
+                        </Text>
+                      </View>
+                    ) : (
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.headerSubtitle,
+                          {
+                            color:
+                              !isGroupChat && !contact.blocked && contact.isOnline
+                                ? "#4ADE80"
+                                : "rgba(226, 232, 240, 0.58)",
+                            fontFamily:
+                              !isGroupChat && !contact.blocked && contact.isOnline
+                                ? "Inter_500Medium"
+                                : "Inter_400Regular",
+                          },
+                        ]}
+                      >
+                        {isGroupChat
+                          ? `${conversation.memberCount ?? contact.memberCount ?? 2} members`
+                          : contact.blocked
+                            ? chat.isDemoMode
+                              ? "Blocked on this device"
+                              : "Blocked"
+                            : chat.isDemoMode
+                              ? contact.isOnline
+                                ? "Online · demo"
+                                : "Offline · demo"
+                              : contact.isOnline === undefined
+                                ? "On Eventis"
+                                : contact.isOnline
+                                  ? "Online"
+                                  : "Offline"}
+                      </Text>
+                    )}
+                  </View>
+                </Pressable>
+                <View style={styles.headerCallPill}>
+                  <Pressable
+                    onPress={() => startCall("VIDEO")}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Video call ${contactDisplayName}`}
+                    hitSlop={4}
+                    style={({ pressed }) => [
+                      styles.headerActionBtn,
+                      pressed && { opacity: 0.65 },
                     ]}
                   >
                     <Ionicons
-                      name="shield-checkmark-outline"
-                      size={12}
-                      color={colors.encryptionIcon}
-                      style={{ marginTop: 2 }}
+                      name="videocam-outline"
+                      size={22}
+                      color={chatTheme.headerFg}
                     />
-                    <Text
-                      style={[
-                        styles.encryptionCardText,
-                        { color: colors.encryptionText },
-                      ]}
-                    >
-                      Messages are private between you and this chat. Eventis may review them if they are reported.
-                    </Text>
-                  </View>
-                </View>
-              }
-              contentContainerStyle={[
-                styles.messages,
-                { justifyContent: "flex-end" },
-              ]}
-              automaticallyAdjustContentInsets={false}
-              contentInsetAdjustmentBehavior="never"
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="interactive"
-              viewabilityConfig={viewabilityConfig}
-              onViewableItemsChanged={onViewableItemsChanged}
-              onScrollBeginDrag={showFloatingDateBriefly}
-              onMomentumScrollBegin={showFloatingDateBriefly}
-              onScroll={(event) => {
-                nearBottom.current = event.nativeEvent.contentOffset.y < 120;
-                setShowLatest(!nearBottom.current);
-                if (event.nativeEvent.contentOffset.y > 24) {
-                  showFloatingDateBriefly();
-                }
-              }}
-              scrollEventThrottle={100}
-              onContentSizeChange={() => {
-                if (nearBottom.current && !highlightedId)
-                  list.current?.scrollToOffset({ offset: 0, animated: false });
-              }}
-              onLayout={() => {
-                if (nearBottom.current && !highlightedId)
-                  list.current?.scrollToOffset({ offset: 0, animated: false });
-              }}
-              onScrollToIndexFailed={({ index, averageItemLength }) => {
-                list.current?.scrollToOffset({
-                  offset: averageItemLength * index,
-                  animated: false,
-                });
-                // Variable-height rows are measured in batches. Give the list
-                // time to mount earlier history before requesting an exact jump.
-                if (jumpAttempts.current++ < 20) {
-                  jumpRetry.current = setTimeout(jumpToTarget, 250);
-                }
-              }}
-              ListEmptyComponent={loadingHistory && !error ? <ActivityIndicator accessibilityLabel="Loading messages" color={colors.primary} /> :
-                <View style={styles.center}>
-                  <Ionicons
-                    name="chatbubbles-outline"
-                    size={36}
-                    color={colors.primary}
-                  />
-                  <Text style={[styles.title, { color: colors.foreground }]}>
-                    {query
-                      ? "No matching messages"
-                      : `Say hello to ${contact.name.split(" ")[0]}`}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.smallText,
-                      { color: colors.mutedForeground },
+                  </Pressable>
+                  <Pressable
+                    onPress={() => startCall("VOICE")}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Audio call ${contactDisplayName}`}
+                    hitSlop={4}
+                    style={({ pressed }) => [
+                      styles.headerActionBtn,
+                      pressed && { opacity: 0.65 },
                     ]}
                   >
-                    {query
-                      ? "Try a different word or phrase."
-                      : "Start a conversation about your next shared experience."}
-                  </Text>
+                    <Ionicons
+                      name="call-outline"
+                      size={20}
+                      color={chatTheme.headerFg}
+                    />
+                  </Pressable>
                 </View>
-              }
-            />
+              </View>
+              {searchOpen ? (
+                <View style={[styles.searchRow, { backgroundColor: "rgba(18, 20, 26, 0.88)", borderColor: chatTheme.barBorder }]}>
+                  <TextInput
+                    autoFocus
+                    value={query}
+                    onChangeText={(value) => {
+                      setQuery(value);
+                      setMatchIndex(0);
+                    }}
+                    placeholder="Search this conversation"
+                    placeholderTextColor={colors.mutedForeground}
+                    style={[styles.searchInput, { color: colors.foreground }]}
+                    accessibilityLabel="Search messages"
+                  />
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={{ color: colors.mutedForeground, fontSize: 11 }}
+                  >
+                    {query.trim()
+                      ? matches.length
+                        ? `${Math.min(matchIndex + 1, matches.length)}/${matches.length}`
+                        : "No results"
+                      : ""}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Older match"
+                    disabled={!matches.length || matchIndex >= matches.length - 1}
+                    onPress={() => setMatchIndex((index) => index + 1)}
+                    style={styles.searchArrow}
+                  >
+                    <Ionicons
+                      name="chevron-up"
+                      size={21}
+                      color={
+                        matchIndex >= matches.length - 1
+                          ? colors.disabled
+                          : colors.foreground
+                      }
+                    />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Newer match"
+                    disabled={!matches.length || matchIndex === 0}
+                    onPress={() => setMatchIndex((index) => index - 1)}
+                    style={styles.searchArrow}
+                  >
+                    <Ionicons
+                      name="chevron-down"
+                      size={21}
+                      color={matchIndex === 0 ? colors.disabled : colors.foreground}
+                    />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setQuery("");
+                      setSearchOpen(false);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close message search"
+                  >
+                    <Ionicons name="close" size={23} color={colors.foreground} />
+                  </Pressable>
+                </View>
+              ) : null}
+              {error ? (
+                <Pressable
+                  onPress={() => void run(() => loadMessages(id))}
+                  accessibilityRole="button"
+                  style={[styles.notice, { backgroundColor: "rgba(18, 20, 26, 0.88)" }]}
+                >
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={{ color: colors.destructive }}
+                  >
+                    {error} Tap to reload.
+                  </Text>
+                </Pressable>
+              ) : null}
+              {activeGroupCallInvite ? (
+                <View style={styles.ongoingCallBanner}>
+                  <View style={styles.ongoingCallLeft}>
+                    <View style={styles.ongoingCallDot} />
+                    <Ionicons
+                      name={activeGroupCallInvite.type === "VIDEO" ? "videocam" : "call"}
+                      size={16}
+                      color="#FFFFFF"
+                    />
+                    <Text numberOfLines={1} style={styles.ongoingCallText}>
+                      {activeGroupCallInvite.type === "VIDEO"
+                        ? "Ongoing group video call"
+                        : "Ongoing group voice call"}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => joinGroupCallInvite(activeGroupCallInvite)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Join ongoing call"
+                    style={({ pressed }) => [
+                      styles.ongoingCallJoinPill,
+                      { opacity: pressed ? 0.8 : 1 },
+                    ]}
+                  >
+                    <Text style={styles.ongoingCallJoinText}>Join</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+              {latestActiveList && listBannerDismissedId !== latestActiveList.id ? (
+                <View
+                  style={[
+                    styles.activeListBanner,
+                    {
+                      backgroundColor: "rgba(18, 20, 26, 0.84)",
+                      borderBottomColor: chatTheme.barBorder,
+                    },
+                  ]}
+                >
+                  <Pressable
+                    onPress={() => handleOpenListSheet(latestActiveList, { mode: "view" })}
+                    style={styles.activeListBannerMain}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open active list ${latestActiveList.title}`}
+                  >
+                    <View
+                      style={[
+                        styles.activeListBannerIcon,
+                        { backgroundColor: `${colors.primary}18` },
+                      ]}
+                    >
+                      <Ionicons
+                        name={
+                          latestActiveList.mode === "contribution"
+                            ? "wallet-outline"
+                            : latestActiveList.mode === "attendance"
+                              ? "people-outline"
+                              : "checkbox-outline"
+                        }
+                        size={15}
+                        color={colors.primary}
+                      />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.activeListBannerTitle, { color: colors.foreground }]}
+                      >
+                        {latestActiveList.title}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.activeListBannerSub, { color: colors.mutedForeground }]}
+                      >
+                        {latestActiveList.mode === "contribution"
+                          ? `${formatListAmount(latestActiveList.totalCollected, latestActiveList.currency) || `0 ${latestActiveList.currency}`} collected${latestActiveList.remainingBalance > 0 ? ` · ${formatListAmount(latestActiveList.remainingBalance, latestActiveList.currency)} left` : ""} · ${latestActiveList.paidCount} paid`
+                          : `${latestActiveList.paidCount} ${statusLabelForMode(latestActiveList.mode, "paid").toLowerCase()} · ${latestActiveList.pendingCount} ${statusLabelForMode(latestActiveList.mode, "pending").toLowerCase()}`}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.activeListBannerPill,
+                        { backgroundColor: colors.primary },
+                      ]}
+                    >
+                      <Text style={styles.activeListBannerPillText}>Open</Text>
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setListBannerDismissedId(latestActiveList.id)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Hide active list banner"
+                    style={styles.activeListBannerClose}
+                  >
+                    <Ionicons name="close" size={16} color={colors.mutedForeground} />
+                  </Pressable>
+                </View>
+              ) : null}
+              {notice ? (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[
+                    styles.notice,
+                    { backgroundColor: "rgba(18, 20, 26, 0.88)", color: colors.foreground },
+                  ]}
+                >
+                  {notice}
+                </Text>
+              ) : null}
+            </View>
+
             {floatingDateVisible && floatingDate && messages.length > 0 ? (
-              <View pointerEvents="none" style={styles.floatingDateWrap}>
+              <View
+                pointerEvents="none"
+                style={[styles.floatingDateWrap, { top: topOverlayHeight + 8 }]}
+              >
                 <View
                   style={[
                     styles.dayPill,
                     styles.floatingDatePill,
                     {
-                      backgroundColor: colors.datePillBg,
-                      borderColor: colors.isDark ? colors.border : "rgba(0,0,0,0.08)",
+                      borderColor: chatTheme.datePillBorder,
                     },
                   ]}
                 >
-                  <Text style={[styles.dayText, { color: colors.datePillText }]}>
+                  <ChatBlurBackdrop
+                    targetRef={chatBlurTarget}
+                    intensity={58}
+                    tintColor={chatTheme.datePillBg}
+                    borderRadiusStyle={{ borderRadius: 999 }}
+                  />
+                  <Text style={[styles.dayText, { color: chatTheme.datePillText }]}>
                     {floatingDate}
                   </Text>
                 </View>
               </View>
             ) : null}
+
             {showLatest && !searchOpen ? (
               <Pressable
                 onPress={showNewest}
                 accessibilityRole="button"
                 accessibilityLabel="Jump to latest message"
-                style={[styles.latest, { backgroundColor: colors.card }]}
-              >
-                <Ionicons
-                  name="chevron-down"
-                  size={24}
-                  color={colors.mutedForeground}
-                />
-              </Pressable>
-            ) : null}
-          </View>
-          {chat.typingConversationId === id ? (
-            <Text
-              accessibilityLiveRegion="polite"
-              style={[styles.typing, { color: colors.mutedForeground }]}
-            >
-              ••• {contact.name.split(" ")[0]} is typing
-              {chat.isDemoMode ? " · demo" : ""}
-            </Text>
-          ) : null}
-          {reply || editing ? (
-            <View
-              style={[
-                styles.composerContext,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.quoteAuthor, { color: colors.primary }]}>
-                  {editing
-                    ? "Editing your message"
-                    : `Replying to ${reply?.direction === "outgoing" ? "yourself" : contact.name}`}
-                </Text>
-                <Text
-                  numberOfLines={2}
-                  style={[styles.smallText, { color: colors.foreground }]}
-                >
-                  {editing ?? reply
-                    ? chatMessagePreview(editing ?? reply!)
-                    : "Message"}
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => {
-                  setReply(null);
-                  if (editing) setComposer("");
-                  setEditing(null);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Cancel reply or edit"
-              >
-                <Ionicons name="close" size={22} color={colors.foreground} />
-              </Pressable>
-            </View>
-          ) : null}
-          {media ? (
-            <View style={styles.photoPreview}>
-              {media.kind === "image" ? (
-                <Image source={{ uri: media.uri }} style={styles.thumbnail} />
-              ) : (
-                <View style={[styles.thumbnail, styles.videoThumbnail]}>
-                  <Ionicons name="videocam" size={26} color="#FFFFFF" />
-                  <Text style={styles.videoLabel}>Video</Text>
-                </View>
-              )}
-              <Pressable
-                onPress={() => setMedia(null)}
-                accessibilityRole="button"
-                accessibilityLabel={`Remove selected ${media.kind}`}
-              >
-                <Ionicons
-                  name="close-circle"
-                  size={25}
-                  color={colors.primary}
-                />
-              </Pressable>
-            </View>
-          ) : null}
-          {activityHint && !contact.blocked ? (
-            <View
-              accessibilityLiveRegion="polite"
-              style={[
-                styles.liveActivityPill,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <Ionicons
-                name={
-                  activityHint.kind === "recording"
-                    ? "mic"
-                    : "ellipsis-horizontal"
-                }
-                size={14}
-                color={colors.primary}
-              />
-              <Text
-                numberOfLines={1}
-                style={[styles.liveActivityText, { color: colors.foreground }]}
-              >
-                {activityHint.label}
-              </Text>
-            </View>
-          ) : null}
-          <ChatEmojiPicker
-            visible={emojiOpen && !recordingActive && !contact.blocked}
-            onSelect={insertEmoji}
-            onClose={() => {
-              setEmojiOpen(false);
-              setTimeout(() => input.current?.focus(), 50);
-            }}
-          />
-          {contact.blocked ? (
-            <Pressable
-              onPress={() => void run(() => chat.setBlocked(contact.id, false))}
-              accessibilityRole="button"
-              style={[
-                styles.blocked,
-                {
-                  backgroundColor: colors.secondary,
-                  paddingBottom: bottomInset + 12,
-                },
-              ]}
-            >
-              <Text style={{ color: colors.primary }}>
-                This contact is blocked. Tap to unblock.
-              </Text>
-            </Pressable>
-          ) : recordingActive ? (
-            <View
-              style={[
-                styles.recordingComposer,
-                {
-                  paddingBottom: bottomInset + 8,
-                  backgroundColor: colors.background,
-                  borderTopColor: colors.border,
-                },
-              ]}
-            >
-              <Pressable
-                onPress={() => void finishVoiceRecording(false)}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityLabel="Cancel voice recording"
-                style={styles.recordingAction}
-              >
-                <Ionicons
-                  name="trash-outline"
-                  size={24}
-                  color={colors.destructive}
-                />
-              </Pressable>
-              <View style={styles.recordingStatus}>
-                <View
-                  style={[
-                    styles.recordingDot,
-                    {
-                      backgroundColor: colors.destructive,
-                      opacity:
-                        Math.floor(recorderState.durationMillis / 500) % 2
-                          ? 0.35
-                          : 1,
-                    },
-                  ]}
-                />
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={[styles.recordingTime, { color: colors.foreground }]}
-                >
-                  {formatRecordingTime(recorderState.durationMillis)}
-                </Text>
-                <View style={styles.recordingWave}>
-                  {Array.from({ length: 13 }, (_, index) => (
-                    <View
-                      key={index}
-                      style={[
-                        styles.recordingBar,
-                        {
-                          height:
-                            7 +
-                            ((Math.floor(recorderState.durationMillis / 100) +
-                              index * 3) %
-                              5) *
-                              4,
-                          backgroundColor: colors.primary,
-                        },
-                      ]}
-                    />
-                  ))}
-                </View>
-              </View>
-              <Pressable
-                onPress={() => void finishVoiceRecording(true)}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityLabel="Send voice message"
-                style={[styles.send, { backgroundColor: colors.primary }]}
-              >
-                {(
-                  <Ionicons name="send" size={23} color="#FFFFFF" />
-                )}
-              </Pressable>
-            </View>
-          ) : (
-            <View
-              style={[
-                styles.composer,
-                {
-                  paddingBottom: bottomInset + 8,
-                  backgroundColor: colors.background,
-                  borderTopColor: colors.border,
-                },
-              ]}
-            >
-              <Pressable
-                onPress={openAttachments}
-                disabled={busy || Boolean(editing)}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  attachOpen ? "Switch to keyboard" : "Add an attachment"
-                }
-                style={styles.composerPlusButton}
-              >
-                <View
-                  style={[
-                    styles.composerPlusCircle,
-                    {
-                      backgroundColor: attachOpen
-                        ? colors.primary
-                        : colors.secondary,
-                    },
-                  ]}
-                >
-                  {attachOpen ? (
-                    <MaterialCommunityIcons
-                      name="keyboard-outline"
-                      size={22}
-                      color={busy || editing ? colors.disabled : "#FFFFFF"}
-                    />
-                  ) : (
-                    <Ionicons
-                      name="add"
-                      size={24}
-                      color={busy || editing ? colors.disabled : colors.primary}
-                    />
-                  )}
-                </View>
-              </Pressable>
-
-              <View style={[styles.inputPill, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <TextInput
-                  ref={input}
-                  value={composer}
-                  editable={!busy}
-                  onChangeText={(value) => {
-                    setComposer(value);
-                    if (emojiOpen) setEmojiOpen(false);
-                  }}
-                  onFocus={() => {
-                    if (attachOpen) setAttachOpen(false);
-                    if (quickReplyOpen) setQuickReplyOpen(false);
-                    if (emojiOpen) setEmojiOpen(false);
-                  }}
-                  onSelectionChange={(event) =>
-                    setComposerSelection(event.nativeEvent.selection)
-                  }
-                  placeholder={editing ? "Edit message" : "Message"}
-                  placeholderTextColor={colors.mutedForeground}
-                  style={[styles.input, { color: colors.foreground }]}
-                  multiline
-                  numberOfLines={1}
-                  maxLength={4000}
-                  accessibilityLabel="Message composer"
-                />
-
-                <Pressable
-                  onPress={toggleEmojiPicker}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    emojiOpen ? "Close emoji picker" : "Open emoji picker"
-                  }
-                  style={styles.inputAction}
-                >
-                  <Ionicons
-                    name="happy-outline"
-                    size={24}
-                    color={colors.mutedForeground}
-                  />
-                </Pressable>
-
-                {!composer.trim() && !media && (
-                  <Pressable
-                    onPress={() => void takePhoto()}
-                    disabled={busy || Boolean(editing)}
-                    accessibilityRole="button"
-                    accessibilityLabel="Take a photo"
-                    style={styles.inputAction}
-                  >
-                    <Ionicons
-                      name="camera-outline"
-                      size={24}
-                      color={
-                        busy || editing
-                          ? colors.disabled
-                          : colors.mutedForeground
-                      }
-                    />
-                  </Pressable>
-                )}
-              </View>
-
-              <Pressable
-                onPress={
-                  composer.trim() || media || editing
-                    ? () => void send()
-                    : () => void startVoiceRecording()
-                }
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  editing
-                    ? "Save edited message"
-                    : composer.trim() || media
-                      ? "Send message"
-                      : "Record a voice note"
-                }
-                style={[
-                  styles.send,
+                style={({ pressed }) => [
+                  styles.latest,
                   {
-                    backgroundColor: colors.primary,
+                    bottom: bottomDockHeight + 12,
+                    borderColor: chatTheme.barBorder,
+                    opacity: pressed ? 0.78 : 1,
                   },
                 ]}
               >
+                <ChatBlurBackdrop
+                  targetRef={chatBlurTarget}
+                  intensity={64}
+                  tintColor={chatTheme.barTint}
+                  borderRadiusStyle={{ borderRadius: 21 }}
+                />
                 <Ionicons
-                  name={
-                    editing
-                      ? "checkmark"
-                      : busy || composer.trim() || media
-                        ? "send"
-                        : "mic"
-                  }
+                  name="chevron-down"
                   size={22}
-                  color="#FFFFFF"
+                  color={chatTheme.iconAccent}
                 />
               </Pressable>
-            </View>
-          )}
-          <WhatsAppAttachmentDrawer
-            visible={attachOpen}
-            allowVideos={!chat.isDemoMode}
-            maxSelection={chat.isDemoMode ? 1 : 8}
-            onOpenCamera={() => void takePhoto()}
-            onOpenFullGallery={() => void pickPhoto(false)}
-            onSwitchToKeyboard={() => {
-              setAttachOpen(false);
-              setTimeout(() => input.current?.focus(), 60);
-            }}
-            onConfirmAssets={(items) => setPendingMediaItems(items)}
-            onClose={() => setAttachOpen(false)}
-            actions={[
-              {
-                label: "Photos",
-                icon: "images" as const,
-                iconColor: "#FFFFFF",
-                iconBg: colors.primary,
-                onPress: () => void pickPhoto(false),
-              },
-              {
-                label: "Camera",
-                icon: "camera" as const,
-                iconColor: "#FFFFFF",
-                iconBg: "#EC4899",
-                onPress: () => void takePhoto(),
-              },
-              {
-                label: "Video",
-                icon: "videocam" as const,
-                iconColor: "#FFFFFF",
-                iconBg: "#E11D48",
-                onPress: () => void pickVideo(),
-              },
-              {
-                label: "Document",
-                icon: "document-text" as const,
-                iconColor: "#FFFFFF",
-                iconBg: "#6366F1",
-                onPress: () => void pickDocumentFile(),
-              },
-              {
-                label: "Event",
-                icon: "calendar" as const,
-                iconColor: "#FFFFFF",
-                iconBg: "#F59E0B",
-                onPress: () =>
-                  router.push({
-                    pathname: "/chat/share-event",
-                    params: { conversationId: id },
-                  } as never),
-              },
-              {
-                label: "Poll",
-                icon: "bar-chart" as const,
-                iconColor: "#FFFFFF",
-                iconBg: "#22C55E",
-                onPress: () =>
-                  router.push({
-                    pathname: "/chat/create-poll",
-                    params: { conversationId: id },
-                  } as never),
-              },
-              {
-                label: "List",
-                icon: "checkbox" as const,
-                iconColor: "#FFFFFF",
-                iconBg: "#14B8A6",
-                onPress: () => {
-                  setAttachOpen(false);
-                  setCreateListOpen(true);
-                },
-              },
-              {
-                label: "Quick Reply",
-                icon: "flash" as const,
-                iconColor: "#FFFFFF",
-                iconBg: "#0EA5E9",
-                onPress: () => toggleQuickReplies(),
-              },
-              {
-                label: "Audio",
-                icon: "mic" as const,
-                iconColor: "#FFFFFF",
-                iconBg: "#F97316",
-                onPress: () => void startVoiceRecording(),
-              },
-              ...(isGroupChat && conversation?.inviteCode
-                ? [
+            ) : null}
+
+            <View
+              pointerEvents="box-none"
+              style={styles.bottomDock}
+              onLayout={(event) => {
+                const nextHeight = Math.round(event.nativeEvent.layout.height);
+                if (nextHeight > 0 && Math.abs(nextHeight - bottomDockHeight) > 1) {
+                  setBottomDockHeight(nextHeight);
+                }
+              }}
+            >
+              {reply || editing ? (
+                <View
+                  style={[
+                    styles.composerContext,
                     {
-                      label: "Invite",
-                      icon: "people" as const,
-                      iconColor: "#FFFFFF",
-                      iconBg: "#8B5CF6",
-                      onPress: () => {
-                        if (conversation?.inviteCode) {
-                          void Share.share({
-                            message: `Join our group "${contactDisplayName}" on Eventis using invite code: ${conversation.inviteCode}`,
-                          });
-                        }
-                      },
+                      borderColor: chatTheme.barBorder,
                     },
-                  ]
-                : []),
-            ]}
-          />
-          <MediaPreviewModal
-            visible={pendingMediaItems.length > 0}
-            items={pendingMediaItems}
-            recipientName={contactDisplayName || contact.name}
-            initialCaption={composer}
-            sending={sendingPreviewMedia}
-            onAddMore={chat.isDemoMode ? undefined : () => void pickPhoto(true)}
-            onRemoveItem={(removeIndex) => {
-              setPendingMediaItems((current) =>
-                current.filter((_, idx) => idx !== removeIndex),
-              );
-            }}
-            onUpdateItem={(itemIndex, nextItem) => {
-              setPendingMediaItems((current) =>
-                current.map((item, idx) => (idx === itemIndex ? nextItem : item)),
-              );
-            }}
-            onSend={(captionText) => void sendPendingMedia(captionText)}
-            onClose={() => {
-              if (!sendingPreviewMedia) setPendingMediaItems([]);
-            }}
-          />
-          <ChatQuickReplyPanel
-            visible={quickReplyOpen}
-            onSelect={insertQuickReply}
-            onClose={() => setQuickReplyOpen(false)}
-          />
+                  ]}
+                >
+                  <ChatBlurBackdrop
+                    targetRef={chatBlurTarget}
+                    intensity={64}
+                    tintColor="rgba(18, 20, 26, 0.72)"
+                    borderRadiusStyle={{ borderRadius: 14 }}
+                  />
+                  <View style={styles.composerContextIcon}>
+                    <MaterialCommunityIcons
+                      name={editing ? "pencil-outline" : "reply"}
+                      size={16}
+                      color={chatTheme.accent}
+                    />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={[styles.quoteAuthor, { color: chatTheme.accent }]}>
+                      {editing
+                        ? "Editing your message"
+                        : `Replying to ${reply?.direction === "outgoing" ? "yourself" : contact.name}`}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.smallText, { color: colors.mutedForeground }]}
+                    >
+                      {editing ?? reply
+                        ? chatMessagePreview(editing ?? reply!)
+                        : "Message"}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => {
+                      setReply(null);
+                      if (editing) setComposer("");
+                      setEditing(null);
+                    }}
+                    hitSlop={8}
+                    style={styles.composerContextClose}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel reply or edit"
+                  >
+                    <Ionicons name="close" size={16} color={colors.foreground} />
+                  </Pressable>
+                </View>
+              ) : null}
+              {media ? (
+                <View style={[styles.photoPreview, { borderTopColor: chatTheme.barBorder }]}>
+                  <ChatBlurBackdrop
+                    targetRef={chatBlurTarget}
+                    intensity={64}
+                    tintColor={chatTheme.barTint}
+                  />
+                  {media.kind === "image" ? (
+                    <Image source={{ uri: media.uri }} style={styles.thumbnail} />
+                  ) : (
+                    <View style={[styles.thumbnail, styles.videoThumbnail]}>
+                      <Ionicons name="videocam" size={26} color="#FFFFFF" />
+                      <Text style={styles.videoLabel}>Video</Text>
+                    </View>
+                  )}
+                  <Pressable
+                    onPress={() => setMedia(null)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove selected ${media.kind}`}
+                  >
+                    <Ionicons
+                      name="close-circle"
+                      size={25}
+                      color={chatTheme.accent}
+                    />
+                  </Pressable>
+                </View>
+              ) : null}
+              <ChatEmojiPicker
+                visible={emojiOpen && !recordingActive && !contact.blocked}
+                onSelect={insertEmoji}
+                onClose={() => {
+                  setEmojiOpen(false);
+                  setTimeout(() => input.current?.focus(), 50);
+                }}
+              />
+              {contact.blocked ? (
+                <Pressable
+                  onPress={() => void run(() => chat.setBlocked(contact.id, false))}
+                  accessibilityRole="button"
+                  style={[
+                    styles.blocked,
+                    {
+                      borderTopColor: chatTheme.barBorder,
+                      paddingBottom: bottomInset + 12,
+                    },
+                  ]}
+                >
+                  <ChatBlurBackdrop
+                    targetRef={chatBlurTarget}
+                    intensity={72}
+                    tintColor={chatTheme.barTint}
+                    showTopSheen
+                  />
+                  <Text style={{ color: chatTheme.accent }}>
+                    This contact is blocked. Tap to unblock.
+                  </Text>
+                </Pressable>
+              ) : recordingActive ? (
+                <View
+                  style={[
+                    styles.recordingComposer,
+                    {
+                      paddingBottom: bottomInset + 10,
+                      borderTopColor: chatTheme.barBorder,
+                    },
+                  ]}
+                >
+                  <ChatBlurBackdrop
+                    targetRef={chatBlurTarget}
+                    intensity={76}
+                    tintColor={chatTheme.barTint}
+                    isLight={chatTheme.isLight}
+                    showTopSheen={!chatTheme.isLight}
+                  />
+                  <Pressable
+                    onPress={() => void finishVoiceRecording(false)}
+                    disabled={busy}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel voice recording"
+                    style={({ pressed }) => [
+                      styles.recordingCancelBtn,
+                      { opacity: pressed ? 0.72 : 1 },
+                    ]}
+                  >
+                    <Ionicons
+                      name="trash-outline"
+                      size={20}
+                      color={colors.destructive}
+                    />
+                  </Pressable>
+                  <View
+                    style={[
+                      styles.recordingPill,
+                      {
+                        backgroundColor: chatTheme.composerPillBg,
+                        borderColor: "rgba(245, 184, 46, 0.35)",
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.recordingDot,
+                        {
+                          backgroundColor: colors.destructive,
+                          opacity:
+                            Math.floor(recorderState.durationMillis / 450) % 2
+                              ? 0.35
+                              : 1,
+                        },
+                      ]}
+                    />
+                    <View style={styles.recordingTimerCol}>
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        style={[styles.recordingTime, { color: colors.foreground }]}
+                      >
+                        {formatRecordingTime(recorderState.durationMillis)}
+                      </Text>
+                      <Text style={[styles.recordingSubLabel, { color: chatTheme.accent }]}>
+                        Recording voice note
+                      </Text>
+                    </View>
+                    <View style={styles.recordingWave}>
+                      {Array.from({ length: 12 }, (_, index) => (
+                        <View
+                          key={index}
+                          style={[
+                            styles.recordingBar,
+                            {
+                              height:
+                                6 +
+                                ((Math.floor(recorderState.durationMillis / 90) +
+                                  index * 3) %
+                                  5) *
+                                  4,
+                              backgroundColor: chatTheme.accent,
+                            },
+                          ]}
+                        />
+                      ))}
+                    </View>
+                  </View>
+                  <Pressable
+                    onPress={() => void finishVoiceRecording(true)}
+                    disabled={busy}
+                    accessibilityRole="button"
+                    accessibilityLabel="Send voice message"
+                    style={({ pressed }) => [
+                      styles.send,
+                      { backgroundColor: chatTheme.accent, opacity: pressed ? 0.85 : 1 },
+                    ]}
+                  >
+                    <Ionicons name="send" size={18} color={colors.primaryForeground} />
+                  </Pressable>
+                </View>
+              ) : (
+                <View
+                  style={[
+                    styles.composer,
+                    {
+                      paddingBottom: bottomInset + 8,
+                      borderTopColor: chatTheme.barBorder,
+                    },
+                  ]}
+                >
+                  <ChatBlurBackdrop
+                    targetRef={chatBlurTarget}
+                    intensity={76}
+                    tintColor={chatTheme.barTint}
+                    isLight={chatTheme.isLight}
+                    showTopSheen={!chatTheme.isLight}
+                  />
+                  <Pressable
+                    onPress={openAttachments}
+                    disabled={busy || Boolean(editing)}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      attachOpen ? "Switch to keyboard" : "Add an attachment"
+                    }
+                    hitSlop={6}
+                    style={({ pressed }) => [
+                      styles.composerPlusButton,
+                      { opacity: pressed ? 0.65 : 1 },
+                    ]}
+                  >
+                    {attachOpen ? (
+                      <MaterialCommunityIcons
+                        name="keyboard-outline"
+                        size={25}
+                        color={busy || editing ? colors.disabled : chatTheme.iconAccent}
+                      />
+                    ) : (
+                      <Ionicons
+                        name="add"
+                        size={30}
+                        color={busy || editing ? colors.disabled : chatTheme.iconAccent}
+                      />
+                    )}
+                  </Pressable>
+
+                  <View
+                    style={[
+                      styles.inputPill,
+                      {
+                        backgroundColor: chatTheme.composerPillBg,
+                        borderColor: composer.trim()
+                          ? chatTheme.composerPillFocusedBorder
+                          : chatTheme.composerPillBorder,
+                      },
+                    ]}
+                  >
+                    <TextInput
+                      ref={input}
+                      value={composer}
+                      editable={!busy}
+                      onChangeText={(value) => {
+                        setComposer(value);
+                        if (emojiOpen) setEmojiOpen(false);
+                      }}
+                      onFocus={() => {
+                        if (attachOpen) setAttachOpen(false);
+                        if (quickReplyOpen) setQuickReplyOpen(false);
+                        if (emojiOpen) setEmojiOpen(false);
+                      }}
+                      onSelectionChange={(event) =>
+                        setComposerSelection(event.nativeEvent.selection)
+                      }
+                      placeholder={editing ? "Edit message" : "Message"}
+                      placeholderTextColor={chatTheme.composerPlaceholder}
+                      style={[styles.input, { color: chatTheme.composerText }]}
+                      multiline
+                      numberOfLines={1}
+                      maxLength={4000}
+                      accessibilityLabel="Message composer"
+                    />
+                  </View>
+
+                  {composer.trim() || media || editing ? (
+                    <Pressable
+                      onPressIn={() => {
+                        if (busy) return;
+                        sendPressInAtRef.current = Date.now();
+                        void send();
+                      }}
+                      onPress={() => {
+                        if (Date.now() - sendPressInAtRef.current < 500) return;
+                        void send();
+                      }}
+                      disabled={busy}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={editing ? "Save edited message" : "Send message"}
+                      style={({ pressed }) => [
+                        styles.send,
+                        {
+                          backgroundColor: chatTheme.accent,
+                          opacity: pressed ? 0.85 : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name={editing ? "checkmark" : "send"}
+                        size={editing ? 19 : 16}
+                        color={chatTheme.sendInk}
+                        style={editing ? undefined : { marginLeft: 2 }}
+                      />
+                    </Pressable>
+                  ) : (
+                    <View style={styles.composerRightActions}>
+                      <Pressable
+                        onPress={openCameraGallery}
+                        onLongPress={() => void recordVideo()}
+                        delayLongPress={320}
+                        disabled={busy || Boolean(editing)}
+                        hitSlop={6}
+                        accessibilityRole="button"
+                        accessibilityLabel="Open camera or choose from gallery"
+                        style={({ pressed }) => [
+                          styles.composerActionBtn,
+                          { opacity: pressed ? 0.65 : 1 },
+                        ]}
+                      >
+                        <Ionicons
+                          name="camera-outline"
+                          size={24}
+                          color={busy || editing ? colors.disabled : chatTheme.iconAccent}
+                        />
+                      </Pressable>
+                      <Pressable
+                        onPress={() => void startVoiceRecording()}
+                        disabled={busy}
+                        hitSlop={6}
+                        accessibilityRole="button"
+                        accessibilityLabel="Record a voice note"
+                        style={({ pressed }) => [
+                          styles.composerActionBtn,
+                          { opacity: pressed ? 0.65 : 1 },
+                        ]}
+                      >
+                        <Ionicons
+                          name="mic-outline"
+                          size={24}
+                          color={busy ? colors.disabled : chatTheme.iconAccent}
+                        />
+                      </Pressable>
+                    </View>
+                  )}
+                </View>
+              )}
+              <WhatsAppAttachmentDrawer
+                visible={attachOpen}
+                allowVideos={!chat.isDemoMode}
+                maxSelection={chat.isDemoMode ? 1 : 8}
+                onOpenCamera={openCameraGallery}
+                onOpenFullGallery={() => void pickPhoto(false)}
+                onSwitchToKeyboard={() => {
+                  setAttachOpen(false);
+                  setTimeout(() => input.current?.focus(), 60);
+                }}
+                onConfirmAssets={(items) => setPendingMediaItems(items)}
+                onClose={() => setAttachOpen(false)}
+                actions={[
+                  {
+                    label: "Gallery",
+                    icon: "images" as const,
+                    iconColor: colors.primaryForeground,
+                    iconBg: colors.primary,
+                    onPress: () => void pickPhoto(false),
+                  },
+                  {
+                    label: "Camera",
+                    icon: "camera" as const,
+                    iconColor: "#FFFFFF",
+                    iconBg: "#EC4899",
+                    onPress: openCameraGallery,
+                  },
+                  {
+                    label: "Document",
+                    icon: "document-text" as const,
+                    iconColor: "#FFFFFF",
+                    iconBg: "#6366F1",
+                    onPress: () => void pickDocumentFile(),
+                  },
+                  {
+                    label: "Poll",
+                    icon: "bar-chart" as const,
+                    iconColor: "#FFFFFF",
+                    iconBg: "#22C55E",
+                    onPress: () =>
+                      router.push({
+                        pathname: "/chat/create-poll",
+                        params: { conversationId: id },
+                      } as never),
+                  },
+                  {
+                    label: "List",
+                    icon: "checkbox" as const,
+                    iconColor: "#FFFFFF",
+                    iconBg: "#14B8A6",
+                    onPress: () => {
+                      setAttachOpen(false);
+                      setCreateListOpen(true);
+                    },
+                  },
+                  {
+                    label: "Audio",
+                    icon: "mic" as const,
+                    iconColor: "#FFFFFF",
+                    iconBg: "#F97316",
+                    onPress: () => void startVoiceRecording(),
+                  },
+                  ...(isGroupChat && conversation?.inviteCode
+                    ? [
+                        {
+                          label: "Invite",
+                          icon: "people" as const,
+                          iconColor: "#FFFFFF",
+                          iconBg: "#8B5CF6",
+                          onPress: () => {
+                            if (conversation?.inviteCode) {
+                              void Share.share({
+                                message: `Join our group "${contactDisplayName}" on Eventis using invite code: ${conversation.inviteCode}`,
+                              });
+                            }
+                          },
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+              <WhatsAppCameraModal
+                visible={cameraModalOpen}
+                allowVideos={!chat.isDemoMode}
+                isDemoMode={chat.isDemoMode}
+                maxSelection={chat.isDemoMode ? 1 : 8}
+                accentColor={chatTheme.accent}
+                onCaptureOrSelect={(items) => setPendingMediaItems(items)}
+                onOpenFullGallery={() => void pickPhoto(false)}
+                onFallbackSystemCamera={() => void takePhoto()}
+                onRecordingStateChange={(isRecording) => {
+                  setRecordingVideoActive(isRecording);
+                  if (id && !contact?.blocked) {
+                    setChatActivity(id, isRecording ? "recording_video" : null);
+                  }
+                }}
+                onClose={() => setCameraModalOpen(false)}
+              />
+              <MediaPreviewModal
+                visible={pendingMediaItems.length > 0}
+                items={pendingMediaItems}
+                recipientName={contactDisplayName || contact.name}
+                initialCaption={composer}
+                sending={sendingPreviewMedia}
+                onAddMore={chat.isDemoMode ? undefined : () => void pickPhoto(true)}
+                onRemoveItem={(removeIndex) => {
+                  setPendingMediaItems((current) =>
+                    current.filter((_, idx) => idx !== removeIndex),
+                  );
+                }}
+                onUpdateItem={(itemIndex, nextItem) => {
+                  setPendingMediaItems((current) =>
+                    current.map((item, idx) => (idx === itemIndex ? nextItem : item)),
+                  );
+                }}
+                onSend={(captionText, opts) =>
+                  void sendPendingMedia(captionText, opts)
+                }
+                onClose={() => {
+                  if (!sendingPreviewMedia) setPendingMediaItems([]);
+                }}
+              />
+              <ChatQuickReplyPanel
+                visible={quickReplyOpen}
+                onSelect={insertQuickReply}
+                onClose={() => setQuickReplyOpen(false)}
+              />
+            </View>
+          </View>
         </KeyboardAvoidingView>
       </View>
       <ChatActionSheet
         visible={Boolean(selected)}
         layout="list"
-        title={
-          selected && selected.status !== "pending" && !selected.deleted
-            ? undefined
-            : "Message"
+        presentation="centered"
+        hideMenu={reactionPickerExpanded}
+        customContent={
+          selected && deleteStepActive ? (() => {
+            const target = selected;
+            const allowEveryone =
+              target.direction === "outgoing" && !target.deleted;
+            return (
+              <View
+                accessibilityViewIsModal
+                style={styles.deleteModalCard}
+              >
+                <BlurredSheetBackdrop
+                  intensity={88}
+                  borderRadiusStyle={styles.deleteModalRadius}
+                />
+                <View style={styles.deleteModalVeil} pointerEvents="none" />
+                <View style={styles.deleteModalHeader}>
+                  <Text style={styles.deleteModalTitle}>Delete message?</Text>
+                  <Text style={styles.deleteModalSub}>
+                    {allowEveryone
+                      ? "Choose who this message should be deleted for."
+                      : "This removes the message from your chat only."}
+                  </Text>
+                </View>
+
+                {allowEveryone ? (
+                  <Pressable
+                    onPress={() => {
+                      setDeleteStepActive(false);
+                      setReactionPickerExpanded(false);
+                      setSelected(null);
+                      void run(() => chat.deleteMessage(id, target.id));
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Delete for everyone"
+                    style={({ pressed }) => [
+                      styles.deleteModalRow,
+                      styles.deleteModalDivider,
+                      pressed && styles.deleteModalRowPressed,
+                    ]}
+                  >
+                    <Text style={styles.deleteModalDestructiveText}>
+                      Delete for everyone
+                    </Text>
+                  </Pressable>
+                ) : null}
+
+                <Pressable
+                  onPress={() => {
+                    setDeleteStepActive(false);
+                    setReactionPickerExpanded(false);
+                    setSelected(null);
+                    void run(() => chat.deleteMessageForMe(id, target.id));
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete for me"
+                  style={({ pressed }) => [
+                    styles.deleteModalRow,
+                    styles.deleteModalDivider,
+                    pressed && styles.deleteModalRowPressed,
+                  ]}
+                >
+                  <Text style={styles.deleteModalDestructiveText}>
+                    Delete for me
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => {
+                    setDeleteStepActive(false);
+                    setReactionPickerExpanded(false);
+                    setSelected(null);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel"
+                  style={({ pressed }) => [
+                    styles.deleteModalRow,
+                    styles.deleteModalDivider,
+                    pressed && styles.deleteModalRowPressed,
+                  ]}
+                >
+                  <Text style={styles.deleteModalCancelText}>Cancel</Text>
+                </Pressable>
+              </View>
+            );
+          })() : undefined
         }
-        header={selected && selected.status !== "pending" && !selected.deleted ? <ReactionPicker
-          reactions={allMessages.find(item => item.id === selected.id)?.reactions}
-          viewerId={yourUserId}
-          onReact={emoji => {
-            const messageId = selected.id;
-            setSelected(null);
-            void chat.reactToMessage(id, messageId, emoji).catch(cause => setNotice(cause instanceof Error ? cause.message : "Could not react. Try again."));
-          }} /> : undefined}
+        header={
+          selected && selected.status !== "pending" && !selected.deleted ? (
+            <ReactionPicker
+              key={selected.id}
+              reactions={allMessages.find(item => item.id === selected.id)?.reactions}
+              viewerId={yourUserId}
+              accentColor={chatTheme.accent}
+              floating
+              onExpandChange={setReactionPickerExpanded}
+              onReact={emoji => {
+                const messageId = selected.id;
+                setReactionPickerExpanded(false);
+                setSelected(null);
+                void chat
+                  .reactToMessage(id, messageId, emoji)
+                  .catch(cause =>
+                    setNotice(
+                      cause instanceof Error
+                        ? cause.message
+                        : "Could not react. Try again.",
+                    ),
+                  );
+              }}
+            />
+          ) : undefined
+        }
+        preview={
+          selected ? (
+            <View
+              style={[
+                styles.focusedPreviewRow,
+                {
+                  justifyContent:
+                    selected.direction === "outgoing"
+                      ? "flex-end"
+                      : "flex-start",
+                },
+              ]}
+            >
+              <LinearGradient
+                colors={
+                  selected.direction === "outgoing"
+                    ? chatTheme.outgoingGradient
+                    : chatTheme.incomingGradient
+                }
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={[
+                  styles.focusedPreviewBubble,
+                  {
+                    borderColor:
+                      selected.direction === "outgoing"
+                        ? chatTheme.outgoingBorder
+                        : chatTheme.incomingBorder,
+                  },
+                ]}
+              >
+                {selected.imageUri && !selectedIsViewOnce ? (
+                  <Image
+                    source={{ uri: selected.imageUri }}
+                    style={styles.focusedPreviewImage}
+                    resizeMode="cover"
+                  />
+                ) : null}
+                <Text
+                  numberOfLines={4}
+                  style={[
+                    styles.focusedPreviewText,
+                    {
+                      color:
+                        selected.direction === "outgoing"
+                          ? chatTheme.outgoingText
+                          : chatTheme.incomingText,
+                    },
+                  ]}
+                >
+                  {selected.deleted
+                    ? "This message was deleted"
+                    : selectedIsViewOnce
+                      ? "① Photo"
+                      : stripViewOnceTag(stripChatListTags(selected.text)) ||
+                        chatMessagePreview(selected)}
+                </Text>
+                <Text
+                  style={[
+                    styles.focusedPreviewTime,
+                    {
+                      color:
+                        selected.direction === "outgoing"
+                          ? chatTheme.outgoingMeta
+                          : chatTheme.incomingMeta,
+                    },
+                  ]}
+                >
+                  {new Date(selected.sentAt).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                  })}
+                </Text>
+              </LinearGradient>
+            </View>
+          ) : undefined
+        }
         actions={messageActions}
-        onClose={() => setSelected(null)}
+        onClose={() => {
+          setDeleteStepActive(false);
+          setReactionPickerExpanded(false);
+          setSelected(null);
+        }}
       />
       <ChatPopupMenu
         visible={groupCallMenu}
@@ -3211,6 +3980,7 @@ export default function ConversationScreen() {
                         onPress: () =>
                           void run(async () => {
                             await Clipboard.setStringAsync(conversation.inviteCode!);
+                            hapticTick();
                             setNotice(`Invite code copied: ${conversation.inviteCode}`);
                           }),
                       },
@@ -3490,6 +4260,71 @@ export default function ConversationScreen() {
         </View>
       </Modal>
 
+      {/* Secure View Once Full-Screen Viewer */}
+      <Modal
+        visible={Boolean(viewOnceViewer)}
+        animationType="fade"
+        presentationStyle="overFullScreen"
+        statusBarTranslucent
+        onRequestClose={() => setViewOnceViewer(null)}
+      >
+        <View style={styles.viewOnceScreen}>
+          <View
+            style={[styles.viewOnceTopBar, { paddingTop: insets.top + 10 }]}
+          >
+            <View style={styles.viewOnceHeaderInfo}>
+              <Text style={styles.viewOnceSender} numberOfLines={1}>
+                {viewOnceViewer?.senderName}
+              </Text>
+              <View style={styles.viewOncePillTag}>
+                <Text style={styles.viewOncePillTagText}>① View once</Text>
+              </View>
+            </View>
+            <Pressable
+              onPress={() => setViewOnceViewer(null)}
+              accessibilityRole="button"
+              accessibilityLabel="Close view once photo"
+              style={({ pressed }) => [
+                styles.viewOnceCloseBtn,
+                { opacity: pressed ? 0.72 : 1 },
+              ]}
+            >
+              <Ionicons name="close" size={24} color="#FFFFFF" />
+            </Pressable>
+          </View>
+
+          <View style={styles.viewOnceStage}>
+            {viewOnceViewer?.uri ? (
+              <Image
+                source={{ uri: viewOnceViewer.uri }}
+                style={styles.fullImage}
+                resizeMode="contain"
+              />
+            ) : null}
+          </View>
+
+          {viewOnceViewer?.caption ? (
+            <View
+              style={[
+                styles.viewOnceCaptionBar,
+                { paddingBottom: Math.max(insets.bottom, 16) + 12 },
+              ]}
+            >
+              <Text style={styles.viewOnceCaptionText}>
+                {viewOnceViewer.caption}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
+
+      {/* In-App Eventis Document Viewer (PDF, Word, Excel, PowerPoint, Text, etc.) */}
+      <ChatDocumentViewerModal
+        document={docViewer}
+        onClose={() => setDocViewer(null)}
+        onError={(msg) => setNotice(msg)}
+      />
+
       {/* Add Members to Group Modal */}
       <Modal
         visible={addMembersOpen}
@@ -3572,7 +4407,7 @@ export default function ConversationScreen() {
               keyExtractor={(c) => c.id}
               style={{ maxHeight: 260, marginVertical: 6 }}
               showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
+              keyboardShouldPersistTaps="always"
               initialNumToRender={12}
               maxToRenderPerBatch={12}
               windowSize={5}
@@ -3628,12 +4463,21 @@ export default function ConversationScreen() {
                       ]}
                     >
                       {isSelected ? (
-                        <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                        <Ionicons name="checkmark" size={14} color={colors.primaryForeground} />
                       ) : null}
                     </View>
                   </Pressable>
                 );
               }}
+              ListHeaderComponent={
+                activityHint && !contact.blocked ? (
+                  <ChatActivityBubble
+                    kind={activityHint.kind}
+                    label={activityHint.label}
+                    actors={activityActors}
+                  />
+                ) : undefined
+              }
               ListFooterComponent={
                 addMemberSearchHasMore && addMemberSearchQuery.trim() ? (
                   <Pressable
@@ -3681,9 +4525,9 @@ export default function ConversationScreen() {
                 ]}
               >
                 {addMembersBusy ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
+                  <ActivityIndicator size="small" color={colors.primaryForeground} />
                 ) : (
-                  <Text style={{ color: "#FFFFFF", fontFamily: "Inter_600SemiBold" }}>
+                  <Text style={{ color: colors.primaryForeground, fontFamily: "Inter_700Bold" }}>
                     Add ({selectedNewMembers.length})
                   </Text>
                 )}
@@ -3698,14 +4542,52 @@ export default function ConversationScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, alignItems: "center" },
-  workspace: { flex: 1, width: "100%", maxWidth: 820 },
+  workspace: { flex: 1, width: "100%", maxWidth: 820, overflow: "hidden" },
+  chatStage: { flex: 1, position: "relative", minHeight: 0, overflow: "hidden" },
+  canvasFill: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  topOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 20,
+  },
+  bottomDock: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 20,
+  },
   header: {
+    position: "relative",
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 8,
-    paddingBottom: 6,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 11,
+    paddingHorizontal: 14,
+    paddingBottom: 12,
+    overflow: "hidden",
+  },
+  headerBackBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: "rgba(255, 255, 255, 0.11)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.18)",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000",
+    shadowOpacity: 0.26,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
   },
   iconButton: {
     width: 44,
@@ -3713,39 +4595,76 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  callPillBar: {
+  headerCallPill: {
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 3,
-    height: 36,
-    marginRight: 4,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: "rgba(255, 255, 255, 0.11)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.18)",
+    paddingHorizontal: 6,
+    gap: 4,
+    shadowColor: "#000",
+    shadowOpacity: 0.26,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
   },
-  callPillBtn: {
+  headerActionBtn: {
     width: 38,
-    height: 34,
+    height: 38,
+    borderRadius: 19,
     alignItems: "center",
     justifyContent: "center",
   },
-  callPillDivider: {
-    width: StyleSheet.hairlineWidth,
-    height: 18,
+  profile: { flex: 1, flexDirection: "row", alignItems: "center", gap: 11, minWidth: 0 },
+  avatar: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    overflow: "hidden",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.18)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
   },
-  profile: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
-  avatar: { width: 42, height: 42, borderRadius: 21 },
-  avatarFallback: { alignItems: "center", justifyContent: "center", backgroundColor: "#25283A" },
+  avatarImg: { width: "100%", height: "100%", borderRadius: 21 },
+  avatarFallback: { alignItems: "center", justifyContent: "center" },
+  avatarInitialsText: {
+    color: "#FFFFFF",
+    fontFamily: "Inter_700Bold",
+    fontSize: 15,
+    letterSpacing: 0.3,
+  },
   avatarWrap: { position: "relative" },
-  presenceDot: {
+  headerPresenceDot: {
     position: "absolute",
     right: 0,
     bottom: 0,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    width: 11,
+    height: 11,
+    borderRadius: 5.5,
+    backgroundColor: "#3DDC97",
     borderWidth: 2,
+    borderColor: "#0B0C11",
   },
-  title: { fontFamily: "Inter_600SemiBold", fontSize: 16 },
+  title: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 16,
+    letterSpacing: -0.2,
+    textShadowColor: "rgba(0, 0, 0, 0.45)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 6,
+  },
+  headerSubtitle: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 12,
+    lineHeight: 15,
+    marginTop: 1,
+    textShadowColor: "rgba(0, 0, 0, 0.4)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
   smallText: { fontFamily: "Inter_400Regular", fontSize: 11, lineHeight: 17 },
   headerActivityRow: {
     flexDirection: "row",
@@ -3775,6 +4694,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     margin: 10,
     borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   searchInput: { flex: 1, minWidth: 0, minHeight: 44, fontSize: 14 },
   searchArrow: {
@@ -3822,7 +4742,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   activeListBannerPillText: {
-    color: "#FFFFFF",
+    color: "#141108",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
@@ -3836,18 +4756,35 @@ const styles = StyleSheet.create({
   messages: { flexGrow: 1, paddingHorizontal: 10, paddingVertical: 6 },
   latest: {
     position: "absolute",
-    right: 12,
-    bottom: 12,
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    right: 14,
+    bottom: 14,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
-    elevation: 3,
-    boxShadow: "0 1px 6px rgba(0,0,0,0.15)",
+    zIndex: 18,
+    elevation: 4,
+    boxShadow: "0 2px 10px rgba(0,0,0,0.32)",
   },
   messageRow: { flexDirection: "row", width: "100%" },
-  swipeReply: { width: 48, alignItems: "center", justifyContent: "center" },
+  swipeReply: {
+    width: 50,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  swipeReplyBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(255, 255, 255, 0.10)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.18)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   bubbleAvatarWrap: {
     marginRight: 6,
     alignSelf: "flex-start",
@@ -3868,43 +4805,254 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   bubbleColumn: {
-    maxWidth: "82%",
+    maxWidth: "83%",
+  },
+  bubbleColumnWithAction: {
+    maxWidth: "78%",
+  },
+  mediaReplyBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "rgba(255, 255, 255, 0.10)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  mediaReplyBtnLeft: {
+    marginRight: 8,
+  },
+  mediaReplyBtnRight: {
+    marginLeft: 8,
+  },
+  bubbleOuter: {
+    maxWidth: "100%",
+    minWidth: 74,
+    borderRadius: 20,
+    overflow: "hidden",
+    shadowColor: "#000",
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 1.5 },
+    elevation: 2,
+  },
+  bubbleOuterStandaloneMedia: {
+    backgroundColor: "transparent",
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    elevation: 4,
+  },
+  standaloneImageWrap: {
+    position: "relative",
+    width: 242,
+    height: 242,
+    maxWidth: "100%",
+    borderRadius: 20,
+    overflow: "hidden",
+  },
+  standaloneImage: {
+    width: "100%",
+    height: "100%",
+  },
+  standaloneImageScrim: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 52,
+  },
+  standaloneImageMeta: {
+    position: "absolute",
+    right: 9,
+    bottom: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3.5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: "rgba(8, 9, 13, 0.50)",
+  },
+  standaloneImageTime: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    lineHeight: 14,
+    fontFamily: "Inter_500Medium",
+    fontVariant: ["tabular-nums"],
   },
   bubble: {
     maxWidth: "100%",
-    minWidth: 78,
-    borderRadius: 15,
-    paddingHorizontal: 11,
-    paddingTop: 7,
-    paddingBottom: 5,
+    minWidth: 74,
+    paddingHorizontal: 14,
+    paddingTop: 9,
+    paddingBottom: 8,
+  },
+  bubbleMediaCompact: {
+    paddingHorizontal: 8,
+    paddingTop: 8,
+    paddingBottom: 7,
+  },
+  focusedPreviewRow: {
+    width: "100%",
+    flexDirection: "row",
+  },
+  focusedPreviewBubble: {
+    maxWidth: "88%",
+    minWidth: 110,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingTop: 9,
+    paddingBottom: 8,
+    gap: 4,
     shadowColor: "#000",
-    shadowOpacity: 0.08,
-    shadowRadius: 2,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: 1,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.34,
+    shadowRadius: 14,
+    elevation: 10,
+  },
+  focusedPreviewImage: {
+    width: 196,
+    height: 132,
+    borderRadius: 12,
+    marginBottom: 4,
+  },
+  focusedPreviewText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 15,
+    lineHeight: 20,
+  },
+  focusedPreviewTime: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 11,
+    alignSelf: "flex-end",
+    fontVariant: ["tabular-nums"],
+  },
+  deleteModalOverlay: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 28,
+  },
+  deleteModalScrim: {
+    backgroundColor: "rgba(5, 6, 10, 0.36)",
+  },
+  deleteModalRadius: {
+    borderRadius: 22,
+  },
+  deleteModalCard: {
+    width: "100%",
+    maxWidth: 300,
+    borderRadius: 22,
+    overflow: "hidden",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.24)",
+    borderTopColor: "rgba(255, 255, 255, 0.36)",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.42,
+    shadowRadius: 24,
+    elevation: 18,
+  },
+  deleteModalVeil: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: "rgba(16, 18, 24, 0.30)",
+  },
+  deleteModalHeader: {
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 15,
+    alignItems: "center",
+    gap: 5,
+  },
+  deleteModalTitle: {
+    color: "#FFFFFF",
+    fontFamily: "Inter_700Bold",
+    fontSize: 16.5,
+    textAlign: "center",
+  },
+  deleteModalSub: {
+    color: "rgba(226, 232, 240, 0.68)",
+    fontFamily: "Inter_400Regular",
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: "center",
+  },
+  deleteModalRow: {
+    minHeight: 50,
+    paddingHorizontal: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  deleteModalDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255, 255, 255, 0.12)",
+  },
+  deleteModalRowPressed: {
+    backgroundColor: "rgba(255, 255, 255, 0.10)",
+  },
+  deleteModalDestructiveText: {
+    color: "#EF4444",
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 15,
+  },
+  deleteModalCancelText: {
+    color: "#F8FAFC",
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 15,
+  },
+  inlineTextRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "flex-end",
+    columnGap: 10,
+    rowGap: 3,
   },
   messageText: {
     fontFamily: "Inter_400Regular",
-    fontSize: 15,
-    lineHeight: 21,
+    fontSize: 16,
+    lineHeight: 22,
     flexShrink: 1,
   },
   meta: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "flex-end",
-    gap: 4,
-    marginTop: 3,
+    gap: 3.5,
+    marginTop: 4,
   },
-  timestamp: { fontSize: 10.5, fontVariant: ["tabular-nums"] },
+  metaInlineFlow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginLeft: "auto",
+    gap: 3.5,
+    paddingTop: 2,
+    marginBottom: 1,
+  },
+  receiptIcon: {
+    marginBottom: -1,
+  },
+  timestamp: {
+    fontSize: 11.5,
+    lineHeight: 15,
+    letterSpacing: 0.1,
+    fontVariant: ["tabular-nums"],
+  },
   day: { alignItems: "center", marginTop: 14, marginBottom: 8 },
   dayPill: {
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
     shadowColor: "#000",
-    shadowOpacity: 0.06,
+    shadowOpacity: 0.08,
     shadowRadius: 3,
     shadowOffset: { width: 0, height: 1 },
     elevation: 1,
@@ -3919,6 +5067,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     alignItems: "center",
+    zIndex: 19,
   },
   floatingDatePill: {
     shadowOpacity: 0.14,
@@ -3926,21 +5075,181 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   quote: {
-    borderLeftWidth: 3,
-    paddingHorizontal: 9,
-    paddingVertical: 7,
-    borderRadius: 8,
-    marginBottom: 7,
+    backgroundColor: "transparent",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255, 255, 255, 0.12)",
+    paddingHorizontal: 0,
+    paddingTop: 1,
+    paddingBottom: 7,
+    marginBottom: 6,
     minWidth: 112,
   },
-  quoteAuthor: { fontFamily: "Inter_700Bold", fontSize: 12, lineHeight: 17 },
-  quoteText: { fontFamily: "Inter_400Regular", fontSize: 13, lineHeight: 18 },
+  deletedMessageRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: 6,
+    rowGap: 2,
+  },
+  deletedMessageText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 14.5,
+    lineHeight: 20,
+    fontStyle: "italic",
+    flexShrink: 1,
+  },
+  viewOnceBubbleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    minWidth: 146,
+    paddingVertical: 2,
+  },
+  viewOnceCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  viewOnceCircleOpened: {
+    borderColor: "rgba(255, 255, 255, 0.34)",
+    backgroundColor: "transparent",
+  },
+  viewOnceCircleText: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 11.5,
+  },
+  viewOnceLabel: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 15,
+    marginRight: 4,
+  },
+  viewOnceLabelOpened: {
+    fontFamily: "Inter_400Regular",
+    fontStyle: "italic",
+  },
+  viewOnceScreen: {
+    flex: 1,
+    backgroundColor: "#000000",
+  },
+  viewOnceTopBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    zIndex: 2,
+  },
+  viewOnceHeaderInfo: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minWidth: 0,
+  },
+  viewOnceSender: {
+    color: "#FFFFFF",
+    fontFamily: "Inter_700Bold",
+    fontSize: 16,
+    flexShrink: 1,
+  },
+  viewOncePillTag: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.42)",
+  },
+  viewOncePillTagText: {
+    color: "#F5B82E",
+    fontFamily: "Inter_700Bold",
+    fontSize: 11.5,
+  },
+  viewOnceCloseBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  viewOnceStage: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  viewOnceCaptionBar: {
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    backgroundColor: "rgba(0, 0, 0, 0.72)",
+  },
+  viewOnceCaptionText: {
+    color: "#FFFFFF",
+    fontFamily: "Inter_400Regular",
+    fontSize: 15,
+    lineHeight: 21,
+    textAlign: "center",
+  },
+  docModalScreen: {
+    flex: 1,
+    backgroundColor: "#08080A",
+  },
+  docModalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255, 255, 255, 0.10)",
+    backgroundColor: "#111217",
+  },
+  docModalIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  docModalTitle: {
+    flex: 1,
+    color: "#FFFFFF",
+    fontFamily: "Inter_700Bold",
+    fontSize: 15.5,
+  },
+  docModalScroll: {
+    flex: 1,
+  },
+  docModalContent: {
+    padding: 18,
+  },
+  docModalBody: {
+    color: "rgba(248, 250, 252, 0.9)",
+    fontFamily: "Inter_400Regular",
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  quoteAuthorRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginBottom: 2,
+  },
+  quoteAuthor: { fontFamily: "Inter_700Bold", fontSize: 13, lineHeight: 17, flexShrink: 1 },
+  quoteText: { fontFamily: "Inter_400Regular", fontSize: 13.5, lineHeight: 19 },
   messageImage: {
-    width: 210,
-    height: 180,
-    borderRadius: 11,
+    width: 236,
+    height: 204,
+    borderRadius: 14,
     maxWidth: "100%",
-    marginBottom: 5,
+    marginBottom: 6,
   },
   center: {
     flex: 1,
@@ -3951,13 +5260,14 @@ const styles = StyleSheet.create({
   },
   typing: { paddingHorizontal: 20, paddingVertical: 8, fontSize: 12 },
   composerContext: {
-    marginHorizontal: 12,
-    marginTop: 8,
-    marginBottom: 2,
+    marginHorizontal: 10,
+    marginTop: 6,
+    marginBottom: 6,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 12,
+    borderRadius: 14,
+    overflow: "hidden",
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
@@ -3966,18 +5276,64 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     paddingTop: 8,
-    paddingHorizontal: 10,
-    gap: 6,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  recordingComposer: {
-    minHeight: 62,
-    flexDirection: "row",
-    alignItems: "center",
-    paddingTop: 7,
-    paddingHorizontal: 9,
+    paddingHorizontal: 8,
     gap: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  composerContextIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.28)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  composerContextClose: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  recordingComposer: {
+    minHeight: 58,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingTop: 8,
+    paddingHorizontal: 10,
+    gap: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  recordingCancelBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "rgba(239, 68, 68, 0.14)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  recordingPill: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 46,
+    borderRadius: 24,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  recordingTimerCol: {
+    gap: 1,
+  },
+  recordingSubLabel: {
+    fontSize: 10.5,
+    fontFamily: "Inter_600SemiBold",
   },
   recordingAction: {
     width: 42,
@@ -4010,53 +5366,59 @@ const styles = StyleSheet.create({
   recordingBar: { width: 3, borderRadius: 2 },
   inputPill: {
     flex: 1,
-    minHeight: 50,
+    minHeight: 38,
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: 27,
+    borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 3,
+    paddingLeft: 4,
+    paddingRight: 2,
   },
   input: {
     flex: 1,
     minWidth: 0,
-    minHeight: 44,
-    maxHeight: 140,
-    borderRadius: 22,
-    paddingHorizontal: Platform.OS === "android" ? 10 : 13,
-    paddingTop: Platform.OS === "android" ? 10 : 12,
-    paddingBottom: Platform.OS === "android" ? 10 : 11,
-    fontSize: 16,
+    minHeight: 36,
+    maxHeight: 128,
+    borderRadius: 18,
+    paddingHorizontal: Platform.OS === "android" ? 10 : 12,
+    paddingTop: Platform.OS === "android" ? 7 : 8,
+    paddingBottom: Platform.OS === "android" ? 7 : 8,
+    fontSize: 15.5,
     textAlignVertical: "center",
   },
   send: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  composerSideButton: {
-    width: 42,
-    height: 48,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  composerPlusButton: {
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 2,
-  },
-  composerPlusCircle: {
     width: 36,
     height: 36,
     borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
   },
-  inputAction: {
+  composerSideButton: {
     width: 36,
-    height: 46,
+    height: 38,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  composerPlusButton: {
+    width: 36,
+    height: 38,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  composerRightActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  composerActionBtn: {
+    width: 34,
+    height: 38,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  inputAction: {
+    width: 34,
+    height: 36,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -4065,6 +5427,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     padding: 12,
     gap: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
   },
   thumbnail: { width: 75, height: 65, borderRadius: 10 },
   videoThumbnail: {
@@ -4078,7 +5442,12 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
     fontSize: 10,
   },
-  blocked: { padding: 20, alignItems: "center" },
+  blocked: {
+    padding: 18,
+    alignItems: "center",
+    borderTopWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
   fullImage: { width: "100%", height: "100%" },
   imageClose: { position: "absolute", right: 20, padding: 8 },
   modalOverlay: {
@@ -4253,10 +5622,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
-    borderRadius: 10,
-    borderLeftWidth: 3,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    backgroundColor: "transparent",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255, 255, 255, 0.12)",
+    paddingHorizontal: 0,
+    paddingTop: 2,
+    paddingBottom: 8,
     marginBottom: 6,
     minWidth: 196,
   },
@@ -4304,15 +5675,19 @@ const styles = StyleSheet.create({
   callCard: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 11,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 11,
-    minWidth: 196,
+    gap: 12,
+    paddingHorizontal: 2,
+    paddingVertical: 2,
+    minWidth: 184,
   },
   callCardCopy: {
     flex: 1,
     gap: 2,
+  },
+  callDurationText: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 13,
+    lineHeight: 17,
   },
   callSubRow: {
     flexDirection: "row",
@@ -4322,25 +5697,38 @@ const styles = StyleSheet.create({
   encryptionHeaderWrap: {
     alignItems: "center",
     justifyContent: "center",
-    paddingTop: 4,
-    paddingBottom: 10,
-    paddingHorizontal: 18,
+    paddingTop: 6,
+    paddingBottom: 14,
+    paddingHorizontal: 22,
   },
   encryptionCard: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 12,
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: 16,
+    backgroundColor: "rgba(20, 22, 28, 0.60)",
     borderWidth: StyleSheet.hairlineWidth,
-    maxWidth: 360,
+    borderColor: "rgba(255, 255, 255, 0.10)",
+    maxWidth: 312,
+  },
+  encryptionTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+  },
+  encryptionCardTitle: {
+    color: "rgba(255, 255, 255, 0.90)",
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+    letterSpacing: 0.1,
   },
   encryptionCardText: {
-    flex: 1,
-    fontSize: 11,
+    color: "rgba(241, 245, 249, 0.66)",
+    fontSize: 11.5,
     fontFamily: "Inter_400Regular",
-    lineHeight: 16,
+    lineHeight: 16.5,
     textAlign: "center",
   },
   ongoingCallBanner: {

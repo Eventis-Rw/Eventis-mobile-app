@@ -5,8 +5,8 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useState } from "react";
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { EventisHeader } from "@/components/EventisHeader";
 import { GlassSurface } from "@/components/GlassSurface";
-import { ProfileSubHeader } from "@/components/profile/ProfileSubHeader";
 import { SectionState } from "@/components/profile/ProfileSection";
 import { TicketCodePattern } from "@/components/TicketCodePattern";
 import { getEventImage } from "@/constants/eventImages";
@@ -39,7 +39,7 @@ export default function TicketScreen() {
   if (!booking) {
     return (
       <View style={[styles.root, { backgroundColor: colors.background }]}>
-        <ProfileSubHeader title="Ticket" />
+        <EventisHeader title="Ticket" align="center" onBack={() => router.back()} />
         <View style={styles.missing}>
           {isLoading ? (
             <SectionState kind="loading" message="Loading your ticket…" />
@@ -81,7 +81,7 @@ export default function TicketScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <ProfileSubHeader title="Your ticket" />
+      <EventisHeader title="Your Ticket" align="center" onBack={() => router.back()} />
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}
         showsVerticalScrollIndicator={false}
@@ -117,7 +117,9 @@ export default function TicketScreen() {
           <View style={[styles.tear, { borderColor: colors.border }]} />
 
           <View style={styles.passBlock}>
-            <TicketCodePattern code={booking.ticketCode} size={168} cells={13} dimmed={!isValid} />
+            <View style={styles.qrPad}>
+              <TicketCodePattern code={booking.ticketCode} size={168} cells={13} dimmed={!isValid} />
+            </View>
             <Pressable
               onPress={copyCode}
               style={({ pressed }) => [styles.codeRow, { opacity: pressed ? 0.7 : 1 }]}
@@ -183,7 +185,7 @@ function Detail({
   const colors = useColors();
   return (
     <View style={styles.detail}>
-      <Ionicons name={icon} size={16} color={colors.mutedForeground} />
+      <Ionicons name={icon} size={16} color={colors.primary} />
       <View style={styles.detailCopy}>
         <Text style={[styles.detailLabel, { color: colors.mutedForeground }]}>{label}</Text>
         <Text style={[styles.detailValue, { color: colors.foreground }]}>{value}</Text>
@@ -207,7 +209,11 @@ function ActionButton({
       onPress={onPress}
       style={({ pressed }) => [
         styles.actionBtn,
-        { borderColor: colors.border, backgroundColor: colors.card, opacity: pressed ? 0.8 : 1 },
+        {
+          borderColor: "rgba(255, 255, 255, 0.09)",
+          backgroundColor: "#151519",
+          opacity: pressed ? 0.8 : 1,
+        },
       ]}
       accessibilityRole="button"
     >
@@ -224,9 +230,9 @@ const styles = StyleSheet.create({
   content: { padding: 16, gap: 16 },
   banner: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 14, borderWidth: 1 },
   bannerText: { flex: 1, fontSize: 13, lineHeight: 18, fontFamily: "Inter_500Medium" },
-  ticket: { padding: 0, overflow: "hidden" },
-  image: { width: "100%", height: 140 },
-  ticketBody: { padding: 16, gap: 12 },
+  ticket: { padding: 0, overflow: "hidden", borderRadius: 24, backgroundColor: "#151519" },
+  image: { width: "100%", height: 156 },
+  ticketBody: { padding: 18, gap: 12 },
   eventTitle: { fontSize: 20, lineHeight: 26, fontFamily: "Inter_700Bold" },
   detailRow: { flexDirection: "row", gap: 12 },
   detail: { flex: 1, flexDirection: "row", gap: 10, alignItems: "flex-start" },
@@ -234,7 +240,8 @@ const styles = StyleSheet.create({
   detailLabel: { fontSize: 11, fontFamily: "Inter_500Medium" },
   detailValue: { fontSize: 14, fontFamily: "Inter_600SemiBold", marginTop: 1 },
   tear: { borderTopWidth: 1, borderStyle: "dashed", marginHorizontal: 16 },
-  passBlock: { alignItems: "center", padding: 20, gap: 12 },
+  passBlock: { alignItems: "center", padding: 22, gap: 14 },
+  qrPad: { backgroundColor: "#FFFFFF", padding: 14, borderRadius: 18 },
   codeRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, paddingHorizontal: 8 },
   code: { fontSize: 18, letterSpacing: 2, fontFamily: "Inter_700Bold" },
   passHint: { fontSize: 13, lineHeight: 18, textAlign: "center", fontFamily: "Inter_400Regular" },
@@ -243,9 +250,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    minHeight: 52,
+    minHeight: 54,
     paddingHorizontal: 16,
-    borderRadius: 14,
+    borderRadius: 18,
     borderWidth: 1,
   },
   actionText: { flex: 1, fontSize: 15, fontFamily: "Inter_600SemiBold" },

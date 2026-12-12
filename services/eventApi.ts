@@ -1,7 +1,7 @@
 import { CATEGORIES, type Event, type EventCategory } from "@/constants/events";
 import { File as ExpoFile } from "expo-file-system";
 import { Platform } from "react-native";
-import { api } from "@/utils/apiClient";
+import { API_BASE, api } from "@/utils/apiClient";
 
 export const USE_EVENTS_API = process.env.EXPO_PUBLIC_USE_EVENTS_API !== "false";
 
@@ -34,9 +34,86 @@ export interface ApiEvent {
   poster_id: string;
   interactions?: Event["interactions"];
   organizer_avatar_url?: string | null;
+  organizerAvatarUrl?: string | null;
+  organiser_avatar_url?: string | null;
+  organiserAvatarUrl?: string | null;
+  organisation_logo_url?: string | null;
+  poster_avatar_url?: string | null;
+  organisation?: {
+    logo_url?: string | null;
+    logoUrl?: string | null;
+    logo_key?: string | null;
+    logoKey?: string | null;
+    name?: string | null;
+  } | null;
+  organization?: {
+    logo_url?: string | null;
+    logoUrl?: string | null;
+    logo_key?: string | null;
+    logoKey?: string | null;
+    name?: string | null;
+  } | null;
+  poster?: {
+    avatar_url?: string | null;
+    avatarUrl?: string | null;
+    avatar_key?: string | null;
+    avatarKey?: string | null;
+    username?: string | null;
+  } | null;
+  owner?: {
+    avatar_url?: string | null;
+    avatarUrl?: string | null;
+    avatar_key?: string | null;
+    avatarKey?: string | null;
+    username?: string | null;
+  } | null;
   organizer_name?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+function normalizeMediaUrl(raw?: string | null): string | undefined {
+  if (!raw || typeof raw !== "string") return undefined;
+  const value = raw.trim();
+  if (!value) return undefined;
+  if (/^(https?:|file:|content:|data:|blob:)/i.test(value)) return value;
+  if (value.startsWith("//")) return `https:${value}`;
+  const base = typeof API_BASE === "string" ? API_BASE.replace(/\/$/, "") : "";
+  if (value.startsWith("/")) return base ? `${base}${value}` : value;
+  if (base) return `${base}/${value.replace(/^\/+/, "")}`;
+  return value;
+}
+
+function resolveOrganizerAvatar(record: ApiEvent): string | undefined {
+  const candidates = [
+    record.organizer_avatar_url,
+    record.organizerAvatarUrl,
+    record.organiser_avatar_url,
+    record.organiserAvatarUrl,
+    record.organisation_logo_url,
+    record.organisation?.logo_url,
+    record.organisation?.logoUrl,
+    record.organisation?.logo_key,
+    record.organisation?.logoKey,
+    record.organization?.logo_url,
+    record.organization?.logoUrl,
+    record.organization?.logo_key,
+    record.organization?.logoKey,
+    record.poster_avatar_url,
+    record.poster?.avatar_url,
+    record.poster?.avatarUrl,
+    record.poster?.avatar_key,
+    record.poster?.avatarKey,
+    record.owner?.avatar_url,
+    record.owner?.avatarUrl,
+    record.owner?.avatar_key,
+    record.owner?.avatarKey,
+  ];
+  for (const candidate of candidates) {
+    const resolved = normalizeMediaUrl(candidate);
+    if (resolved) return resolved;
+  }
+  return undefined;
 }
 
 interface ApiEventPage {
@@ -57,6 +134,8 @@ export interface EventWriteInput {
   location: string;
   date: string;
   time: string;
+  endDate?: string;
+  endTime?: string;
   capacity: number;
   isPaid: boolean;
   price: number;
@@ -173,8 +252,13 @@ export function mapApiEvent(record: ApiEvent, organizer?: string): Event {
     endDate: record.end_date?.slice(0, 10),
     price: record.price_minor === null ? 0 : Number(record.price_minor),
     currency: record.currency,
-    organizerAvatarUrl: record.organizer_avatar_url ?? undefined,
-    organizer: record.organizer_name?.trim() || organizer || "Event organiser",
+    organizerAvatarUrl: resolveOrganizerAvatar(record),
+    organizer:
+      record.organizer_name?.trim() ||
+      record.organisation?.name?.trim() ||
+      record.organization?.name?.trim() ||
+      organizer ||
+      "Event organiser",
     organizerWebsite: record.booking_url ?? undefined,
     attendees: 0,
     capacity: record.capacity ?? 0,
@@ -252,6 +336,9 @@ function toApiPayload(
   input: EventWriteInput,
   status?: "published",
 ) {
+  const endDate = input.endDate?.trim() || "";
+  const endTime = input.endTime?.trim() || "";
+  const normalizedEndDate = endDate && endDate !== input.date ? endDate : "";
   return {
     title: input.title.trim(),
     description: input.description.trim(),
@@ -261,6 +348,15 @@ function toApiPayload(
     ...(input.organisationId ? { organisation_id: input.organisationId } : {}),
     start_date: input.date,
     time: input.time,
+    ...(status
+      ? {
+          ...(normalizedEndDate ? { end_date: normalizedEndDate } : {}),
+          ...(endTime ? { end_time: endTime } : {}),
+        }
+      : {
+          ...(input.endDate !== undefined ? { end_date: normalizedEndDate || null } : {}),
+          ...(input.endTime !== undefined ? { end_time: endTime || null } : {}),
+        }),
     timezone: "Africa/Kigali",
     ...(status ? { status } : {}),
     capacity: input.capacity > 0 ? input.capacity : null,

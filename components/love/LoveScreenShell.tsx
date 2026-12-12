@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import React from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 
@@ -23,6 +24,7 @@ export function LoveScreenShell({
   const insets = useAppSafeAreaInsets();
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <LoveAtmosphere />
       <View
         style={[
           styles.header,
@@ -32,7 +34,14 @@ export function LoveScreenShell({
         <Pressable
           onPress={onBack}
           hitSlop={8}
-          style={[styles.iconBtn, { backgroundColor: colors.secondary, borderColor: colors.border }]}
+          style={({ pressed }) => [
+            styles.iconBtn,
+            {
+              backgroundColor: "rgba(255, 255, 255, 0.07)",
+              borderColor: "rgba(255, 255, 255, 0.12)",
+              opacity: pressed ? 0.78 : 1,
+            },
+          ]}
           accessibilityRole="button"
           accessibilityLabel="Go back"
         >

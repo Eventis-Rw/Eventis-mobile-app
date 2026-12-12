@@ -32,7 +32,7 @@ type ActivityFilter = "all" | "with_views" | "no_views";
 
 const PAGE_SIZE = 10;
 const PERIOD_OPTIONS: readonly (7 | 14 | 30)[] = [7, 14, 30];
-const BAR_COLORS = ["#00A3FF", "#38BDF8", "#8B5CF6", "#10B981", "#F59E0B", "#EC4899"];
+const BAR_COLORS = ["#F5B82E", "#FACC15", "#8B5CF6", "#10B981", "#F59E0B", "#EC4899"];
 
 const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: "views", label: "Most views" },
@@ -514,7 +514,7 @@ export function OrganiserAllPostsModal({
           {/* Compact live filtered summary strip */}
           <View style={styles.summaryStrip}>
             <View style={[styles.summaryChip, { backgroundColor: palette.surface, borderColor: palette.line }]}>
-              <Ionicons name="eye-outline" size={12} color="#00A3FF" />
+              <Ionicons name="eye-outline" size={12} color="#F5B82E" />
               <Text style={[styles.summaryChipVal, { color: palette.text }]}>
                 {formatCompactStat(totals.views)}
               </Text>

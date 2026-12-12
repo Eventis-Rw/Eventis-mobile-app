@@ -6,6 +6,7 @@ import { StoryAvatar } from "@/components/StoryAvatar";
 import { useStories } from "@/context/StoriesContext";
 import type { User } from "@/context/AuthContext";
 import { useColors } from "@/hooks/useColors";
+import { hapticLight } from "@/utils/haptics";
 
 export function StoriesBar({
   user,
@@ -44,7 +45,11 @@ export function StoriesBar({
         {user ? <Pressable
           style={styles.item}
           disabled={loading && !mine}
-          onPress={() => (mine ? openStories(mine.id, true) : addStory())}
+          onPress={() => {
+            hapticLight();
+            if (mine) openStories(mine.id, true);
+            else addStory();
+          }}
           onLongPress={addStory}
           accessibilityRole="button"
           accessibilityLabel={
@@ -56,9 +61,9 @@ export function StoriesBar({
           <StoryAvatar
             name={user?.organisation?.name ?? user?.username ?? "You"}
             uri={
-              user?.organisation
-                ? user.organisation.logoUrl
-                : mine?.organizerAvatar ?? user?.avatarUrl
+              user?.organisation?.logoUrl ||
+              mine?.organizerAvatar ||
+              user?.avatarUrl
             }
             ring={mine ? (mine.hasUnwatched ? "new" : "watched") : undefined}
             add={!mine}
@@ -104,7 +109,10 @@ export function StoriesBar({
               <Pressable
                 key={group.id}
                 style={styles.item}
-                onPress={() => openStories(group.id)}
+                onPress={() => {
+                  hapticLight();
+                  openStories(group.id);
+                }}
                 accessibilityRole="button"
                 accessibilityLabel={`${group.organizerName} stories, ${
                   group.hasUnwatched ? "unwatched" : "watched"

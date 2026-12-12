@@ -37,6 +37,7 @@ import { clearLocalProfileData } from "@/services/profileService";
 import { deleteAccountAnalytics } from "@/services/analyticsService";
 import { requestAccountDeletion } from "@/services/securityService";
 import {
+  API_BASE,
   api,
   ApiError,
   clearToken,
@@ -97,6 +98,23 @@ interface ApiUser {
   username?: string | null;
   email?: string | null;
   avatarUrl?: string | null;
+  avatar_url?: string | null;
+  avatar?: string | null;
+  avatarKey?: string | null;
+  avatar_key?: string | null;
+  photoUrl?: string | null;
+  photo_url?: string | null;
+  photo?: string | null;
+  profileImageUrl?: string | null;
+  profile_image_url?: string | null;
+  imageUrl?: string | null;
+  image_url?: string | null;
+  profile?: {
+    avatarUrl?: string | null;
+    avatar_url?: string | null;
+    photoUrl?: string | null;
+    photo_url?: string | null;
+  } | null;
   accountType?: string | null;
   roles?: string[];
   bio?: string | null;
@@ -109,6 +127,50 @@ interface ApiAuthSession {
   tokens: { accessToken: string; refreshToken: string };
 }
 
+function resolveUserMediaUrl(raw?: string | null): string | undefined {
+  if (!raw || typeof raw !== "string") return undefined;
+  const value = raw.trim();
+  if (!value) return undefined;
+  if (/^(https?:|file:|content:|data:|blob:)/i.test(value)) return value;
+  if (value.startsWith("//")) return `https:${value}`;
+  const base = typeof API_BASE === "string" ? API_BASE.replace(/\/$/, "") : "";
+  if (value.startsWith("/")) return base ? `${base}${value}` : value;
+  if (base) return `${base}/${value.replace(/^\/+/, "")}`;
+  return value;
+}
+
+function readApiAvatarField(remote: ApiUser): { present: boolean; url?: string } {
+  const fields: (string | null | undefined)[] = [
+    remote.avatarUrl,
+    remote.avatar_url,
+    remote.avatar,
+    remote.photoUrl,
+    remote.photo_url,
+    remote.photo,
+    remote.profileImageUrl,
+    remote.profile_image_url,
+    remote.imageUrl,
+    remote.image_url,
+    remote.avatarKey,
+    remote.avatar_key,
+    remote.profile?.avatarUrl,
+    remote.profile?.avatar_url,
+    remote.profile?.photoUrl,
+    remote.profile?.photo_url,
+  ];
+  let sawNull = false;
+  for (const field of fields) {
+    if (typeof field === "string") {
+      const resolved = resolveUserMediaUrl(field);
+      if (resolved) return { present: true, url: resolved };
+      sawNull = true;
+    } else if (field === null) {
+      sawNull = true;
+    }
+  }
+  return sawNull ? { present: true, url: undefined } : { present: false, url: undefined };
+}
+
 function mapApiUser(remote: ApiUser, cached?: User): User {
   const previous = cached?.id === remote.id ? cached : undefined;
   const hasPublisherRole = remote.roles?.includes("organizer_owner") ?? false;
@@ -119,6 +181,7 @@ function mapApiUser(remote: ApiUser, cached?: User): User {
       ? "business"
       : "individual"
     : "customer";
+  const remoteAvatar = readApiAvatarField(remote);
 
   return {
     ...previous,
@@ -133,7 +196,7 @@ function mapApiUser(remote: ApiUser, cached?: User): User {
       "Eventis Explorer",
     email: remote.email !== undefined ? remote.email ?? "" : previous?.email ?? "",
     phone: remote.phone || undefined,
-    avatarUrl: remote.avatarUrl === undefined ? previous?.avatarUrl : remote.avatarUrl ?? undefined,
+    avatarUrl: remoteAvatar.present ? remoteAvatar.url : resolveUserMediaUrl(previous?.avatarUrl),
     isPhoneVerified: remote.isPhoneVerified ?? Boolean(remote.phone),
     isBusinessAccount: hasPublisherRole || previous?.isBusinessAccount === true,
     serverRoles: remote.roles ?? previous?.serverRoles,
@@ -241,7 +304,10 @@ function getOrganisations(user: User): Organisation[] {
 }
 
 function normaliseOrganisationState(user: User): User {
-  const organisations = getOrganisations(user);
+  const organisations = getOrganisations(user).map((org) => ({
+    ...org,
+    logoUrl: resolveUserMediaUrl(org.logoUrl),
+  }));
   const activeOrganisation =
     organisations.find((organisation) => organisation.id === user.activeOrganisationId)
     ?? organisations.find((organisation) => organisation.id === user.organisation?.id)
@@ -249,6 +315,7 @@ function normaliseOrganisationState(user: User): User {
 
   return {
     ...user,
+    avatarUrl: resolveUserMediaUrl(user.avatarUrl),
     organisations,
     activeOrganisationId: activeOrganisation?.id,
     organisation: activeOrganisation,
@@ -677,16 +744,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       for (const [key, value] of Object.entries(fields)) form.append(key, value);
 
       const avatarUri = data.avatarUrl;
+      let uploadingAvatar = false;
+      let removingAvatar = false;
       if (avatarUri !== undefined && avatarUri !== user.avatarUrl) {
         if (!/^(file|content|blob):/i.test(avatarUri)) {
           throw new Error("Choose a profile photo from this device to upload it.");
         }
         await appendLocalFile(form, "avatar_image", avatarUri, "avatar.jpg", "image/jpeg");
+        uploadingAvatar = true;
       } else if ("avatarUrl" in data && !avatarUri && user.avatarUrl) {
         form.append("removeAvatar", "true");
+        removingAvatar = true;
       }
 
-      if (Object.keys(fields).length === 0 && !form.has("avatar_image") && !form.has("removeAvatar")) {
+      if (Object.keys(fields).length === 0 && !uploadingAvatar && !removingAvatar) {
         await persistUser({ ...user, ...data });
         return;
       }
@@ -694,7 +765,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const resp = await api.patchForm<ApiUser>("/api/v1/users/me", form);
       const current = userRef.current;
       if (current?.id !== user.id) return;
-      await persistUser({ ...mapApiUser(resp, current), ...data, avatarUrl: resp.avatarUrl ?? undefined });
+      const mapped = mapApiUser(resp, current);
+      const serverAvatar = readApiAvatarField(resp);
+      const removedAvatar = "avatarUrl" in data && !data.avatarUrl;
+      const nextAvatarUrl = removedAvatar
+        ? undefined
+        : serverAvatar.present
+        ? serverAvatar.url
+        : mapped.avatarUrl ?? resolveUserMediaUrl(data.avatarUrl ?? current.avatarUrl);
+      await persistUser({ ...mapped, ...data, avatarUrl: nextAvatarUrl });
     },
     [user, persistUser]
   );

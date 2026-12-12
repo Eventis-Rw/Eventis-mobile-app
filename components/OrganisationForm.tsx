@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { chooseProfilePhoto, ProfilePhotoCrop } from "@/components/profile/ProfilePhotoCrop";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Image,
   Pressable,
@@ -91,6 +91,11 @@ export function OrganisationFields({
   const palette = useOrganiserPalette();
   const [cropPhoto, setCropPhoto] = useState<Awaited<ReturnType<typeof chooseProfilePhoto>>>();
   const [logoError, setLogoError] = useState<string | undefined>();
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [logoUri]);
 
   const pickLogo = async () => {
     setLogoError(undefined);
@@ -128,8 +133,13 @@ export function OrganisationFields({
                 { backgroundColor: palette.surfaceRaised, borderColor: palette.line },
               ]}
             >
-              {logoUri ? (
-                <Image source={{ uri: logoUri }} style={styles.logoImg} />
+              {logoUri && !logoFailed ? (
+                <Image
+                  source={{ uri: logoUri }}
+                  style={styles.logoImg}
+                  resizeMode="cover"
+                  onError={() => setLogoFailed(true)}
+                />
               ) : (
                 <Ionicons name="business-outline" size={28} color={palette.muted} />
               )}

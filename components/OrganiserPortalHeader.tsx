@@ -45,9 +45,7 @@ export function OrganiserPortalHeader({
           paddingTop: insets.top + 8,
           backgroundColor: isIOS
             ? "transparent"
-            : palette.dark
-            ? "rgba(0, 0, 0, 0.86)"
-            : "rgba(240, 244, 250, 0.90)",
+            : "rgba(8, 8, 10, 0.90)",
           borderBottomColor: palette.dark
             ? "rgba(255, 255, 255, 0.09)"
             : "rgba(10, 16, 34, 0.07)",
@@ -82,7 +80,7 @@ export function OrganiserPortalHeader({
         >
           <StoryAvatar
             name={orgName}
-            uri={user?.organisation ? logoUrl : mine?.organizerAvatar ?? user?.avatarUrl}
+            uri={logoUrl || mine?.organizerAvatar || user?.avatarUrl}
             size={40}
             surfaceColor={palette.canvas}
             ring={mine ? (mine.hasUnwatched ? "new" : "watched") : undefined}

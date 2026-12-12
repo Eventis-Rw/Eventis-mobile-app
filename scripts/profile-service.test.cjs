@@ -387,6 +387,13 @@ test("event input validation covers dates, times, capacity and paid rules", () =
     publisher.validateEventInput(eventInput({ isPaid: true, price: 5000, websiteUrl: "https://tix.rw/jazz" }), today),
     null,
   );
+  // Optional end time & end date rules (including overnight events)
+  assert.equal(publisher.validateEventInput(eventInput({ endTime: "23:00" }), today), null);
+  assert.equal(publisher.validateEventInput(eventInput({ time: "21:00", endTime: "03:00" }), today), null);
+  assert.equal(publisher.validateEventInput(eventInput({ date: "2099-01-15", endDate: "2099-01-17", endTime: "22:00" }), today), null);
+  assert.match(publisher.validateEventInput(eventInput({ endTime: "25:00" }), today), /HH:MM/);
+  assert.match(publisher.validateEventInput(eventInput({ time: "19:30", endTime: "19:30" }), today), /different/);
+  assert.match(publisher.validateEventInput(eventInput({ date: "2099-01-15", endDate: "2099-01-14" }), today), /before/);
 });
 
 test("publishers create, edit, pause and delete only their own events", async () => {

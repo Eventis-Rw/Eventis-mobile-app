@@ -279,6 +279,37 @@ test("updates use PATCH and omit unsupported image/status fields when unchanged"
   assert.equal("image" in call.body, false);
 });
 
+test("create and update serialize optional endTime and endDate fields cleanly", async () => {
+  const { createApiEvent, updateApiEvent } = loadEventApi();
+  const input = {
+    image: "file:///event-cover.jpg",
+    title: "Kigali Late Night",
+    description: "Music until sunrise",
+    category: "Music",
+    location: "Kigali Arena",
+    date: "2026-12-10",
+    time: "21:00",
+    endDate: "2026-12-11",
+    endTime: "03:00",
+    capacity: 250,
+    isPaid: false,
+    price: 0,
+  };
+
+  await createApiEvent(input);
+  assert.equal(calls[0].body.parts.get("end_date").value, "2026-12-11");
+  assert.equal(calls[0].body.parts.get("end_time").value, "03:00");
+
+  await updateApiEvent("event-1", {
+    ...input,
+    image: "https://cdn.eventis.rw/event.jpg",
+    endDate: "",
+    endTime: "",
+  });
+  assert.equal(calls[1].body.end_date, null);
+  assert.equal(calls[1].body.end_time, null);
+});
+
 test("publisher create and update use backend event routes by default", async () => {
   const eventApi = loadEventApi();
   const publisherService = loadPublisherService(eventApi);

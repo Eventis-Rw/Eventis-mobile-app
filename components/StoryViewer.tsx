@@ -568,7 +568,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
         {/* Floating Toast Notification */}
         {toastMessage ? (
           <Animated.View style={[styles.toastBubble, { top: insets.top + 62, opacity: toastAnim }]}>
-            <Ionicons name="checkmark-circle" size={17} color="#00A3FF" />
+            <Ionicons name="checkmark-circle" size={17} color="#F5B82E" />
             <Text style={styles.toastText}>{toastMessage}</Text>
           </Animated.View>
         ) : null}
@@ -837,7 +837,7 @@ const styles = StyleSheet.create({
 
   // Viewer interactive bottom bar styles
   viewerContainer: { width: "100%", alignItems: "center", gap: 10 },
-  eventPill: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(0, 163, 255, 0.35)", paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderColor: "rgba(0, 163, 255, 0.6)" },
+  eventPill: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(245, 184, 46, 0.28)", paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderColor: "rgba(245, 184, 46, 0.62)" },
   eventPillText: { color: "white", fontSize: 13, fontFamily: "Inter_600SemiBold", maxWidth: 200 },
   interactiveBar: { flexDirection: "row", alignItems: "center", width: "100%", gap: 12 },
   messagePill: { flex: 1, height: 46, borderRadius: 24, borderWidth: 1.2, borderColor: "rgba(255,255,255,0.4)", backgroundColor: "rgba(0,0,0,0.35)", flexDirection: "row", alignItems: "center", paddingHorizontal: 16 },
@@ -852,7 +852,7 @@ const styles = StyleSheet.create({
   replyInputRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   replyCloseBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: "rgba(255,255,255,0.12)", alignItems: "center", justifyContent: "center" },
   replyInput: { flex: 1, minHeight: 40, maxHeight: 90, color: "white", fontSize: 14, fontFamily: "Inter_500Medium", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: "rgba(255,255,255,0.1)", textAlignVertical: "center" },
-  replySendBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: "#00A3FF", alignItems: "center", justifyContent: "center" },
+  replySendBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: "#F5B82E", alignItems: "center", justifyContent: "center" },
 
   // Toast feedback bubble
   toastBubble: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "rgba(15, 23, 42, 0.92)", paddingHorizontal: 16, paddingVertical: 9, borderRadius: 20, borderWidth: 1, borderColor: "rgba(255,255,255,0.2)", zIndex: 99 },

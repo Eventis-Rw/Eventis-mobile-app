@@ -1,14 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
-import { BlurView } from "expo-blur";
-import { useFocusEffect, useRouter } from "expo-router";
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { BlurTargetView, BlurView } from "expo-blur";
+import { LinearGradient } from "expo-linear-gradient";
+import { useRouter } from "expo-router";
+import React, { type ComponentRef, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Animated,
-  Easing,
   FlatList,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
+  Image,
   Platform,
   Pressable,
   RefreshControl,
@@ -20,23 +18,23 @@ import {
 } from "react-native";
 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
-import { mainTabBarHeight } from "@/constants/tabLayout";
+import { AgeRangeSheet } from "@/components/love/AgeRangePicker";
+import { useConnectionActions } from "@/components/love/ConnectionRequests";
+import { DiscoveryFilters, FilterChoiceSheet, type FilterOption } from "@/components/love/DiscoveryFilters";
+import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
 import { ReviewBanner } from "@/components/love/ReviewBanner";
+import { useLoveConnect } from "@/components/love/UpgradePrompt";
 import { LoveProfileCard } from "@/components/LoveProfileCard";
 import { Skeleton } from "@/components/SkeletonLoader";
-import { AgeRangeSheet } from "@/components/love/AgeRangePicker";
-import { DiscoveryFilters, FilterChoiceSheet, type FilterOption } from "@/components/love/DiscoveryFilters";
-import { useConnectionActions } from "@/components/love/ConnectionRequests";
-import { useLoveConnect } from "@/components/love/UpgradePrompt";
-import { useFindLoveNotifications } from "@/context/FindLoveNotificationsContext";
 import type { LoveProfile } from "@/constants/loveProfiles";
+import { mainTabBarHeight } from "@/constants/tabLayout";
+import { useFindLoveNotifications } from "@/context/FindLoveNotificationsContext";
 import { useLoveProfiles } from "@/context/LoveProfilesContext";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
-import { useTheme } from "@/context/ThemeContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
-import { useLoveMessageNavigation } from "@/hooks/useLoveMessageNavigation";
 import { useLoveAgeRangeMatches } from "@/hooks/useLoveAgeRangeMatches";
+import { useLoveMessageNavigation } from "@/hooks/useLoveMessageNavigation";
 import { formatAgeRange } from "@/utils/findLoveAgeRange";
 import {
   activeFilterCount,
@@ -51,14 +49,12 @@ import {
   LOVE_RELATIONSHIP_GOALS,
 } from "@/utils/findLoveProfile";
 
-/** FindLove's Home tab: the people grid with simplified discovery and search. */
+/** FindLove's Home tab: 2-column editorial grid with frosted glass header search and clean discovery filter strip. */
 export default function HomeScreen() {
   const colors = useColors();
-  const { scheme } = useTheme();
-  const isDark = scheme === "dark";
   const router = useRouter();
   const insets = useAppSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const { profiles, isLoading, error, refreshProfiles, getConnectionStatus, cancelRequest, unconnect } = useLoveProfiles();
   const { connectWithNote, upgradePrompt } = useLoveConnect();
   const { accept } = useConnectionActions();
@@ -76,76 +72,10 @@ export default function HomeScreen() {
     mode: "cancel" | "unconnect";
   } | null>(null);
   const deferredQuery = useDeferredValue(query);
-  const place = "around the world";
 
-  // Single unified transparent floating header (brand + actions + discovery filters together).
-  const [headerHeight, setHeaderHeight] = useState(() => insets.top + 96);
-  const chromeProgress = useRef(new Animated.Value(0)).current;
-  const chromeHiddenRef = useRef(false);
-  const lastScrollYRef = useRef(0);
-  const scrollAnchorYRef = useRef(0);
-  const scrollDirRef = useRef<"up" | "down" | null>(null);
-
-  const setChromeHidden = useCallback(
-    (hidden: boolean) => {
-      if (chromeHiddenRef.current === hidden) return;
-      chromeHiddenRef.current = hidden;
-      Animated.timing(chromeProgress, {
-        toValue: hidden ? 1 : 0,
-        duration: 210,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: Platform.OS !== "web",
-      }).start();
-    },
-    [chromeProgress],
-  );
-
-  useFocusEffect(
-    useCallback(() => {
-      setChromeHidden(false);
-    }, [setChromeHidden]),
-  );
-
-  const handleFeedScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const y = event.nativeEvent.contentOffset.y;
-      const prevY = lastScrollYRef.current;
-      lastScrollYRef.current = y;
-
-      if (y <= 48 || searchOpen) {
-        scrollAnchorYRef.current = Math.max(0, y);
-        scrollDirRef.current = null;
-        setChromeHidden(false);
-        return;
-      }
-
-      const delta = y - prevY;
-      if (Math.abs(delta) < 1) return;
-
-      const dir: "up" | "down" = delta > 0 ? "down" : "up";
-      if (scrollDirRef.current !== dir) {
-        scrollDirRef.current = dir;
-        scrollAnchorYRef.current = prevY;
-      }
-
-      const distanceFromAnchor = y - scrollAnchorYRef.current;
-      if (dir === "down" && distanceFromAnchor > 18) {
-        setChromeHidden(true);
-      } else if (dir === "up" && distanceFromAnchor < -12) {
-        setChromeHidden(false);
-      }
-    },
-    [searchOpen, setChromeHidden],
-  );
-
-  const headerTranslateY = chromeProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, -(headerHeight + 6)],
-  });
-  const headerOpacity = chromeProgress.interpolate({
-    inputRange: [0, 0.7, 1],
-    outputRange: [1, 0.25, 0],
-  });
+  // Pinned translucent frosted-glass header height + Android BlurTarget ref for live scroll-through blur.
+  const [headerHeight, setHeaderHeight] = useState(() => insets.top + 64);
+  const feedBlurTarget = useRef<ComponentRef<typeof View>>(null);
 
   // Single shared slideshow clock so every visible card switches its background photo at the exact same time,
   // with a randomized interval so the moment of switching stays fresh and unpredictable.
@@ -169,25 +99,20 @@ export default function HomeScreen() {
       if (timer) clearTimeout(timer);
     };
   }, []);
+
   const ageSearch = useLoveAgeRangeMatches(filters.country, filters.ageRange);
-  // 2 cards per row on phones, sized dynamically so 4 complete cards (2x2) are visible at once.
-  const columns = width >= 960 ? 4 : width >= 600 ? 3 : 2;
-  const horizontalPadding = width < 360 ? 10 : 14;
+  // Balanced 2-column editorial grid on phones (4 cards visible cleanly), scaling up on tablet/web.
+  const columns = width >= 960 ? 4 : width >= 640 ? 3 : 2;
+  const horizontalPadding = width < 360 ? 12 : 14;
   const gridWidth = Math.min(width - horizontalPadding * 2, MAX_GRID_WIDTH);
   const cellWidth = (gridWidth - GRID_GAP * (columns - 1)) / columns;
   const coverHeight = useMemo(() => {
-    const headerEstimate = insets.top + 52;
-    const tabBarHeight = mainTabBarHeight(insets.bottom);
-    const filterEstimate = 64;
-    const availableGridHeight = height - headerEstimate - tabBarHeight - filterEstimate;
-    const targetRowHeight = Math.floor((availableGridHeight - GRID_GAP * 2) / 2);
-    // Card body below cover is ~114px; clamp coverHeight so portraits look rich and balanced.
-    return Math.max(112, Math.min(156, targetRowHeight - 114));
-  }, [height, insets.top, insets.bottom]);
+    // Match Eventis EventCard's 4:5 (0.8 aspect ratio -> height = width / 0.8 = 1.25x) poster framing.
+    return Math.round(Math.max(195, Math.min(248, cellWidth / 0.8)));
+  }, [cellWidth]);
 
   const filteredProfiles = useMemo(() => {
     const shown = filterProfiles(profiles, { ...filters, query: deferredQuery });
-    // Age is matched on the server; only the ids it returned are shown.
     if (!filters.ageRange) return shown;
     return ageSearch.ids ? shown.filter((profile) => ageSearch.ids!.has(profile.id)) : [];
   }, [profiles, filters, deferredQuery, ageSearch.ids]);
@@ -207,6 +132,11 @@ export default function HomeScreen() {
   const clearFilters = () => {
     setQuery("");
     setFilters(defaultFilters);
+  };
+
+  const toggleSearch = () => {
+    if (searchOpen) setQuery("");
+    setSearchOpen((open) => !open);
   };
 
   const countryOptions = useMemo<FilterOption[]>(() => {
@@ -278,12 +208,6 @@ export default function HomeScreen() {
       .sort((a, b) => (counts.get(b.value) ?? 0) - (counts.get(a.value) ?? 0) || a.label.localeCompare(b.label));
   }, [profiles]);
 
-  const toggleSearch = () => {
-    if (searchOpen) setQuery("");
-    setChromeHidden(false);
-    setSearchOpen((open) => !open);
-  };
-
   const openUpgrade = () => {
     router.push({ pathname: "/love/membership", params: { from: "upgrade" } } as any);
   };
@@ -316,81 +240,88 @@ export default function HomeScreen() {
     </View>
   ), [accept, cellWidth, connectWithNote, coverHeight, getConnectionStatus, openChat, openProfile, slideshowTick]);
 
-  const floatingChrome = (
-    <Animated.View
-      pointerEvents="box-none"
+  // Pinned Translucent Frosted Glass Header (greeting + search icon + bell + expandable search pill inside header)
+  const pinnedGlassHeader = (
+    <View
       onLayout={(e) => {
         const next = Math.round(e.nativeEvent.layout.height);
         if (next > 0 && Math.abs(next - headerHeight) > 1) {
           setHeaderHeight(next);
         }
       }}
-      style={[
-        styles.unifiedHeader,
-        {
-          opacity: headerOpacity,
-          transform: [{ translateY: headerTranslateY }],
-        },
-      ]}
+      style={styles.unifiedHeader}
     >
-      <HomeTopBar
-        searchOpen={searchOpen}
-        onSearch={toggleSearch}
-        onNotifications={openNotifications}
-        // Private members already have everything; only Public members see the upgrade.
-        onUpgrade={accountType === "private" ? undefined : openUpgrade}
-      />
-      <ReviewBanner />
-
-      <View
-        pointerEvents="box-none"
-        style={[styles.filtersWrap, { paddingHorizontal: horizontalPadding }]}
-      >
-        {searchOpen ? (
+      {/* Live Translucent Glassmorphism Blur Layer */}
+      <View pointerEvents="none" style={styles.headerBlurWrap}>
+        {Platform.OS === "ios" ? (
+          <BlurView
+            intensity={64}
+            tint="systemUltraThinMaterialDark"
+            style={StyleSheet.absoluteFill}
+          />
+        ) : Platform.OS === "android" ? (
+          <BlurView
+            intensity={64}
+            blurTarget={feedBlurTarget}
+            blurMethod="dimezisBlurView"
+            blurReductionFactor={2.5}
+            tint="dark"
+            style={StyleSheet.absoluteFill}
+          />
+        ) : (
           <View
             style={[
-              styles.searchBox,
+              StyleSheet.absoluteFill,
               {
-                backgroundColor: isDark
-                  ? "rgba(18, 18, 22, 0.82)"
-                  : "rgba(255, 255, 255, 0.90)",
-                borderColor: colors.border,
-              },
+                backdropFilter: "blur(26px) saturate(1.6)",
+                WebkitBackdropFilter: "blur(26px) saturate(1.6)",
+              } as any,
             ]}
-          >
-            <Ionicons name="search-outline" size={20} color={colors.mutedForeground} />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search username, area, interests..."
-              placeholderTextColor={colors.mutedForeground}
-              style={[styles.searchInput, { color: colors.foreground }]}
-              returnKeyType="search"
-              autoCapitalize="none"
-              autoFocus
-              accessibilityLabel="Search Love profiles"
-            />
-            {query ? (
-              <Pressable onPress={() => setQuery("")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear search">
-                <Ionicons name="close-circle" size={20} color={colors.mutedForeground} />
-              </Pressable>
-            ) : null}
-          </View>
-        ) : null}
-
-        <DiscoveryFilters
-          filters={filters}
-          onChange={setFilters}
-          onOpenAgeRange={() => setAgeSheetOpen(true)}
-          onOpenGoal={() => setActiveSheet("goal")}
-          onOpenCountry={() => setActiveSheet("country")}
-          onOpenArea={() => setActiveSheet("area")}
-          onOpenInterest={() => setActiveSheet("interest")}
-          hasActiveFilters={filtering}
-          onClear={clearFilters}
+          />
+        )}
+        <LinearGradient
+          colors={[
+            "rgba(7, 7, 11, 0.58)",
+            "rgba(10, 11, 18, 0.42)",
+            "rgba(10, 11, 18, 0.24)",
+          ]}
+          locations={[0, 0.65, 1]}
+          style={StyleSheet.absoluteFill}
         />
+        <View style={styles.headerGlassHairline} />
       </View>
-    </Animated.View>
+
+      <HomeTopBar
+        username={myProfile?.username}
+        avatarUrl={myProfile?.photoUrls?.[0]}
+        searchOpen={searchOpen}
+        query={query}
+        onChangeQuery={setQuery}
+        onSearchToggle={toggleSearch}
+        onAvatarPress={() => router.push("/love/(tabs)/me" as any)}
+        onNotifications={openNotifications}
+        onUpgrade={accountType === "private" ? undefined : openUpgrade}
+      />
+
+      <ReviewBanner />
+    </View>
+  );
+
+  // Clean Frosted Glass Discovery Filter Strip right above the 2-column grid (replaces Discover | Online Now)
+  const feedControls = (
+    <View style={styles.feedControls}>
+      <DiscoveryFilters
+        filters={filters}
+        onChange={setFilters}
+        onOpenAgeRange={() => setAgeSheetOpen(true)}
+        onOpenGoal={() => setActiveSheet("goal")}
+        onOpenCountry={() => setActiveSheet("country")}
+        onOpenArea={() => setActiveSheet("area")}
+        onOpenInterest={() => setActiveSheet("interest")}
+        hasActiveFilters={filtering}
+        onClear={clearFilters}
+      />
+    </View>
   );
 
   const listTopInset = headerHeight;
@@ -398,114 +329,129 @@ export default function HomeScreen() {
   if (isLoading && profiles.length === 0) {
     return (
       <View style={[styles.root, { backgroundColor: colors.background }]}>
-        {floatingChrome}
+        <LoveAtmosphere />
         <View style={[styles.loadingContent, { paddingHorizontal: horizontalPadding, paddingTop: listTopInset + 10 }]}>
+          {feedControls}
           {[0, 1].map((row) => (
-            <View key={row} style={[styles.columnRow, styles.loadingGap]}>
-              <Skeleton width={cellWidth} height={coverHeight + 108} borderRadius={16} />
-              <Skeleton width={cellWidth} height={coverHeight + 108} borderRadius={16} />
+            <View key={row} style={[styles.columnRow, { marginTop: 10 }]}>
+              <Skeleton width={cellWidth} height={coverHeight + 56} borderRadius={22} />
+              <Skeleton width={cellWidth} height={coverHeight + 56} borderRadius={22} />
             </View>
           ))}
         </View>
+        {pinnedGlassHeader}
       </View>
     );
   }
 
-  return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
-      {floatingChrome}
-      <FlatList
-        key={`love-grid-${columns}`}
-        data={filteredProfiles}
-        extraData={slideshowTick}
-        numColumns={columns}
-        keyExtractor={(item) => item.id}
-        renderItem={renderProfile}
-        columnWrapperStyle={styles.columnRow}
-        contentContainerStyle={[
-          styles.listContent,
-          {
-            paddingHorizontal: horizontalPadding,
-            paddingTop: listTopInset + 8,
-            paddingBottom: mainTabBarHeight(insets.bottom) + 18,
-          },
-        ]}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        onScroll={handleFeedScroll}
-        scrollEventThrottle={16}
-        refreshControl={
-          <RefreshControl
-            refreshing={isLoading}
-            onRefresh={refreshAll}
-            tintColor={colors.primary}
-            progressViewOffset={listTopInset}
-          />
-        }
-        ListHeaderComponent={
-          <View style={styles.header}>
-            {filters.ageRange && ageSearch.error ? (
-              <View style={[styles.errorBanner, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
-                <Ionicons name="cloud-offline-outline" size={20} color={colors.warning} />
-                <Text style={[styles.errorText, { color: colors.mutedForeground }]}>{ageSearch.error}</Text>
-                <Pressable onPress={ageSearch.retry} hitSlop={8}>
-                  <Text style={[styles.retryText, { color: colors.primary }]}>Retry</Text>
-                </Pressable>
-              </View>
-            ) : null}
+  const feedList = (
+    <FlatList
+      key={`love-grid-${columns}`}
+      data={filteredProfiles}
+      extraData={slideshowTick}
+      numColumns={columns}
+      keyExtractor={(item) => item.id}
+      renderItem={renderProfile}
+      columnWrapperStyle={columns > 1 ? styles.columnRow : undefined}
+      contentContainerStyle={[
+        styles.listContent,
+        {
+          paddingHorizontal: horizontalPadding,
+          paddingTop: listTopInset + 10,
+          paddingBottom: mainTabBarHeight(insets.bottom) + 22,
+        },
+      ]}
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      refreshControl={
+        <RefreshControl
+          refreshing={isLoading}
+          onRefresh={refreshAll}
+          tintColor={colors.primary}
+          progressViewOffset={listTopInset}
+        />
+      }
+      ListHeaderComponent={
+        <View style={styles.header}>
+          {feedControls}
 
-            {error ? (
-              <View style={[styles.errorBanner, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
-                <Ionicons name="cloud-offline-outline" size={20} color={colors.warning} />
-                <Text style={[styles.errorText, { color: colors.mutedForeground }]}>{error}</Text>
-                <Pressable onPress={() => void refreshProfiles()} hitSlop={8}>
-                  <Text style={[styles.retryText, { color: colors.primary }]}>Retry</Text>
-                </Pressable>
-              </View>
-            ) : null}
+          {filters.ageRange && ageSearch.error ? (
+            <View style={[styles.errorBanner, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+              <Ionicons name="cloud-offline-outline" size={20} color={colors.warning} />
+              <Text style={[styles.errorText, { color: colors.mutedForeground }]}>{ageSearch.error}</Text>
+              <Pressable onPress={ageSearch.retry} hitSlop={8}>
+                <Text style={[styles.retryText, { color: colors.primary }]}>Retry</Text>
+              </Pressable>
+            </View>
+          ) : null}
 
+          {error ? (
+            <View style={[styles.errorBanner, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+              <Ionicons name="cloud-offline-outline" size={20} color={colors.warning} />
+              <Text style={[styles.errorText, { color: colors.mutedForeground }]}>{error}</Text>
+              <Pressable onPress={() => void refreshProfiles()} hitSlop={8}>
+                <Text style={[styles.retryText, { color: colors.primary }]}>Retry</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {filtering || ageSearching ? (
             <View style={styles.resultsRow}>
-              <Text style={[styles.resultsTitle, { color: colors.foreground }]}>
-                {filtering
-                  ? `Results (${filteredProfiles.length})`
-                  : `People ${place}`}
+              <Text style={[styles.resultsTitle, { color: colors.mutedForeground }]}>
+                {`${filteredProfiles.length} match${filteredProfiles.length === 1 ? "" : "es"} found`}
               </Text>
               {ageSearching ? <ActivityIndicator size="small" color={colors.primary} /> : null}
             </View>
-          </View>
-        }
-        ListEmptyComponent={
-          // Don't say "no one" before the age search has answered.
-          ageSearching && !ageSearch.ids ? (
-            <View style={styles.emptyState}>
-              <ActivityIndicator color={colors.primary} />
-            </View>
-          ) : (
+          ) : null}
+        </View>
+      }
+      ListEmptyComponent={
+        ageSearching && !ageSearch.ids ? (
           <View style={styles.emptyState}>
-            <View style={[styles.emptyIcon, { backgroundColor: colors.secondary }]}>
-              <Ionicons name="heart-dislike-outline" size={32} color={colors.primary} />
-            </View>
-            <Text style={[styles.emptyTitle, { color: colors.foreground }]}>No profiles found</Text>
-            <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-              {filtering
-                ? "Try another username, interest, or filter."
-                : filters.ageRange
-                  ? `No one aged ${formatAgeRange(filters.ageRange)} here yet. Try a wider age range.`
-                  : "No profiles are available yet. Check back soon."}
-            </Text>
-            {filtering ? (
-              <Pressable onPress={clearFilters}>
-                <Text style={[styles.resetText, { color: colors.primary }]}>Clear filters</Text>
-              </Pressable>
-            ) : filters.ageRange ? (
-              <Pressable onPress={() => setAgeSheetOpen(true)}>
-                <Text style={[styles.resetText, { color: colors.primary }]}>Change age range</Text>
-              </Pressable>
-            ) : null}
+            <ActivityIndicator color={colors.primary} />
           </View>
-          )
-        }
-      />
+        ) : (
+        <View style={styles.emptyState}>
+          <View style={[styles.emptyIcon, { backgroundColor: colors.secondary }]}>
+            <Ionicons name="heart-dislike-outline" size={32} color={colors.primary} />
+          </View>
+          <Text style={[styles.emptyTitle, { color: colors.foreground }]}>No profiles found</Text>
+          <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
+            {filtering
+              ? "Try another username, interest, or filter."
+              : filters.ageRange
+                ? `No one aged ${formatAgeRange(filters.ageRange)} here yet. Try a wider age range.`
+                : "No profiles are available yet. Check back soon."}
+          </Text>
+          {filtering ? (
+            <Pressable onPress={clearFilters}>
+              <Text style={[styles.resetText, { color: colors.primary }]}>Clear filters</Text>
+            </Pressable>
+          ) : filters.ageRange ? (
+            <Pressable onPress={() => setAgeSheetOpen(true)}>
+              <Text style={[styles.resetText, { color: colors.primary }]}>Change age range</Text>
+            </Pressable>
+          ) : null}
+        </View>
+        )
+      }
+    />
+  );
+
+  return (
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      {Platform.OS === "android" ? (
+        <BlurTargetView ref={feedBlurTarget} style={styles.root}>
+          <LoveAtmosphere />
+          {feedList}
+        </BlurTargetView>
+      ) : (
+        <View style={styles.root}>
+          <LoveAtmosphere />
+          {feedList}
+        </View>
+      )}
+      {pinnedGlassHeader}
       <AgeRangeSheet
         visible={ageSheetOpen}
         value={filters.ageRange}
@@ -596,70 +542,172 @@ export default function HomeScreen() {
   );
 }
 
-/** FindLove brand on the left; search, notifications and (for Public members) Upgrade to Private on the right. */
+/** Clean Eventis-style single-row frosted glass header: Avatar + Greeting | Private + Search Icon + Bell Icon (expands search in-place). */
 function HomeTopBar({
+  username,
+  avatarUrl,
   searchOpen,
-  onSearch,
+  query,
+  onChangeQuery,
+  onSearchToggle,
+  onAvatarPress,
   onNotifications,
   onUpgrade,
 }: {
+  username?: string;
+  avatarUrl?: string;
   searchOpen: boolean;
-  onSearch: () => void;
+  query: string;
+  onChangeQuery: (text: string) => void;
+  onSearchToggle: () => void;
+  onAvatarPress: () => void;
   onNotifications: () => void;
   onUpgrade?: () => void;
 }) {
   const { unreadCount } = useFindLoveNotifications();
   const colors = useColors();
-  const { scheme } = useTheme();
-  const isDark = scheme === "dark";
   const insets = useAppSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const compact = width < 400;
-  const floatingIconBg = isDark
-    ? "rgba(20, 20, 24, 0.72)"
-    : "rgba(255, 255, 255, 0.86)";
-  return (
-    <View style={[styles.topBar, { paddingTop: insets.top + 6 }]}>
-      <View style={styles.brand}>
-        <Ionicons name="heart" size={22} color={colors.primary} />
-        <Text style={[styles.brandText, { color: colors.foreground }]}>FindLove</Text>
-      </View>
-      <Pressable
-        onPress={onSearch}
-        hitSlop={6}
-        style={[styles.topIcon, { backgroundColor: searchOpen ? colors.primary : floatingIconBg, borderColor: searchOpen ? colors.primary : colors.border }]}
-        accessibilityRole="button"
-        accessibilityLabel={searchOpen ? "Close search" : "Search"}
-        accessibilityState={{ expanded: searchOpen }}
-      >
-        <Ionicons name={searchOpen ? "close" : "search-outline"} size={20} color={searchOpen ? "#FFFFFF" : colors.foreground} />
-      </Pressable>
-      <Pressable
-        onPress={onNotifications}
-        hitSlop={6}
-        style={[styles.topIcon, { backgroundColor: floatingIconBg, borderColor: colors.border }]}
-        accessibilityRole="button"
-        accessibilityLabel={unreadCount ? `Notifications, ${unreadCount} new` : "Notifications"}
-      >
-        <Ionicons name={unreadCount ? "notifications" : "notifications-outline"} size={20} color={colors.foreground} />
-        {unreadCount ? (
-          <View style={[styles.bellBadge, { backgroundColor: colors.primary, borderColor: colors.background }]}>
-            <Text style={styles.bellBadgeText}>{unreadCount > 9 ? "9+" : unreadCount}</Text>
-          </View>
-        ) : null}
-      </Pressable>
-      {onUpgrade ? (
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  const initials = (username?.trim().slice(0, 2) || "FL").toUpperCase();
+
+  if (searchOpen) {
+    return (
+      <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+        <View style={[styles.searchPill, { flex: 1 }]}>
+          <Ionicons name="search-outline" size={18} color="#9CA3B2" />
+          <TextInput
+            value={query}
+            onChangeText={onChangeQuery}
+            placeholder="Find your partner..."
+            placeholderTextColor="#717889"
+            style={[styles.searchInput, { color: colors.foreground }]}
+            returnKeyType="search"
+            autoCapitalize="none"
+            autoFocus
+            accessibilityLabel="Search Love profiles"
+          />
+          {query ? (
+            <Pressable
+              onPress={() => onChangeQuery("")}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
+              <Ionicons name="close-circle" size={18} color="#9CA3B2" />
+            </Pressable>
+          ) : null}
+        </View>
         <Pressable
-          onPress={onUpgrade}
+          onPress={onSearchToggle}
           hitSlop={6}
-          style={({ pressed }) => [styles.upgrade, { opacity: pressed ? 0.8 : 1 }]}
+          style={({ pressed }) => [
+            styles.topIcon,
+            { opacity: pressed ? 0.78 : 1 },
+          ]}
           accessibilityRole="button"
-          accessibilityLabel="Upgrade to Private"
+          accessibilityLabel="Close search"
         >
-          <Ionicons name="diamond" size={14} color="#1A1300" />
-          <Text style={styles.upgradeText} numberOfLines={1}>{compact ? "Private" : "Upgrade to Private"}</Text>
+          <Ionicons name="close" size={19} color="#FFFFFF" />
         </Pressable>
-      ) : null}
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+      <Pressable
+        onPress={onAvatarPress}
+        hitSlop={6}
+        accessibilityRole="button"
+        accessibilityLabel="Open your FindLove profile"
+        style={({ pressed }) => [
+          styles.userRow,
+          { opacity: pressed ? 0.82 : 1 },
+        ]}
+      >
+        <View style={styles.headerAvatarWrap}>
+          {avatarUrl && !avatarFailed ? (
+            <Image
+              source={{ uri: avatarUrl }}
+              style={styles.headerAvatar}
+              resizeMode="cover"
+              onError={() => setAvatarFailed(true)}
+            />
+          ) : (
+            <View style={[styles.headerAvatar, styles.headerAvatarFallback]}>
+              <Text style={[styles.headerAvatarInitials, { color: colors.primary }]}>
+                {initials}
+              </Text>
+            </View>
+          )}
+        </View>
+        <View style={styles.greetingCopy}>
+          <Text style={styles.greetingSub} numberOfLines={1}>
+            {username ? `Hello, ${username}` : "Welcome back"}
+          </Text>
+          <Text style={styles.greetingTitle} numberOfLines={1}>
+            Let’s Find a Match
+          </Text>
+        </View>
+      </Pressable>
+
+      <View style={styles.headerActions}>
+        {onUpgrade ? (
+          <Pressable
+            onPress={onUpgrade}
+            hitSlop={6}
+            style={({ pressed }) => [
+              styles.upgrade,
+              {
+                backgroundColor: "rgba(255, 31, 107, 0.16)",
+                borderColor: "rgba(255, 31, 107, 0.36)",
+                opacity: pressed ? 0.82 : 1,
+              },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Upgrade to Private"
+          >
+            <Ionicons name="diamond" size={13} color={colors.primary} />
+            <Text style={styles.upgradeText} numberOfLines={1}>Private</Text>
+          </Pressable>
+        ) : null}
+
+        <Pressable
+          onPress={onSearchToggle}
+          hitSlop={6}
+          style={({ pressed }) => [
+            styles.topIcon,
+            { opacity: pressed ? 0.78 : 1 },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Search profiles"
+        >
+          <Ionicons name="search-outline" size={19} color="#FFFFFF" />
+        </Pressable>
+
+        <Pressable
+          onPress={onNotifications}
+          hitSlop={6}
+          style={({ pressed }) => [
+            styles.topIcon,
+            { opacity: pressed ? 0.78 : 1 },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={unreadCount ? `Notifications, ${unreadCount} new` : "Notifications"}
+        >
+          <Ionicons
+            name={unreadCount ? "notifications" : "notifications-outline"}
+            size={19}
+            color="#FFFFFF"
+          />
+          {unreadCount ? (
+            <View style={[styles.bellBadge, { backgroundColor: colors.primary, borderColor: "#07070B" }]}>
+              <Text style={styles.bellBadgeText}>{unreadCount > 9 ? "9+" : unreadCount}</Text>
+            </View>
+          ) : null}
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -675,19 +723,94 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     zIndex: 20,
-    backgroundColor: "transparent",
+    overflow: "hidden",
   },
-  filtersWrap: {
+  headerBlurWrap: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    overflow: "hidden",
+  },
+  headerGlassHairline: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255, 255, 255, 0.11)",
+  },
+  headerSearchWrap: {
     width: "100%",
     maxWidth: MAX_GRID_WIDTH,
     alignSelf: "center",
-    backgroundColor: "transparent",
+    paddingBottom: 10,
   },
-  topBar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 2 },
+  feedControls: {
+    width: "100%",
+    maxWidth: MAX_GRID_WIDTH,
+    alignSelf: "center",
+    marginBottom: 12,
+  },
+  topBar: {
+    width: "100%",
+    maxWidth: MAX_GRID_WIDTH,
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+  },
+  userRow: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+  },
+  headerAvatarWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: "rgba(255, 255, 255, 0.18)",
+    overflow: "hidden",
+  },
+  headerAvatar: {
+    width: "100%",
+    height: "100%",
+  },
+  headerAvatarFallback: {
+    backgroundColor: "rgba(255, 31, 107, 0.14)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerAvatarInitials: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+  },
+  greetingCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  greetingSub: {
+    color: "#9CA3B2",
+    fontSize: 11.5,
+    fontFamily: "Inter_500Medium",
+  },
+  greetingTitle: {
+    color: "#FFFFFF",
+    fontSize: 17.5,
+    letterSpacing: -0.35,
+    fontFamily: "Inter_700Bold",
+    marginTop: 1,
+  },
   bellBadge: {
     position: "absolute",
-    top: -4,
-    right: -4,
+    top: -3,
+    right: -3,
     minWidth: 18,
     height: 18,
     borderRadius: 9,
@@ -697,22 +820,94 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
   },
   bellBadgeText: { color: "#FFFFFF", fontSize: 9, fontFamily: "Inter_700Bold" },
-  brand: { flex: 1, flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 7 },
-  upgrade: { flexDirection: "row", alignItems: "center", gap: 5, height: 38, paddingHorizontal: 12, borderRadius: 19, backgroundColor: "#D4A017" },
-  upgradeText: { fontSize: 12, color: "#1A1300", fontFamily: "Inter_700Bold" },
-  brandText: { fontSize: 21, letterSpacing: -0.6, fontFamily: "Inter_700Bold" },
-  topIcon: { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  upgrade: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  upgradeText: { fontSize: 12, color: "#FFFFFF", fontFamily: "Inter_700Bold" },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  topIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.09)",
+    backgroundColor: "#181922",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  searchPill: {
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+    backgroundColor: "rgba(24, 25, 34, 0.90)",
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 13,
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13.5,
+    fontFamily: "Inter_400Regular",
+    paddingVertical: 6,
+  },
+  segmentTrack: {
+    flexDirection: "row",
+    height: 40,
+    borderRadius: 999,
+    padding: 3.5,
+    backgroundColor: "rgba(255, 255, 255, 0.055)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.11)",
+    gap: 4,
+  },
+  segmentPill: {
+    flex: 1,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  segmentPillActive: {
+    backgroundColor: "rgba(255, 255, 255, 0.15)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.18)",
+  },
+  segmentText: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+  },
+  onlineSegmentInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  segmentOnlineDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  filterStripWrap: {
+    marginTop: -2,
+  },
   listContent: { flexGrow: 1, paddingTop: 2, paddingBottom: 20 },
   loadingContent: { width: "100%", maxWidth: MAX_GRID_WIDTH, alignSelf: "center", paddingTop: 4 },
-  loadingGap: { marginTop: 10 },
-  header: { width: "100%", maxWidth: 1080, alignSelf: "center", paddingBottom: 4 },
-  searchBox: { minHeight: 48, marginTop: 4, borderWidth: 1, borderRadius: 16, flexDirection: "row", alignItems: "center", paddingHorizontal: 14 },
-  searchInput: { flex: 1, fontSize: 15, fontFamily: "Inter_400Regular", paddingHorizontal: 10, paddingVertical: 10 },
+  header: { width: "100%", maxWidth: MAX_GRID_WIDTH, alignSelf: "center", paddingBottom: 4 },
   errorBanner: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderRadius: 15, paddingHorizontal: 13, paddingVertical: 11, marginBottom: 10 },
   errorText: { flex: 1, fontSize: 12, lineHeight: 17, fontFamily: "Inter_400Regular" },
   retryText: { fontSize: 12, fontFamily: "Inter_700Bold" },
-  resultsRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", marginTop: 0, marginBottom: 8 },
-  resultsTitle: { fontSize: 16, fontFamily: "Inter_700Bold" },
+  resultsRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
+  resultsTitle: { fontSize: 12.5, fontFamily: "Inter_600SemiBold" },
   columnRow: { flexDirection: "row", gap: GRID_GAP, maxWidth: MAX_GRID_WIDTH, width: "100%", alignSelf: "center" },
   cardCell: { alignSelf: "stretch" },
   emptyState: { alignItems: "center", justifyContent: "center", paddingVertical: 70, paddingHorizontal: 24 },

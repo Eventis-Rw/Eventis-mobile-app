@@ -741,7 +741,6 @@ export async function submitAgeVerification(
   if (!input.confirmedAdult) throw new Error("Confirm that you are 18 or older and that this is your own ID.");
 
   if (!USE_FINDLOVE_API) {
-    await wait(2500);
     const current = await fetchAgeVerification(userId);
     if (!canSubmitAgeVerification(current)) return current;
     const now = new Date();

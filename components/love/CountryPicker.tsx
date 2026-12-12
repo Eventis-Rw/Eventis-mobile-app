@@ -36,14 +36,18 @@ export function CountryPicker({ value, onChange, error, disabled }: Props) {
   return (
     <View style={styles.group}>
       <Text style={[styles.label, { color: colors.foreground }]}>
-        Country <Text style={{ color: colors.destructive }}>*</Text>
+        Country <Text style={{ color: colors.primary }}>*</Text>
       </Text>
       <Pressable
         onPress={() => setOpen(true)}
         disabled={disabled}
-        style={[
+        style={({ pressed }) => [
           styles.field,
-          { backgroundColor: colors.input, borderColor: error ? colors.destructive : colors.border, opacity: disabled ? 0.6 : 1 },
+          {
+            backgroundColor: "rgba(255, 255, 255, 0.045)",
+            borderColor: error ? "#FF5D6C" : value ? "rgba(255, 31, 107, 0.40)" : "rgba(255, 255, 255, 0.11)",
+            opacity: disabled ? 0.55 : pressed ? 0.86 : 1,
+          },
         ]}
         accessibilityRole="button"
         accessibilityLabel={name ? `Country: ${name}. Change` : "Select your country"}
@@ -111,7 +115,7 @@ export function CountryPicker({ value, onChange, error, disabled }: Props) {
 const styles = StyleSheet.create({
   group: { gap: 8 },
   label: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  field: { flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, minHeight: 46 },
+  field: { flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 16, borderWidth: 1, paddingHorizontal: 14, minHeight: 52 },
   fieldText: { flex: 1, fontSize: 15, fontFamily: "Inter_400Regular" },
   flag: { fontSize: 20 },
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)" },

@@ -46,6 +46,10 @@ export interface PublisherEventInput {
   date: string;
   /** HH:MM, 24-hour */
   time: string;
+  /** Optional YYYY-MM-DD for multi-day events. */
+  endDate?: string;
+  /** Optional HH:MM, 24-hour expected ending time. */
+  endTime?: string;
   capacity: number;
   isPaid: boolean;
   price: number;
@@ -69,6 +73,20 @@ export function validateEventInput(input: PublisherEventInput, today = localDate
   }
   if (input.date < today) return "The event date can't be in the past.";
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time)) return "Enter the time as HH:MM, e.g. 18:30.";
+  const endDate = input.endDate?.trim() || "";
+  const endTime = input.endTime?.trim() || "";
+  if (endDate) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate) || Number.isNaN(new Date(endDate).getTime()) || new Date(endDate).toISOString().slice(0, 10) !== endDate) {
+      return "Enter the end date as YYYY-MM-DD.";
+    }
+    if (endDate < input.date) return "The end date can't be before the start date.";
+  }
+  if (endTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(endTime)) {
+    return "Enter the end time as HH:MM, e.g. 23:00.";
+  }
+  if (endTime && (!endDate || endDate === input.date) && endTime === input.time) {
+    return "The end time must be different from the start time.";
+  }
   if (!Number.isInteger(input.capacity) || input.capacity < 0) return "Enter a valid capacity, or leave it blank.";
   if (input.isPaid) {
     // Paid entry: the ticket price is optional (0 = not shown), the ticket link is required.
@@ -198,13 +216,10 @@ function localDate(value: Date) {
   return `${y}-${m}-${d}`;
 }
 
-function addHours(time: string, hours: number) {
-  const [h, m] = time.split(":").map(Number);
-  return `${String(((h || 0) + hours) % 24).padStart(2, "0")}:${String(m || 0).padStart(2, "0")}`;
-}
-
 function toEventFields(input: PublisherEventInput) {
   const price = input.isPaid && input.price > 0 ? Math.round(input.price) : 0;
+  const endDate = input.endDate?.trim() || undefined;
+  const endTime = input.endTime?.trim() || "";
   return {
     image: input.image.trim(),
     title: input.title.trim(),
@@ -214,7 +229,8 @@ function toEventFields(input: PublisherEventInput) {
     city: input.location.split(",").pop()?.trim() || input.location.trim(),
     date: input.date,
     time: input.time,
-    endTime: addHours(input.time, 3),
+    endDate: endDate && endDate !== input.date ? endDate : undefined,
+    endTime,
     price,
     isPaid: input.isPaid,
     capacity: input.capacity,

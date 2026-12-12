@@ -583,7 +583,7 @@ function ManualSubscribeCheckout() {
             style={[styles.primaryPayBtn, { backgroundColor: colors.primary, opacity: !receiptUri || submitting ? 0.6 : 1 }]}
             onPress={() => void submit()}
           >
-            {submitting ? <ActivityIndicator color="#fff" /> : <Ionicons name="checkmark-circle" size={20} color="#FFFFFF" />}
+            {submitting ? <ActivityIndicator color="#141108" /> : <Ionicons name="checkmark-circle" size={20} color="#141108" />}
             <Text style={styles.primaryPayBtnText}>{submitting ? "Submitting…" : "Submit for review"}</Text>
           </Pressable>
         </ScrollView>
@@ -650,7 +650,7 @@ function ManualSubscribeCheckout() {
                       styles.logoMethodCard,
                       {
                         backgroundColor: isSelected
-                          ? (palette.dark ? "rgba(56,189,248,0.10)" : "rgba(14,165,233,0.07)")
+                          ? (palette.dark ? "rgba(245,184,46,0.10)" : "rgba(14,165,233,0.07)")
                           : palette.surface,
                         borderColor: isSelected ? palette.accent : palette.line,
                         borderWidth: isSelected ? 2 : 1,
@@ -697,7 +697,7 @@ function ManualSubscribeCheckout() {
                         styles.premiumRadio,
                         {
                           borderColor: isSelected ? palette.accent : palette.line,
-                          backgroundColor: isSelected ? (palette.dark ? "rgba(56,189,248,0.18)" : "rgba(14,165,233,0.12)") : "transparent",
+                          backgroundColor: isSelected ? (palette.dark ? "rgba(245,184,46,0.18)" : "rgba(14,165,233,0.12)") : "transparent",
                         },
                       ]}
                     >
@@ -1448,7 +1448,7 @@ function DemoSubscribeCheckout() {
                 >
                   {active && (
                     <LinearGradient
-                      colors={["rgba(56,189,248,0.25)", "rgba(56,189,248,0.1)"]}
+                      colors={["rgba(245,184,46,0.25)", "rgba(245,184,46,0.1)"]}
                       style={StyleSheet.absoluteFill}
                     />
                   )}
@@ -1729,7 +1729,7 @@ function DemoSubscribeCheckout() {
                   <Text style={[styles.summaryItemLabel, { color: colors.mutedForeground }]}>
                     Valid until
                   </Text>
-                  <Text style={[styles.summaryItemValue, { color: "#38BDF8" }]}>
+                  <Text style={[styles.summaryItemValue, { color: "#F5B82E" }]}>
                     {expiryDate ? formatDate(expiryDate) : "No expiry"}
                   </Text>
                 </View>
@@ -1831,7 +1831,7 @@ function DemoSubscribeCheckout() {
               style={[styles.primaryPayBtn, { backgroundColor: colors.primary, marginTop: 16 }]}
               onPress={pay}
             >
-              <Ionicons name="checkmark-circle" size={20} color="#FFFFFF" />
+              <Ionicons name="checkmark-circle" size={20} color="#141108" />
               <Text style={styles.primaryPayBtnText}>Authorize Payment</Text>
             </Pressable>
 
@@ -1948,7 +1948,7 @@ function StatusResult({
         ) : (
           <>
             <Pressable style={[styles.primaryPayBtn, { backgroundColor: colors.primary }]} onPress={onRetry}>
-              <Ionicons name="refresh" size={18} color="#fff" />
+              <Ionicons name="refresh" size={18} color="#141108" />
               <Text style={styles.primaryPayBtnText}>Try Again</Text>
             </Pressable>
             <Pressable onPress={onLeave} style={styles.cancelSheetBtn} accessibilityRole="button">
@@ -1968,8 +1968,8 @@ const styles = StyleSheet.create({
 
   // Kicker
   kickerRow: { flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 6 },
-  kickerDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#38BDF8" },
-  kickerText: { fontSize: 11, fontFamily: "Inter_700Bold", color: "#38BDF8", letterSpacing: 1.2 },
+  kickerDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#F5B82E" },
+  kickerText: { fontSize: 11, fontFamily: "Inter_700Bold", color: "#F5B82E", letterSpacing: 1.2 },
 
   title: { fontSize: 19, fontFamily: "Inter_700Bold", letterSpacing: -0.3, marginBottom: 2 },
   subtitle: { fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 22 },
@@ -1993,7 +1993,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   tabSegmentBtnActive: {
-    backgroundColor: "rgba(56,189,248,0.14)",
+    backgroundColor: "rgba(245,184,46,0.14)",
   },
   tabSegmentText: {
     fontSize: 13,
@@ -2748,14 +2748,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
-    backgroundColor: "rgba(56,189,248,0.18)",
+    backgroundColor: "rgba(245,184,46,0.18)",
     borderWidth: 1,
-    borderColor: "rgba(56,189,248,0.3)",
+    borderColor: "rgba(245,184,46,0.3)",
   },
   planBadgeText: {
     fontSize: 10,
     fontFamily: "Inter_700Bold",
-    color: "#38BDF8",
+    color: "#F5B82E",
     textTransform: "uppercase",
   },
   planCardDesc: {
@@ -2877,7 +2877,7 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: 10,
-    backgroundColor: "rgba(56,189,248,0.16)",
+    backgroundColor: "rgba(245,184,46,0.16)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -3080,7 +3080,7 @@ const styles = StyleSheet.create({
     textAlign: "center",
     fontSize: 15,
     fontFamily: "Inter_700Bold",
-    color: "#FFFFFF",
+    color: "#141108",
   },
   guaranteeText: {
     fontSize: 11,
@@ -3211,7 +3211,7 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: "rgba(56,189,248,0.15)",
+    backgroundColor: "rgba(245,184,46,0.15)",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 6,
@@ -3277,8 +3277,8 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   smallBtnText: {
-    color: "#FFFFFF",
-    fontFamily: "Inter_600SemiBold",
+    color: "#141108",
+    fontFamily: "Inter_700Bold",
     fontSize: 13,
   },
   errorText: {

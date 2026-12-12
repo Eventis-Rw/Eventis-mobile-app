@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
+import { EventisHeader } from "@/components/EventisHeader";
 import { TicketCard } from "@/components/TicketCard";
 import { useBookings } from "@/context/BookingsContext";
 import { useColors } from "@/hooks/useColors";
@@ -48,84 +49,82 @@ export default function TicketsScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <View
-        style={[
-          styles.header,
-          {
-            paddingTop: headerTop + 8,
-            backgroundColor: colors.card,
-            borderBottomColor: colors.border,
-          },
-        ]}
-      >
-        <Text style={[styles.title, { color: colors.foreground }]}>My Tickets</Text>
-
-        <View
-          style={[
-            styles.tabBar,
-            {
-              backgroundColor: colors.glass,
-              borderColor: colors.border,
-              borderWidth: 1,
-            },
-          ]}
-        >
-          {TABS.map((tab) => (
-            <Pressable
-              key={tab.value}
-              style={[
-                styles.tab,
-                activeTab === tab.value && [
-                  styles.activeTab,
-                  { backgroundColor: colors.card },
-                ],
-              ]}
-              onPress={() => setActiveTab(tab.value)}
-            >
-              <Text
+      <EventisHeader
+        title="My Tickets"
+        align="center"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/" as any))}
+        bottom={
+          <View
+            style={[
+              styles.tabBar,
+              {
+                backgroundColor: "#151519",
+                borderColor: "rgba(255, 255, 255, 0.09)",
+                borderWidth: 1,
+              },
+            ]}
+          >
+            {TABS.map((tab) => (
+              <Pressable
+                key={tab.value}
                 style={[
-                  styles.tabText,
-                  {
-                    color:
-                      activeTab === tab.value
-                        ? colors.foreground
-                        : colors.mutedForeground,
-                    fontFamily:
-                      activeTab === tab.value
-                        ? "Inter_600SemiBold"
-                        : "Inter_400Regular",
-                  },
+                  styles.tab,
+                  activeTab === tab.value && [
+                    styles.activeTab,
+                    { backgroundColor: colors.primary },
+                  ],
                 ]}
+                onPress={() => setActiveTab(tab.value)}
               >
-                {tab.label}
-              </Text>
-              {tab.count > 0 && (
-                <View
+                <Text
                   style={[
-                    styles.badge,
+                    styles.tabText,
                     {
-                      backgroundColor:
-                        activeTab === tab.value ? colors.primary : colors.border,
+                      color:
+                        activeTab === tab.value
+                          ? colors.primaryForeground
+                          : colors.mutedForeground,
+                      fontFamily:
+                        activeTab === tab.value
+                          ? "Inter_700Bold"
+                          : "Inter_500Medium",
                     },
                   ]}
                 >
-                  <Text
+                  {tab.label}
+                </Text>
+                {tab.count > 0 && (
+                  <View
                     style={[
-                      styles.badgeText,
+                      styles.badge,
                       {
-                        color:
-                          activeTab === tab.value ? "#fff" : colors.mutedForeground,
+                        backgroundColor:
+                          activeTab === tab.value
+                            ? "rgba(20, 17, 8, 0.18)"
+                            : "rgba(255, 255, 255, 0.09)",
                       },
                     ]}
                   >
-                    {tab.count}
-                  </Text>
-                </View>
-              )}
-            </Pressable>
-          ))}
-        </View>
-      </View>
+                    <Text
+                      style={[
+                        styles.badgeText,
+                        {
+                          color:
+                            activeTab === tab.value
+                              ? colors.primaryForeground
+                              : colors.mutedForeground,
+                        },
+                      ]}
+                    >
+                      {tab.count}
+                    </Text>
+                  </View>
+                )}
+              </Pressable>
+            ))}
+          </View>
+        }
+      />
 
       <FlatList
         data={activeBookings}
@@ -146,28 +145,41 @@ export default function TicketsScreen() {
         ListEmptyComponent={
           <View style={styles.empty}>
             <View
-              style={[styles.emptyIcon, { backgroundColor: colors.secondary }]}
+              style={[
+                styles.emptyIcon,
+                {
+                  backgroundColor: "#151519",
+                  borderColor: "rgba(245, 184, 46, 0.28)",
+                  borderWidth: 1,
+                },
+              ]}
             >
-              <Ionicons name="ticket-outline" size={32} color={colors.primary} />
+              <Ionicons name="calendar-outline" size={38} color={colors.primary} />
             </View>
             <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
               {activeTab === "upcoming"
-                ? "No upcoming tickets"
+                ? "No Upcoming Event"
                 : activeTab === "past"
-                ? "No past events"
-                : "No cancelled bookings"}
+                ? "No Past Events"
+                : "No Cancelled Bookings"}
             </Text>
             <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
               {activeTab === "upcoming"
-                ? "Discover events and book your tickets"
-                : "Your attended events will appear here"}
+                ? "No tickets booked yet. Explore upcoming events around you and book your pass."
+                : "Your attended events will appear here."}
             </Text>
             {activeTab === "upcoming" && (
               <Pressable
-                style={[styles.discoverBtn, { backgroundColor: colors.primary }]}
+                style={({ pressed }) => [
+                  styles.discoverBtn,
+                  { backgroundColor: colors.primary },
+                  pressed && { opacity: 0.88, transform: [{ scale: 0.98 }] },
+                ]}
                 onPress={() => router.push("/(tabs)" as any)}
               >
-                <Text style={styles.discoverBtnText}>Discover Events</Text>
+                <Text style={[styles.discoverBtnText, { color: colors.primaryForeground }]}>
+                  EXPLORE EVENTS
+                </Text>
               </Pressable>
             )}
           </View>
@@ -191,23 +203,23 @@ const styles = StyleSheet.create({
   },
   tabBar: {
     flexDirection: "row",
-    borderRadius: 12,
+    borderRadius: 999,
     padding: 4,
-    gap: 2,
+    gap: 4,
   },
   tab: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 8,
-    borderRadius: 10,
+    paddingVertical: 10,
+    borderRadius: 999,
     gap: 6,
   },
   activeTab: {
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
+    shadowOpacity: 0.14,
     shadowRadius: 4,
     elevation: 2,
   },
@@ -221,39 +233,44 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   badgeText: { fontSize: 10, fontFamily: "Inter_700Bold" },
-  list: { paddingHorizontal: 20, paddingTop: 20 },
+  list: { paddingHorizontal: 16, paddingTop: 16 },
   empty: {
     alignItems: "center",
-    paddingTop: 60,
+    paddingTop: 72,
     gap: 12,
   },
   emptyIcon: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+    width: 88,
+    height: 88,
+    borderRadius: 28,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 4,
+    marginBottom: 8,
   },
   emptyTitle: {
-    fontSize: 18,
-    fontFamily: "Inter_600SemiBold",
+    fontSize: 20,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.3,
   },
   emptyText: {
     fontSize: 14,
     fontFamily: "Inter_400Regular",
     textAlign: "center",
-    paddingHorizontal: 40,
+    lineHeight: 20,
+    paddingHorizontal: 28,
   },
   discoverBtn: {
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 12,
-    marginTop: 8,
+    width: "100%",
+    height: 52,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 18,
   },
   discoverBtnText: {
-    color: "#fff",
-    fontSize: 15,
-    fontFamily: "Inter_600SemiBold",
+    color: "#141108",
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.5,
   },
 });

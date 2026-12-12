@@ -138,7 +138,7 @@ export default function SecurityScreen() {
                     accessibilityRole="button"
                     accessibilityState={{ busy: saving }}
                   >
-                    {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={[styles.btnText, { color: "#FFFFFF" }]}>Save</Text>}
+                    {saving ? <ActivityIndicator color={colors.primaryForeground} /> : <Text style={[styles.btnText, { color: colors.primaryForeground }]}>Save</Text>}
                   </Pressable>
                 </View>
               </View>

@@ -1,5 +1,7 @@
+import React, { useEffect, useRef } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { useChatColors } from "@/hooks/useChatColors";
+import { hapticLight, hapticTick, hapticWarning } from "@/utils/haptics";
 
 export function ChatConfirmDialog({
   visible,
@@ -21,6 +23,22 @@ export function ChatConfirmDialog({
   onClose: () => void;
 }) {
   const colors = useChatColors();
+  const wasVisibleRef = useRef(false);
+
+  useEffect(() => {
+    if (visible && !wasVisibleRef.current) {
+      if (destructive) hapticWarning();
+      else hapticLight();
+    }
+    wasVisibleRef.current = visible;
+  }, [visible, destructive]);
+
+  const handleConfirm = () => {
+    if (destructive) hapticWarning();
+    else hapticTick();
+    onConfirm();
+  };
+
   return (
     <Modal
       visible={visible}
@@ -63,7 +81,7 @@ export function ChatConfirmDialog({
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              onPress={onConfirm}
+              onPress={handleConfirm}
               disabled={busy}
               style={styles.button}
             >

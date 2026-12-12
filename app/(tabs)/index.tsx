@@ -5,8 +5,9 @@ import { fetchHomeEventPage, USE_EVENTS_API } from "@/services/eventApi";
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import { useFocusEffect, useRouter } from "expo-router";
-import React, { type ComponentRef, useCallback, useMemo, useRef, useState } from "react";
+import React, { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Animated,
   AppState,
   Image,
@@ -33,6 +34,12 @@ import { EventCardSkeleton } from "@/components/SkeletonLoader";
 import { StoriesBar } from "@/components/StoriesBar";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
+import {
+  hapticLight,
+  hapticRefreshDone,
+  hapticRefreshStart,
+  hapticTick,
+} from "@/utils/haptics";
 import { useEvents } from "@/context/EventsContext";
 import { useColors } from "@/hooks/useColors";
 import { useLocationPermission } from "@/hooks/useLocationPermission";
@@ -47,6 +54,20 @@ const ALL_EVENTS_SINCE = "1970-01-01";
 
 type EventsView = "nearby" | "all";
 
+function getTimeGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+function getFirstName(username?: string): string {
+  const raw = (username ?? "").trim();
+  if (!raw) return "there";
+  const token = raw.split(/[\s._-]+/).find(Boolean) ?? raw;
+  return token.charAt(0).toUpperCase() + token.slice(1);
+}
+
 export default function HomeScreen() {
   const colors = useColors();
   const { scheme } = useTheme();
@@ -54,6 +75,12 @@ export default function HomeScreen() {
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const { user, isRestoringOrganiser } = useAuth();
+  const [headerAvatarFailed, setHeaderAvatarFailed] = useState(false);
+  const headerAvatarUri = user?.avatarUrl || user?.organisation?.logoUrl;
+
+  useEffect(() => {
+    setHeaderAvatarFailed(false);
+  }, [headerAvatarUri]);
   const requireAccount = useRequireAccount();
   const { step: organiserStep, openOrganiserFlow } = useOrganiserAccess();
   const application = user?.organiserApplication;
@@ -94,28 +121,25 @@ export default function HomeScreen() {
       return {
         label: "Reapply",
         icon: "alert-circle-outline" as const,
-        bg: "rgba(255, 45, 85, 0.12)",
-        border: "rgba(255, 45, 85, 0.35)",
+        bg: "rgba(245, 184, 46, 0.14)",
+        border: "rgba(245, 184, 46, 0.36)",
         color: colors.primary,
       };
     }
     if (organiserStep === "ready") {
       return {
-        label: "Dashboard",
+        label: "Studio",
         icon: "grid-outline" as const,
-        bg: "rgba(0, 163, 255, 0.12)",
-        border: "rgba(0, 163, 255, 0.32)",
-        color: "#00A3FF",
+        bg: "rgba(245, 184, 46, 0.14)",
+        border: "rgba(245, 184, 46, 0.36)",
+        color: colors.primary,
       };
     }
-    return {
-      label: "Become organizer",
-      icon: "briefcase-outline" as const,
-      bg: "rgba(255, 45, 85, 0.12)",
-      border: "rgba(255, 45, 85, 0.32)",
-      color: colors.primary,
-    };
+    return null;
   }, [application?.status, organiserStep, colors.primary, colors.foreground, isRestoringOrganiser]);
+
+  const greetingLine = getTimeGreeting();
+  const firstName = useMemo(() => getFirstName(user?.username), [user?.username]);
 
   const handleOrganizerPress = useCallback(() => {
     if (requireAccount("create")) openOrganiserFlow();
@@ -127,6 +151,7 @@ export default function HomeScreen() {
   const lastScrollYRef = useRef(0);
   const scrollAnchorYRef = useRef(0);
   const scrollDirRef = useRef<"up" | "down" | null>(null);
+  const pullDetentFiredRef = useRef(false);
   const notifications = useNotificationsOptional();
   const unreadNotifications = notifications?.unreadCount ?? 0;
   const catalogue = useEvents(!USE_EVENTS_API);
@@ -140,7 +165,7 @@ export default function HomeScreen() {
   const pendingPageRef = useRef<Awaited<ReturnType<typeof fetchHomeEventPage>> | null>(null);
   const checkingNewRef = useRef(false);
   const newFeedsAnim = useRef(new Animated.Value(0)).current;
-  const { viewerOpen, refresh: refreshStories } = useStories();
+  const { viewerOpen, refresh: refreshStories, collections: storyCollections } = useStories();
   const [cardCovered, setCardCovered] = useState(false);
   const feedAnalytics = useFeedAnalytics(selectedCategory === "All" ? "home" : "category", viewerOpen || cardCovered);
   const location = useLocationPermission();
@@ -275,20 +300,25 @@ export default function HomeScreen() {
   }, [data?.pages.length, queryClient, queryKey, refetch, refreshCatalogue, selectedCategory, since]);
 
   const onRefresh = useCallback(async () => {
+    hapticRefreshStart();
     showChrome();
     setPendingNewCount(0);
     setPendingNewAvatars([]);
     pendingPageRef.current = null;
     setVisibleCount(FEED_PAGE_SIZE);
     setRefreshing(true);
+    let succeeded = false;
     try {
       await Promise.all([refreshEvents(), user ? refreshStories() : Promise.resolve()]);
+      succeeded = true;
     } finally {
       setRefreshing(false);
+      if (succeeded) hapticRefreshDone();
     }
   }, [refreshEvents, refreshStories, showChrome, user]);
 
   const handleLoadNewFeeds = useCallback(async () => {
+    hapticRefreshStart();
     const cachedFreshPage = pendingPageRef.current;
     pendingPageRef.current = null;
     setPendingNewCount(0);
@@ -310,6 +340,14 @@ export default function HomeScreen() {
       const y = event.nativeEvent.contentOffset.y;
       const prevY = lastScrollYRef.current;
       lastScrollYRef.current = y;
+
+      // Tactile detent as the user pulls past the refresh threshold at the top of the feed.
+      if (y < -52 && !pullDetentFiredRef.current) {
+        pullDetentFiredRef.current = true;
+        hapticTick();
+      } else if (y >= -10 && pullDetentFiredRef.current) {
+        pullDetentFiredRef.current = false;
+      }
 
       // Never hide near the top of the feed or during iOS pull-to-refresh bounce.
       if (y <= 48) {
@@ -370,6 +408,7 @@ export default function HomeScreen() {
 
   const selectCategory = useCallback(
     (category: string) => {
+      hapticTick();
       setVisibleCount(FEED_PAGE_SIZE);
       setSelectedCategory(category);
       const index = categories.indexOf(category);
@@ -380,10 +419,33 @@ export default function HomeScreen() {
     },
     [categories]
   );
-  const visibleEvents = useMemo(
-    () => showSkeletons ? [] : filtered.slice(0, visibleCount),
-    [filtered, visibleCount, showSkeletons],
-  );
+  const organizerAvatarLookup = useMemo(() => {
+    const byKey = new Map<string, string>();
+    for (const group of storyCollections) {
+      const avatar = group.organizerAvatar?.trim();
+      if (!avatar) continue;
+      if (group.id) byKey.set(group.id, avatar);
+      if (group.organizerName) byKey.set(group.organizerName.trim().toLowerCase(), avatar);
+    }
+    return byKey;
+  }, [storyCollections]);
+
+  const visibleEvents = useMemo(() => {
+    if (showSkeletons) return [];
+    return filtered.slice(0, visibleCount).map((item) => {
+      if (item.organizerAvatarUrl) return item;
+      const fromOwnAccount =
+        user && item.ownerId && item.ownerId === user.id
+          ? user.organisation?.logoUrl || user.avatarUrl
+          : undefined;
+      const fromStories =
+        (item.organisationId ? organizerAvatarLookup.get(item.organisationId) : undefined) ||
+        (item.ownerId ? organizerAvatarLookup.get(item.ownerId) : undefined) ||
+        organizerAvatarLookup.get(item.organizer.trim().toLowerCase());
+      const resolved = fromOwnAccount || fromStories;
+      return resolved ? { ...item, organizerAvatarUrl: resolved } : item;
+    });
+  }, [filtered, visibleCount, showSkeletons, user, organizerAvatarLookup]);
   const loadMore = useCallback(() => {
     if (isLoading || refreshing) return;
     if (visibleCount < filtered.length) setVisibleCount(count => count + FEED_PAGE_SIZE);
@@ -518,12 +580,8 @@ export default function HomeScreen() {
             backgroundColor:
               Platform.OS === "ios"
                 ? "transparent"
-                : isDark
-                  ? "rgba(0, 0, 0, 0.78)"
-                  : "rgba(240, 244, 250, 0.82)",
-            borderBottomColor: isDark
-              ? "rgba(255, 255, 255, 0.10)"
-              : "rgba(0, 0, 0, 0.06)",
+                : "rgba(8, 8, 10, 0.90)",
+            borderBottomColor: "rgba(255, 255, 255, 0.08)",
             ...(Platform.OS === "web"
               ? ({ backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)" } as any)
               : {}),
@@ -565,64 +623,94 @@ export default function HomeScreen() {
                 style={[styles.guestJoin, { backgroundColor: colors.primary }]}
                 accessibilityRole="button"
               >
-                <Text style={styles.guestJoinText}>Sign up</Text>
+                <Text style={[styles.guestJoinText, { color: colors.primaryForeground }]}>Sign up</Text>
               </Pressable>
             </View>
           </View>
         ) : (
           <View style={styles.headerRow}>
-            <View style={styles.leftActions}>
-              {/* Dedicated Profile Avatar Button -> goes to Profile & Settings */}
-              <Pressable
-                onPress={() => router.push("/(tabs)/profile" as any)}
-                style={[styles.profileAvatarBtn, { borderColor: colors.border }]}
-                accessibilityRole="button"
-                accessibilityLabel="Open profile and settings"
-              >
-                {user?.avatarUrl ? (
-                  <Image source={{ uri: user.avatarUrl }} style={styles.avatarImg} />
-                ) : user?.username ? (
-                  <View style={[styles.avatarLetterWrap, { backgroundColor: colors.primary }]}>
-                    <Text style={styles.avatarLetterText}>
-                      {user.username.charAt(0).toUpperCase()}
-                    </Text>
-                  </View>
-                ) : (
-                  <View style={[styles.avatarLetterWrap, { backgroundColor: colors.secondary }]}>
-                    <Ionicons name="person" size={17} color={colors.foreground} />
-                  </View>
-                )}
-              </Pressable>
-
-              <Pressable
-                onPress={handleOrganizerPress}
+            <Pressable
+              onPress={() => router.push("/(tabs)/profile" as any)}
+              style={({ pressed }) => [styles.leftActions, pressed && { opacity: 0.78 }]}
+              accessibilityRole="button"
+              accessibilityLabel={`Open profile for ${firstName}`}
+            >
+              {/* Profile Avatar */}
+              <View
                 style={[
-                  styles.organizerPill,
+                  styles.profileAvatarBtn,
                   {
-                    backgroundColor: organizerConfig.bg,
-                    borderColor: organizerConfig.border,
+                    borderColor:
+                      headerAvatarUri && !headerAvatarFailed
+                        ? colors.border
+                        : "rgba(245, 184, 46, 0.45)",
+                    backgroundColor:
+                      headerAvatarUri && !headerAvatarFailed
+                        ? colors.card
+                        : user?.username
+                          ? colors.primary
+                          : colors.secondary,
                   },
                 ]}
-                accessibilityRole="button"
-                accessibilityLabel={organizerConfig.label}
               >
-                <Ionicons name={organizerConfig.icon} size={14} color={organizerConfig.color} />
-                <Text style={[styles.organizerPillText, { color: organizerConfig.color }]}>
-                  {organizerConfig.label}
+                {headerAvatarUri && !headerAvatarFailed ? (
+                  <Image
+                    source={{ uri: headerAvatarUri }}
+                    style={styles.avatarImg}
+                    resizeMode="cover"
+                    onError={() => setHeaderAvatarFailed(true)}
+                  />
+                ) : user?.username ? (
+                  <Text style={[styles.avatarLetterText, { color: colors.primaryForeground }]}>
+                    {user.username.charAt(0).toUpperCase()}
+                  </Text>
+                ) : (
+                  <Ionicons name="person" size={17} color={colors.foreground} />
+                )}
+              </View>
+
+              {/* Personal Greeting + First Name */}
+              <View style={styles.greetingCol}>
+                <Text
+                  style={[styles.greetingEyebrow, { color: colors.mutedForeground }]}
+                  numberOfLines={1}
+                >
+                  {greetingLine}
                 </Text>
-                <Ionicons
-                  name="chevron-forward"
-                  size={11}
-                  color={organizerConfig.color}
-                  style={{ opacity: 0.6 }}
-                />
-              </Pressable>
-            </View>
+                <Text
+                  style={[styles.greetingName, { color: colors.foreground }]}
+                  numberOfLines={1}
+                >
+                  {firstName}
+                </Text>
+              </View>
+            </Pressable>
 
             <View style={styles.headerActions}>
+              {organizerConfig ? (
+                <Pressable
+                  onPress={handleOrganizerPress}
+                  style={({ pressed }) => [
+                    styles.organizerPill,
+                    {
+                      backgroundColor: organizerConfig.bg,
+                      borderColor: organizerConfig.border,
+                      opacity: pressed ? 0.78 : 1,
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={organizerConfig.label}
+                >
+                  <Ionicons name={organizerConfig.icon} size={14} color={organizerConfig.color} />
+                  <Text style={[styles.organizerPillText, { color: organizerConfig.color }]}>
+                    {organizerConfig.label}
+                  </Text>
+                </Pressable>
+              ) : null}
+
               <Pressable
                 onPress={openSearch}
-                style={[styles.iconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+                style={[styles.iconBtn, { backgroundColor: "#1C1C22", borderColor: "rgba(255, 255, 255, 0.09)" }]}
                 accessibilityRole="button"
                 accessibilityLabel="Search events"
               >
@@ -631,14 +719,16 @@ export default function HomeScreen() {
 
               <Pressable
                 onPress={() => router.push("/notifications" as any)}
-                style={[styles.iconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+                style={[styles.iconBtn, { backgroundColor: "#1C1C22", borderColor: "rgba(255, 255, 255, 0.09)" }]}
                 accessibilityRole="button"
                 accessibilityLabel="Notifications"
               >
                 <Ionicons name="notifications-outline" size={19} color={colors.foreground} />
                 {unreadNotifications > 0 ? (
                   <View style={[styles.notifBadge, { backgroundColor: colors.primary, borderColor: colors.background }]}>
-                    <Text style={styles.notifBadgeText}>{unreadNotifications > 9 ? "9+" : unreadNotifications}</Text>
+                    <Text style={[styles.notifBadgeText, { color: colors.primaryForeground }]}>
+                      {unreadNotifications > 9 ? "9+" : unreadNotifications}
+                    </Text>
                   </View>
                 ) : null}
               </Pressable>
@@ -685,7 +775,7 @@ export default function HomeScreen() {
                 },
               ]}
             >
-              <Ionicons name="arrow-up" size={14} color="#FFFFFF" />
+              <Ionicons name="arrow-up" size={14} color={colors.primaryForeground} />
               {pendingNewAvatars.length > 0 ? (
                 <View style={styles.newFeedsAvatarStack}>
                   {pendingNewAvatars.map((uri, idx) => (
@@ -734,55 +824,53 @@ export default function HomeScreen() {
                 </Pressable>
               </View>
             ) : null}
-            {/* Dedicated Landing Page Search Bar (signed-in users; guests have Search in top bar) */}
-            {user ? (
-              <View style={styles.landingSearchWrap}>
-                <Pressable
-                  onPress={openSearch}
-                  accessibilityRole="button"
-                  accessibilityLabel="Search events, artists, and venues"
-                  style={({ pressed }) => [
-                    styles.landingSearchBar,
-                    {
-                      backgroundColor: colors.card,
-                      borderColor: isDark ? "rgba(255, 255, 255, 0.12)" : colors.border,
-                      opacity: pressed ? 0.85 : 1,
-                      transform: [{ scale: pressed ? 0.99 : 1 }],
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.landingSearchIconBadge,
-                      { backgroundColor: `${colors.primary}18` },
-                    ]}
-                  >
-                    <Ionicons name="search" size={16} color={colors.primary} />
-                  </View>
-                  <View style={styles.landingSearchCopy}>
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.landingSearchTitle, { color: colors.foreground }]}
-                    >
-                      Search events, venues, organisers…
-                    </Text>
-                  </View>
-                </Pressable>
-              </View>
-            ) : null}
-
             {user ? <StoriesBar user={user} onOpenBecomeOrganizer={handleOrganizerPress} /> : null}
             {renderBody()}
           </>
         }
         ListFooterComponent={pageError && visibleEvents.length > 0 && hasNextPage ? (
-          <Pressable onPress={() => void fetchNextPage()} accessibilityRole="button">
-            <Text style={{ color: colors.primary, textAlign: "center", paddingVertical: 20 }}>Retry loading more events</Text>
+          <Pressable onPress={() => void fetchNextPage()} accessibilityRole="button" style={styles.feedFooterWrap}>
+            <View style={[styles.feedFooterPill, { borderColor: `${colors.primary}44`, backgroundColor: `${colors.primary}14` }]}>
+              <Ionicons name="refresh-outline" size={14} color={colors.primary} />
+              <Text style={[styles.feedFooterPillText, { color: colors.primary }]}>Load more</Text>
+            </View>
           </Pressable>
         ) : visibleEvents.length ? (
-          <Text style={{ color: colors.mutedForeground, textAlign: "center", paddingVertical: 20 }}>
-            {visibleCount < filtered.length || hasNextPage ? "Scroll for more events" : "You're all caught up"}
-          </Text>
+          visibleCount < filtered.length || hasNextPage ? (
+            <View style={styles.feedFooterWrap}>
+              <ActivityIndicator size="small" color={colors.primary} />
+            </View>
+          ) : (
+            <View style={styles.feedEndWrap}>
+              <View style={styles.feedEndOrnament}>
+                <View style={[styles.feedEndLine, { backgroundColor: colors.border }]} />
+                <View style={[styles.feedEndDot, { backgroundColor: colors.mutedForeground }]} />
+                <View style={[styles.feedEndLine, { backgroundColor: colors.border }]} />
+              </View>
+              <Pressable
+                onPress={() => {
+                  hapticLight();
+                  flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Back to top"
+                style={({ pressed }) => [
+                  styles.feedFooterPill,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                    opacity: pressed ? 0.78 : 1,
+                    transform: [{ scale: pressed ? 0.96 : 1 }],
+                  },
+                ]}
+              >
+                <Ionicons name="arrow-up" size={14} color={colors.primary} />
+                <Text style={[styles.feedFooterPillText, { color: colors.foreground }]}>
+                  Back to top
+                </Text>
+              </Pressable>
+            </View>
+          )
         ) : undefined}
         onEndReached={loadMore}
         viewabilityConfig={feedAnalytics.viewabilityConfig}
@@ -807,6 +895,8 @@ export default function HomeScreen() {
             onRefresh={onRefresh}
             progressViewOffset={headerHeight}
             tintColor={colors.primary}
+            colors={[colors.primary]}
+            progressBackgroundColor="#151519"
           />
         }
       />
@@ -982,42 +1072,6 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     marginTop: 6,
   },
-  landingSearchWrap: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 6,
-  },
-  landingSearchBar: {
-    height: 48,
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingLeft: 8,
-    paddingRight: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  landingSearchIconBadge: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  landingSearchCopy: {
-    flex: 1,
-    minWidth: 0,
-  },
-  landingSearchTitle: {
-    fontSize: 13.5,
-    fontFamily: "Inter_500Medium",
-    opacity: 0.72,
-  },
   guestSearchPill: {
     flex: 1,
     height: 38,
@@ -1056,40 +1110,54 @@ const styles = StyleSheet.create({
   leftActions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+    marginRight: 10,
+  },
+  greetingCol: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: "center",
+  },
+  greetingEyebrow: {
+    fontSize: 11.5,
+    lineHeight: 14,
+    fontFamily: "Inter_500Medium",
+  },
+  greetingName: {
+    fontSize: 16.5,
+    lineHeight: 20,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.3,
   },
   profileAvatarBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     borderWidth: 1.5,
     overflow: "hidden",
+    flexShrink: 0,
     alignItems: "center",
     justifyContent: "center",
   },
   avatarImg: {
     width: "100%",
     height: "100%",
-    borderRadius: 19,
-  },
-  avatarLetterWrap: {
-    width: "100%",
-    height: "100%",
-    alignItems: "center",
-    justifyContent: "center",
+    borderRadius: 20,
   },
   avatarLetterText: {
-    fontSize: 14.5,
+    fontSize: 15,
     fontFamily: "Inter_700Bold",
-    color: "#FFFFFF",
+    color: "#141108",
   },
   organizerPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    height: 36,
-    paddingHorizontal: 11,
-    borderRadius: 18,
+    height: 38,
+    paddingHorizontal: 12,
+    borderRadius: 999,
     borderWidth: 1,
   },
   organizerPillText: {
@@ -1103,9 +1171,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   iconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
@@ -1123,7 +1191,7 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
   },
   notifBadgeText: {
-    color: "#FFFFFF",
+    color: "#141108",
     fontSize: 9,
     fontFamily: "Inter_700Bold",
     lineHeight: 11,
@@ -1161,8 +1229,8 @@ const styles = StyleSheet.create({
   },
   toggle: {
     flexDirection: "row",
-    padding: 3,
-    borderRadius: 12,
+    padding: 4,
+    borderRadius: 999,
     borderWidth: 1,
   },
   toggleOption: {
@@ -1171,7 +1239,7 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 9,
+    borderRadius: 999,
   },
   toggleText: {
     fontSize: 13,
@@ -1227,11 +1295,11 @@ const styles = StyleSheet.create({
   },
   categoryBarWrap: {
     paddingTop: 10,
-    paddingBottom: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingBottom: 14,
+    borderBottomWidth: 0,
   },
   categoryScrollContent: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     alignItems: "center",
   },
   state: {
@@ -1307,6 +1375,51 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
+    letterSpacing: -0.1,
+  },
+  feedFooterWrap: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 24,
+  },
+  feedEndWrap: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingTop: 18,
+    paddingBottom: 28,
+    gap: 14,
+  },
+  feedEndOrnament: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    width: "56%",
+    maxWidth: 220,
+  },
+  feedEndLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+  },
+  feedEndDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    opacity: 0.45,
+  },
+  feedFooterPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  feedFooterPillText: {
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
     letterSpacing: -0.1,
   },
 });

@@ -30,7 +30,11 @@ export function TicketCard({ booking, index, onPress }: TicketCardProps) {
       entering={Platform.OS !== "web" ? FadeInDown.delay(index * 80).springify() : undefined}
       style={[
         styles.container,
-        { backgroundColor: colors.card, borderColor: colors.border, opacity: isCancelled ? 0.55 : 1 },
+        {
+          backgroundColor: "#151519",
+          borderColor: "rgba(255, 255, 255, 0.09)",
+          opacity: isCancelled ? 0.55 : 1,
+        },
       ]}
     >
       <Pressable
@@ -53,7 +57,7 @@ export function TicketCard({ booking, index, onPress }: TicketCardProps) {
             </View>
           </View>
           <View style={[styles.priceBlock, { backgroundColor: colors.primary }]}>
-            <Text style={styles.priceValue}>
+            <Text style={[styles.priceValue, { color: colors.primaryForeground }]}>
               {booking.totalPrice === 0
                 ? "Free"
                 : `${booking.currency} ${booking.totalPrice.toLocaleString()}`}
@@ -79,7 +83,7 @@ export function TicketCard({ booking, index, onPress }: TicketCardProps) {
         <View style={styles.details}>
           <View style={styles.detailRow}>
             <View style={styles.detailItem}>
-              <Ionicons name="calendar-outline" size={14} color={colors.mutedForeground} />
+              <Ionicons name="calendar-outline" size={14} color={colors.primary} />
               <View>
                 <Text style={[styles.detailLabel, { color: colors.mutedForeground }]}>Date</Text>
                 <Text style={[styles.detailValue, { color: colors.foreground }]}>
@@ -88,7 +92,7 @@ export function TicketCard({ booking, index, onPress }: TicketCardProps) {
               </View>
             </View>
             <View style={styles.detailItem}>
-              <Ionicons name="time-outline" size={14} color={colors.mutedForeground} />
+              <Ionicons name="time-outline" size={14} color={colors.primary} />
               <View>
                 <Text style={[styles.detailLabel, { color: colors.mutedForeground }]}>Time</Text>
                 <Text style={[styles.detailValue, { color: colors.foreground }]}>
@@ -98,7 +102,7 @@ export function TicketCard({ booking, index, onPress }: TicketCardProps) {
             </View>
           </View>
           <View style={[styles.detailItem, { marginTop: 10 }]}>
-            <Ionicons name="location-outline" size={14} color={colors.mutedForeground} />
+            <Ionicons name="location-outline" size={14} color={colors.primary} />
             <View style={{ flex: 1 }}>
               <Text style={[styles.detailLabel, { color: colors.mutedForeground }]}>Location</Text>
               <Text style={[styles.detailValue, { color: colors.foreground }]} numberOfLines={2}>
@@ -108,8 +112,10 @@ export function TicketCard({ booking, index, onPress }: TicketCardProps) {
           </View>
         </View>
 
-        <View style={[styles.qrSection, { backgroundColor: colors.muted }]}>
-          <TicketCodePattern code={booking.ticketCode} size={54} dimmed={isCancelled} />
+        <View style={[styles.qrSection, { backgroundColor: "rgba(255, 255, 255, 0.04)" }]}>
+          <View style={styles.qrPad}>
+            <TicketCodePattern code={booking.ticketCode} size={52} dimmed={isCancelled} />
+          </View>
           <View style={styles.ticketInfo}>
             <Text style={[styles.ticketLabel, { color: colors.mutedForeground }]}>Ticket Code</Text>
             <Text style={[styles.ticketCode, { color: colors.foreground }]}>
@@ -136,7 +142,7 @@ function formatDate(dateStr: string): string {
 
 const styles = StyleSheet.create({
   container: {
-    borderRadius: 20,
+    borderRadius: 24,
     borderWidth: 1,
     overflow: "hidden",
     marginBottom: 16,
@@ -176,13 +182,18 @@ const styles = StyleSheet.create({
   },
   priceBlock: {
     paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
   },
   priceValue: {
-    fontSize: 15,
+    fontSize: 13,
     fontFamily: "Inter_700Bold",
-    color: "#fff",
+    color: "#141108",
+  },
+  qrPad: {
+    backgroundColor: "#FFFFFF",
+    padding: 6,
+    borderRadius: 12,
   },
   divider: {
     height: 1,

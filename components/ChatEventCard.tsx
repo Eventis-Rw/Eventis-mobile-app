@@ -19,7 +19,11 @@ import { useChatColors } from "@/hooks/useChatColors";
 import { useEventClock } from "@/hooks/useEventClock";
 import { getApiEvent, mapApiEvent } from "@/services/eventApi";
 
-/** Rich Eventis preview card for a shared event inside a chat bubble. */
+/**
+ * Seamless Eventis preview card for a shared event inside a chat bubble.
+ * Uses a transparent body so it blends directly into the frosted chat bubble
+ * instead of rendering an opaque mismatched box inside the bubble.
+ */
 export function ChatEventCard({
   eventId,
   onPrimary = false,
@@ -37,24 +41,18 @@ export function ChatEventCard({
     retry: 1,
   });
 
-  const surfaceBg = colors.isDark ? "#141417" : "#FFFFFF";
-  const surfaceBorder = onPrimary
-    ? "rgba(255,255,255,0.22)"
-    : colors.isDark
-      ? "rgba(255,255,255,0.1)"
-      : "rgba(10,16,34,0.08)";
+  const dividerColor = onPrimary
+    ? "rgba(255, 244, 214, 0.16)"
+    : "rgba(255, 255, 255, 0.10)";
+  const subTextColor = onPrimary
+    ? "rgba(255, 244, 214, 0.74)"
+    : "rgba(226, 232, 240, 0.72)";
 
   if (isLoading) {
     return (
-      <View
-        style={[
-          styles.card,
-          styles.stateCard,
-          { backgroundColor: surfaceBg, borderColor: surfaceBorder },
-        ]}
-      >
+      <View style={[styles.card, styles.stateCard]}>
         <ActivityIndicator color={colors.primary} size="small" />
-        <Text style={[styles.stateText, { color: colors.mutedForeground }]}>
+        <Text style={[styles.stateText, { color: subTextColor }]}>
           Loading event…
         </Text>
       </View>
@@ -63,19 +61,13 @@ export function ChatEventCard({
 
   if (isError || !event) {
     return (
-      <View
-        style={[
-          styles.card,
-          styles.stateCard,
-          { backgroundColor: surfaceBg, borderColor: surfaceBorder },
-        ]}
-      >
+      <View style={[styles.card, styles.stateCard]}>
         <Ionicons
           name="calendar-clear-outline"
           size={18}
-          color={colors.mutedForeground}
+          color={subTextColor}
         />
-        <Text style={[styles.stateText, { color: colors.mutedForeground }]}>
+        <Text style={[styles.stateText, { color: subTextColor }]}>
           Event unavailable
         </Text>
       </View>
@@ -92,14 +84,10 @@ export function ChatEventCard({
       accessibilityLabel={`Open event ${event.title}`}
       style={({ pressed }) => [
         styles.card,
-        {
-          backgroundColor: surfaceBg,
-          borderColor: surfaceBorder,
-          opacity: pressed ? 0.9 : 1,
-        },
+        { opacity: pressed ? 0.88 : 1 },
       ]}
     >
-      {/* Full-bleed Event Cover Poster */}
+      {/* Rounded Event Cover Poster */}
       <View style={styles.posterWrap}>
         {event.image ? (
           <Image
@@ -109,18 +97,14 @@ export function ChatEventCard({
           />
         ) : (
           <LinearGradient
-            colors={
-              colors.isDark
-                ? ["#0369A1", "#0C4A6E"]
-                : ["#0284C7", "#38BDF8"]
-            }
+            colors={["#3A2C10", "#1E170A"]}
             style={styles.posterFallback}
           >
-            <Ionicons name="calendar" size={30} color="#FFFFFF" />
+            <Ionicons name="calendar" size={28} color={colors.primary} />
           </LinearGradient>
         )}
         <LinearGradient
-          colors={["rgba(0,0,0,0.28)", "transparent", "rgba(0,0,0,0.62)"]}
+          colors={["rgba(0,0,0,0.28)", "transparent", "rgba(0,0,0,0.58)"]}
           style={StyleSheet.absoluteFill}
           pointerEvents="none"
         />
@@ -145,18 +129,26 @@ export function ChatEventCard({
               },
             ]}
           >
-            <Text numberOfLines={1} style={styles.posterDateText}>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.posterDateText,
+                {
+                  color: timing.kind === "live" ? "#FFFFFF" : "#141108",
+                },
+              ]}
+            >
               {timing.kind === "live" ? "LIVE" : timing.label}
             </Text>
           </View>
         </View>
       </View>
 
-      {/* Clean Event Details Body */}
+      {/* Clean Event Details seamlessly on bubble surface */}
       <View style={styles.body}>
         <Text
           numberOfLines={2}
-          style={[styles.title, { color: colors.foreground }]}
+          style={[styles.title, { color: "#FFFFFF" }]}
         >
           {event.title}
         </Text>
@@ -181,11 +173,11 @@ export function ChatEventCard({
             <Ionicons
               name="location-outline"
               size={13}
-              color={colors.mutedForeground}
+              color={subTextColor}
             />
             <Text
               numberOfLines={1}
-              style={[styles.metaText, { color: colors.mutedForeground }]}
+              style={[styles.metaText, { color: subTextColor }]}
             >
               {locationText}
             </Text>
@@ -193,17 +185,8 @@ export function ChatEventCard({
         ) : null}
       </View>
 
-      {/* Crisp Footer CTA */}
-      <View
-        style={[
-          styles.footer,
-          {
-            borderTopColor: colors.isDark
-              ? "rgba(255,255,255,0.08)"
-              : "rgba(10,16,34,0.07)",
-          },
-        ]}
-      >
+      {/* Subtle Footer CTA */}
+      <View style={[styles.footer, { borderTopColor: dividerColor }]}>
         <Text style={[styles.footerCta, { color: colors.primary }]}>
           View event
         </Text>
@@ -217,19 +200,20 @@ const styles = StyleSheet.create({
   card: {
     width: 244,
     maxWidth: "100%",
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: "transparent",
     overflow: "hidden",
-    marginTop: 2,
-    marginBottom: 2,
+    marginTop: 1,
+    marginBottom: 1,
   },
   stateCard: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    minHeight: 54,
+    minHeight: 50,
     paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
   },
   stateText: {
     fontSize: 12.5,
@@ -237,8 +221,10 @@ const styles = StyleSheet.create({
   },
   posterWrap: {
     width: "100%",
-    height: 128,
-    backgroundColor: "#18181B",
+    height: 132,
+    borderRadius: 12,
+    overflow: "hidden",
+    backgroundColor: "rgba(0, 0, 0, 0.28)",
     justifyContent: "space-between",
   },
   posterFallback: {
@@ -255,7 +241,9 @@ const styles = StyleSheet.create({
   },
   posterTag: {
     maxWidth: "46%",
-    backgroundColor: "rgba(0,0,0,0.56)",
+    backgroundColor: "rgba(8, 9, 13, 0.62)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.16)",
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
@@ -272,14 +260,13 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   posterDateText: {
-    color: "#FFFFFF",
     fontSize: 10.5,
     fontFamily: "Inter_700Bold",
   },
   body: {
-    paddingHorizontal: 11,
-    paddingTop: 10,
-    paddingBottom: 9,
+    paddingHorizontal: 4,
+    paddingTop: 9,
+    paddingBottom: 8,
     gap: 4,
   },
   title: {
@@ -303,7 +290,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 5,
-    paddingVertical: 8,
+    paddingTop: 8,
+    paddingBottom: 2,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   footerCta: {
