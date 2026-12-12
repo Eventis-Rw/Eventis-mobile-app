@@ -1,5 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+/**
+ * Temporarily disabled while the OTP SMS provider is unavailable.
+ * Flip to `true` once OTP delivery is ready to re-enable phone verification
+ * across FindLove profile creation & editing.
+ */
+export const FINDLOVE_PHONE_VERIFICATION_ENABLED = false;
+
 /** Local preview only. This is never proof of phone ownership for the backend. */
 export interface FindLovePhoneConfirmation {
   phoneNumber: string;

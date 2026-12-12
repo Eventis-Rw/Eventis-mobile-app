@@ -34,8 +34,8 @@ export function GlassSurface({
         styles.shell,
         webBlur,
         {
-          backgroundColor: colors.glass,
-          borderColor: colors.border,
+          backgroundColor: "rgba(21, 21, 25, 0.92)",
+          borderColor: "rgba(255, 255, 255, 0.09)",
         },
         style,
       ]}

@@ -183,7 +183,7 @@ export function DiscoveryFilters({
           {
             key: "interest",
             label: filters.interest || "Interests",
-            icon: "sparkles-outline" as const,
+            icon: "pricetag-outline" as const,
             iconSize: 13,
             selected: Boolean(filters.interest),
             trailingIcon: filters.interest ? undefined : ("chevron-down" as const),
@@ -291,11 +291,7 @@ function Chip({
   trailingIcon?: React.ComponentProps<typeof Ionicons>["name"];
 }) {
   const colors = useColors();
-  const { scheme } = useTheme();
-  const isDark = scheme === "dark";
-  const floatingChipBg = isDark
-    ? "rgba(20, 20, 24, 0.74)"
-    : "rgba(255, 255, 255, 0.88)";
+  const floatingChipBg = "rgba(18, 19, 26, 0.84)";
   const iconColor = selected
     ? "#FFFFFF"
     : icon === "ellipse"
@@ -315,15 +311,13 @@ function Chip({
           backgroundColor: selected
             ? colors.primary
             : subtle
-              ? isDark
-                ? "rgba(240, 89, 154, 0.22)"
-                : "rgba(255, 255, 255, 0.90)"
+              ? "rgba(255, 31, 107, 0.16)"
               : floatingChipBg,
           borderColor: selected
             ? colors.primary
             : subtle
-              ? `${colors.primary}44`
-              : colors.border,
+              ? "rgba(255, 31, 107, 0.36)"
+              : "rgba(255, 255, 255, 0.11)",
           transform: [{ scale: pressed ? 0.95 : 1 }],
         },
       ]}

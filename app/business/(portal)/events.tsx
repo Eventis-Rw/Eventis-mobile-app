@@ -219,8 +219,8 @@ export default function OrganiserEventsScreen() {
                   },
                 ]}
               >
-                <Ionicons name="add" size={18} color="#FFFFFF" />
-                <Text style={styles.newPillText}>New</Text>
+                <Ionicons name="add" size={18} color={palette.onBlue} />
+                <Text style={[styles.newPillText, { color: palette.onBlue }]}>New</Text>
               </Pressable>
             </View>
 
@@ -319,7 +319,7 @@ export default function OrganiserEventsScreen() {
                 accessibilityRole="button"
                 style={[styles.emptyBtn, { backgroundColor: palette.blue }]}
               >
-                <Text style={[styles.emptyBtnText, { color: "#FFFFFF" }]}>
+                <Text style={[styles.emptyBtnText, { color: palette.onBlue }]}>
                   {error ? "Try again" : "Post event"}
                 </Text>
               </Pressable>
@@ -546,8 +546,8 @@ function EventWorkspaceCard({
               },
             ]}
           >
-            <Ionicons name="create-outline" size={15} color="#FFFFFF" />
-            <Text style={styles.actionBtnPrimaryText}>Edit</Text>
+            <Ionicons name="create-outline" size={15} color={palette.onBlue} />
+            <Text style={[styles.actionBtnPrimaryText, { color: palette.onBlue }]}>Edit</Text>
           </Pressable>
 
           <Pressable

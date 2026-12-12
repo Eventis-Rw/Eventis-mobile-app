@@ -1,6 +1,7 @@
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
 import {
@@ -102,6 +103,7 @@ export function ConnectionRequestList({
   const [busy, setBusy] = useState<string | null>(null);
   const [messageFor, setMessageFor] = useState<LoveProfile | null>(null);
   const [cancelFor, setCancelFor] = useState<LoveProfile | null>(null);
+  const [failedHeroIds, setFailedHeroIds] = useState<Record<string, boolean>>({});
 
   const run = async (profile: LoveProfile, action: (p: LoveProfile) => Promise<boolean>) => {
     setBusy(profile.id);
@@ -173,7 +175,7 @@ export function ConnectionRequestList({
                 { backgroundColor: colors.primary, opacity: pressed ? 0.86 : 1 },
               ]}
             >
-              <Ionicons name="sparkles" size={15} color="#FFFFFF" />
+              <Ionicons name="compass-outline" size={15} color="#FFFFFF" />
               <Text style={styles.emptyCtaText}>Explore FindLove</Text>
             </Pressable>
           ) : null}
@@ -191,38 +193,111 @@ export function ConnectionRequestList({
               : undefined;
           const replied = !!theirReply;
           const online = presenceOf(profile) === "online";
-          const topInterests = profile.interests.slice(0, 2);
+          const topInterests = profile.interests.slice(0, 3);
+          const heroUri = profile.backgroundImageUrl?.trim() || profile.imageUrl?.trim() || "";
+          const heroFailed = !!failedHeroIds[profile.id];
 
           return (
             <View
               key={profile.id}
               style={[
                 styles.card,
-                { backgroundColor: colors.card, borderColor: colors.border },
+                { backgroundColor: "#12131B", borderColor: "rgba(255, 255, 255, 0.10)" },
                 !isDark && styles.cardLightShadow,
               ]}
             >
               <Pressable
                 onPress={() => openProfile(profile)}
-                style={styles.cardTop}
+                style={styles.portraitWrap}
                 accessibilityRole="button"
                 accessibilityLabel={`View ${profile.username}'s profile`}
               >
-                <Avatar profile={profile} online={online} highlight={activeTab === "received"} />
-                <View style={styles.copy}>
-                  <View style={styles.nameRow}>
-                    <Text style={[styles.name, { color: colors.foreground }]} numberOfLines={1}>
+                {heroUri && !heroFailed ? (
+                  <Image
+                    source={{ uri: heroUri }}
+                    style={styles.portraitImage}
+                    resizeMode="cover"
+                    onError={() =>
+                      setFailedHeroIds((prev) => ({ ...prev, [profile.id]: true }))
+                    }
+                  />
+                ) : (
+                  <View style={[styles.portraitImage, styles.avatarFallback, { backgroundColor: "#171824" }]}>
+                    <Text style={[styles.portraitInitials, { color: colors.primary }]}>
+                      {profile.username.slice(0, 2).toUpperCase()}
+                    </Text>
+                  </View>
+                )}
+
+                <LinearGradient
+                  colors={["rgba(7, 7, 11, 0.36)", "rgba(7, 7, 11, 0)"]}
+                  style={styles.portraitTopScrim}
+                  pointerEvents="none"
+                />
+                <LinearGradient
+                  colors={[
+                    "rgba(18, 19, 27, 0)",
+                    "rgba(18, 19, 27, 0.54)",
+                    "rgba(18, 19, 27, 0.96)",
+                  ]}
+                  locations={[0, 0.56, 1]}
+                  style={styles.portraitBottomScrim}
+                  pointerEvents="none"
+                />
+
+                {/* Top badges: Request/Sent Status + Membership */}
+                <View style={styles.portraitTopRow}>
+                  {activeTab === "received" ? (
+                    <View style={styles.portraitStatusPill}>
+                      {online ? (
+                        <View style={styles.portraitOnlineDot} />
+                      ) : (
+                        <Ionicons name="heart" size={11} color={colors.primary} />
+                      )}
+                      <Text style={styles.portraitStatusText}>
+                        {online ? "Online · Wants to connect" : "Wants to connect"}
+                      </Text>
+                    </View>
+                  ) : (
+                    <View
+                      style={[
+                        styles.portraitStatusPill,
+                        replied && {
+                          backgroundColor: "rgba(255, 31, 107, 0.24)",
+                          borderColor: "rgba(255, 31, 107, 0.44)",
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name={replied ? "chatbubble-ellipses" : "time-outline"}
+                        size={11.5}
+                        color={replied ? "#FFFFFF" : colors.accent}
+                      />
+                      <Text style={styles.portraitStatusText}>
+                        {replied ? "Replied" : "Pending"}
+                      </Text>
+                    </View>
+                  )}
+
+                  <MembershipBadge type={profile.accountType} size="sm" iconOnly />
+                </View>
+
+                {/* Bottom Identity Overlay */}
+                <View style={styles.portraitBottom}>
+                  <View style={styles.portraitNameRow}>
+                    <Text style={styles.portraitName} numberOfLines={1}>
                       {profile.username}
                     </Text>
                     {profile.verified ? (
-                      <Ionicons name="checkmark-circle" size={15} color="#3B82F6" />
+                      <View style={[styles.verifiedDot, { backgroundColor: colors.primary }]}>
+                        <Ionicons name="checkmark" size={11} color="#FFFFFF" />
+                      </View>
                     ) : null}
-                    <MembershipBadge type={profile.accountType} size="sm" iconOnly />
                   </View>
 
-                  <View style={styles.metaRow}>
-                    <Ionicons name="location-outline" size={12} color={colors.mutedForeground} />
-                    <Text style={[styles.meta, { color: colors.mutedForeground }]} numberOfLines={1}>
+                  <View style={styles.portraitMetaRow}>
+                    <Ionicons name="location-outline" size={13} color="rgba(255, 255, 255, 0.78)" />
+                    <Text style={styles.portraitMeta} numberOfLines={1}>
                       {formatLocation(profile)}
                     </Text>
                   </View>
@@ -230,14 +305,8 @@ export function ConnectionRequestList({
                   {topInterests.length > 0 ? (
                     <View style={styles.chipRow}>
                       {topInterests.map((interest) => (
-                        <View
-                          key={interest}
-                          style={[
-                            styles.chip,
-                            { backgroundColor: `${colors.primary}12`, borderColor: `${colors.primary}26` },
-                          ]}
-                        >
-                          <Text style={[styles.chipText, { color: colors.primary }]} numberOfLines={1}>
+                        <View key={interest} style={styles.glassChip}>
+                          <Text style={styles.glassChipText} numberOfLines={1}>
                             {interest}
                           </Text>
                         </View>
@@ -245,35 +314,9 @@ export function ConnectionRequestList({
                     </View>
                   ) : null}
                 </View>
-
-                {activeTab === "sent" ? (
-                  <View
-                    style={[
-                      styles.status,
-                      {
-                        backgroundColor: replied ? `${colors.primary}16` : colors.secondary,
-                        borderColor: replied ? `${colors.primary}30` : colors.border,
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name={replied ? "chatbubble-ellipses" : "time-outline"}
-                      size={12}
-                      color={replied ? colors.primary : colors.mutedForeground}
-                    />
-                    <Text
-                      style={[
-                        styles.statusText,
-                        { color: replied ? colors.primary : colors.mutedForeground },
-                      ]}
-                    >
-                      {replied ? "Replied" : "Pending"}
-                    </Text>
-                  </View>
-                ) : (
-                  <Ionicons name="chevron-forward" size={17} color={colors.mutedForeground} />
-                )}
               </Pressable>
+
+              <View style={styles.cardFooter}>
 
               {/* Intro note or reply preview */}
               {activeTab === "received" && profile.requestMessage ? (
@@ -422,6 +465,7 @@ export function ConnectionRequestList({
                   </Pressable>
                 </View>
               )}
+              </View>
             </View>
           );
         })
@@ -656,9 +700,123 @@ const styles = StyleSheet.create({
   error: { flex: 1, fontSize: 12.5, fontFamily: "Inter_500Medium" },
   card: {
     borderWidth: 1,
-    borderRadius: 22,
+    borderRadius: 26,
+    overflow: "hidden",
+    marginBottom: 16,
+  },
+  portraitWrap: {
+    width: "100%",
+    height: 230,
+    position: "relative",
+    overflow: "hidden",
+    backgroundColor: "#14151E",
+  },
+  portraitImage: {
+    width: "100%",
+    height: "100%",
+  },
+  portraitInitials: {
+    fontSize: 44,
+    fontFamily: "Inter_700Bold",
+  },
+  portraitTopScrim: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 74,
+  },
+  portraitBottomScrim: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 150,
+  },
+  portraitTopRow: {
+    position: "absolute",
+    top: 12,
+    left: 12,
+    right: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  portraitStatusPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(15, 16, 24, 0.58)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.24)",
+    paddingHorizontal: 11,
+    paddingVertical: 5.5,
+    borderRadius: 999,
+  },
+  portraitOnlineDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: "#22C55E",
+  },
+  portraitStatusText: {
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  portraitBottom: {
+    position: "absolute",
+    left: 14,
+    right: 14,
+    bottom: 12,
+    gap: 4,
+  },
+  portraitNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  portraitName: {
+    flexShrink: 1,
+    color: "#FFFFFF",
+    fontSize: 21,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.4,
+  },
+  verifiedDot: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  portraitMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  portraitMeta: {
+    flexShrink: 1,
+    color: "rgba(255, 255, 255, 0.80)",
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
+  },
+  glassChip: {
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  glassChipText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+  },
+  cardFooter: {
     padding: 14,
-    marginBottom: 12,
     gap: 12,
   },
   cardLightShadow: {

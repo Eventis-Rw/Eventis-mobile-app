@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Image,
   Pressable,
@@ -38,6 +38,11 @@ export default function ContactDetails() {
   >(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [contact?.avatarUrl]);
 
   const back = () =>
     router.canGoBack() ? router.back() : router.replace("/chat");
@@ -104,34 +109,50 @@ export default function ContactDetails() {
             onPress={back}
             accessibilityRole="button"
             accessibilityLabel="Back"
-            style={styles.back}
+            style={({ pressed }) => [
+              styles.backCircle,
+              {
+                backgroundColor: colors.secondary,
+                borderColor: colors.border,
+                opacity: pressed ? 0.78 : 1,
+              },
+            ]}
           >
-            <Ionicons name="chevron-back" size={26} color={colors.foreground} />
+            <Ionicons name="chevron-back" size={20} color={colors.foreground} />
           </Pressable>
           <Text style={[styles.headerTitle, { color: colors.foreground }]}>
             Contact info
           </Text>
+          <View style={{ width: 40, height: 40 }} />
         </View>
 
         <View style={styles.identity}>
-          {contact.avatarUrl ? (
-            <Image
-              source={{ uri: contact.avatarUrl }}
-              style={styles.avatar}
-              accessibilityLabel={`Photo of ${contact.name}`}
-            />
+          {contact.avatarUrl && !avatarFailed ? (
+            <View style={[styles.avatar, { overflow: "hidden", backgroundColor: colors.secondary }]}>
+              <Image
+                source={{ uri: contact.avatarUrl }}
+                style={styles.avatarImg}
+                resizeMode="cover"
+                onError={() => setAvatarFailed(true)}
+                accessibilityLabel={`Photo of ${contact.name}`}
+              />
+            </View>
           ) : (
             <View
               style={[
                 styles.avatar,
                 styles.avatarFallback,
-                { backgroundColor: colors.secondary },
+                {
+                  backgroundColor: "rgba(245, 184, 46, 0.14)",
+                  borderWidth: 1,
+                  borderColor: "rgba(245, 184, 46, 0.30)",
+                },
               ]}
             >
               <Ionicons
                 name="person"
                 size={42}
-                color={colors.mutedForeground}
+                color={colors.primary}
               />
             </View>
           )}
@@ -585,9 +606,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 15 },
-  header: { flexDirection: "row", alignItems: "center", gap: 8 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  backCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   back: { width: 44, height: 44, justifyContent: "center" },
-  headerTitle: { fontFamily: "Inter_700Bold", fontSize: 17 },
+  headerTitle: { fontFamily: "Inter_700Bold", fontSize: 18 },
   identity: {
     width: "100%",
     alignItems: "center",
@@ -597,6 +626,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   avatar: { width: 104, height: 104, borderRadius: 52, marginBottom: 8 },
+  avatarImg: { width: "100%", height: "100%", borderRadius: 52 },
   avatarFallback: { alignItems: "center", justifyContent: "center" },
   name: {
     maxWidth: "100%",

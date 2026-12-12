@@ -253,8 +253,10 @@ export async function apiSubmitAgeVerification(input: {
   dateOfBirth: string;
 }): Promise<AgeVerification> {
   if (!input.photos.front) throw new Error("Add a photo of your ID first.");
-  const front = await uploadImage(input.photos.front, "AGE_ID");
-  const back = input.photos.back ? await uploadImage(input.photos.back, "AGE_ID") : null;
+  const [front, back] = await Promise.all([
+    uploadImage(input.photos.front, "AGE_ID"),
+    input.photos.back ? uploadImage(input.photos.back, "AGE_ID") : Promise.resolve(null),
+  ]);
   const row = await api.post<Record<string, unknown>>(`${BASE}/age-verification`, {
     documentType: DOCUMENT_TO_API[input.documentType],
     frontKey: front.key,

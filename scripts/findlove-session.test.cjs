@@ -46,7 +46,7 @@ test("storage failures surface instead of silently changing the sign-out prefere
 });
 
 // Render the real provider with a small hook host so transitions can be exercised without RN or a device.
-function providerFixture(fixture = sessionFixture()) {
+function providerFixture(fixture = sessionFixture(), { phoneEnabled } = {}) {
   const hooks = [];
   let cursor = 0, dirty = true, value;
   let user = { id: "alice" };
@@ -80,12 +80,13 @@ function providerFixture(fixture = sessionFixture()) {
       }
     },
   };
+  const phoneService = load("services/findLovePhoneVerification.ts", { "@react-native-async-storage/async-storage": { __esModule: true, default: fixture.storage } });
   const { MyLoveProfileProvider } = load("context/MyLoveProfileContext.tsx", {
     react,
     "react/jsx-runtime": { jsx: (type, props) => ({ type, props }) },
     "@/context/AuthContext": { useAuth: () => ({ user, logout: async () => { counts.authLogout++; } }) },
     "@/services/organiserService": { describeError: (err) => err.message },
-    "@/services/findLovePhoneVerification": load("services/findLovePhoneVerification.ts", { "@react-native-async-storage/async-storage": { __esModule: true, default: fixture.storage } }),
+    "@/services/findLovePhoneVerification": phoneEnabled === undefined ? phoneService : { ...phoneService, FINDLOVE_PHONE_VERIFICATION_ENABLED: phoneEnabled },
     "@/services/findLoveService": { LoveProfileInputError: class extends Error { constructor(field, message) { super(message); this.field = field; } }, saveMyLoveProfile: async () => { counts.saves++; return { username: "new", membership: { type: "public" } }; }, USE_FINDLOVE_API: true, fetchMyLoveProfile: async () => { counts.profile++; return fetchProfile(); }, fetchAgeVerification: async () => ({ status: verificationStatus }) },
     "@/services/findLoveApi": { apiFetchLoveOnboarding: async () => "complete" },
     "@/services/findLoveSession": fixture.service,
@@ -200,8 +201,20 @@ test("a response from the previous FindLove session cannot overwrite the resumed
 });
 
 
-test("new FindLove profiles require local phone confirmation before saving, without approving age verification", async () => {
-  const host = providerFixture();
+test("new FindLove profiles save without phone confirmation while phone OTP is disabled", async () => {
+  const host = providerFixture(sessionFixture(), { phoneEnabled: false });
+  host.fetchProfile(async () => null);
+  host.ageStatus("manual_review");
+  let state = await host.flush();
+  state.ensureLoaded(); state = await host.flush();
+  await state.save({}); state = await host.flush();
+  assert.equal(host.counts.saves, 1);
+  assert.equal(state.verification.status, "manual_review");
+  assert.equal(state.canInteract, false);
+});
+
+test("when enabled, new FindLove profiles require local phone confirmation before saving, without approving age verification", async () => {
+  const host = providerFixture(sessionFixture(), { phoneEnabled: true });
   host.fetchProfile(async () => null);
   host.ageStatus("manual_review");
   let state = await host.flush();

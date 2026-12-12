@@ -1,11 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Image,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -16,7 +16,11 @@ import {
   View,
 } from "react-native";
 
-import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
+import {
+  BlurredSheetModal,
+  BlurredSheetSurface,
+  useAppBlurTarget,
+} from "@/components/BlurredSheet";
 import { ChatListPayBox } from "@/components/ChatListPayBox";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -50,31 +54,31 @@ import {
 const RWF_PRESETS = [5000, 10000, 20000, 50000];
 const SMALL_CURRENCY_PRESETS = [10, 25, 50, 100];
 
-function statusBadgeColors(status: IkibinaPaymentStatus) {
+function statusBadgeColors(status: IkibinaPaymentStatus, isDark: boolean) {
   switch (status) {
     case "paid":
       return {
-        bg: "rgba(22, 163, 74, 0.14)",
-        color: "#15803D",
+        bg: isDark ? "rgba(34, 197, 94, 0.18)" : "rgba(22, 163, 74, 0.14)",
+        color: isDark ? "#4ADE80" : "#15803D",
         icon: "checkmark-circle" as const,
       };
     case "submitted":
     case "verification":
       return {
-        bg: "rgba(245, 158, 11, 0.18)",
-        color: "#B45309",
+        bg: isDark ? "rgba(245, 184, 46, 0.20)" : "rgba(245, 158, 11, 0.18)",
+        color: isDark ? "#FCD34D" : "#B45309",
         icon: "hourglass-outline" as const,
       };
     case "rejected":
       return {
-        bg: "rgba(220, 38, 38, 0.14)",
-        color: "#DC2626",
+        bg: isDark ? "rgba(248, 113, 113, 0.18)" : "rgba(220, 38, 38, 0.14)",
+        color: isDark ? "#FCA5A5" : "#DC2626",
         icon: "close-circle-outline" as const,
       };
     default:
       return {
-        bg: "rgba(239, 68, 68, 0.12)",
-        color: "#DC2626",
+        bg: isDark ? "rgba(248, 113, 113, 0.14)" : "rgba(239, 68, 68, 0.12)",
+        color: isDark ? "#FCA5A5" : "#DC2626",
         icon: "ellipse-outline" as const,
       };
   }
@@ -88,6 +92,64 @@ function initialsOf(name: string): string {
       .slice(0, 2)
       .map((p) => p.charAt(0).toUpperCase())
       .join("") || "?"
+  );
+}
+
+function SheetAvatar({
+  uri,
+  name,
+  size,
+  fallbackBg,
+  initialColor,
+}: {
+  uri?: string;
+  name: string;
+  size: number;
+  fallbackBg: string;
+  initialColor: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [uri]);
+
+  if (uri && !failed) {
+    return (
+      <Image
+        source={{ uri }}
+        resizeMode="cover"
+        onError={() => setFailed(true)}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          backgroundColor: fallbackBg,
+        }}
+      />
+    );
+  }
+
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: fallbackBg,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Text
+        style={[
+          styles.avatarInitial,
+          { color: initialColor, fontSize: size <= 30 ? 11 : 12 },
+        ]}
+      >
+        {initialsOf(name)}
+      </Text>
+    </View>
   );
 }
 
@@ -153,6 +215,26 @@ export function ChatListSheetModal({
 }: ChatListSheetModalProps) {
   const colors = useChatColors();
   const insets = useAppSafeAreaInsets();
+  const blurTarget = useAppBlurTarget();
+  const isDark = colors.isDark;
+  const positiveInk = isDark ? "#4ADE80" : "#15803D";
+  const positiveBar = isDark ? "#4ADE80" : "#16A34A";
+  const positiveSoftBg = isDark
+    ? "rgba(34, 197, 94, 0.18)"
+    : "rgba(22, 163, 74, 0.14)";
+  const negativeInk = isDark ? "#FCA5A5" : "#DC2626";
+  const negativeBar = isDark ? "#F87171" : "#DC2626";
+  const negativeSoftBg = isDark
+    ? "rgba(248, 113, 113, 0.18)"
+    : "rgba(220, 38, 38, 0.14)";
+  const warningInk = isDark ? "#FCD34D" : "#B45309";
+  const warningSoftBg = isDark
+    ? "rgba(245, 184, 46, 0.18)"
+    : "rgba(245, 158, 11, 0.14)";
+  const countdownInk = isDark ? "#2DD4BF" : "#0D9488";
+  const panelBg = isDark ? "rgba(255, 255, 255, 0.045)" : colors.card;
+  const subtleCardBg = isDark ? "rgba(255, 255, 255, 0.055)" : colors.secondary;
+  const primaryInk = colors.primaryForeground;
 
   const [filter, setFilter] = useState<"all" | ChatListEntryStatus>("all");
   const [savingsTab, setSavingsTab] = useState<
@@ -678,6 +760,34 @@ export function ChatListSheetModal({
         style={styles.overlay}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          {Platform.OS === "ios" ? (
+            <BlurView
+              intensity={42}
+              tint={isDark ? "dark" : "light"}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : Platform.OS === "android" ? (
+            <BlurView
+              intensity={42}
+              blurTarget={blurTarget ?? undefined}
+              blurMethod="dimezisBlurView"
+              blurReductionFactor={3.0}
+              tint={isDark ? "dark" : "light"}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                backgroundColor: isDark
+                  ? "rgba(6, 6, 10, 0.72)"
+                  : "rgba(15, 23, 42, 0.36)",
+              },
+            ]}
+          />
+        </View>
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={onClose}
@@ -756,11 +866,11 @@ export function ChatListSheetModal({
             <View
               style={[
                 styles.toastPill,
-                { backgroundColor: "rgba(22, 163, 74, 0.14)" },
+                { backgroundColor: positiveSoftBg },
               ]}
             >
-              <Ionicons name="checkmark-circle" size={15} color="#16A34A" />
-              <Text style={[styles.toastText, { color: "#16A34A" }]}>
+              <Ionicons name="checkmark-circle" size={15} color={positiveInk} />
+              <Text style={[styles.toastText, { color: positiveInk }]}>
                 {toastText}
               </Text>
             </View>
@@ -771,7 +881,10 @@ export function ChatListSheetModal({
             <View
               style={[
                 styles.savingsTabTrack,
-                { backgroundColor: colors.secondary },
+                {
+                  backgroundColor: subtleCardBg,
+                  borderColor: colors.border,
+                },
               ]}
             >
               {(
@@ -839,7 +952,7 @@ export function ChatListSheetModal({
                   style={[
                     styles.kpiCard,
                     {
-                      backgroundColor: colors.secondary,
+                      backgroundColor: subtleCardBg,
                       borderColor: colors.border,
                     },
                   ]}
@@ -881,7 +994,7 @@ export function ChatListSheetModal({
                         Collected
                       </Text>
                       <Text
-                        style={[styles.kpiValueSm, { color: "#15803D" }]}
+                        style={[styles.kpiValueSm, { color: positiveInk }]}
                         numberOfLines={1}
                       >
                         {formatListAmountOrZero(
@@ -935,7 +1048,11 @@ export function ChatListSheetModal({
                             selectedPeriodSummary?.progressPercent ??
                               list.progressPercent,
                           )}%`,
-                          backgroundColor: "#16A34A",
+                          backgroundColor:
+                            (selectedPeriodSummary?.progressPercent ??
+                              list.progressPercent) >= 100
+                              ? positiveBar
+                              : colors.primary,
                         },
                       ]}
                     />
@@ -1019,7 +1136,7 @@ export function ChatListSheetModal({
                                       styles.filterChipText,
                                       {
                                         color: active
-                                          ? "#FFFFFF"
+                                          ? primaryInk
                                           : colors.foreground,
                                       },
                                     ]}
@@ -1071,7 +1188,7 @@ export function ChatListSheetModal({
                         style={[
                           styles.formCard,
                           {
-                            backgroundColor: colors.background,
+                            backgroundColor: panelBg,
                             borderColor: colors.primary,
                           },
                         ]}
@@ -1164,9 +1281,11 @@ export function ChatListSheetModal({
                           ]}
                         >
                           {submitting ? (
-                            <ActivityIndicator size="small" color="#FFFFFF" />
+                            <ActivityIndicator size="small" color={primaryInk} />
                           ) : (
-                            <Text style={styles.saveBtnText}>
+                            <Text
+                              style={[styles.saveBtnText, { color: primaryInk }]}
+                            >
                               Confirm I’ve Paid (Pending Review)
                             </Text>
                           )}
@@ -1179,16 +1298,16 @@ export function ChatListSheetModal({
                       <View
                         style={[
                           styles.hintBanner,
-                          { backgroundColor: "rgba(245, 158, 11, 0.12)" },
+                          { backgroundColor: warningSoftBg },
                         ]}
                       >
                         <Ionicons
                           name="flash-outline"
                           size={15}
-                          color="#B45309"
+                          color={warningInk}
                         />
                         <Text
-                          style={[styles.hintBannerText, { color: "#B45309" }]}
+                          style={[styles.hintBannerText, { color: warningInk }]}
                         >
                           Tap any Pending Review status below to confirm in 1
                           click.
@@ -1301,7 +1420,7 @@ export function ChatListSheetModal({
                               rec.outstandingBalance > 0 &&
                               !isPendingReview &&
                               (isMe || perms.canManageParticipants);
-                            const badge = statusBadgeColors(rec.status);
+                            const badge = statusBadgeColors(rec.status, isDark);
 
                             return (
                               <View
@@ -1432,7 +1551,7 @@ export function ChatListSheetModal({
                         style={[
                           styles.historyAccordion,
                           {
-                            backgroundColor: colors.background,
+                            backgroundColor: panelBg,
                             borderColor: colors.border,
                           },
                         ]}
@@ -1459,7 +1578,7 @@ export function ChatListSheetModal({
                         {historyOpen ? (
                           <View style={styles.historyBody}>
                             {allPaymentsChrono.map((pm) => {
-                              const badge = statusBadgeColors(pm.status);
+                              const badge = statusBadgeColors(pm.status, isDark);
                               const canAct =
                                 perms.canVerifyPayments &&
                                 (pm.status === "submitted" ||
@@ -1503,7 +1622,7 @@ export function ChatListSheetModal({
                                         <Text
                                           style={[
                                             styles.rowMiniSub,
-                                            { color: "#DC2626" },
+                                            { color: negativeInk },
                                           ]}
                                         >
                                           Rejected: {pm.rejectionReason}
@@ -1628,15 +1747,14 @@ export function ChatListSheetModal({
                                           style={[
                                             styles.reviewBtn,
                                             {
-                                              backgroundColor:
-                                                "rgba(220, 38, 38, 0.14)",
+                                              backgroundColor: negativeSoftBg,
                                             },
                                           ]}
                                         >
                                           <Text
                                             style={[
                                               styles.reviewBtnText,
-                                              { color: "#DC2626" },
+                                              { color: negativeInk },
                                             ]}
                                           >
                                             Reject
@@ -1711,7 +1829,7 @@ export function ChatListSheetModal({
                         style={[
                           styles.rulesBox,
                           {
-                            backgroundColor: colors.background,
+                            backgroundColor: panelBg,
                             borderColor: colors.border,
                           },
                         ]}
@@ -1753,7 +1871,7 @@ export function ChatListSheetModal({
                         style={[
                           styles.quickAddCard,
                           {
-                            backgroundColor: colors.background,
+                            backgroundColor: panelBg,
                             borderColor: colors.border,
                           },
                         ]}
@@ -1840,7 +1958,11 @@ export function ChatListSheetModal({
                                 { backgroundColor: colors.primary },
                               ]}
                             >
-                              <Ionicons name="add" size={15} color="#FFFFFF" />
+                              <Ionicons
+                                name="add"
+                                size={15}
+                                color={primaryInk}
+                              />
                             </Pressable>
                           </View>
                         </View>
@@ -1857,30 +1979,13 @@ export function ChatListSheetModal({
                                     { borderTopColor: colors.border },
                                   ]}
                                 >
-                                  {gm.avatarUrl ? (
-                                    <Image
-                                      source={{ uri: gm.avatarUrl }}
-                                      style={styles.avatarSm}
-                                    />
-                                  ) : (
-                                    <View
-                                      style={[
-                                        styles.avatarFallbackSm,
-                                        {
-                                          backgroundColor: `${colors.primary}18`,
-                                        },
-                                      ]}
-                                    >
-                                      <Text
-                                        style={[
-                                          styles.avatarInitial,
-                                          { color: colors.primary },
-                                        ]}
-                                      >
-                                        {initialsOf(gm.name)}
-                                      </Text>
-                                    </View>
-                                  )}
+                                  <SheetAvatar
+                                    uri={gm.avatarUrl}
+                                    name={gm.name}
+                                    size={30}
+                                    fallbackBg={`${colors.primary}18`}
+                                    initialColor={colors.primary}
+                                  />
                                   <Text
                                     style={[
                                       styles.memberName,
@@ -1910,16 +2015,21 @@ export function ChatListSheetModal({
                                     {isBusyRow ? (
                                       <ActivityIndicator
                                         size="small"
-                                        color="#FFFFFF"
+                                        color={primaryInk}
                                       />
                                     ) : (
                                       <>
                                         <Ionicons
                                           name="add"
                                           size={14}
-                                          color="#FFFFFF"
+                                          color={primaryInk}
                                         />
-                                        <Text style={styles.oneClickAddText}>
+                                        <Text
+                                          style={[
+                                            styles.oneClickAddText,
+                                            { color: primaryInk },
+                                          ]}
+                                        >
                                           Add
                                         </Text>
                                       </>
@@ -1949,7 +2059,7 @@ export function ChatListSheetModal({
                         style={[
                           styles.formCard,
                           {
-                            backgroundColor: colors.background,
+                            backgroundColor: panelBg,
                             borderColor: colors.primary,
                           },
                         ]}
@@ -2060,7 +2170,11 @@ export function ChatListSheetModal({
                                 { backgroundColor: colors.primary },
                               ]}
                             >
-                              <Ionicons name="add" size={15} color="#FFFFFF" />
+                              <Ionicons
+                                name="add"
+                                size={15}
+                                color={primaryInk}
+                              />
                             </Pressable>
                           </View>
                         </View>
@@ -2146,9 +2260,17 @@ export function ChatListSheetModal({
                             ]}
                           >
                             {submitting ? (
-                              <ActivityIndicator size="small" color="#FFFFFF" />
+                              <ActivityIndicator
+                                size="small"
+                                color={primaryInk}
+                              />
                             ) : (
-                              <Text style={styles.saveBtnText}>
+                              <Text
+                                style={[
+                                  styles.saveBtnText,
+                                  { color: primaryInk },
+                                ]}
+                              >
                                 {editingEntry ? "Save changes" : "Add member"}
                               </Text>
                             )}
@@ -2191,28 +2313,13 @@ export function ChatListSheetModal({
                               },
                             ]}
                           >
-                            {avatarUri ? (
-                              <Image
-                                source={{ uri: avatarUri }}
-                                style={styles.avatar}
-                              />
-                            ) : (
-                              <View
-                                style={[
-                                  styles.avatarFallback,
-                                  { backgroundColor: `${colors.primary}18` },
-                                ]}
-                              >
-                                <Text
-                                  style={[
-                                    styles.avatarInitial,
-                                    { color: colors.primary },
-                                  ]}
-                                >
-                                  {initialsOf(entry.name)}
-                                </Text>
-                              </View>
-                            )}
+                            <SheetAvatar
+                              uri={avatarUri}
+                              name={entry.name}
+                              size={34}
+                              fallbackBg={`${colors.primary}18`}
+                              initialColor={colors.primary}
+                            />
                             <View style={{ flex: 1, minWidth: 0 }}>
                               <View style={styles.nameBadgeRow}>
                                 <Text
@@ -2287,7 +2394,7 @@ export function ChatListSheetModal({
                   style={[
                     styles.kpiCard,
                     {
-                      backgroundColor: colors.secondary,
+                      backgroundColor: subtleCardBg,
                       borderColor: colors.border,
                     },
                   ]}
@@ -2304,7 +2411,7 @@ export function ChatListSheetModal({
                           Collected
                         </Text>
                         <Text
-                          style={[styles.kpiValue, { color: "#16A34A" }]}
+                          style={[styles.kpiValue, { color: positiveInk }]}
                           numberOfLines={1}
                         >
                           {formatListAmountOrZero(
@@ -2331,7 +2438,13 @@ export function ChatListSheetModal({
                         <Text
                           style={[
                             styles.kpiValue,
-                            { color: colors.foreground },
+                            {
+                              color:
+                                list.remainingBalance === 0 &&
+                                list.totalCollected > 0
+                                  ? positiveInk
+                                  : colors.foreground,
+                            },
                           ]}
                           numberOfLines={1}
                         >
@@ -2354,7 +2467,9 @@ export function ChatListSheetModal({
                               name="calendar-outline"
                               size={13}
                               color={
-                                eventCountdown.isPast ? "#DC2626" : "#0D9488"
+                                eventCountdown.isPast
+                                  ? negativeInk
+                                  : countdownInk
                               }
                             />
                             <Text
@@ -2362,8 +2477,8 @@ export function ChatListSheetModal({
                                 styles.eventDateText,
                                 {
                                   color: eventCountdown.isPast
-                                    ? "#DC2626"
-                                    : "#0D9488",
+                                    ? negativeInk
+                                    : countdownInk,
                                 },
                               ]}
                             >
@@ -2423,7 +2538,7 @@ export function ChatListSheetModal({
                           >
                             {paidLabel}
                           </Text>
-                          <Text style={[styles.kpiValue, { color: "#16A34A" }]}>
+                          <Text style={[styles.kpiValue, { color: positiveInk }]}>
                             {list.paidCount}
                             {list.entries.length > 0 ? (
                               <Text
@@ -2458,7 +2573,7 @@ export function ChatListSheetModal({
                           >
                             {declinedLabel}
                           </Text>
-                          <Text style={[styles.kpiValue, { color: "#DC2626" }]}>
+                          <Text style={[styles.kpiValue, { color: negativeInk }]}>
                             {list.declinedCount}
                             {list.entries.length > 0 ? (
                               <Text
@@ -2496,7 +2611,7 @@ export function ChatListSheetModal({
                                 width: `${Math.round(
                                   (list.paidCount / list.entries.length) * 100,
                                 )}%`,
-                                backgroundColor: "#16A34A",
+                                backgroundColor: positiveBar,
                                 borderRadius: 0,
                               },
                             ]}
@@ -2511,7 +2626,7 @@ export function ChatListSheetModal({
                                   (list.declinedCount / list.entries.length) *
                                     100,
                                 )}%`,
-                                backgroundColor: "#DC2626",
+                                backgroundColor: negativeBar,
                                 borderRadius: 0,
                               },
                             ]}
@@ -2531,7 +2646,7 @@ export function ChatListSheetModal({
                         <Text
                           style={[
                             styles.kpiPct,
-                            { color: "#15803D" },
+                            { color: positiveInk },
                           ]}
                         >
                           {list.entries.length > 0
@@ -2553,7 +2668,7 @@ export function ChatListSheetModal({
                         >
                           {paidLabel}
                         </Text>
-                        <Text style={[styles.kpiValue, { color: "#16A34A" }]}>
+                        <Text style={[styles.kpiValue, { color: positiveInk }]}>
                           {list.paidCount}
                         </Text>
                       </View>
@@ -2572,7 +2687,7 @@ export function ChatListSheetModal({
                         >
                           {pendingLabel}
                         </Text>
-                        <Text style={[styles.kpiValue, { color: "#D97706" }]}>
+                        <Text style={[styles.kpiValue, { color: warningInk }]}>
                           {list.pendingCount}
                         </Text>
                       </View>
@@ -2593,7 +2708,7 @@ export function ChatListSheetModal({
                             width: `${Math.max(list.entries.length > 0 ? 4 : 0, list.progressPercent)}%`,
                             backgroundColor:
                               list.progressPercent >= 100
-                                ? "#16A34A"
+                                ? positiveBar
                                 : colors.primary,
                           },
                         ]}
@@ -2608,7 +2723,7 @@ export function ChatListSheetModal({
                     style={[
                       styles.rulesBox,
                       {
-                        backgroundColor: colors.background,
+                        backgroundColor: panelBg,
                         borderColor: colors.border,
                       },
                     ]}
@@ -2671,7 +2786,7 @@ export function ChatListSheetModal({
                     style={[
                       styles.formCard,
                       {
-                        backgroundColor: colors.background,
+                        backgroundColor: panelBg,
                         borderColor: colors.primary,
                       },
                     ]}
@@ -2787,13 +2902,15 @@ export function ChatListSheetModal({
                                 id: "paid" as const,
                                 label: paidLabel,
                                 icon: "checkmark-circle" as const,
-                                color: "#16A34A",
+                                color: positiveInk,
+                                bg: positiveSoftBg,
                               },
                               {
                                 id: "declined" as const,
                                 label: declinedLabel,
                                 icon: "close-circle" as const,
-                                color: "#DC2626",
+                                color: negativeInk,
+                                bg: negativeSoftBg,
                               },
                             ]
                           : [
@@ -2801,13 +2918,15 @@ export function ChatListSheetModal({
                                 id: "paid" as const,
                                 label: paidLabel,
                                 icon: "checkmark-circle" as const,
-                                color: "#16A34A",
+                                color: positiveInk,
+                                bg: positiveSoftBg,
                               },
                               {
                                 id: "pending" as const,
                                 label: pendingLabel,
                                 icon: "time-outline" as const,
-                                color: "#D97706",
+                                color: warningInk,
+                                bg: warningSoftBg,
                               },
                             ]
                       ).map((opt) => {
@@ -2819,9 +2938,7 @@ export function ChatListSheetModal({
                             style={[
                               styles.statusChoiceChip,
                               {
-                                backgroundColor: active
-                                  ? `${opt.color}20`
-                                  : colors.card,
+                                backgroundColor: active ? opt.bg : colors.card,
                                 borderColor: active ? opt.color : colors.border,
                               },
                             ]}
@@ -2898,9 +3015,11 @@ export function ChatListSheetModal({
                         ]}
                       >
                         {submitting ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
+                          <ActivityIndicator size="small" color={primaryInk} />
                         ) : (
-                          <Text style={styles.saveBtnText}>
+                          <Text
+                            style={[styles.saveBtnText, { color: primaryInk }]}
+                          >
                             {editingEntry ? "Save changes" : "Add to list"}
                           </Text>
                         )}
@@ -2965,7 +3084,7 @@ export function ChatListSheetModal({
                             style={[
                               styles.filterChipText,
                               {
-                                color: active ? "#FFFFFF" : colors.foreground,
+                                color: active ? primaryInk : colors.foreground,
                               },
                             ]}
                           >
@@ -3010,15 +3129,15 @@ export function ChatListSheetModal({
                         resolveAvatar?.(entry.userId) ||
                         entry.avatarUrl;
                       const pillColor = isPaid
-                        ? "#15803D"
+                        ? positiveInk
                         : isDeclined
-                          ? "#DC2626"
-                          : "#B45309";
+                          ? negativeInk
+                          : warningInk;
                       const pillBg = isPaid
-                        ? "rgba(22, 163, 74, 0.14)"
+                        ? positiveSoftBg
                         : isDeclined
-                          ? "rgba(220, 38, 38, 0.14)"
-                          : "rgba(245, 158, 11, 0.14)";
+                          ? negativeSoftBg
+                          : warningSoftBg;
 
                       return (
                         <View
@@ -3040,28 +3159,13 @@ export function ChatListSheetModal({
                             onPress={() => openEditForm(entry)}
                             style={styles.entryMainPress}
                           >
-                            {avatarUri ? (
-                              <Image
-                                source={{ uri: avatarUri }}
-                                style={styles.avatar}
-                              />
-                            ) : (
-                              <View
-                                style={[
-                                  styles.avatarFallback,
-                                  { backgroundColor: `${colors.primary}18` },
-                                ]}
-                              >
-                                <Text
-                                  style={[
-                                    styles.avatarInitial,
-                                    { color: colors.primary },
-                                  ]}
-                                >
-                                  {initialsOf(entry.name)}
-                                </Text>
-                              </View>
-                            )}
+                            <SheetAvatar
+                              uri={avatarUri}
+                              name={entry.name}
+                              size={34}
+                              fallbackBg={`${colors.primary}18`}
+                              initialColor={colors.primary}
+                            />
                             <View style={{ flex: 1, minWidth: 0 }}>
                               <Text
                                 style={[
@@ -3258,9 +3362,13 @@ export function ChatListSheetModal({
                     <Ionicons
                       name="checkmark-circle-outline"
                       size={17}
-                      color="#FFFFFF"
+                      color={primaryInk}
                     />
-                    <Text style={styles.footerPrimaryText}>Pay now</Text>
+                    <Text
+                      style={[styles.footerPrimaryText, { color: primaryInk }]}
+                    >
+                      Pay now
+                    </Text>
                   </Pressable>
                 ) : !myEntry ? (
                   <Pressable
@@ -3277,9 +3385,13 @@ export function ChatListSheetModal({
                     <Ionicons
                       name="person-add-outline"
                       size={17}
-                      color="#FFFFFF"
+                      color={primaryInk}
                     />
-                    <Text style={styles.footerPrimaryText}>Join group</Text>
+                    <Text
+                      style={[styles.footerPrimaryText, { color: primaryInk }]}
+                    >
+                      Join group
+                    </Text>
                   </Pressable>
                 ) : null}
 
@@ -3325,9 +3437,13 @@ export function ChatListSheetModal({
                     <Ionicons
                       name="person-add-outline"
                       size={17}
-                      color="#FFFFFF"
+                      color={primaryInk}
                     />
-                    <Text style={styles.footerPrimaryText}>Add person</Text>
+                    <Text
+                      style={[styles.footerPrimaryText, { color: primaryInk }]}
+                    >
+                      Add person
+                    </Text>
                   </Pressable>
                 </View>
               ) : null
@@ -3346,9 +3462,11 @@ export function ChatListSheetModal({
                   <Ionicons
                     name={myEntry ? "create-outline" : "person-add-outline"}
                     size={17}
-                    color="#FFFFFF"
+                    color={primaryInk}
                   />
-                  <Text style={styles.footerPrimaryText}>
+                  <Text
+                    style={[styles.footerPrimaryText, { color: primaryInk }]}
+                  >
                     {myEntry ? "Update my entry" : "Add me to list"}
                   </Text>
                 </Pressable>
@@ -3393,11 +3511,10 @@ const styles = StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: "flex-end",
-    backgroundColor: "rgba(0, 0, 0, 0.30)",
   },
   sheet: {
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     borderWidth: 1,
     borderBottomWidth: 0,
     paddingTop: 10,
@@ -3457,14 +3574,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     marginHorizontal: 18,
     marginBottom: 4,
-    borderRadius: 12,
-    padding: 3,
+    borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 3.5,
     gap: 3,
   },
   savingsTabBtn: {
     flex: 1,
-    height: 34,
-    borderRadius: 9,
+    height: 36,
+    borderRadius: 9.5,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 6,
@@ -3770,7 +3888,6 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   oneClickAddText: {
-    color: "#FFFFFF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
@@ -3941,14 +4058,13 @@ const styles = StyleSheet.create({
   saveBtn: {
     flex: 1,
     height: 44,
-    borderRadius: 12,
+    borderRadius: 999,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
   },
   saveBtnText: {
-    color: "#FFFFFF",
     fontSize: 13.5,
     fontFamily: "Inter_700Bold",
   },
@@ -4106,22 +4222,21 @@ const styles = StyleSheet.create({
   },
   footerPrimaryBtn: {
     flex: 1,
-    height: 44,
-    borderRadius: 13,
+    height: 46,
+    borderRadius: 999,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
   },
   footerPrimaryText: {
-    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_700Bold",
   },
   footerSecondaryBtn: {
-    height: 44,
-    paddingHorizontal: 14,
-    borderRadius: 13,
+    height: 46,
+    paddingHorizontal: 16,
+    borderRadius: 999,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",

@@ -34,7 +34,7 @@ import type { EventAnalyticsOverview } from "@/services/eventAnalyticsService";
 import { getEventInteractions } from "@/services/eventInteractionService";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const VIEWS_COLOR = "#00A3FF";
+const VIEWS_COLOR = "#F5B82E";
 
 interface OrganiserOverviewChartsProps {
   days: 7 | 14 | 30;
@@ -332,7 +332,7 @@ export function OrganiserOverviewCharts({
       ? selectedPost.clicks
       : (totals?.CLICK ?? 0) + (totals?.WEBSITE_CLICK ?? 0);
     const raw = [
-      { key: "views", label: "Views", value: views, color: "#00A3FF" },
+      { key: "views", label: "Views", value: views, color: "#F5B82E" },
       { key: "likes", label: "Likes", value: likes, color: "#F43F5E" },
       { key: "comments", label: "Comments", value: comments, color: "#EC4899" },
       { key: "saves", label: "Saves", value: saves, color: "#10B981" },
@@ -749,7 +749,7 @@ export function OrganiserOverviewCharts({
         ) : (
           <View style={styles.topFiveList}>
             {allPosts.topFive.map((item, idx) => {
-              const paletteColors = ["#00A3FF", "#38BDF8", "#8B5CF6", "#10B981", "#F59E0B"];
+              const paletteColors = ["#F5B82E", "#FACC15", "#8B5CF6", "#10B981", "#F59E0B"];
               const barColor = paletteColors[idx % paletteColors.length];
               return (
                 <PostPerformanceRow

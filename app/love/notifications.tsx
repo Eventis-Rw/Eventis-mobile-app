@@ -15,7 +15,7 @@ import {
   View,
 } from "react-native";
 
-import { notificationPalette } from "@/constants/colors";
+import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
 import { type LoveActivityType } from "@/context/FindLoveDemoContext";
 import {
   notificationTimeLabel,
@@ -70,11 +70,8 @@ function actionLabelFor(entry: LoveNotification): string | null {
 
 /** FindLove notifications page matching Eventis's notification experience with FindLove pink accents. */
 export default function LoveNotificationsScreen() {
-  const { scheme } = useTheme();
-  const palette = notificationPalette[scheme];
-  const baseColors = useColors();
-  const colors = { ...baseColors, card: palette.surface, border: palette.border };
-  const unreadRowBg = scheme === "dark" ? palette.unread : "#FDF2F8";
+  const colors = useColors();
+  const unreadRowBg = "rgba(255, 31, 107, 0.11)";
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const { getProfileById } = useLoveProfiles();
@@ -157,13 +154,14 @@ export default function LoveNotificationsScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      {/* Fixed Header Bar matching Eventis Notifications */}
+      <LoveAtmosphere />
+      {/* Translucent Atmospheric Header Bar */}
       <View
         style={[
           styles.header,
           {
             paddingTop: insets.top + 8,
-            backgroundColor: palette.surface,
+            backgroundColor: "transparent",
             borderColor: colors.border,
           },
         ]}

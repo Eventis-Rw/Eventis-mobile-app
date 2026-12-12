@@ -1,4 +1,5 @@
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialIcons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -24,11 +25,12 @@ import { ScreenShareViewer } from "@/components/call/ScreenShareViewer";
 import { BroadcastVideo } from "@/components/live/BroadcastVideo";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
-import type {
-  AddCallContact,
-  CallContextValue,
-  CameraFacingMode,
-  GroupCallParticipant,
+import {
+  MAX_GROUP_CALL_PARTICIPANTS,
+  type AddCallContact,
+  type CallContextValue,
+  type CameraFacingMode,
+  type GroupCallParticipant,
 } from "@/context/CallContext";
 import { useChat } from "@/context/ChatContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -36,15 +38,15 @@ import { useColors } from "@/hooks/useColors";
 import type { ChatContact } from "@/services/chatService";
 
 function initialsOf(name: string) {
-  return (
-    name
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((part) => part.charAt(0))
-      .join("")
-      .toUpperCase() || "?"
-  );
+  const parts = name
+    .replace(/^@+/, "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0].charAt(0)}${parts[parts.length - 1].charAt(0)}`.toUpperCase();
+  }
+  return parts[0]?.charAt(0).toUpperCase() || "?";
 }
 
 export function CallOverlay({
@@ -84,17 +86,27 @@ export function CallOverlay({
     winHeight -
       insets.top -
       Math.max(insets.bottom, 16) -
-      (isLandscape ? 190 : call?.isPreview ? 320 : 275),
+      (isLandscape
+        ? 180
+        : call?.isGroup
+          ? call?.isPreview
+            ? 248
+            : 204
+          : call?.isPreview
+            ? 320
+            : 275),
   );
-  const gridMaxWidth = Math.min(winWidth - 36, isLandscape ? 540 : 380);
+  const gridMaxWidth = Math.min(winWidth - 40, isLandscape ? 580 : 412);
   const dockMaxWidth = Math.min(winWidth - 28, isLandscape ? 460 : 396);
   const tileHeights = useMemo(
     () => ({
-      solo: Math.round(Math.min(230, Math.max(170, stageHeight * 0.56))),
-      duo: Math.round(Math.min(196, Math.max(148, stageHeight * 0.48))),
-      grid: Math.round(Math.min(158, Math.max(122, stageHeight * 0.38))),
-      trioBottom: Math.round(Math.min(126, Math.max(100, stageHeight * 0.30))),
-      compact: Math.round(Math.min(126, Math.max(104, stageHeight * 0.30))),
+      solo: Math.round(Math.min(286, Math.max(198, stageHeight * 0.66))),
+      duo: Math.round(Math.min(252, Math.max(174, stageHeight * 0.58))),
+      grid: Math.round(Math.min(184, Math.max(136, stageHeight * 0.43))),
+      trioBottom: Math.round(Math.min(150, Math.max(116, stageHeight * 0.35))),
+      compact: Math.round(Math.min(142, Math.max(112, stageHeight * 0.31))),
+      dense3: Math.round(Math.min(126, Math.max(98, stageHeight * 0.26))),
+      dense4: Math.round(Math.min(102, Math.max(82, stageHeight * 0.21))),
     }),
     [stageHeight],
   );
@@ -121,6 +133,7 @@ export function CallOverlay({
   const [screenZoom, setScreenZoom] = useState(1);
   const [screenZoomResetSignal, setScreenZoomResetSignal] = useState(0);
   const [groupScreenExpanded, setGroupScreenExpanded] = useState(false);
+  const [peerAvatarFailed, setPeerAvatarFailed] = useState(false);
 
   const acceptPulse = useRef(new Animated.Value(1)).current;
   const ringPulse = useRef(new Animated.Value(0)).current;
@@ -191,6 +204,7 @@ export function CallOverlay({
     setScreenFitMode("contain");
     setScreenZoom(1);
     setGroupScreenExpanded(false);
+    setPeerAvatarFailed(false);
     miniBaseY.current = 0;
     miniOffsetY.setValue(0);
   }, [call?.id, miniOffsetY]);
@@ -356,8 +370,22 @@ export function CallOverlay({
         return [...remotes, local];
       }
     }
+    // For larger calls (7–32 people), float active speakers to the top so whoever is speaking stays visible in row 1.
+    if (merged.length >= 7) {
+      return [...merged].sort((a, b) => {
+        if (a.isSpeaking !== b.isSpeaking) return a.isSpeaking ? -1 : 1;
+        if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
+        return 0;
+      });
+    }
     return merged;
   }, [groupParticipants, invitedContacts]);
+
+  const currentCallCount = Math.max(
+    displayedParticipants.length,
+    call?.isGroup ? 1 : 2,
+  );
+  const atGroupLimit = currentCallCount >= MAX_GROUP_CALL_PARTICIPANTS;
 
   const currentPeerContactId = useMemo(() => {
     if (!call || call.isGroup) return null;
@@ -441,6 +469,7 @@ export function CallOverlay({
   const avatar =
     call.peerAvatar ||
     (conversation ? getContact(conversation.contactId)?.avatarUrl : undefined);
+  const showPeerAvatar = Boolean(avatar && !peerAvatarFailed);
   const initials = initialsOf(call.peerName);
 
   const isFindLove = call.service === "FINDLOVE";
@@ -450,9 +479,14 @@ export function CallOverlay({
       ? "#F0599A"
       : "#DB2777"
     : colors.primary;
-  const gradientColors: readonly [string, string, string] = isDark
-    ? [colors.background, colors.card, colors.background]
-    : [colors.background, colors.secondary, colors.background];
+  const brandOnAccent = isFindLove ? "#FFFFFF" : "#141108";
+  const gradientColors: readonly [string, string, string] = isFindLove
+    ? isDark
+      ? [colors.background, colors.card, colors.background]
+      : [colors.background, colors.secondary, colors.background]
+    : isDark
+      ? ["#0B0A08", "#17130B", "#08080A"]
+      : [colors.background, colors.secondary, colors.background];
 
   const video = call.type === "VIDEO";
   const ringing = call.status === "RINGING";
@@ -506,53 +540,27 @@ export function CallOverlay({
     rotateIcon: boolean;
   } = isGroup
     ? { label: "Leave call", icon: "exit-outline", rotateIcon: false }
-    : ringing || !connected
-      ? { label: "Cancel call", icon: "call", rotateIcon: true }
-      : video
-        ? { label: "End video call", icon: "call", rotateIcon: true }
-        : { label: "End voice call", icon: "call", rotateIcon: true };
+    : { label: "End call", icon: "call", rotateIcon: true };
   const showAmbientPhoto = Boolean(
     avatar && !showDirectVideo && !showGroupStage && !isScreenSharing,
   );
 
   const onMedia = showDirectVideo || showExpandedGroupScreen;
-  const heroFg = onMedia || isDark ? "#FFFFFF" : colors.foreground;
-  const heroMuted = onMedia
-    ? "rgba(255,255,255,0.85)"
-    : isDark
-      ? "rgba(255,255,255,0.72)"
-      : colors.mutedForeground;
-  const pillBg = onMedia
-    ? "rgba(0,0,0,0.52)"
-    : isDark
-      ? "rgba(255,255,255,0.1)"
-      : colors.card;
-  const pillBorder = onMedia
-    ? "rgba(255,255,255,0.22)"
-    : isDark
-      ? "rgba(255,255,255,0.14)"
-      : colors.border;
-  const headerBtnBg = onMedia
-    ? "rgba(0,0,0,0.48)"
-    : isDark
-      ? "rgba(255,255,255,0.12)"
-      : colors.secondary;
-  const headerBtnBorder = onMedia
-    ? "rgba(255,255,255,0.18)"
-    : isDark
-      ? "rgba(255,255,255,0.14)"
-      : colors.border;
-  const headerBtnIcon = onMedia || isDark ? "#FFFFFF" : colors.foreground;
-  const dockBg = isDark
-    ? "rgba(20, 20, 22, 0.88)"
-    : "rgba(255, 255, 255, 0.94)";
-  const dockBorder = isDark ? "rgba(255,255,255,0.12)" : colors.border;
-  const dockFg = isDark ? "rgba(255,255,255,0.9)" : colors.foreground;
-  const utilIdleBg = isDark ? "rgba(255,255,255,0.12)" : colors.secondary;
-  const utilIdleBorder = isDark ? "rgba(255,255,255,0.14)" : colors.border;
-  const utilIdleIcon = isDark ? "#FFFFFF" : colors.foreground;
-  const utilActiveBg = isDark ? "#FFFFFF" : colors.foreground;
-  const utilActiveIcon = isDark ? "#111113" : colors.background;
+  const heroFg = "#FFFFFF";
+  const heroMuted = onMedia ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.68)";
+  const pillBg = onMedia ? "rgba(0,0,0,0.52)" : "rgba(255,255,255,0.08)";
+  const pillBorder = onMedia ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.12)";
+  const headerBtnBg = onMedia ? "rgba(0,0,0,0.48)" : "rgba(255,255,255,0.10)";
+  const headerBtnBorder = onMedia ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.14)";
+  const headerBtnIcon = "#FFFFFF";
+  const dockBg = "rgba(20, 20, 25, 0.92)";
+  const dockBorder = "rgba(255, 255, 255, 0.10)";
+  const dockFg = "rgba(255,255,255,0.9)";
+  const utilIdleBg = "rgba(255,255,255,0.09)";
+  const utilIdleBorder = "rgba(255,255,255,0.12)";
+  const utilIdleIcon = "#FFFFFF";
+  const utilActiveBg = isFindLove ? "#FFFFFF" : brandAccent;
+  const utilActiveIcon = isFindLove ? "#111113" : brandOnAccent;
 
   const statusText = call.error
     ? call.error
@@ -576,7 +584,7 @@ export function CallOverlay({
 
   const statusDotColor = call.error
     ? "#EF4444"
-    : connected || incoming || peerRinging
+    : connected
       ? "#22C55E"
       : brandAccent;
 
@@ -615,15 +623,7 @@ export function CallOverlay({
     }
   };
 
-  const avatarSize = isCompact ? 122 : 148;
-  const ringPulseScale = ringPulse.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 1.38],
-  });
-  const ringPulseOpacity = ringPulse.interpolate({
-    inputRange: [0, 0.25, 1],
-    outputRange: [0.42, 0.28, 0],
-  });
+  const avatarSize = isCompact ? 128 : 156;
 
   // Minimized non-blocking floating call bar so the user can chat & scroll freely while on a call.
   if (minimized && !incoming) {
@@ -654,7 +654,7 @@ export function CallOverlay({
               callStyles.minimizedPill,
               {
                 backgroundColor: isDark
-                  ? "rgba(18, 24, 34, 0.96)"
+                  ? "rgba(14, 14, 18, 0.96)"
                   : "rgba(15, 23, 42, 0.94)",
                 borderColor: isScreenSharing
                   ? brandAccent
@@ -683,20 +683,21 @@ export function CallOverlay({
                 </View>
               ) : (
                 <View style={callStyles.minimizedAvatarWrap}>
-                  {avatar ? (
+                  {showPeerAvatar ? (
                     <Image
-                      source={{ uri: avatar }}
+                      source={{ uri: avatar! }}
                       style={callStyles.minimizedAvatar}
                       resizeMode="cover"
+                      onError={() => setPeerAvatarFailed(true)}
                     />
                   ) : (
                     <View
                       style={[
                         callStyles.minimizedAvatar,
-                        { backgroundColor: brandAccent },
+                        { backgroundColor: "#1C1C22" },
                       ]}
                     >
-                      <Text style={callStyles.minimizedInitials}>
+                      <Text style={[callStyles.minimizedInitials, { color: "#FFFFFF" }]}>
                         {initials}
                       </Text>
                     </View>
@@ -725,7 +726,7 @@ export function CallOverlay({
                       />
                       <Text
                         numberOfLines={1}
-                        style={[callStyles.minimizedStatus, { color: "#38BDF8" }]}
+                        style={[callStyles.minimizedStatus, { color: "#F5B82E" }]}
                       >
                         Sharing
                       </Text>
@@ -748,7 +749,7 @@ export function CallOverlay({
                       numberOfLines={1}
                       style={[
                         callStyles.minimizedStatus,
-                        { color: call.error ? "#FCA5A5" : "#BAE6FD" },
+                        { color: call.error ? "#FCA5A5" : brandAccent },
                       ]}
                     >
                       {statusText}
@@ -772,7 +773,7 @@ export function CallOverlay({
                     { opacity: pressed ? 0.78 : 1 },
                   ]}
                 >
-                  <Ionicons name="stop-circle-outline" size={14} color="#FFFFFF" />
+                  <MaterialIcons name="stop-screen-share" size={15} color="#FFFFFF" />
                   <Text style={callStyles.minimizedStopShareText}>Stop</Text>
                 </Pressable>
               ) : null}
@@ -785,8 +786,8 @@ export function CallOverlay({
                   callStyles.minimizedActionBtn,
                   {
                     backgroundColor: muted
-                      ? "#FFFFFF"
-                      : "rgba(255,255,255,0.14)",
+                      ? utilActiveBg
+                      : "rgba(255,255,255,0.12)",
                     opacity:
                       ringing && !localStream && !groupRoom && !call.isPreview
                         ? 0.4
@@ -799,7 +800,7 @@ export function CallOverlay({
                 <Ionicons
                   name={muted ? "mic-off" : "mic"}
                   size={16}
-                  color={muted ? "#0F172A" : "#FFFFFF"}
+                  color={muted ? utilActiveIcon : "#FFFFFF"}
                 />
               </Pressable>
 
@@ -844,30 +845,8 @@ export function CallOverlay({
         if (!incoming) setMinimized(true);
       }}
     >
-      <View style={[callStyles.screen, { backgroundColor: colors.background }]}>
-        {/* Brand-themed gradient base */}
-        <LinearGradient colors={gradientColors} style={StyleSheet.absoluteFill} />
-
-        {/* Subtle blurred ambient backdrop when peer has a photo (keeps header & avatar crisp) */}
-        {showAmbientPhoto && avatar ? (
-          <>
-            <Image
-              source={{ uri: avatar }}
-              blurRadius={28}
-              style={[StyleSheet.absoluteFill, { opacity: isDark ? 0.32 : 0.16 }]}
-              resizeMode="cover"
-            />
-            <LinearGradient
-              colors={
-                isDark
-                  ? ["rgba(0,0,0,0.68)", "rgba(0,0,0,0.48)", "rgba(0,0,0,0.82)"]
-                  : ["rgba(240,244,250,0.84)", "rgba(240,244,250,0.72)", "rgba(240,244,250,0.92)"]
-              }
-              style={StyleSheet.absoluteFill}
-              pointerEvents="none"
-            />
-          </>
-        ) : null}
+      <View style={[callStyles.screen, { backgroundColor: "#08080A" }]}>
+        {/* Clean single-color obsidian call canvas — no gradient blobs or zoomed ambient photo */}
 
         {/* Hidden Web audio element for 1-on-1 voice-only WebRTC streams on web */}
         {Platform.OS === "web" && !isGroup && remoteStream && !showDirectVideo && (
@@ -890,26 +869,41 @@ export function CallOverlay({
               style={StyleSheet.absoluteFill}
             />
           ) : (
-            <LinearGradient
-              colors={
-                facingMode === "user"
-                  ? ["#27272A", "#18181B", "#09090B"]
-                  : ["#14532D", "#18181B", "#09090B"]
-              }
+            <View
               style={[
                 StyleSheet.absoluteFill,
-                { alignItems: "center", justifyContent: "center", gap: 8 },
+                {
+                  backgroundColor: "#08080A",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 12,
+                },
               ]}
             >
-              <Ionicons
-                name={facingMode === "user" ? "person" : "image-outline"}
-                size={56}
-                color="rgba(255,255,255,0.85)"
-              />
-              <Text style={[callStyles.pipPreviewLabel, { fontSize: 15 }]}>
-                {facingMode === "user" ? "Your front camera" : "Your back camera"}
-              </Text>
-            </LinearGradient>
+              <View style={callStyles.selfFullPreviewAvatar}>
+                {user?.avatarUrl ? (
+                  <Image
+                    source={{ uri: user.avatarUrl }}
+                    style={StyleSheet.absoluteFill}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <Text style={callStyles.selfFullPreviewInitials}>
+                    {initialsOf(user?.username || user?.businessName || "You")}
+                  </Text>
+                )}
+              </View>
+              <View style={callStyles.selfFullPreviewChip}>
+                <Ionicons
+                  name="videocam-outline"
+                  size={14}
+                  color={brandAccent}
+                />
+                <Text style={callStyles.selfFullPreviewChipText}>
+                  {facingMode === "user" ? "Front camera" : "Back camera"}
+                </Text>
+              </View>
+            </View>
           )
         ) : showExpandedGroupScreen && activeGroupScreenSharer?.participant ? (
           <ScreenShareViewer
@@ -1013,13 +1007,14 @@ export function CallOverlay({
             )}
 
             <View style={callStyles.headerIdentityCenter}>
-              <View style={callStyles.encryptedRow}>
+              {/* Whisper-quiet borderless encryption trust line */}
+              <View style={callStyles.encryptedLine}>
                 <Ionicons
                   name="lock-closed"
-                  size={10}
-                  color={heroMuted}
+                  size={10.5}
+                  color="rgba(255, 255, 255, 0.46)"
                 />
-                <Text style={[callStyles.encryptedText, { color: heroMuted }]}>
+                <Text style={callStyles.encryptedText}>
                   End-to-end encrypted
                 </Text>
               </View>
@@ -1060,7 +1055,7 @@ export function CallOverlay({
                   <Text
                     style={[
                       callStyles.headerStatusText,
-                      { color: isDark || onMedia ? "#FCA5A5" : "#DC2626" },
+                      { color: "#FCA5A5" },
                     ]}
                     numberOfLines={1}
                   >
@@ -1092,13 +1087,15 @@ export function CallOverlay({
                       { color: heroMuted },
                     ]}
                   >
-                    {statusText}
+                    {showGroupStage
+                      ? `${statusText} · ${displayedParticipants.length} in call`
+                      : statusText}
                   </Text>
                 )}
               </View>
             </View>
 
-            {canAddPeople ? (
+            {!incoming && (showGroupStage || video) && canAddPeople ? (
               <Pressable
                 onPress={() => {
                   setAddNotice(null);
@@ -1106,7 +1103,7 @@ export function CallOverlay({
                   setAddSheetOpen(true);
                 }}
                 accessibilityRole="button"
-                accessibilityLabel="Add people to call"
+                accessibilityLabel="Add participant to call"
                 style={({ pressed }) => [
                   callStyles.topCircleBtn,
                   {
@@ -1118,7 +1115,7 @@ export function CallOverlay({
               >
                 <Ionicons
                   name="person-add-outline"
-                  size={18}
+                  size={19}
                   color={headerBtnIcon}
                 />
               </Pressable>
@@ -1223,7 +1220,7 @@ export function CallOverlay({
                     <Text
                       style={[
                         callStyles.previewChipText,
-                        { color: activeTab ? "#FFFFFF" : heroFg },
+                        { color: activeTab ? brandOnAccent : heroFg },
                       ]}
                     >
                       {tab.label}
@@ -1244,13 +1241,13 @@ export function CallOverlay({
                   ? `Switch back to ${call.peerName}'s video`
                   : "View your video full screen"
               }
-              style={[
+              style={({ pressed }) => [
                 callStyles.pipContainer,
                 {
-                  top: insets.top + (call.isPreview ? 126 : 92),
-                  width: isCompact ? 86 : 100,
-                  height: isCompact ? 122 : 142,
-                  borderColor: `${brandAccent}88`,
+                  top: insets.top + (call.isPreview ? 124 : 84),
+                  width: isCompact ? 88 : 104,
+                  height: isCompact ? 124 : 148,
+                  transform: [{ scale: pressed ? 0.96 : 1 }],
                 },
               ]}
             >
@@ -1263,40 +1260,17 @@ export function CallOverlay({
                     style={StyleSheet.absoluteFill}
                   />
                 ) : (
-                  <LinearGradient
-                    colors={["#1E293B", "#0F172A"]}
-                    style={callStyles.pipPreviewPlaceholder}
-                  >
-                    {avatar ? (
+                  <View style={callStyles.pipPreviewPlaceholder}>
+                    {showPeerAvatar ? (
                       <Image
-                        source={{ uri: avatar }}
-                        style={{
-                          width: 44,
-                          height: 44,
-                          borderRadius: 22,
-                          marginBottom: 4,
-                        }}
+                        source={{ uri: avatar! }}
+                        style={callStyles.pipAvatarImg}
                         resizeMode="cover"
+                        onError={() => setPeerAvatarFailed(true)}
                       />
                     ) : (
-                      <View
-                        style={{
-                          width: 44,
-                          height: 44,
-                          borderRadius: 22,
-                          backgroundColor: brandAccent,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          marginBottom: 4,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: "#FFFFFF",
-                            fontSize: 16,
-                            fontFamily: "Inter_700Bold",
-                          }}
-                        >
+                      <View style={callStyles.pipAvatarFallback}>
+                        <Text style={callStyles.pipAvatarInitials}>
                           {initials}
                         </Text>
                       </View>
@@ -1305,9 +1279,9 @@ export function CallOverlay({
                       numberOfLines={1}
                       style={callStyles.pipPreviewLabel}
                     >
-                      {call.peerName}
+                      {call.peerName.split(" ")[0]}
                     </Text>
-                  </LinearGradient>
+                  </View>
                 )
               ) : localStream ? (
                 <CallMediaView
@@ -1318,25 +1292,59 @@ export function CallOverlay({
                   style={StyleSheet.absoluteFill}
                 />
               ) : (
-                <LinearGradient
-                  colors={
-                    facingMode === "user"
-                      ? ["#27272A", "#18181B"]
-                      : ["#14532D", "#18181B"]
-                  }
-                  style={callStyles.pipPreviewPlaceholder}
-                >
-                  <Ionicons
-                    name={facingMode === "user" ? "person" : "image-outline"}
-                    size={26}
-                    color="rgba(255,255,255,0.85)"
-                  />
+                <View style={callStyles.pipPreviewPlaceholder}>
+                  {user?.avatarUrl ? (
+                    <Image
+                      source={{ uri: user.avatarUrl }}
+                      style={callStyles.pipAvatarImg}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View style={callStyles.pipAvatarFallback}>
+                      <Text style={callStyles.pipAvatarInitials}>
+                        {initialsOf(user?.username || user?.businessName || "You")}
+                      </Text>
+                    </View>
+                  )}
                   <Text style={callStyles.pipPreviewLabel}>
-                    {facingMode === "user" ? "You (Front)" : "You (Back)"}
+                    {facingMode === "user" ? "Front" : "Back"}
                   </Text>
-                </LinearGradient>
+                </View>
               )}
+              {canFlipCamera ? (
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    void flipCamera();
+                  }}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Flip camera"
+                  style={({ pressed }) => [
+                    callStyles.pipCameraFlipBtn,
+                    { opacity: pressed ? 0.72 : 1 },
+                  ]}
+                >
+                  <BlurView
+                    intensity={42}
+                    tint="dark"
+                    experimentalBlurMethod="dimezisBlurView"
+                    style={StyleSheet.absoluteFill}
+                  />
+                  <Ionicons
+                    name="camera-reverse-outline"
+                    size={13}
+                    color="#FFFFFF"
+                  />
+                </Pressable>
+              ) : null}
               <View style={callStyles.pipFlipBadge}>
+                <BlurView
+                  intensity={42}
+                  tint="dark"
+                  experimentalBlurMethod="dimezisBlurView"
+                  style={StyleSheet.absoluteFill}
+                />
                 <Ionicons
                   name={
                     showSelfFullScreen
@@ -1359,7 +1367,7 @@ export function CallOverlay({
                   <Animated.View
                     style={[callStyles.livePulseDot, { opacity: sharePulse }]}
                   />
-                  <Ionicons name="desktop-outline" size={13} color="#38BDF8" />
+                  <MaterialIcons name="screen-share" size={14} color="#F5B82E" />
                   <Text style={callStyles.screenShareBadgeText} numberOfLines={1}>
                     {activeScreenSharerName} is sharing
                   </Text>
@@ -1373,7 +1381,7 @@ export function CallOverlay({
                   accessibilityLabel="Reset screen zoom"
                   style={callStyles.screenControlPill}
                 >
-                  <Ionicons name="search-outline" size={12} color="#38BDF8" />
+                  <Ionicons name="search-outline" size={12} color="#F5B82E" />
                   <Text style={callStyles.screenControlPillText}>
                     {screenZoom.toFixed(1)}× · Reset
                   </Text>
@@ -1431,7 +1439,7 @@ export function CallOverlay({
                     { opacity: pressed ? 0.8 : 1 },
                   ]}
                 >
-                  <Ionicons name="stop-circle-outline" size={14} color="#FFFFFF" />
+                  <MaterialIcons name="stop-screen-share" size={15} color="#FFFFFF" />
                   <Text style={callStyles.screenShareStopPillText}>
                     Sharing · Stop
                   </Text>
@@ -1468,7 +1476,7 @@ export function CallOverlay({
                           { backgroundColor: `${brandAccent}24`, borderColor: `${brandAccent}55` },
                         ]}
                       >
-                        <Ionicons name="desktop-outline" size={24} color={brandAccent} />
+                        <MaterialIcons name="screen-share" size={24} color={brandAccent} />
                       </View>
                       <View style={callStyles.selfShareLiveRow}>
                         <Animated.View
@@ -1487,7 +1495,7 @@ export function CallOverlay({
                           { opacity: pressed ? 0.82 : 1 },
                         ]}
                       >
-                        <Ionicons name="stop-circle-outline" size={16} color="#FFFFFF" />
+                        <MaterialIcons name="stop-screen-share" size={16} color="#FFFFFF" />
                         <Text style={callStyles.selfShareStopText}>Stop sharing</Text>
                       </Pressable>
                     </View>
@@ -1527,70 +1535,93 @@ export function CallOverlay({
                 </View>
               ) : null}
 
-              <View style={[callStyles.groupGrid, { maxWidth: gridMaxWidth }]}>
-                {displayedParticipants.map((member, index) => {
-                  const total = displayedParticipants.length;
-                  const layoutMode:
-                    | "solo"
-                    | "duo"
-                    | "trioBottom"
-                    | "grid"
-                    | "compact" =
-                    total === 1
-                      ? "solo"
-                      : total === 2
-                        ? "duo"
-                        : total === 3 && index === 2
-                          ? "trioBottom"
-                          : total >= 5
-                            ? "compact"
-                            : "grid";
-                  const tileHeight =
-                    layoutMode === "solo"
-                      ? tileHeights.solo
-                      : layoutMode === "duo"
-                        ? tileHeights.duo
-                        : layoutMode === "trioBottom"
-                          ? tileHeights.trioBottom
-                          : layoutMode === "compact"
-                            ? tileHeights.compact
-                            : tileHeights.grid;
-                  return (
-                    <GroupParticipantTile
-                      key={member.id}
-                      member={member}
-                      video={video}
-                      revision={groupRevision}
-                      accent={brandAccent}
-                      isDark={isDark}
-                      tileBg={colors.card}
-                      tileBorder={colors.border}
-                      layoutMode={layoutMode}
-                      tileHeight={tileHeight}
-                      avatarUrl={
-                        member.avatarUrl ||
-                        (member.isLocal
-                          ? user?.avatarUrl || undefined
-                          : getContact(member.id)?.avatarUrl)
-                      }
-                    />
-                  );
-                })}
-              </View>
+              {(() => {
+                const total = displayedParticipants.length;
+                const cols =
+                  total <= 1 ? 1 : total <= 6 ? 2 : total <= 12 ? 3 : 4;
+                const gridGap = cols >= 4 ? 6 : cols === 3 || total >= 5 ? 8 : 10;
+                const baseTileWidth =
+                  cols === 1
+                    ? Math.round(gridMaxWidth * 0.84)
+                    : Math.floor((gridMaxWidth - gridGap * (cols - 1)) / cols);
+                return (
+                  <View
+                    style={[
+                      callStyles.groupGrid,
+                      {
+                        width: gridMaxWidth,
+                        gap: gridGap,
+                        justifyContent:
+                          cols === 1 ? "center" : "flex-start",
+                      },
+                    ]}
+                  >
+                    {displayedParticipants.map((member, index) => {
+                      const layoutMode: GroupTileLayoutMode =
+                        total === 1
+                          ? "solo"
+                          : total === 2
+                            ? "duo"
+                            : total === 3 && index === 2
+                              ? "trioBottom"
+                              : total <= 4
+                                ? "grid"
+                                : total <= 6
+                                  ? "compact"
+                                  : total <= 12
+                                    ? "dense3"
+                                    : "dense4";
+                      const tileWidth =
+                        layoutMode === "trioBottom"
+                          ? gridMaxWidth
+                          : baseTileWidth;
+                      const tileHeight =
+                        layoutMode === "solo"
+                          ? tileHeights.solo
+                          : layoutMode === "duo"
+                            ? tileHeights.duo
+                            : layoutMode === "trioBottom"
+                              ? tileHeights.trioBottom
+                              : layoutMode === "grid"
+                                ? tileHeights.grid
+                                : layoutMode === "compact"
+                                  ? tileHeights.compact
+                                  : layoutMode === "dense3"
+                                    ? tileHeights.dense3
+                                    : tileHeights.dense4;
+                      return (
+                        <GroupParticipantTile
+                          key={member.id}
+                          member={member}
+                          video={video}
+                          revision={groupRevision}
+                          accent={brandAccent}
+                          accentInk={brandOnAccent}
+                          layoutMode={layoutMode}
+                          tileWidth={tileWidth}
+                          tileHeight={tileHeight}
+                          avatarUrl={
+                            member.avatarUrl ||
+                            (member.isLocal
+                              ? user?.avatarUrl || undefined
+                              : getContact(member.id)?.avatarUrl)
+                          }
+                        />
+                      );
+                    })}
+                  </View>
+                );
+              })()}
 
               {displayedParticipants.length === 1 ? (
                 <View style={callStyles.waitingRow}>
-                  <Ionicons
-                    name="radio-outline"
-                    size={15}
-                    color={colors.mutedForeground}
-                  />
-                  <Text
+                  <Animated.View
                     style={[
-                      callStyles.waitingBannerText,
-                      { color: colors.mutedForeground },
+                      callStyles.waitingPulseDot,
+                      { opacity: sharePulse },
                     ]}
-                  >
+                  />
+                  <Text style={callStyles.waitingBannerText}>
                     {invitedNames.length
                       ? `Waiting for ${invitedNames.join(", ")} to join…`
                       : "Waiting for others to join…"}
@@ -1604,10 +1635,8 @@ export function CallOverlay({
                 style={[
                   callStyles.selfShareCard,
                   {
-                    backgroundColor: isDark
-                      ? "rgba(24, 24, 27, 0.86)"
-                      : "rgba(255, 255, 255, 0.92)",
-                    borderColor: `${brandAccent}55`,
+                    backgroundColor: "#141419",
+                    borderColor: "rgba(245, 184, 46, 0.30)",
                   },
                 ]}
               >
@@ -1615,17 +1644,17 @@ export function CallOverlay({
                   style={[
                     callStyles.selfShareIconRing,
                     {
-                      backgroundColor: `${brandAccent}20`,
-                      borderColor: `${brandAccent}55`,
+                      backgroundColor: "rgba(245, 184, 46, 0.14)",
+                      borderColor: "rgba(245, 184, 46, 0.38)",
                     },
                   ]}
                 >
-                  <Ionicons name="desktop-outline" size={30} color={brandAccent} />
+                  <MaterialIcons name="screen-share" size={28} color={brandAccent} />
                 </View>
                 <Text
                   style={[
                     callStyles.selfShareTitle,
-                    { color: colors.foreground },
+                    { color: "#FFFFFF" },
                   ]}
                 >
                   You’re sharing your screen
@@ -1633,7 +1662,7 @@ export function CallOverlay({
                 <Text
                   style={[
                     callStyles.selfShareSub,
-                    { color: colors.mutedForeground },
+                    { color: "rgba(255, 255, 255, 0.62)" },
                   ]}
                 >
                   Everything on your display is visible to {call.peerName}. Minimize to switch apps.
@@ -1646,8 +1675,8 @@ export function CallOverlay({
                     style={({ pressed }) => [
                       callStyles.selfShareMinBtn,
                       {
-                        backgroundColor: colors.secondary,
-                        borderColor: colors.border,
+                        backgroundColor: "#1F1F26",
+                        borderColor: "rgba(255, 255, 255, 0.10)",
                         opacity: pressed ? 0.78 : 1,
                       },
                     ]}
@@ -1655,12 +1684,12 @@ export function CallOverlay({
                     <Ionicons
                       name="chevron-down"
                       size={16}
-                      color={colors.foreground}
+                      color="#FFFFFF"
                     />
                     <Text
                       style={[
                         callStyles.selfShareMinText,
-                        { color: colors.foreground },
+                        { color: "#FFFFFF" },
                       ]}
                     >
                       Minimize
@@ -1675,8 +1704,8 @@ export function CallOverlay({
                       { opacity: pressed ? 0.82 : 1 },
                     ]}
                   >
-                    <Ionicons
-                      name="stop-circle-outline"
+                    <MaterialIcons
+                      name="stop-screen-share"
                       size={16}
                       color="#FFFFFF"
                     />
@@ -1690,68 +1719,40 @@ export function CallOverlay({
               <View
                 style={[
                   callStyles.avatarStage,
-                  { width: avatarSize + 64, height: avatarSize + 64 },
+                  { width: avatarSize, height: avatarSize },
                 ]}
               >
-                {ringing ? (
-                  <Animated.View
-                    pointerEvents="none"
-                    style={[
-                      callStyles.avatarPulseRing,
-                      {
-                        width: avatarSize + 18,
-                        height: avatarSize + 18,
-                        borderRadius: (avatarSize + 18) / 2,
-                        borderColor: statusDotColor,
-                        opacity: ringPulseOpacity,
-                        transform: [{ scale: ringPulseScale }],
-                      },
-                    ]}
-                  />
-                ) : null}
-
                 <View
                   style={[
-                    callStyles.avatarOuterRing,
+                    callStyles.avatarCircle,
                     {
-                      borderColor: connected
-                        ? "rgba(34, 197, 94, 0.52)"
-                        : `${brandAccent}55`,
-                      backgroundColor: connected
-                        ? "rgba(34, 197, 94, 0.1)"
-                        : `${brandAccent}14`,
-                      borderRadius: (avatarSize + 18) / 2,
+                      width: avatarSize,
+                      height: avatarSize,
+                      borderRadius: avatarSize / 2,
+                      backgroundColor: "#18181E",
                     },
                   ]}
                 >
-                  <View
-                    style={[
-                      callStyles.avatarCircle,
-                      {
-                        backgroundColor: brandAccent,
-                        width: avatarSize,
-                        height: avatarSize,
-                        borderRadius: avatarSize / 2,
-                      },
-                    ]}
-                  >
-                    {avatar ? (
-                      <Image
-                        source={{ uri: avatar }}
-                        style={StyleSheet.absoluteFill}
-                        resizeMode="cover"
-                      />
-                    ) : (
+                  {showPeerAvatar ? (
+                    <Image
+                      source={{ uri: avatar! }}
+                      style={StyleSheet.absoluteFill}
+                      resizeMode="cover"
+                      onError={() => setPeerAvatarFailed(true)}
+                    />
+                  ) : (
+                    <View style={[StyleSheet.absoluteFill, callStyles.avatarMonogramWrap]}>
                       <Text
                         style={[
                           callStyles.initials,
-                          isCompact && { fontSize: 38 },
+                          { color: "#FFFFFF" },
+                          isCompact && { fontSize: 40 },
                         ]}
                       >
                         {initials}
                       </Text>
-                    )}
-                  </View>
+                    </View>
+                  )}
                 </View>
               </View>
             </View>
@@ -1807,25 +1808,158 @@ export function CallOverlay({
                     </Pressable>
                   </Animated.View>
                   <Text style={[callStyles.incomingLabel, { color: heroFg }]}>
-                    {isGroup ? "Join" : "Accept"}
+                    {isGroup ? "Join" : "Answer"}
                   </Text>
                 </View>
               </View>
+            ) : showGroupStage || video ? (
+              <View style={callStyles.groupGlassDock}>
+                <BlurView
+                  intensity={56}
+                  tint="dark"
+                  experimentalBlurMethod="dimezisBlurView"
+                  style={StyleSheet.absoluteFill}
+                />
+                <View style={callStyles.groupGlassDockRow}>
+                  <CallUtilityButton
+                    label="Speaker"
+                    icon={
+                      speakerEnabled ? "volume-high" : "volume-medium-outline"
+                    }
+                    active={speakerEnabled}
+                    compact={isCompact}
+                    circleSizeOverride={isCompact ? 46 : 52}
+                    iconSizeOverride={isCompact ? 20 : 22}
+                    labelSizeOverride={10.5}
+                    idleBg="rgba(255, 255, 255, 0.08)"
+                    idleBorder="rgba(255, 255, 255, 0.13)"
+                    idleIcon={utilIdleIcon}
+                    activeBg={utilActiveBg}
+                    activeIcon={utilActiveIcon}
+                    labelColor={dockFg}
+                    onPress={() => void toggleSpeaker()}
+                  />
+
+                  <CallUtilityButton
+                    label={muted ? "Unmute" : "Mute"}
+                    icon={muted ? "mic-off" : "mic-outline"}
+                    active={muted}
+                    compact={isCompact}
+                    circleSizeOverride={isCompact ? 46 : 52}
+                    iconSizeOverride={isCompact ? 20 : 22}
+                    labelSizeOverride={10.5}
+                    idleBg="rgba(255, 255, 255, 0.08)"
+                    idleBorder="rgba(255, 255, 255, 0.13)"
+                    idleIcon={utilIdleIcon}
+                    activeBg={utilActiveBg}
+                    activeIcon={utilActiveIcon}
+                    labelColor={dockFg}
+                    disabled={
+                      ringing && !localStream && !groupRoom && !call.isPreview
+                    }
+                    onPress={toggleMute}
+                  />
+
+                  <CallUtilityButton
+                    label={
+                      video ? (cameraEnabled ? "Camera" : "Cam off") : "Video"
+                    }
+                    icon={
+                      video
+                        ? cameraEnabled
+                          ? "videocam"
+                          : "videocam-off-outline"
+                        : "videocam-outline"
+                    }
+                    active={video && !cameraEnabled}
+                    compact={isCompact}
+                    circleSizeOverride={isCompact ? 46 : 52}
+                    iconSizeOverride={isCompact ? 20 : 22}
+                    labelSizeOverride={10.5}
+                    idleBg="rgba(255, 255, 255, 0.08)"
+                    idleBorder="rgba(255, 255, 255, 0.13)"
+                    idleIcon={utilIdleIcon}
+                    activeBg={utilActiveBg}
+                    activeIcon={utilActiveIcon}
+                    labelColor={dockFg}
+                    disabled={
+                      video
+                        ? ringing &&
+                          !localStream &&
+                          !groupRoom &&
+                          !call.isPreview
+                        : !connected && !call.isPreview
+                    }
+                    onPress={() => void toggleCamera()}
+                  />
+
+                  <CallUtilityButton
+                    label={isScreenSharing ? "Stop" : "Share"}
+                    materialIcon={
+                      isScreenSharing ? "stop-screen-share" : "screen-share"
+                    }
+                    active={isScreenSharing}
+                    compact={isCompact}
+                    circleSizeOverride={isCompact ? 46 : 52}
+                    iconSizeOverride={isCompact ? 20 : 22}
+                    labelSizeOverride={10.5}
+                    idleBg="rgba(255, 255, 255, 0.08)"
+                    idleBorder="rgba(255, 255, 255, 0.13)"
+                    idleIcon={utilIdleIcon}
+                    activeBg={brandAccent}
+                    activeIcon={brandOnAccent}
+                    labelColor={dockFg}
+                    disabled={!connected && !call.isPreview}
+                    onPress={() => {
+                      if (isScreenSharing) {
+                        void stopScreenShare();
+                      } else {
+                        setSharePromptOpen(true);
+                      }
+                    }}
+                  />
+
+                  <Pressable
+                    onPress={() => void endCall()}
+                    accessibilityRole="button"
+                    accessibilityLabel="End call"
+                    style={({ pressed }) => [
+                      callStyles.utilitySlot,
+                      {
+                        gap: 5,
+                        opacity: pressed ? 0.82 : 1,
+                        transform: [{ scale: pressed ? 0.93 : 1 }],
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        callStyles.groupEndCircle,
+                        isCompact && callStyles.groupEndCircleCompact,
+                      ]}
+                    >
+                      <Ionicons
+                        name="call"
+                        size={isCompact ? 20 : 22}
+                        color="#FFFFFF"
+                        style={{ transform: [{ rotate: "135deg" }] }}
+                      />
+                    </View>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        callStyles.utilityLabel,
+                        { color: dockFg, fontSize: 10.5 },
+                      ]}
+                    >
+                      End
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
             ) : (
-              <View
-                style={[
-                  callStyles.activeDockCard,
-                  {
-                    maxWidth: dockMaxWidth,
-                    backgroundColor: dockBg,
-                    borderColor: dockBorder,
-                    paddingTop: isCompact ? 12 : 15,
-                    paddingBottom: isCompact ? 11 : 13,
-                    gap: isCompact ? 12 : 15,
-                  },
-                ]}
-              >
-                {/* Symmetrical utility actions row */}
+              <View style={callStyles.activeDockGrid}>
+                {/* Row 1: Core audio & video controls (3 columns) */}
                 <View style={callStyles.utilityRow}>
                   <CallUtilityButton
                     label="Speaker"
@@ -1845,7 +1979,7 @@ export function CallOverlay({
 
                   <CallUtilityButton
                     label={muted ? "Unmute" : "Mute"}
-                    icon={muted ? "mic-off" : "mic"}
+                    icon={muted ? "mic-off" : "mic-outline"}
                     active={muted}
                     compact={isCompact}
                     idleBg={utilIdleBg}
@@ -1866,7 +2000,7 @@ export function CallOverlay({
                       video
                         ? cameraEnabled
                           ? "videocam"
-                          : "videocam-off"
+                          : "videocam-off-outline"
                         : "videocam-outline"
                     }
                     active={video && !cameraEnabled}
@@ -1884,30 +2018,15 @@ export function CallOverlay({
                     }
                     onPress={() => void toggleCamera()}
                   />
+                </View>
 
-                  {video ? (
-                    <CallUtilityButton
-                      label="Flip"
-                      icon="camera-reverse-outline"
-                      compact={isCompact}
-                      idleBg={utilIdleBg}
-                      idleBorder={utilIdleBorder}
-                      idleIcon={utilIdleIcon}
-                      activeBg={utilActiveBg}
-                      activeIcon={utilActiveIcon}
-                      labelColor={dockFg}
-                      disabled={!canFlipCamera}
-                      onPress={() => void flipCamera()}
-                    />
-                  ) : null}
-
+                {/* Row 2: Secondary call controls (3 columns — single Add button, no duplicate) */}
+                <View style={callStyles.utilityRow}>
                   {showShareInDock ? (
                     <CallUtilityButton
                       label={isScreenSharing ? "Stop" : "Share"}
-                      icon={
-                        isScreenSharing
-                          ? "stop-circle-outline"
-                          : "desktop-outline"
+                      materialIcon={
+                        isScreenSharing ? "stop-screen-share" : "screen-share"
                       }
                       active={isScreenSharing}
                       compact={isCompact}
@@ -1915,7 +2034,7 @@ export function CallOverlay({
                       idleBorder={utilIdleBorder}
                       idleIcon={utilIdleIcon}
                       activeBg={brandAccent}
-                      activeIcon="#FFFFFF"
+                      activeIcon={brandOnAccent}
                       labelColor={dockFg}
                       disabled={!connected && !call.isPreview}
                       onPress={() => {
@@ -1926,9 +2045,11 @@ export function CallOverlay({
                         }
                       }}
                     />
-                  ) : null}
+                  ) : (
+                    <View style={callStyles.utilitySpacer} />
+                  )}
 
-                  {showAddInDock ? (
+                  {canAddPeople ? (
                     <CallUtilityButton
                       label="Add"
                       icon="person-add-outline"
@@ -1945,46 +2066,65 @@ export function CallOverlay({
                         setAddSheetOpen(true);
                       }}
                     />
-                  ) : null}
+                  ) : (
+                    <View style={callStyles.utilitySpacer} />
+                  )}
+
+                  {video ? (
+                    <CallUtilityButton
+                      label="Flip"
+                      icon="camera-reverse-outline"
+                      compact={isCompact}
+                      idleBg={utilIdleBg}
+                      idleBorder={utilIdleBorder}
+                      idleIcon={utilIdleIcon}
+                      activeBg={utilActiveBg}
+                      activeIcon={utilActiveIcon}
+                      labelColor={dockFg}
+                      disabled={!canFlipCamera}
+                      onPress={() => void flipCamera()}
+                    />
+                  ) : (
+                    <CallUtilityButton
+                      label="Chat"
+                      icon="chatbubble-outline"
+                      compact={isCompact}
+                      idleBg={utilIdleBg}
+                      idleBorder={utilIdleBorder}
+                      idleIcon={utilIdleIcon}
+                      activeBg={utilActiveBg}
+                      activeIcon={utilActiveIcon}
+                      labelColor={dockFg}
+                      onPress={() => setMinimized(true)}
+                    />
+                  )}
                 </View>
 
-                {/* Prominent context-aware End / Leave / Cancel gradient pill */}
+                {/* Row 3: Centered iconic End Call button */}
                 <View style={callStyles.endRow}>
                   <Pressable
                     onPress={() => void endCall()}
                     accessibilityRole="button"
                     accessibilityLabel={endAction.label}
                     style={({ pressed }) => [
-                      callStyles.endCallPillWrap,
+                      callStyles.endCallCircle,
+                      isCompact && callStyles.endCallCircleCompact,
                       {
-                        height: isCompact ? 50 : 54,
-                        opacity: pressed ? 0.88 : 1,
-                        transform: [{ scale: pressed ? 0.975 : 1 }],
+                        opacity: pressed ? 0.85 : 1,
+                        transform: [{ scale: pressed ? 0.94 : 1 }],
                       },
                     ]}
                   >
-                    <LinearGradient
-                      colors={["#FF4B5C", "#DC2626"]}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 1 }}
-                      style={callStyles.endCallPill}
-                    >
-                      <View style={callStyles.endCallIconBubble}>
-                        <Ionicons
-                          name={endAction.icon}
-                          size={20}
-                          color="#FFFFFF"
-                          style={
-                            endAction.rotateIcon
-                              ? { transform: [{ rotate: "135deg" }] }
-                              : undefined
-                          }
-                        />
-                      </View>
-                      <Text style={callStyles.endCallText} numberOfLines={1}>
-                        {endAction.label}
-                      </Text>
-                    </LinearGradient>
+                    <Ionicons
+                      name={endAction.icon}
+                      size={isCompact ? 26 : 29}
+                      color="#FFFFFF"
+                      style={
+                        endAction.rotateIcon
+                          ? { transform: [{ rotate: "135deg" }] }
+                          : undefined
+                      }
+                    />
                   </Pressable>
                 </View>
               </View>
@@ -1999,7 +2139,7 @@ export function CallOverlay({
           )}
         </View>
 
-        {/* Clean centered Screen Share Confirmation Dialog (elevated above call controls, no nested Modal for iOS safety) */}
+        {/* Clean centered Screen Share / Switch-to-Video Dialog (elevated above call controls, no nested Modal for iOS safety) */}
         {sharePromptOpen ? (
           <View style={callStyles.shareDialogOverlay} pointerEvents="auto">
             <Pressable
@@ -2007,29 +2147,22 @@ export function CallOverlay({
               onPress={() => setSharePromptOpen(false)}
               accessibilityLabel="Cancel screen sharing"
             />
-            <View
-              style={[
-                callStyles.shareDialogCard,
-                {
-                  backgroundColor: isDark ? "#1C1C1F" : colors.card,
-                  borderColor: isDark ? "rgba(255,255,255,0.12)" : colors.border,
-                },
-              ]}
-            >
-              <Text
-                style={[callStyles.sharePromptTitle, { color: colors.foreground }]}
-              >
-                Share screen?
+            <View style={callStyles.shareDialogCard}>
+              <BlurView
+                intensity={52}
+                tint="dark"
+                experimentalBlurMethod="dimezisBlurView"
+                style={StyleSheet.absoluteFill}
+              />
+              <Text style={callStyles.sharePromptTitle}>
+                {video ? "Share screen?" : "Switch to video call?"}
               </Text>
-              <Text
-                style={[
-                  callStyles.sharePromptBody,
-                  { color: colors.mutedForeground },
-                ]}
-              >
-                Everything on your screen will be visible to{" "}
-                {isGroup ? "everyone in this call" : call.peerName}, including
-                notifications.
+              <Text style={callStyles.sharePromptBody}>
+                {video
+                  ? `Everything on your screen will be visible to ${
+                      isGroup ? "everyone in this call" : call.peerName
+                    }, including notifications.`
+                  : "To share your screen, switch this call from audio to video first."}
               </Text>
               <View style={callStyles.sharePromptActions}>
                 <Pressable
@@ -2038,30 +2171,22 @@ export function CallOverlay({
                   accessibilityLabel="Cancel"
                   style={({ pressed }) => [
                     callStyles.shareCancelBtn,
-                    {
-                      backgroundColor: isDark
-                        ? "rgba(255,255,255,0.08)"
-                        : colors.secondary,
-                      opacity: pressed ? 0.75 : 1,
-                    },
+                    { opacity: pressed ? 0.75 : 1 },
                   ]}
                 >
-                  <Text
-                    style={[
-                      callStyles.shareCancelText,
-                      { color: colors.foreground },
-                    ]}
-                  >
-                    Cancel
-                  </Text>
+                  <Text style={callStyles.shareCancelText}>Cancel</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => {
                     setSharePromptOpen(false);
-                    void toggleScreenShare();
+                    if (!video) {
+                      void toggleCamera();
+                    } else {
+                      void toggleScreenShare();
+                    }
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel="Share screen"
+                  accessibilityLabel={video ? "Share screen" : "Switch to video"}
                   style={({ pressed }) => [
                     callStyles.shareStartBtn,
                     {
@@ -2070,7 +2195,9 @@ export function CallOverlay({
                     },
                   ]}
                 >
-                  <Text style={callStyles.shareStartText}>Share</Text>
+                  <Text style={[callStyles.shareStartText, { color: brandOnAccent }]}>
+                    {video ? "Share" : "Switch to video"}
+                  </Text>
                 </Pressable>
               </View>
             </View>
@@ -2092,8 +2219,8 @@ export function CallOverlay({
               style={[
                 callStyles.addSheetCard,
                 {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
+                  backgroundColor: "#121216",
+                  borderColor: "rgba(255, 255, 255, 0.10)",
                   maxHeight: Math.min(winHeight * 0.78, 560),
                   paddingBottom: Math.max(insets.bottom, 14) + 10,
                 },
@@ -2102,21 +2229,21 @@ export function CallOverlay({
               <View
                 style={[
                   callStyles.addSheetHandle,
-                  { backgroundColor: colors.border },
+                  { backgroundColor: "rgba(255, 255, 255, 0.20)" },
                 ]}
               />
 
               <View style={callStyles.addSheetHeader}>
                 <View style={callStyles.addSheetHeaderCopy}>
                   <Text
-                    style={[callStyles.addSheetTitle, { color: colors.foreground }]}
+                    style={[callStyles.addSheetTitle, { color: "#FFFFFF" }]}
                   >
                     Add to call
                   </Text>
                   <Text
                     style={[
                       callStyles.addSheetSubtitle,
-                      { color: colors.mutedForeground },
+                      { color: "rgba(255, 255, 255, 0.56)" },
                     ]}
                   >
                     Invite someone to join this {video ? "video" : "voice"} call
@@ -2130,12 +2257,12 @@ export function CallOverlay({
                   style={({ pressed }) => [
                     callStyles.addSheetCloseBtn,
                     {
-                      backgroundColor: colors.secondary,
+                      backgroundColor: "#1E1E26",
                       opacity: pressed ? 0.72 : 1,
                     },
                   ]}
                 >
-                  <Ionicons name="close" size={18} color={colors.foreground} />
+                  <Ionicons name="close" size={18} color="#FFFFFF" />
                 </Pressable>
               </View>
 
@@ -2144,10 +2271,10 @@ export function CallOverlay({
                 <Text
                   style={[
                     callStyles.inCallStripLabel,
-                    { color: colors.mutedForeground },
+                    { color: "rgba(255, 255, 255, 0.46)" },
                   ]}
                 >
-                  In this call
+                  In this call · {currentCallCount} / {MAX_GROUP_CALL_PARTICIPANTS}
                 </Text>
                 <ScrollView
                   horizontal
@@ -2190,8 +2317,8 @@ export function CallOverlay({
                         style={[
                           callStyles.inCallChip,
                           {
-                            backgroundColor: colors.secondary,
-                            borderColor: colors.border,
+                            backgroundColor: "#1A1A22",
+                            borderColor: "rgba(255, 255, 255, 0.08)",
                           },
                         ]}
                       >
@@ -2201,9 +2328,7 @@ export function CallOverlay({
                             {
                               backgroundColor: member.isLocal
                                 ? brandAccent
-                                : isDark
-                                  ? "#27272A"
-                                  : "#D4D4D8",
+                                : "#262630",
                             },
                           ]}
                         >
@@ -2217,10 +2342,9 @@ export function CallOverlay({
                               style={[
                                 callStyles.inCallChipInitials,
                                 {
-                                  color:
-                                    member.isLocal || isDark
-                                      ? "#FFFFFF"
-                                      : "#18181B",
+                                  color: member.isLocal
+                                    ? brandOnAccent
+                                    : "#FFFFFF",
                                 },
                               ]}
                             >
@@ -2232,7 +2356,7 @@ export function CallOverlay({
                           numberOfLines={1}
                           style={[
                             callStyles.inCallChipName,
-                            { color: colors.foreground },
+                            { color: "#FFFFFF" },
                           ]}
                         >
                           {member.name.split(" ")[0]}
@@ -2242,7 +2366,7 @@ export function CallOverlay({
                             callStyles.inCallChipDot,
                             {
                               backgroundColor: member.isRinging
-                                ? "#F59E0B"
+                                ? "#F5B82E"
                                 : "#22C55E",
                             },
                           ]}
@@ -2256,22 +2380,25 @@ export function CallOverlay({
               <View
                 style={[
                   callStyles.addSearchBox,
-                  { backgroundColor: colors.input, borderColor: colors.border },
+                  {
+                    backgroundColor: "#1A1A22",
+                    borderColor: "rgba(255, 255, 255, 0.08)",
+                  },
                 ]}
               >
                 <Ionicons
                   name="search-outline"
                   size={18}
-                  color={colors.mutedForeground}
+                  color="rgba(255, 255, 255, 0.48)"
                 />
                 <TextInput
                   value={addSearch}
                   onChangeText={setAddSearch}
                   placeholder="Search contacts or Eventis users..."
-                  placeholderTextColor={colors.mutedForeground}
+                  placeholderTextColor="rgba(255, 255, 255, 0.42)"
                   style={[
                     callStyles.addSearchInput,
-                    { color: colors.foreground },
+                    { color: "#FFFFFF" },
                   ]}
                   autoCorrect={false}
                 />
@@ -2282,21 +2409,37 @@ export function CallOverlay({
                     <Ionicons
                       name="close-circle"
                       size={18}
-                      color={colors.mutedForeground}
+                      color="rgba(255, 255, 255, 0.48)"
                     />
                   </Pressable>
                 ) : null}
               </View>
 
-              {addNotice ? (
+              {atGroupLimit ? (
+                <View
+                  style={[
+                    callStyles.addNoticeRow,
+                    { backgroundColor: "rgba(245, 184, 46, 0.14)" },
+                  ]}
+                >
+                  <Ionicons
+                    name="people-outline"
+                    size={16}
+                    color={brandAccent}
+                  />
+                  <Text style={[callStyles.addNoticeText, { color: "#FFFFFF" }]}>
+                    Group call limit reached ({MAX_GROUP_CALL_PARTICIPANTS} / {MAX_GROUP_CALL_PARTICIPANTS})
+                  </Text>
+                </View>
+              ) : addNotice ? (
                 <View
                   style={[
                     callStyles.addNoticeRow,
                     {
                       backgroundColor:
                         addNoticeTone === "error"
-                          ? "rgba(239, 68, 68, 0.14)"
-                          : `${brandAccent}16`,
+                          ? "rgba(239, 68, 68, 0.16)"
+                          : "rgba(245, 184, 46, 0.14)",
                     },
                   ]}
                 >
@@ -2307,7 +2450,7 @@ export function CallOverlay({
                         : "checkmark-circle"
                     }
                     size={16}
-                    color={addNoticeTone === "error" ? "#EF4444" : brandAccent}
+                    color={addNoticeTone === "error" ? "#FCA5A5" : brandAccent}
                   />
                   <Text
                     style={[
@@ -2315,8 +2458,8 @@ export function CallOverlay({
                       {
                         color:
                           addNoticeTone === "error"
-                            ? "#EF4444"
-                            : colors.foreground,
+                            ? "#FCA5A5"
+                            : "#FFFFFF",
                       },
                     ]}
                   >
@@ -2328,14 +2471,14 @@ export function CallOverlay({
               <FlatList
                 data={addableContacts}
                 keyExtractor={(item) => item.id}
-                keyboardShouldPersistTaps="handled"
+                keyboardShouldPersistTaps="always"
                 style={callStyles.addList}
                 showsVerticalScrollIndicator={false}
                 ListEmptyComponent={
                   <Text
                     style={[
                       callStyles.addEmptyText,
-                      { color: colors.mutedForeground },
+                      { color: "rgba(255, 255, 255, 0.48)" },
                     ]}
                   >
                     {addSearch.trim()
@@ -2359,13 +2502,13 @@ export function CallOverlay({
                     <View
                       style={[
                         callStyles.addRow,
-                        { borderBottomColor: colors.border },
+                        { borderBottomColor: "rgba(255, 255, 255, 0.06)" },
                       ]}
                     >
                       <View
                         style={[
                           callStyles.addAvatar,
-                          { backgroundColor: colors.secondary },
+                          { backgroundColor: "#1E1E26" },
                         ]}
                       >
                         {item.avatarUrl ? (
@@ -2377,7 +2520,7 @@ export function CallOverlay({
                           <Text
                             style={[
                               callStyles.addAvatarText,
-                              { color: colors.foreground },
+                              { color: "#FFFFFF" },
                             ]}
                           >
                             {initialsOf(item.name)}
@@ -2389,7 +2532,7 @@ export function CallOverlay({
                           numberOfLines={1}
                           style={[
                             callStyles.addRowName,
-                            { color: colors.foreground },
+                            { color: "#FFFFFF" },
                           ]}
                         >
                           {item.name}
@@ -2399,7 +2542,7 @@ export function CallOverlay({
                             numberOfLines={1}
                             style={[
                               callStyles.addRowSub,
-                              { color: colors.mutedForeground },
+                              { color: "rgba(255, 255, 255, 0.50)" },
                             ]}
                           >
                             {item.phone}
@@ -2407,21 +2550,30 @@ export function CallOverlay({
                         ) : null}
                       </View>
                       <Pressable
-                        disabled={alreadyIn || isRingingInvite || Boolean(addBusyId)}
+                        disabled={
+                          alreadyIn ||
+                          isRingingInvite ||
+                          atGroupLimit ||
+                          Boolean(addBusyId)
+                        }
                         onPress={() => void handleInvitePerson(item)}
                         style={({ pressed }) => [
                           callStyles.addActionBtn,
                           {
                             backgroundColor:
-                              alreadyIn || isRingingInvite
-                                ? colors.secondary
+                              alreadyIn || isRingingInvite || atGroupLimit
+                                ? "#1E1E26"
                                 : brandAccent,
-                            opacity: pressed ? 0.78 : 1,
+                            opacity: atGroupLimit && !alreadyIn && !isRingingInvite
+                              ? 0.45
+                              : pressed
+                                ? 0.78
+                                : 1,
                           },
                         ]}
                       >
                         {busy ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
+                          <ActivityIndicator size="small" color={brandOnAccent} />
                         ) : alreadyIn ? (
                           <View style={callStyles.addActionInner}>
                             <Ionicons
@@ -2432,7 +2584,7 @@ export function CallOverlay({
                             <Text
                               style={[
                                 callStyles.addActionBtnText,
-                                { color: colors.mutedForeground },
+                                { color: "rgba(255, 255, 255, 0.62)" },
                               ]}
                             >
                               In call
@@ -2444,7 +2596,7 @@ export function CallOverlay({
                             <Text
                               style={[
                                 callStyles.addActionBtnText,
-                                { color: colors.foreground },
+                                { color: "#F5B82E" },
                               ]}
                             >
                               Ringing
@@ -2452,8 +2604,8 @@ export function CallOverlay({
                           </View>
                         ) : (
                           <View style={callStyles.addActionInner}>
-                            <Ionicons name="add" size={16} color="#FFFFFF" />
-                            <Text style={callStyles.addActionBtnText}>Add</Text>
+                            <Ionicons name="add" size={16} color={brandOnAccent} />
+                            <Text style={[callStyles.addActionBtnText, { color: brandOnAccent }]}>Add</Text>
                           </View>
                         )}
                       </Pressable>
@@ -2468,7 +2620,7 @@ export function CallOverlay({
                   style={({ pressed }) => [
                     callStyles.addDoneBtn,
                     {
-                      backgroundColor: colors.foreground,
+                      backgroundColor: brandAccent,
                       opacity: pressed ? 0.85 : 1,
                     },
                   ]}
@@ -2476,7 +2628,7 @@ export function CallOverlay({
                   <Text
                     style={[
                       callStyles.addDoneBtnText,
-                      { color: colors.background },
+                      { color: brandOnAccent },
                     ]}
                   >
                     Back to call ({Math.max(displayedParticipants.length, 2)})
@@ -2491,15 +2643,23 @@ export function CallOverlay({
   );
 }
 
+type GroupTileLayoutMode =
+  | "solo"
+  | "duo"
+  | "trioBottom"
+  | "grid"
+  | "compact"
+  | "dense3"
+  | "dense4";
+
 function GroupParticipantTile({
   member,
   video,
   revision,
   accent,
-  isDark,
-  tileBg,
-  tileBorder,
+  accentInk,
   layoutMode,
+  tileWidth,
   tileHeight,
   avatarUrl,
 }: {
@@ -2507,139 +2667,204 @@ function GroupParticipantTile({
   video: boolean;
   revision: number;
   accent: string;
-  isDark: boolean;
-  tileBg: string;
-  tileBorder: string;
-  layoutMode: "solo" | "duo" | "trioBottom" | "grid" | "compact";
+  accentInk: string;
+  layoutMode: GroupTileLayoutMode;
+  tileWidth: number;
   tileHeight: number;
   avatarUrl?: string;
 }) {
-  const hasVisualMedia = Boolean(
-    (video && member.hasVideo && member.participant) || avatarUrl,
-  );
-  const isCompactAvatar =
-    layoutMode === "trioBottom" || layoutMode === "compact" || tileHeight <= 132;
-  const tileSizeStyle =
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [avatarUrl]);
+
+  const isDense = layoutMode === "dense3" || layoutMode === "dense4";
+  const isUltraDense = layoutMode === "dense4";
+  const hasLiveVideo = Boolean(video && member.hasVideo && member.participant);
+  const showAvatarPhoto = Boolean(avatarUrl && !avatarFailed);
+  const avatarSize =
     layoutMode === "solo"
-      ? callStyles.groupTileSolo
+      ? 96
       : layoutMode === "duo"
-        ? callStyles.groupTileDuo
-        : layoutMode === "trioBottom"
-          ? callStyles.groupTileTrioBottom
-          : layoutMode === "compact"
-            ? callStyles.groupTileCompact
-            : callStyles.groupTilePair;
+        ? 80
+        : layoutMode === "grid"
+          ? 70
+          : layoutMode === "dense4"
+            ? 38
+            : layoutMode === "dense3"
+              ? 48
+              : 56;
+  const initialsFontSize =
+    layoutMode === "solo"
+      ? 32
+      : layoutMode === "duo"
+        ? 27
+        : layoutMode === "grid"
+          ? 23
+          : layoutMode === "dense4"
+            ? 14
+            : layoutMode === "dense3"
+              ? 17
+              : 19;
+  const tileRadius = isUltraDense ? 16 : layoutMode === "dense3" ? 20 : 24;
+  const displayName = isDense ? member.name.split(" ")[0] : member.name;
+
+  const showStatusBadge = !member.isRinging && (member.isMuted || member.isSpeaking);
 
   return (
     <View
       style={[
         callStyles.groupTile,
-        tileSizeStyle,
-        { height: tileHeight },
-        !isDark && callStyles.groupTileLightShadow,
         {
-          backgroundColor: tileBg,
+          width: tileWidth,
+          height: tileHeight,
+          borderRadius: tileRadius,
+          backgroundColor: "#141419",
           borderColor: member.isSpeaking
-            ? "#22C55E"
+            ? accent
             : member.isRinging
-              ? `${accent}66`
-              : tileBorder,
-          borderWidth: member.isSpeaking ? 1.75 : StyleSheet.hairlineWidth,
-          opacity: member.isRinging ? 0.92 : 1,
+              ? "rgba(245, 184, 46, 0.36)"
+              : "rgba(255, 255, 255, 0.08)",
+          borderWidth: member.isSpeaking ? 2 : 1,
+          opacity: member.isRinging ? 0.90 : 1,
         },
       ]}
     >
-      {video && member.hasVideo && member.participant ? (
-        <BroadcastVideo participant={member.participant} revision={revision} />
-      ) : avatarUrl ? (
+      {hasLiveVideo && member.participant ? (
         <>
-          <Image
-            source={{ uri: avatarUrl }}
-            style={StyleSheet.absoluteFill}
-            resizeMode="cover"
-          />
+          <BroadcastVideo participant={member.participant} revision={revision} />
           <LinearGradient
-            colors={["transparent", "rgba(0,0,0,0.68)"]}
+            colors={["transparent", "rgba(0, 0, 0, 0.64)"]}
             style={callStyles.groupTileScrim}
             pointerEvents="none"
           />
         </>
       ) : (
-        <View style={callStyles.groupAvatarWrap}>
+        <View
+          style={[
+            callStyles.groupAvatarWrap,
+            isDense && { paddingBottom: isUltraDense ? 14 : 16 },
+          ]}
+        >
           <View
             style={[
               callStyles.groupAvatarCircle,
-              isCompactAvatar && callStyles.groupAvatarCircleCompact,
               {
-                backgroundColor: member.isLocal
-                  ? accent
-                  : isDark
-                    ? "#27272A"
-                    : "#71717A",
+                width: avatarSize,
+                height: avatarSize,
+                borderRadius: avatarSize / 2,
+                backgroundColor: "#1F1F27",
               },
             ]}
           >
-            <Text
-              style={[
-                callStyles.groupAvatarInitials,
-                isCompactAvatar && callStyles.groupAvatarInitialsCompact,
-              ]}
-            >
-              {initialsOf(member.name)}
-            </Text>
+            {showAvatarPhoto ? (
+              <Image
+                source={{ uri: avatarUrl! }}
+                style={StyleSheet.absoluteFill}
+                resizeMode="cover"
+                onError={() => setAvatarFailed(true)}
+              />
+            ) : (
+              <Text
+                style={[
+                  callStyles.groupAvatarInitials,
+                  { fontSize: initialsFontSize },
+                ]}
+              >
+                {initialsOf(member.name)}
+              </Text>
+            )}
           </View>
         </View>
       )}
 
       {member.isRinging ? (
-        <View style={callStyles.groupRingingTopBadge}>
-          <View style={callStyles.ringingSmallDot} />
-          <Text style={callStyles.groupRingingTopText}>Ringing…</Text>
-        </View>
-      ) : null}
-
-      <View style={callStyles.groupTileFooter}>
-        <Text
-          numberOfLines={1}
+        <View
           style={[
-            callStyles.groupTileName,
-            {
-              backgroundColor: hasVisualMedia
-                ? "rgba(0,0,0,0.56)"
-                : isDark
-                  ? "rgba(255,255,255,0.09)"
-                  : "rgba(0,0,0,0.06)",
-              color: hasVisualMedia || isDark ? "#FFFFFF" : "#18181B",
+            callStyles.groupRingingTopBadge,
+            isDense && {
+              top: 6,
+              left: 6,
+              paddingHorizontal: isUltraDense ? 5 : 7,
+              paddingVertical: 2.5,
             },
           ]}
         >
-          {member.name}
-        </Text>
-        {!member.isRinging ? (
+          <View style={callStyles.ringingSmallDot} />
+          {!isUltraDense ? (
+            <Text
+              style={[
+                callStyles.groupRingingTopText,
+                isDense && { fontSize: 9.5 },
+              ]}
+            >
+              Ringing…
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      <View
+        style={[
+          callStyles.groupTileFooter,
+          isDense && {
+            left: isUltraDense ? 5 : 7,
+            right: isUltraDense ? 5 : 7,
+            bottom: isUltraDense ? 5 : 7,
+            gap: 4,
+          },
+        ]}
+      >
+        <View
+          style={[
+            callStyles.groupTileNamePill,
+            isDense && {
+              paddingHorizontal: isUltraDense ? 6 : 7,
+              paddingVertical: isUltraDense ? 2.5 : 3,
+            },
+            {
+              backgroundColor: hasLiveVideo
+                ? "rgba(10, 10, 14, 0.66)"
+                : "rgba(255, 255, 255, 0.07)",
+            },
+          ]}
+        >
+          <Text
+            numberOfLines={1}
+            style={[
+              callStyles.groupTileNameText,
+              isDense && { fontSize: isUltraDense ? 10 : 11 },
+            ]}
+          >
+            {displayName}
+          </Text>
+        </View>
+
+        {showStatusBadge ? (
           <View
             style={[
               callStyles.groupMicBadge,
-              {
-                backgroundColor: member.isMuted
-                  ? "rgba(239,68,68,0.88)"
-                  : member.isSpeaking
-                    ? "rgba(34,197,94,0.92)"
-                    : hasVisualMedia
-                      ? "rgba(0,0,0,0.54)"
-                      : isDark
-                        ? "rgba(255,255,255,0.14)"
-                        : "rgba(0,0,0,0.12)",
+              isDense && {
+                width: isUltraDense ? 18 : 20,
+                height: isUltraDense ? 18 : 20,
+                borderRadius: isUltraDense ? 9 : 10,
               },
+              member.isMuted
+                ? {
+                    backgroundColor: "rgba(245, 184, 46, 0.18)",
+                    borderWidth: 1,
+                    borderColor: "rgba(245, 184, 46, 0.52)",
+                  }
+                : {
+                    backgroundColor: accent,
+                  },
             ]}
           >
             <Ionicons
-              name={member.isMuted ? "mic-off" : "mic"}
-              size={11}
-              color={
-                member.isMuted || member.isSpeaking || hasVisualMedia || isDark
-                  ? "#FFFFFF"
-                  : "#18181B"
-              }
+              name={member.isMuted ? "mic-off" : "volume-high"}
+              size={isUltraDense ? 10 : isDense ? 11 : 12}
+              color={member.isMuted ? accent : accentInk}
             />
           </View>
         ) : null}
@@ -2687,8 +2912,12 @@ function CallDuration({
 function CallUtilityButton({
   label,
   icon,
+  materialIcon,
   active,
   compact,
+  circleSizeOverride,
+  iconSizeOverride,
+  labelSizeOverride,
   disabled,
   idleBg,
   idleBorder,
@@ -2699,9 +2928,13 @@ function CallUtilityButton({
   onPress,
 }: {
   label: string;
-  icon: keyof typeof Ionicons.glyphMap;
+  icon?: keyof typeof Ionicons.glyphMap;
+  materialIcon?: keyof typeof MaterialIcons.glyphMap;
   active?: boolean;
   compact?: boolean;
+  circleSizeOverride?: number;
+  iconSizeOverride?: number;
+  labelSizeOverride?: number;
   disabled?: boolean;
   idleBg: string;
   idleBorder: string;
@@ -2711,7 +2944,8 @@ function CallUtilityButton({
   labelColor: string;
   onPress: () => void;
 }) {
-  const circleSize = compact ? 44 : 50;
+  const circleSize = circleSizeOverride ?? (compact ? 54 : 62);
+  const iconSize = iconSizeOverride ?? (compact ? 23 : 25);
   return (
     <Pressable
       accessibilityRole="button"
@@ -2724,8 +2958,11 @@ function CallUtilityButton({
       onPress={onPress}
       style={({ pressed }) => [
         callStyles.utilitySlot,
-        compact && { minWidth: 48 },
-        { opacity: disabled ? 0.4 : pressed ? 0.72 : 1 },
+        labelSizeOverride ? { gap: 5 } : undefined,
+        {
+          opacity: disabled ? 0.36 : pressed ? 0.78 : 1,
+          transform: [{ scale: pressed && !disabled ? 0.93 : 1 }],
+        },
       ]}
     >
       <View
@@ -2738,20 +2975,32 @@ function CallUtilityButton({
           },
           active
             ? { backgroundColor: activeBg }
-            : { backgroundColor: idleBg, borderWidth: 1, borderColor: idleBorder },
+            : { backgroundColor: idleBg, borderWidth: StyleSheet.hairlineWidth, borderColor: idleBorder },
         ]}
       >
-        <Ionicons
-          name={icon}
-          size={compact ? 20 : 22}
-          color={active ? activeIcon : idleIcon}
-        />
+        {materialIcon ? (
+          <MaterialIcons
+            name={materialIcon}
+            size={iconSize}
+            color={active ? activeIcon : idleIcon}
+          />
+        ) : icon ? (
+          <Ionicons
+            name={icon}
+            size={iconSize}
+            color={active ? activeIcon : idleIcon}
+          />
+        ) : null}
       </View>
       <Text
         numberOfLines={1}
         adjustsFontSizeToFit
         minimumFontScale={0.85}
-        style={[callStyles.utilityLabel, { color: labelColor }]}
+        style={[
+          callStyles.utilityLabel,
+          { color: labelColor },
+          labelSizeOverride ? { fontSize: labelSizeOverride } : undefined,
+        ]}
       >
         {label}
       </Text>
@@ -2889,7 +3138,7 @@ const callStyles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 3.5,
-    backgroundColor: "#38BDF8",
+    backgroundColor: "#F5B82E",
   },
   cinemaTopRow: {
     width: "100%",
@@ -2968,25 +3217,30 @@ const callStyles = StyleSheet.create({
   shareDialogCard: {
     width: "100%",
     maxWidth: 320,
-    borderRadius: 20,
+    borderRadius: 26,
+    overflow: "hidden",
+    backgroundColor: "rgba(21, 21, 25, 0.72)",
     borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.14)",
     paddingHorizontal: 20,
     paddingTop: 22,
     paddingBottom: 18,
     gap: 8,
     shadowColor: "#000",
-    shadowOpacity: 0.35,
-    shadowRadius: 20,
+    shadowOpacity: 0.42,
+    shadowRadius: 22,
     shadowOffset: { width: 0, height: 10 },
     elevation: 24,
   },
   sharePromptTitle: {
-    fontSize: 17,
+    color: "#FFFFFF",
+    fontSize: 17.5,
     fontFamily: "Inter_700Bold",
     textAlign: "center",
     letterSpacing: -0.2,
   },
   sharePromptBody: {
+    color: "rgba(255, 255, 255, 0.64)",
     fontSize: 13.5,
     lineHeight: 19.5,
     fontFamily: "Inter_400Regular",
@@ -2997,30 +3251,35 @@ const callStyles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
     width: "100%",
-    marginTop: 12,
+    marginTop: 14,
   },
   shareCancelBtn: {
     flex: 1,
-    height: 44,
-    borderRadius: 12,
+    height: 46,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
   shareCancelText: {
+    color: "#FFFFFF",
     fontSize: 14.5,
     fontFamily: "Inter_600SemiBold",
   },
   shareStartBtn: {
     flex: 1,
-    height: 44,
-    borderRadius: 12,
+    height: 46,
+    borderRadius: 999,
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 12,
   },
   shareStartText: {
-    color: "#FFFFFF",
+    color: "#141108",
     fontSize: 14.5,
-    fontFamily: "Inter_600SemiBold",
+    fontFamily: "Inter_700Bold",
   },
   screenBannerRow: {
     flexDirection: "row",
@@ -3041,7 +3300,7 @@ const callStyles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: "rgba(9, 9, 11, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(56, 189, 248, 0.36)",
+    borderColor: "rgba(245, 184, 46, 0.36)",
   },
   screenShareBadgeText: {
     flexShrink: 1,
@@ -3065,11 +3324,11 @@ const callStyles = StyleSheet.create({
   },
   groupScreenStage: {
     width: "100%",
-    borderRadius: 22,
+    borderRadius: 24,
     overflow: "hidden",
-    backgroundColor: "#09090B",
+    backgroundColor: "#121216",
     borderWidth: 1,
-    marginBottom: 10,
+    marginBottom: 12,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -3085,7 +3344,7 @@ const callStyles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: "rgba(9, 9, 11, 0.74)",
     borderWidth: 1,
-    borderColor: "rgba(56, 189, 248, 0.32)",
+    borderColor: "rgba(245, 184, 46, 0.32)",
   },
   selfShareCard: {
     width: "100%",
@@ -3196,9 +3455,17 @@ const callStyles = StyleSheet.create({
     gap: 4,
     opacity: 0.78,
   },
+  encryptedLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4.5,
+    marginBottom: 2,
+  },
   encryptedText: {
-    fontSize: 11,
+    color: "rgba(255, 255, 255, 0.46)",
+    fontSize: 11.5,
     fontFamily: "Inter_500Medium",
+    letterSpacing: 0.1,
   },
   headerCallerName: {
     fontSize: 23,
@@ -3306,6 +3573,55 @@ const callStyles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  topGlassCapsule: {
+    height: 40,
+    borderRadius: 20,
+    overflow: "hidden",
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+    paddingHorizontal: 3,
+  },
+  topCapsuleAction: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  selfFullPreviewAvatar: {
+    width: 112,
+    height: 112,
+    borderRadius: 56,
+    overflow: "hidden",
+    backgroundColor: "#18181E",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  selfFullPreviewInitials: {
+    color: "#FFFFFF",
+    fontSize: 38,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.5,
+  },
+  selfFullPreviewChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 99,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+  },
+  selfFullPreviewChipText: {
+    color: "rgba(255, 255, 255, 0.82)",
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
+  },
   serviceBadgeDot: { width: 7, height: 7, borderRadius: 3.5 },
   videoHeaderCopy: { flexShrink: 1 },
   videoName: { color: "#FFFFFF", fontSize: 16, fontFamily: "Inter_700Bold" },
@@ -3329,38 +3645,77 @@ const callStyles = StyleSheet.create({
 
   pipContainer: {
     position: "absolute",
-    right: 18,
-    width: 102,
-    height: 146,
-    borderRadius: 20,
-    backgroundColor: "#18181B",
-    borderWidth: 1.5,
+    right: 16,
+    width: 104,
+    height: 148,
+    borderRadius: 22,
+    backgroundColor: "#141419",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.18)",
     overflow: "hidden",
     shadowColor: "#000",
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 8,
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 10,
   },
-  pipFlipBadge: {
+  pipCameraFlipBtn: {
     position: "absolute",
-    right: 8,
-    bottom: 8,
+    left: 7,
+    bottom: 7,
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    overflow: "hidden",
+    backgroundColor: "rgba(10, 10, 14, 0.48)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.18)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pipFlipBadge: {
+    position: "absolute",
+    right: 7,
+    bottom: 7,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    overflow: "hidden",
+    backgroundColor: "rgba(10, 10, 14, 0.48)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.18)",
     alignItems: "center",
     justifyContent: "center",
   },
   pipPreviewPlaceholder: {
     flex: 1,
+    backgroundColor: "#141419",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
+    paddingHorizontal: 8,
+  },
+  pipAvatarImg: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+  },
+  pipAvatarFallback: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: "#22222B",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pipAvatarInitials: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
   },
   pipPreviewLabel: {
-    color: "rgba(255,255,255,0.88)",
+    color: "rgba(255,255,255,0.72)",
     fontSize: 11,
     fontFamily: "Inter_600SemiBold",
   },
@@ -3388,119 +3743,109 @@ const callStyles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: "center",
     alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 4,
+    gap: 14,
+    paddingHorizontal: 2,
   },
   groupGrid: {
     width: "100%",
-    maxWidth: 356,
+    maxWidth: 412,
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 8,
+    gap: 10,
     justifyContent: "space-between",
   },
   groupTile: {
-    borderRadius: 18,
+    borderRadius: 24,
     overflow: "hidden",
     justifyContent: "center",
     alignItems: "center",
   },
-  groupTileLightShadow: {
-    shadowColor: "#000",
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 2,
-  },
   groupTileSolo: {
-    width: "78%",
-    marginHorizontal: "11%",
-    height: 210,
+    width: "84%",
+    marginHorizontal: "8%",
+    height: 248,
   },
   groupTileDuo: {
-    width: "48.6%",
-    height: 182,
+    width: "48.4%",
+    height: 214,
   },
   groupTileTrioBottom: {
     width: "100%",
-    height: 122,
+    height: 140,
   },
   groupTilePair: {
-    width: "48.6%",
-    height: 150,
+    width: "48.4%",
+    height: 168,
   },
   groupTileCompact: {
-    width: "48.6%",
-    height: 124,
+    width: "48.4%",
+    height: 134,
   },
   groupAvatarWrap: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    paddingBottom: 14,
+    paddingBottom: 18,
   },
   groupAvatarCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
   },
-  groupAvatarCircleCompact: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-  },
   groupAvatarInitials: {
     color: "#FFFFFF",
-    fontSize: 20,
+    fontSize: 24,
     fontFamily: "Inter_700Bold",
-  },
-  groupAvatarInitialsCompact: {
-    fontSize: 17,
+    letterSpacing: -0.3,
   },
   groupRingingTopBadge: {
     position: "absolute",
-    top: 8,
-    left: 8,
+    top: 10,
+    left: 10,
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    backgroundColor: "rgba(0,0,0,0.58)",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    gap: 6,
+    backgroundColor: "rgba(10, 10, 14, 0.72)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.28)",
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: 99,
   },
   groupRingingTopText: {
-    color: "#FFFFFF",
-    fontSize: 10.5,
+    color: "#F5B82E",
+    fontSize: 11,
     fontFamily: "Inter_600SemiBold",
   },
   groupTileFooter: {
     position: "absolute",
-    left: 8,
-    right: 8,
-    bottom: 8,
+    left: 10,
+    right: 10,
+    bottom: 10,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 6,
   },
-  groupTileName: {
+  groupTileNamePill: {
     flexShrink: 1,
-    color: "#FFFFFF",
-    fontSize: 11.5,
-    fontFamily: "Inter_600SemiBold",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 4.5,
     borderRadius: 99,
-    overflow: "hidden",
+  },
+  groupTileNameText: {
+    color: "#FFFFFF",
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+    letterSpacing: -0.1,
   },
   groupMicBadge: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -3508,10 +3853,22 @@ const callStyles = StyleSheet.create({
     alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    paddingVertical: 4,
+    gap: 8,
+    backgroundColor: "#141419",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 99,
+  },
+  waitingPulseDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: "#F5B82E",
   },
   waitingBannerText: {
+    color: "rgba(255, 255, 255, 0.78)",
     fontSize: 13,
     fontFamily: "Inter_500Medium",
   },
@@ -3530,30 +3887,47 @@ const callStyles = StyleSheet.create({
     paddingBottom: 0,
   },
   avatarStage: {
-    width: 180,
-    height: 180,
+    width: 192,
+    height: 192,
     alignItems: "center",
     justifyContent: "center",
     position: "relative",
   },
-  avatarPulseRing: {
+  avatarAura: {
     position: "absolute",
-    borderWidth: 2,
   },
   avatarOuterRing: {
-    padding: 8,
-    borderRadius: 74,
-    borderWidth: 1.5,
+    padding: 3.5,
+    borderRadius: 84,
+    borderWidth: 2,
+    position: "relative",
+    shadowOpacity: 0.28,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 10,
   },
   avatarCircle: {
-    width: 124,
-    height: 124,
-    borderRadius: 62,
+    width: 156,
+    height: 156,
+    borderRadius: 78,
     overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
   },
-  initials: { color: "#FFFFFF", fontSize: 42, fontFamily: "Inter_700Bold" },
+  avatarMonogramWrap: {
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarStatusDot: {
+    position: "absolute",
+    right: 8,
+    bottom: 8,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 3,
+  },
+  initials: { color: "#F5B82E", fontSize: 48, fontFamily: "Inter_700Bold", letterSpacing: -0.5 },
   peerName: {
     marginTop: 18,
     color: "#FFFFFF",
@@ -3640,75 +4014,104 @@ const callStyles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
 
-  activeDockCard: {
+  activeDockGrid: {
     width: "100%",
-    maxWidth: 400,
-    borderRadius: 32,
-    paddingHorizontal: 14,
-    paddingTop: 16,
-    paddingBottom: 14,
-    gap: 16,
-    backgroundColor: "rgba(20, 20, 22, 0.88)",
+    maxWidth: 316,
+    alignItems: "center",
+    gap: 20,
+    paddingBottom: 6,
+  },
+  groupGlassDock: {
+    width: "100%",
+    maxWidth: 360,
+    borderRadius: 999,
+    overflow: "hidden",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.12)",
+    borderColor: "rgba(255, 255, 255, 0.14)",
+    shadowColor: "#000000",
+    shadowOpacity: 0.34,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 10,
+  },
+  groupGlassDockRow: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 10,
+  },
+  groupEndCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: "#EF4444",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#EF4444",
+    shadowOpacity: 0.38,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
+  groupEndCircleCompact: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
   },
   utilityRow: {
+    width: "100%",
     flexDirection: "row",
-    justifyContent: "space-evenly",
+    justifyContent: "space-between",
     alignItems: "flex-start",
-    gap: 4,
   },
-  utilitySlot: { alignItems: "center", gap: 6, minWidth: 56 },
+  utilitySlot: {
+    flex: 1,
+    alignItems: "center",
+    gap: 8,
+  },
+  utilitySpacer: {
+    flex: 1,
+  },
   utilityCircle: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
+    width: 62,
+    height: 62,
+    borderRadius: 31,
     alignItems: "center",
     justifyContent: "center",
   },
   utilityLabel: {
-    color: "rgba(255,255,255,0.88)",
-    fontSize: 11,
-    fontFamily: "Inter_600SemiBold",
+    color: "rgba(255,255,255,0.82)",
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    letterSpacing: 0.1,
   },
 
-  endRow: { alignItems: "center", width: "100%" },
-  endCallPillWrap: {
+  endRow: {
+    alignItems: "center",
     width: "100%",
-    borderRadius: 999,
-    overflow: "hidden",
+    marginTop: 6,
+  },
+  endCallCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: "#EF4444",
+    alignItems: "center",
+    justifyContent: "center",
     shadowColor: "#EF4444",
-    shadowOpacity: 0.38,
+    shadowOpacity: 0.42,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 6 },
-    elevation: 7,
+    elevation: 8,
   },
-  endCallPill: {
-    flex: 1,
-    width: "100%",
-    height: "100%",
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.22)",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    paddingHorizontal: 20,
-  },
-  endCallIconBubble: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: "rgba(255, 255, 255, 0.2)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  endCallText: {
-    color: "#FFFFFF",
-    fontSize: 15.5,
-    letterSpacing: 0.1,
-    fontFamily: "Inter_700Bold",
+  endCallCircleCompact: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
   },
 
   addSheetOverlay: {
@@ -3888,7 +4291,7 @@ const callStyles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#F59E0B",
+    backgroundColor: "#F5B82E",
   },
   addActionBtnText: {
     color: "#FFFFFF",

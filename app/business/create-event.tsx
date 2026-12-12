@@ -54,6 +54,8 @@ interface FormState {
   location: string;
   date: string;
   time: string;
+  endDate: string;
+  endTime: string;
   capacity: string;
   isPaid: boolean;
   price: string;
@@ -70,6 +72,8 @@ const INITIAL: FormState = {
   location: "",
   date: "",
   time: "",
+  endDate: "",
+  endTime: "",
   capacity: "",
   isPaid: false,
   price: "",
@@ -87,6 +91,8 @@ function toInput(form: FormState): PublisherEventInput {
     location: form.location,
     date: form.date,
     time: form.time.trim(),
+    endDate: form.endDate.trim(),
+    endTime: form.endTime.trim(),
     capacity: form.capacity.trim() ? Number(form.capacity) : 0,
     isPaid: form.isPaid,
     price: form.price.trim() ? Number(form.price.replace(/[\s,]/g, "")) : 0,
@@ -105,6 +111,8 @@ function toForm(event: PublisherEvent): FormState {
     location: event.location,
     date: event.date,
     time: event.time,
+    endDate: event.endDate && event.endDate !== event.date ? event.endDate : "",
+    endTime: event.endTime ?? "",
     capacity: event.capacity ? String(event.capacity) : "",
     isPaid: event.isPaid,
     price: event.isPaid && event.price > 0 ? String(event.price) : "",
@@ -121,6 +129,8 @@ function serializeComparable(form: FormState): string {
     location: form.location.trim(),
     date: form.date.trim(),
     time: form.time.trim(),
+    endDate: form.endDate.trim(),
+    endTime: form.endTime.trim(),
     capacity: form.capacity.trim(),
     isPaid: form.isPaid,
     price: form.isPaid ? form.price.trim() : "",
@@ -382,7 +392,10 @@ export default function CreateEventScreen() {
         >
           <ScrollView
             style={styles.scroll}
-            contentContainerStyle={styles.content}
+            contentContainerStyle={[
+              styles.content,
+              { paddingBottom: Math.max(insets.bottom, 20) + 16 },
+            ]}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
@@ -484,8 +497,8 @@ export default function CreateEventScreen() {
                   </Text>
                   <View style={styles.emptyUploadRow}>
                     <View style={[styles.emptyUploadPill, { backgroundColor: palette.blue }]}>
-                      <Ionicons name="images-outline" size={14} color="#FFFFFF" />
-                      <Text style={styles.emptyUploadPillText}>Gallery</Text>
+                      <Ionicons name="images-outline" size={14} color={palette.onBlue} />
+                      <Text style={[styles.emptyUploadPillText, { color: palette.onBlue }]}>Gallery</Text>
                     </View>
                     {Platform.OS !== "web" ? (
                       <Pressable
@@ -607,8 +620,19 @@ export default function CreateEventScreen() {
               <EventScheduleFields
                 date={form.date}
                 time={form.time}
-                onDate={(value) => set("date", value)}
+                endDate={form.endDate}
+                endTime={form.endTime}
+                onDate={(value) => {
+                  setError(null);
+                  setForm((f) => ({
+                    ...f,
+                    date: value,
+                    endDate: f.endDate && f.endDate < value ? "" : f.endDate,
+                  }));
+                }}
                 onTime={(value) => set("time", value)}
+                onEndDate={(value) => set("endDate", value)}
+                onEndTime={(value) => set("endTime", value)}
               />
 
               <Field label="Venue / Address" required palette={palette}>
@@ -693,22 +717,7 @@ export default function CreateEventScreen() {
                 })}
               </View>
 
-              {!form.isPaid ? (
-                <View
-                  style={[
-                    styles.infoBox,
-                    {
-                      backgroundColor: `${palette.positive}18`,
-                      borderColor: `${palette.positive}44`,
-                    },
-                  ]}
-                >
-                  <Ionicons name="checkmark-circle-outline" size={16} color={palette.positive} />
-                  <Text style={[styles.infoText, { color: palette.muted }]}>
-                    Open community entry — no ticket link required.
-                  </Text>
-                </View>
-              ) : (
+              {form.isPaid ? (
                 <>
                   <Field label="Ticket price (RWF)" hint="Optional" palette={palette}>
                     <View
@@ -750,54 +759,17 @@ export default function CreateEventScreen() {
                       />
                     </View>
                   </Field>
-
-                  <View
-                    style={[
-                      styles.infoBox,
-                      {
-                        backgroundColor: palette.blueSoft,
-                        borderColor: `${palette.blue}38`,
-                      },
-                    ]}
-                  >
-                    <Ionicons name="information-circle-outline" size={16} color={palette.blue} />
-                    <Text style={[styles.infoText, { color: palette.muted }]}>
-                      Attendees tap Get Tickets to buy on your link. Leave the price blank to hide it.
-                    </Text>
-                  </View>
                 </>
-              )}
+              ) : null}
             </View>
-          </ScrollView>
 
-          {/* Sticky Bottom Save / Publish Bar */}
-          <View
-            style={[
-              styles.stickyFooter,
-              {
-                borderTopColor: palette.line,
-                backgroundColor: Platform.OS === "ios" ? "transparent" : palette.canvas,
-              },
-            ]}
-          >
-            {Platform.OS === "ios" ? (
-              <BlurView
-                intensity={palette.dark ? 55 : 75}
-                tint={palette.dark ? "dark" : "light"}
-                style={StyleSheet.absoluteFill}
-              />
-            ) : null}
-
-            <View
-              style={[
-                styles.stickyFooterInner,
-                {
-                  paddingBottom: Math.max(insets.bottom, 14),
-                  backgroundColor: Platform.OS === "ios" ? footerBg : "transparent",
-                },
-              ]}
-            >
-              {error ? <InlineError message={error} /> : null}
+            {/* Centered independent Publish Event button at the bottom of the form */}
+            <View style={styles.bottomSubmitWrap}>
+              {error ? (
+                <View style={styles.floatingErrorWrap}>
+                  <InlineError message={error} />
+                </View>
+              ) : null}
 
               <Pressable
                 onPress={handleSubmit}
@@ -811,23 +783,23 @@ export default function CreateEventScreen() {
                     borderColor: canSubmit ? palette.blue : palette.line,
                     borderWidth: canSubmit ? 0 : StyleSheet.hairlineWidth,
                     opacity: submitting ? 0.8 : pressed && canSubmit ? 0.88 : 1,
-                    transform: [{ scale: pressed && canSubmit ? 0.985 : 1 }],
+                    transform: [{ scale: pressed && canSubmit ? 0.98 : 1 }],
                   },
                 ]}
               >
                 {submitting ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
+                  <ActivityIndicator size="small" color={palette.onBlue} />
                 ) : (
                   <Ionicons
                     name={editId ? "checkmark-circle" : "paper-plane-outline"}
                     size={18}
-                    color={canSubmit ? "#FFFFFF" : palette.muted}
+                    color={canSubmit ? palette.onBlue : palette.muted}
                   />
                 )}
                 <Text
                   style={[
                     styles.submitText,
-                    { color: canSubmit ? "#FFFFFF" : palette.muted },
+                    { color: canSubmit ? palette.onBlue : palette.muted },
                   ]}
                 >
                   {submitting
@@ -842,7 +814,7 @@ export default function CreateEventScreen() {
                 </Text>
               </Pressable>
             </View>
-          </View>
+          </ScrollView>
         </KeyboardAvoidingView>
       )}
 
@@ -1136,22 +1108,30 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 
-  stickyFooter: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
+  bottomSubmitWrap: {
+    alignItems: "center",
+    paddingTop: 8,
+    paddingBottom: 6,
+    gap: 12,
   },
-  stickyFooterInner: {
-    paddingHorizontal: 18,
-    paddingTop: 12,
-    gap: 10,
+  floatingErrorWrap: {
+    width: "100%",
   },
   submitBtn: {
+    alignSelf: "center",
+    minWidth: 210,
+    paddingHorizontal: 32,
     height: 50,
     borderRadius: 999,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
+    shadowColor: "#000000",
+    shadowOpacity: 0.36,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 10,
   },
   submitText: {
     fontSize: 15.5,

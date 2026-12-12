@@ -6,6 +6,7 @@ import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } 
 import type { LoveProfile } from "@/constants/loveProfiles";
 import { useFindLoveChat } from "@/context/FindLoveChatContext";
 import { useFindLoveDemo } from "@/context/FindLoveDemoContext";
+import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
 import { LoveHeader } from "@/components/love/LoveHeader";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import { mainTabBarHeight } from "@/constants/tabLayout";
@@ -60,6 +61,7 @@ export default function LoveInboxScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <LoveAtmosphere />
       <LoveHeader title="Inbox" showExit={false} />
 
       <ScrollView
@@ -166,7 +168,7 @@ function ConversationRow({
         <View style={styles.chatTopRow}>
           <View style={styles.chatName}>
             <Text style={[styles.name, { color: colors.foreground }]} numberOfLines={1}>{profile.username}</Text>
-            {profile.verified ? <Ionicons name="checkmark-circle" size={15} color="#3B82F6" /> : null}
+            {profile.verified ? <Ionicons name="checkmark-circle" size={15} color={colors.primary} /> : null}
             <MembershipBadge type={profile.accountType} size="sm" iconOnly />
           </View>
           {lastMessage ? (

@@ -1,6 +1,7 @@
 import { useRequireAccount } from "@/context/AccountPromptContext";
 import { formatEventLocation, getEventTiming } from "@/constants/eventPresentation";
 import { BlurView } from "expo-blur";
+import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
@@ -38,8 +39,39 @@ import { getEventImage } from "@/constants/eventImages";
 import { useAnalytics } from "@/context/AnalyticsContext";
 import type { AnalyticsSource } from "@/services/analyticsService";
 import { EventInteractions } from "@/components/EventInteractions";
+import {
+  EventisImpressionsIcon,
+  EventisSaveIcon,
+  EventisShareIcon,
+} from "@/components/icons/EventisActionIcons";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+function parseCountdownTargetMs(date: string, time: string): number | null {
+  const trimmedDate = (date || "").trim();
+  if (!trimmedDate) return null;
+  const match = (time || "").trim().match(/^(\d{1,2}):(\d{2})/);
+  const hhmm = match ? `${match[1].padStart(2, "0")}:${match[2]}` : "00:00";
+  const parsed = new Date(`${trimmedDate}T${hhmm}:00`);
+  if (!Number.isNaN(parsed.getTime())) return parsed.getTime();
+  const fallback = new Date(trimmedDate);
+  return Number.isNaN(fallback.getTime()) ? null : fallback.getTime();
+}
+
+function computeCountdownParts(targetMs: number | null, nowMs: number) {
+  if (targetMs === null) return null;
+  const diffMs = targetMs - nowMs;
+  if (diffMs <= 0) return null;
+  const totalMinutes = Math.floor(diffMs / 60_000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const mins = totalMinutes % 60;
+  return {
+    days: String(days).padStart(2, "0"),
+    hours: String(hours).padStart(2, "0"),
+    mins: String(mins).padStart(2, "0"),
+  };
+}
 
 interface EventCardProps {
   event: Event;
@@ -61,10 +93,53 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
   const scale = useSharedValue(1);
   const isSaved = user?.savedEvents.includes(event.id) ?? false;
   const [saveCount, setSaveCount] = useState(event.savesCount ?? 0);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [mediaAspectRatio, setMediaAspectRatio] = useState(0.8);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const saving = useRef(false);
-  const postSurface = colors.background;
-  const postDividerColor =
-    scheme === "dark" ? "rgba(255, 255, 255, 0.10)" : "rgba(10, 16, 34, 0.08)";
+  const resolvedOrganizerAvatar = useMemo(() => {
+    const direct = event.organizerAvatarUrl?.trim();
+    if (direct) return direct;
+    if (user && event.ownerId && event.ownerId === user.id) {
+      return user.organisation?.logoUrl || user.avatarUrl || undefined;
+    }
+    return undefined;
+  }, [event.organizerAvatarUrl, event.ownerId, user]);
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [resolvedOrganizerAvatar]);
+  useEffect(() => {
+    setMediaAspectRatio(0.8);
+  }, [event.image]);
+  useEffect(() => {
+    if (variant !== "feed" && variant !== "standard") return;
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    if (typeof (timer as any)?.unref === "function") (timer as any).unref();
+    return () => clearInterval(timer);
+  }, [variant]);
+  const postSurface = "#151519";
+  const postDividerColor = "rgba(255, 255, 255, 0.10)";
+
+  const countdownTargetMs = useMemo(
+    () => parseCountdownTargetMs(event.date, event.time),
+    [event.date, event.time],
+  );
+  const countdown = useMemo(
+    () => computeCountdownParts(countdownTargetMs, nowMs),
+    [countdownTargetMs, nowMs],
+  );
+  const eventTiming = useMemo(
+    () => getEventTiming(event, new Date(nowMs)),
+    [event, nowMs],
+  );
+
+  const formattedPrice = useMemo(() => {
+    if (!event.isPaid || !event.price || event.price <= 0) return "Free";
+    const cur = (event.currency || "RWF").toUpperCase();
+    const formatted = Number(event.price).toLocaleString();
+    if (cur === "USD" || cur === "$") return `$${formatted}`;
+    return `${cur} ${formatted}`;
+  }, [event.isPaid, event.price, event.currency]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [
@@ -375,10 +450,11 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
                   accessibilityLabel={isSaved ? "Saved post" : "Save post"}
                 >
                   <View style={styles.optionsItemLeft}>
-                    <Ionicons
-                      name={isSaved ? "bookmark" : "bookmark-outline"}
+                    <EventisSaveIcon
+                      saved={isSaved}
                       size={20}
                       color={isSaved ? colors.primary : colors.foreground}
+                      checkColor={colors.primaryForeground}
                     />
                     <Text
                       style={[
@@ -410,7 +486,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
                   accessibilityLabel="Share event"
                 >
                   <View style={styles.optionsItemLeft}>
-                    <Ionicons name="paper-plane-outline" size={20} color={colors.foreground} />
+                    <EventisShareIcon size={20} color={colors.foreground} />
                     <Text style={[styles.optionsItemText, { color: colors.foreground }]}>
                       Share to...
                     </Text>
@@ -569,7 +645,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
                 },
               ]}
             >
-              <Ionicons name="paper-plane-outline" size={20} color="#10B981" />
+              <EventisShareIcon size={20} color="#10B981" />
               <Text style={[styles.insightsMetricValue, { color: colors.foreground }]}>
                 {formatCount(shareCount)}
               </Text>
@@ -594,7 +670,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
                 },
               ]}
             >
-              <Ionicons name="bookmark-outline" size={20} color="#F59E0B" />
+              <EventisSaveIcon size={20} color="#F59E0B" />
               <Text style={[styles.insightsMetricValue, { color: colors.foreground }]}>
                 {formatCount(savesCount)}
               </Text>
@@ -747,10 +823,11 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
               ]}
               onPress={handleSave}
             >
-              <Ionicons
-                name={isSaved ? "bookmark" : "bookmark-outline"}
+              <EventisSaveIcon
+                saved={isSaved}
                 size={18}
                 color={isSaved ? colors.primary : colors.foreground}
+                checkColor={colors.primaryForeground}
               />
             </Pressable>
             <View style={styles.featuredContent}>
@@ -779,7 +856,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
               <View style={styles.featuredBottom}>
                 <View style={styles.featuredStats}>
                   <View style={styles.attendeeRow}>
-                    <Ionicons name="bar-chart-outline" size={13} color="rgba(255,255,255,0.85)" />
+                    <EventisImpressionsIcon size={14} color="rgba(255,255,255,0.88)" />
                     <Text style={styles.attendeeText}>{formatCount(viewsCount)} views</Text>
                   </View>
                 </View>
@@ -789,7 +866,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
                   accessibilityRole="button"
                   accessibilityLabel="Share event"
                 >
-                  <Ionicons name="paper-plane-outline" size={14} color={colors.foreground} />
+                  <EventisShareIcon size={14} color={colors.foreground} />
                   <Text style={[styles.sharePillText, { color: colors.foreground }]}>Share</Text>
                 </Pressable>
               </View>
@@ -844,7 +921,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
             </View>
             <View style={styles.compactFooter}>
               <View style={styles.ratingRow}>
-                <Ionicons name="bar-chart-outline" size={12} color={colors.primary} />
+                <EventisImpressionsIcon size={13} color={colors.primary} />
                 <Text style={[styles.ratingText, { color: colors.mutedForeground }]}>
                   {formatCount(viewsCount)} views
                 </Text>
@@ -855,7 +932,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
                 accessibilityRole="button"
                 accessibilityLabel="Share event"
               >
-                <Ionicons name="paper-plane-outline" size={14} color={colors.mutedForeground} />
+                <EventisShareIcon size={15} color={colors.mutedForeground} />
               </Pressable>
             </View>
           </View>
@@ -867,16 +944,16 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
     );
   }
 
-  // Instagram-style event post (standard and feed)
+  // Full-bleed Luxury Obsidian + Amber-Gold poster event card with live countdown, Save (bookmark) & View More CTA
   return (
     <>
       <AnimatedPressable
         testID={`event-card-${event.id}`}
         style={[
-          styles.instaCard,
+          styles.posterCard,
           {
             backgroundColor: postSurface,
-            borderBottomColor: postDividerColor,
+            borderColor: postDividerColor,
           },
           animatedStyle,
         ]}
@@ -884,141 +961,264 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
         onPressIn={handlePressIn}
         onPressOut={handlePressOut}
       >
-        {/* Post Header: Organizer info & Category */}
-        <View style={styles.instaHeader}>
-          <View style={styles.instaOrganizerInfo}>
-            <View style={[styles.instaOrganizerAvatar, { backgroundColor: colors.primary }]}>
-              {event.organizerAvatarUrl ? <Image source={{ uri: event.organizerAvatarUrl }} style={styles.instaOrganizerAvatar} /> : (<Text style={styles.instaOrganizerAvatarLetter}>
-                {event.organizer.charAt(0).toUpperCase()}
-              </Text>)}
-            </View>
-            <View style={styles.instaOrganizerTextCol}>
-              <View style={styles.instaOrganizerNameRow}>
-                <Text style={[styles.instaOrganizerName, { color: colors.foreground }]} numberOfLines={1}>
-                  {event.organizer}
-                </Text>
-                {event.isSponsored && (
-                  <View style={[styles.instaSponsoredBadge, { backgroundColor: `${colors.primary}18` }]}>
-                    <Text style={[styles.instaSponsoredText, { color: colors.primary }]}>Sponsored</Text>
+        <View style={[styles.posterCardCanvas, { aspectRatio: mediaAspectRatio }]}>
+          <Image
+            onLoad={(loadEvent) => {
+              const src = loadEvent?.nativeEvent?.source;
+              if (src && src.width > 0 && src.height > 0) {
+                const ratio = src.width / src.height;
+                const clamped = Math.min(1.02, Math.max(0.74, ratio));
+                if (Math.abs(clamped - mediaAspectRatio) > 0.03) {
+                  setMediaAspectRatio(clamped);
+                }
+              }
+              onMediaReady?.(event.id);
+            }}
+            onError={() => onMediaReady?.(event.id, false)}
+            source={getEventImage(event.image)}
+            style={styles.posterCardImage}
+            resizeMode="cover"
+          />
+
+          {/* Smooth dark obsidian legibility scrim */}
+          <LinearGradient
+            colors={[
+              "rgba(8, 8, 10, 0.28)",
+              "rgba(8, 8, 10, 0.0)",
+              "rgba(8, 8, 10, 0.56)",
+              "rgba(8, 8, 10, 0.92)",
+              "rgba(8, 8, 10, 0.98)",
+            ]}
+            locations={[0, 0.28, 0.58, 0.80, 1]}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
+
+          {/* Foreground overlay layer */}
+          <View style={styles.posterOverlayLayer} pointerEvents="box-none">
+            {/* Top Row: Frosted Live Countdown Pill (left) + Frosted Bookmark Save (right) */}
+            <View style={styles.posterTopOverlay} pointerEvents="box-none">
+              <View style={styles.countdownPill}>
+                {Platform.OS !== "web" ? (
+                  <BlurView
+                    intensity={38}
+                    tint="dark"
+                    style={StyleSheet.absoluteFill}
+                    pointerEvents="none"
+                  />
+                ) : null}
+                <View style={styles.countdownPillVeil} pointerEvents="none" />
+
+                {countdown ? (
+                  <View style={styles.countdownRow}>
+                    <Ionicons
+                      name="time-outline"
+                      size={20}
+                      color="rgba(255, 255, 255, 0.92)"
+                    />
+                    <View style={styles.countdownUnits}>
+                      <View style={styles.countdownUnit}>
+                        <Text style={styles.countdownNum}>{countdown.days}</Text>
+                        <Text style={styles.countdownLabel}>Days</Text>
+                      </View>
+                      <Text style={styles.countdownColon}>:</Text>
+                      <View style={styles.countdownUnit}>
+                        <Text style={styles.countdownNum}>{countdown.hours}</Text>
+                        <Text style={styles.countdownLabel}>Hrs</Text>
+                      </View>
+                      <Text style={styles.countdownColon}>:</Text>
+                      <View style={styles.countdownUnit}>
+                        <Text style={styles.countdownNum}>{countdown.mins}</Text>
+                        <Text style={styles.countdownLabel}>Min</Text>
+                      </View>
+                    </View>
+                  </View>
+                ) : eventTiming.kind === "live" ? (
+                  <View style={styles.countdownStatusRow}>
+                    <View style={styles.countdownLiveDot} />
+                    <Text style={styles.countdownStatusText}>HAPPENING NOW</Text>
+                  </View>
+                ) : (
+                  <View style={styles.countdownStatusRow}>
+                    <Ionicons
+                      name="calendar-outline"
+                      size={14}
+                      color={colors.primary}
+                    />
+                    <Text style={styles.countdownStatusText}>
+                      {eventTiming.label}
+                    </Text>
                   </View>
                 )}
               </View>
-              <View style={styles.instaLocationRow}>
-                <Ionicons name="location-sharp" size={12} color={colors.primary} />
-                <Text style={[styles.instaLocationText, { color: colors.mutedForeground }]} numberOfLines={1}>
-                  {formatEventLocation(event)}
-                </Text>
+
+              <View style={styles.posterTopActions}>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.floatingSaveCircle,
+                    isSaved && styles.floatingSaveCircleActive,
+                    pressed && { opacity: 0.78, transform: [{ scale: 0.94 }] },
+                  ]}
+                  onPress={handleSave}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${isSaved ? "Saved post" : "Save post"}, ${saveCount} ${saveCount === 1 ? "save" : "saves"}`}
+                >
+                  {Platform.OS !== "web" ? (
+                    <BlurView
+                      intensity={38}
+                      tint="dark"
+                      style={StyleSheet.absoluteFill}
+                      pointerEvents="none"
+                    />
+                  ) : null}
+                  <View style={styles.floatingSaveVeil} pointerEvents="none" />
+                  <EventisSaveIcon
+                    saved={isSaved}
+                    size={19}
+                    color={isSaved ? colors.primary : "#FFFFFF"}
+                    checkColor={colors.primaryForeground}
+                  />
+                </Pressable>
+
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.floatingSaveCircle,
+                    pressed && { opacity: 0.78, transform: [{ scale: 0.94 }] },
+                  ]}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    if (requireAccount("continue")) setShowOptionsModal(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="More options"
+                >
+                  {Platform.OS !== "web" ? (
+                    <BlurView
+                      intensity={38}
+                      tint="dark"
+                      style={StyleSheet.absoluteFill}
+                      pointerEvents="none"
+                    />
+                  ) : null}
+                  <View style={styles.floatingSaveVeil} pointerEvents="none" />
+                  <Ionicons name="ellipsis-horizontal" size={19} color="#FFFFFF" />
+                </Pressable>
               </View>
             </View>
-          </View>
-          <Pressable
-            style={({ pressed }) => [styles.instaMoreBtn, pressed && { opacity: 0.65 }]}
-            hitSlop={8}
-            onPress={(e) => {
-              e.stopPropagation();
-              if (requireAccount("continue")) setShowOptionsModal(true);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="More options"
-          >
-            <Ionicons name="ellipsis-horizontal" size={18} color={colors.mutedForeground} />
-          </Pressable>
-        </View>
 
-        {/* Post Media: Full-width event image */}
-        <View style={styles.instaMediaWrap}>
-          <ImageBackground
-            onLoad={() => onMediaReady?.(event.id)}
-            onError={() => onMediaReady?.(event.id, false)}
-            source={getEventImage(event.image)}
-            style={styles.instaMediaImage}
-            imageStyle={styles.instaMediaInnerImage}
-            resizeMode="cover"
-          />
-        </View>
+            {/* Bottom Content Block: Location, Bold Title, Organizer + Price, Action Bar */}
+            <View style={styles.posterBottomContent}>
+              <View style={styles.posterLocationRow}>
+                <Ionicons
+                  name="location-outline"
+                  size={15}
+                  color="rgba(255, 255, 255, 0.92)"
+                />
+                <Text style={styles.posterLocationText} numberOfLines={1}>
+                  {formatEventLocation(event)}
+                </Text>
+                {event.isSponsored ? (
+                  <View style={styles.posterSponsoredBadge}>
+                    <Text style={styles.posterSponsoredText}>Sponsored</Text>
+                  </View>
+                ) : null}
+              </View>
 
-        {/* Action bar: views, shares and saves with counts */}
-        <View style={styles.instaActionBar}>
-          {/* Left: Interactive Share with count */}
-          <View style={styles.instaLeftActions}>
-            {event.ownerId ? (
-              <EventInteractions event={event} viewer={user} />
-            ) : null}
-            {/* Share action with count kept */}
-            <Pressable
-              style={({ pressed }) => [styles.instaActionPill, pressed && { opacity: 0.7 }]}
-              onPress={handleShare}
-              accessibilityRole="button"
-              accessibilityLabel={`Share event, ${shareCount} shares`}
-            >
-              <Ionicons name="paper-plane-outline" size={21} color={colors.foreground} />
-              <Text style={[styles.instaActionCount, { color: colors.foreground }]}>
-                {formatCount(shareCount)}
+              <Text style={styles.posterTitle} numberOfLines={2}>
+                {event.title}
               </Text>
-            </Pressable>
-            <View style={styles.instaActionPill} accessible accessibilityLabel={`${viewsCount} views`}>
-              <Ionicons name="eye-outline" size={21} color={colors.foreground} />
-              <Text style={[styles.instaActionCount, { color: colors.foreground }]}>{formatCount(viewsCount)}</Text>
-            </View>
-          </View>
 
-          {/* Right: Save Post action with count */}
-          <Pressable
-            style={({ pressed }) => [styles.instaActionPill, pressed && { opacity: 0.7 }]}
-            onPress={handleSave}
-            accessibilityRole="button"
-            accessibilityLabel={`${isSaved ? "Saved post" : "Save post"}, ${saveCount} ${saveCount === 1 ? "save" : "saves"}`}
-          >
-            <Ionicons
-              name={isSaved ? "bookmark" : "bookmark-outline"}
-              size={21}
-              color={isSaved ? colors.primary : colors.foreground}
-            />
-            <Text style={[styles.instaActionCount, { color: isSaved ? colors.primary : colors.foreground }]}>
-              {formatCount(saveCount)}
-            </Text>
-          </Pressable>
-        </View>
+              <View style={styles.posterHostPriceRow}>
+                <View style={styles.posterHostGroup}>
+                  <View style={[styles.posterHostAvatar, { backgroundColor: colors.primary }]}>
+                    {resolvedOrganizerAvatar && !avatarFailed ? (
+                      <Image
+                        source={{ uri: resolvedOrganizerAvatar }}
+                        style={styles.posterHostAvatarImg}
+                        resizeMode="cover"
+                        onError={() => setAvatarFailed(true)}
+                      />
+                    ) : (
+                      <Text style={styles.posterHostAvatarLetter}>
+                        {event.organizer.charAt(0).toUpperCase()}
+                      </Text>
+                    )}
+                  </View>
+                  <Text style={styles.posterHostName} numberOfLines={1}>
+                    {event.organizer}
+                  </Text>
+                </View>
 
-        {/* Post Details & Caption */}
-        <View style={styles.instaDetails}>
-          <Text style={[styles.instaTitle, { color: colors.foreground }]} numberOfLines={2}>
-            {event.title}
-          </Text>
-          <View style={styles.instaMetaRow}>
-            <View style={styles.instaMetaItem}>
-              <Ionicons name="calendar-outline" size={13} color={colors.primary} />
-              <Text style={[styles.instaMetaText, { color: colors.mutedForeground }]}>
-                {formatDate(event.date)} · {event.time}
-              </Text>
+                <Text style={styles.posterPriceText} numberOfLines={1}>
+                  {formattedPrice}
+                </Text>
+              </View>
+
+              {/* Bottom Controls: Like, Comment, Share icon (left) + View More Gold Pill (right) */}
+              <View style={styles.posterFooterRow}>
+                <View style={styles.posterFooterLeft}>
+                  {event.ownerId ? (
+                    <EventInteractions
+                      event={
+                        resolvedOrganizerAvatar
+                          ? { ...event, organizerAvatarUrl: resolvedOrganizerAvatar }
+                          : event
+                      }
+                      viewer={user}
+                    />
+                  ) : null}
+
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.posterImpressionsBtn,
+                      pressed && { opacity: 0.7 },
+                    ]}
+                    hitSlop={8}
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      setShowInsightsModal(true);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${formatCount(viewsCount)} impressions`}
+                  >
+                    <EventisImpressionsIcon size={18} color="rgba(255, 255, 255, 0.90)" />
+                    <Text style={styles.posterImpressionsText}>{formatCount(viewsCount)}</Text>
+                  </Pressable>
+
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.posterShareIconBtn,
+                      pressed && { opacity: 0.7 },
+                    ]}
+                    hitSlop={8}
+                    onPress={handleShare}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Share event, ${shareCount} shares`}
+                  >
+                    <EventisShareIcon size={20} color="#FFFFFF" />
+                  </Pressable>
+                </View>
+
+                <Pressable
+                  onPress={(pressEvent) => {
+                    pressEvent.stopPropagation();
+                    handlePress();
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`View more about ${event.title}`}
+                  style={({ pressed }) => [
+                    styles.joinCtaPill,
+                    { backgroundColor: colors.primary },
+                    pressed && { opacity: 0.88, transform: [{ scale: 0.97 }] },
+                  ]}
+                >
+                  <Text style={[styles.joinCtaText, { color: colors.primaryForeground }]}>
+                    View More
+                  </Text>
+                </Pressable>
+              </View>
             </View>
-            <View style={styles.instaMetaItem}>
-              <Ionicons name="location-outline" size={13} color={colors.primary} />
-              <Text style={[styles.instaMetaText, { color: colors.mutedForeground }]} numberOfLines={1}>
-                {formatEventLocation(event)}
-              </Text>
-            </View>
-          </View>
-          <View style={styles.instaCaptionRow}>
-            <Text
-              style={[styles.instaCaption, { color: colors.mutedForeground, flex: 1 }]}
-              numberOfLines={1}
-            >
-              <Text style={[styles.instaCaptionOwner, { color: colors.foreground }]}>{event.organizer} </Text>
-              {event.description}
-            </Text>
-            <Pressable
-              onPress={(pressEvent) => {
-                pressEvent.stopPropagation();
-                handlePress();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={`View more details for ${event.title}`}
-              hitSlop={8}
-              style={styles.captionToggle}
-            >
-              <Text style={[styles.captionToggleText, { color: colors.primary }]}>view more</Text>
-            </Pressable>
           </View>
         </View>
       </AnimatedPressable>
@@ -1232,11 +1432,11 @@ function EventShareSheet({ event, source, onClose, handleCopyLink, copyFeedback,
               onPress={handleSendToAllChats}
               disabled={sendingAll}
             >
-              <Ionicons
-                name={sendingAll ? "checkmark-circle" : "paper-plane"}
-                size={16}
-                color={colors.primary}
-              />
+              {sendingAll ? (
+                <Ionicons name="checkmark-circle" size={16} color={colors.primary} />
+              ) : (
+                <EventisShareIcon size={16} color={colors.primary} />
+              )}
               <Text style={[styles.shareSendAllText, { color: colors.primary }]}>
                 {sendingAll
                   ? "Sent to all chats!"
@@ -1391,7 +1591,7 @@ function EventShareSheet({ event, source, onClose, handleCopyLink, copyFeedback,
               onPress={handleNativeShare}
             >
               <View style={[styles.shareQuickActionCircle, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Ionicons name="share-social" size={20} color={colors.foreground} />
+                <EventisShareIcon size={20} color={colors.foreground} />
               </View>
               <Text style={[styles.shareQuickActionLabel, { color: colors.mutedForeground }]}>
                 Share to Apps
@@ -1621,23 +1821,262 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginTop: 4,
   },
-  instaCard: {
-    width: "100%",
-    marginHorizontal: 0,
-    borderRadius: 0,
-    borderWidth: 0,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+  posterCard: {
+    marginHorizontal: 14,
+    marginBottom: 16,
+    borderRadius: 24,
+    borderWidth: 1,
     overflow: "hidden",
-    paddingTop: 4,
-    paddingBottom: 6,
-    marginBottom: 0,
+    backgroundColor: "#141418",
+  },
+  posterCardCanvas: {
+    width: "100%",
+    position: "relative",
+    backgroundColor: "#0D0D10",
+  },
+  posterCardImage: {
+    width: "100%",
+    height: "100%",
+  },
+  posterOverlayLayer: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    justifyContent: "space-between",
+  },
+  posterTopOverlay: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    padding: 14,
+    gap: 10,
+  },
+  countdownPill: {
+    borderRadius: 16,
+    overflow: "hidden",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  countdownPillVeil: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: "rgba(18, 15, 10, 0.56)",
+  },
+  countdownRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  countdownUnits: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  countdownUnit: {
+    alignItems: "center",
+    minWidth: 26,
+  },
+  countdownNum: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    lineHeight: 19,
+    fontFamily: "Inter_700Bold",
+    fontVariant: ["tabular-nums"],
+  },
+  countdownLabel: {
+    color: "rgba(255, 255, 255, 0.80)",
+    fontSize: 10,
+    lineHeight: 13,
+    fontFamily: "Inter_500Medium",
+    marginTop: 1,
+  },
+  countdownColon: {
+    color: "rgba(255, 255, 255, 0.72)",
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    marginBottom: 8,
+  },
+  countdownStatusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 2,
+  },
+  countdownLiveDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: "#EF4444",
+  },
+  countdownStatusText: {
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.4,
+  },
+  posterTopActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  floatingSaveCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    overflow: "hidden",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  floatingSaveCircleActive: {
+    borderColor: "rgba(245, 184, 46, 0.65)",
+  },
+  floatingSaveVeil: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: "rgba(18, 15, 10, 0.52)",
+  },
+  posterBottomContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 15,
+    gap: 8,
+  },
+  posterLocationRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  posterLocationText: {
+    flex: 1,
+    color: "rgba(255, 255, 255, 0.90)",
+    fontSize: 13.5,
+    fontFamily: "Inter_500Medium",
+  },
+  posterSponsoredBadge: {
+    backgroundColor: "rgba(245, 184, 46, 0.18)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.40)",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  posterSponsoredText: {
+    color: "#FDE047",
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+  },
+  posterTitle: {
+    color: "#FFFFFF",
+    fontSize: 21,
+    lineHeight: 26,
+    fontFamily: "Inter_800ExtraBold",
+    letterSpacing: -0.4,
+  },
+  posterHostPriceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    marginTop: 2,
+  },
+  posterHostGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    flex: 1,
+    minWidth: 0,
+  },
+  posterHostAvatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.45)",
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  posterHostAvatarImg: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 15,
+  },
+  posterHostAvatarLetter: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    color: "#141108",
+  },
+  posterHostName: {
+    flex: 1,
+    color: "rgba(255, 255, 255, 0.92)",
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  posterPriceText: {
+    color: "#FFFFFF",
+    fontSize: 14.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.1,
+  },
+  posterFooterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingTop: 10,
+    marginTop: 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255, 255, 255, 0.12)",
+  },
+  posterFooterLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 13,
+    flexShrink: 1,
+  },
+  posterImpressionsBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingVertical: 4,
+    paddingHorizontal: 2,
+  },
+  posterImpressionsText: {
+    color: "rgba(255, 255, 255, 0.90)",
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+  },
+  posterShareIconBtn: {
+    paddingVertical: 4,
+    paddingHorizontal: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  instaCard: {
+    marginHorizontal: 16,
+    marginBottom: 16,
+    borderRadius: 24,
+    borderWidth: 1,
+    overflow: "hidden",
+    padding: 12,
   },
   instaHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingHorizontal: 2,
+    paddingBottom: 10,
   },
   instaOrganizerInfo: {
     flexDirection: "row",
@@ -1646,20 +2085,28 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   instaOrganizerAvatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1.5,
+    borderColor: "rgba(245, 184, 46, 0.36)",
+    overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
   },
+  instaOrganizerAvatarImg: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 19,
+  },
   instaOrganizerAvatarLetter: {
-    fontSize: 16,
+    fontSize: 15,
     fontFamily: "Inter_700Bold",
-    color: "#FFFFFF",
+    color: "#141108",
   },
   instaOrganizerTextCol: {
     flex: 1,
-    gap: 2,
+    gap: 1,
   },
   instaOrganizerNameRow: {
     flexDirection: "row",
@@ -1667,17 +2114,18 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   instaOrganizerName: {
-    fontSize: 15,
+    fontSize: 14,
     fontFamily: "Inter_700Bold",
+    letterSpacing: -0.1,
   },
   instaSponsoredBadge: {
-    paddingHorizontal: 6,
+    paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: 4,
+    borderRadius: 999,
   },
   instaSponsoredText: {
     fontSize: 10,
-    fontFamily: "Inter_600SemiBold",
+    fontFamily: "Inter_700Bold",
   },
   instaLocationRow: {
     flexDirection: "row",
@@ -1685,7 +2133,7 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   instaLocationText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontFamily: "Inter_500Medium",
     flexShrink: 1,
   },
@@ -1702,27 +2150,107 @@ const styles = StyleSheet.create({
   },
   instaMediaWrap: {
     width: "100%",
-    aspectRatio: 1,
-    backgroundColor: "#000000",
+    borderRadius: 18,
+    overflow: "hidden",
+    backgroundColor: "#0D0D10",
+    position: "relative",
+  },
+  instaMediaFull: {
+    width: "100%",
+    height: "100%",
   },
   instaMediaImage: {
     width: "100%",
     height: "100%",
+    justifyContent: "space-between",
   },
   instaMediaInnerImage: {
+    borderRadius: 18,
     resizeMode: "cover",
+  },
+  floatingDateBadge: {
+    minWidth: 44,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: "rgba(12, 12, 16, 0.78)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  floatingDateMonth: {
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+    textTransform: "uppercase",
+    letterSpacing: 0.4,
+    lineHeight: 12,
+  },
+  floatingDateDay: {
+    fontSize: 15,
+    fontFamily: "Inter_800ExtraBold",
+    color: "#FFFFFF",
+    lineHeight: 18,
+  },
+  floatingSaveBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "rgba(12, 12, 16, 0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  posterBottomOverlay: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    padding: 10,
+  },
+  posterViewsChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(12, 12, 16, 0.68)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+  },
+  posterViewsText: {
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+    color: "rgba(255, 255, 255, 0.90)",
   },
   instaActionBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingTop: 12,
+    marginTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255, 255, 255, 0.08)",
+    gap: 10,
   },
   instaLeftActions: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
+    flexShrink: 1,
+  },
+  joinCtaPill: {
+    height: 36,
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  joinCtaText: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.1,
   },
   instaInsightItem: {
     flexDirection: "row",
@@ -1745,21 +2273,46 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   instaDetails: {
-    paddingHorizontal: 14,
-    paddingBottom: 16,
+    paddingTop: 12,
+    paddingHorizontal: 2,
     gap: 6,
   },
+  titlePriceRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 10,
+  },
   instaTitle: {
+    flex: 1,
     fontSize: 17,
-    fontFamily: "Inter_800ExtraBold",
+    fontFamily: "Inter_700Bold",
     lineHeight: 22,
-    letterSpacing: -0.25,
+    letterSpacing: -0.3,
+  },
+  priceBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.28)",
+    alignSelf: "flex-start",
+  },
+  priceText: {
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.1,
+  },
+  metaDot: {
+    fontSize: 12,
+    opacity: 0.6,
   },
   instaMetaRow: {
     flexDirection: "row",
     alignItems: "center",
     flexWrap: "wrap",
-    gap: 12,
+    gap: 6,
   },
   instaMetaItem: {
     flexDirection: "row",
@@ -1768,7 +2321,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   instaMetaText: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontFamily: "Inter_500Medium",
   },
   instaCaptionRow: {
@@ -2007,7 +2560,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   shareChatAvatarLetter: {
-    color: "#FFFFFF",
+    color: "#141108",
     fontSize: 16,
     fontFamily: "Inter_700Bold",
   },

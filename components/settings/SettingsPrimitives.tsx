@@ -4,6 +4,10 @@ import React from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Switch, Text, View } from "react-native";
 
 import { GlassSurface } from "@/components/GlassSurface";
+import {
+  EventisSaveIcon,
+  EventisShareIcon,
+} from "@/components/icons/EventisActionIcons";
 import { useTheme, type ThemePreference } from "@/context/ThemeContext";
 import { useColors } from "@/hooks/useColors";
 
@@ -75,7 +79,13 @@ export function SettingsRow({ icon, label, sublabel, badge, onPress, destructive
   const content = (
     <>
       <View style={[styles.icon, { backgroundColor: `${tint}14` }]}>
-        <Ionicons name={icon} size={18} color={tint} />
+        {icon === "share-social" || icon === "share-social-outline" ? (
+          <EventisShareIcon size={18} color={tint} />
+        ) : icon === "bookmark" || icon === "bookmark-outline" ? (
+          <EventisSaveIcon saved={icon === "bookmark"} size={18} color={tint} />
+        ) : (
+          <Ionicons name={icon} size={18} color={tint} />
+        )}
       </View>
       <View style={styles.copy}>
         <Text style={[styles.label, { color: destructive ? colors.destructive : colors.foreground }]}>{label}</Text>

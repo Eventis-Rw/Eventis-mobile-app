@@ -1,3 +1,4 @@
+import { isViewOnceContent, stripViewOnceTag } from "@/utils/viewOnce";
 import type { MessageReaction } from "@/utils/messageReactions";
 import { File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
@@ -226,8 +227,12 @@ function displayName(profile: ApiProfile | null, fallback: string) {
 
 function messagePreview(message: ApiMessage | null) {
   if (!message) return "Start a conversation";
+  if (message.deletedAt) return "This message was deleted";
+  if (isViewOnceContent(message.content)) return "① Photo";
   if (message.content?.trim()) {
-    const cleaned = stripRichMessageTags(stripGroupCallTag(message.content));
+    const cleaned = stripViewOnceTag(
+      stripRichMessageTags(stripGroupCallTag(message.content)),
+    );
     if (extractSharedEventId(cleaned)) return "📅 Shared an event";
     return cleaned || "Message";
   }
@@ -399,9 +404,9 @@ export class ApiChatService implements ChatService {
       this.messageCache.set(message.id, message);
     }
     return Promise.all(
-      ascending
-        .filter((message) => !message.deletedAt)
-        .map((message) => this.mapMessage(message, undefined, deferAttachments)),
+      ascending.map((message) =>
+        this.mapMessage(message, undefined, deferAttachments),
+      ),
     );
   }
 
@@ -1753,7 +1758,7 @@ export class ApiChatService implements ChatService {
       const cached = this.webAttachmentUrls.get(attachment.id);
       if (cached) return cached;
       const blob = await api.getBlob(attachment.downloadPath);
-      if (blob.size !== attachment.sizeBytes || !blob.size) {
+      if (!blob.size) {
         throw new Error("The attachment download was incomplete.");
       }
       const uri = URL.createObjectURL(blob);
@@ -1765,7 +1770,7 @@ export class ApiChatService implements ChatService {
       Paths.cache,
       `chat-v2-${this.currentUserId()}-${attachment.id}${extension ? `.${extension}` : ""}`,
     );
-    if (file.exists && file.size === attachment.sizeBytes && file.size > 0) return file.uri;
+    if (file.exists && file.size > 0) return file.uri;
     if (file.exists) file.delete();
     try {
       let token = await getToken();
@@ -1782,7 +1787,7 @@ export class ApiChatService implements ChatService {
         token = await refreshSession();
         downloaded = await download(token);
       }
-      if (downloaded.size !== attachment.sizeBytes || downloaded.size === 0) {
+      if (downloaded.size === 0) {
         throw new Error("The attachment download was incomplete.");
       }
       return downloaded.uri;
@@ -1829,10 +1834,11 @@ export class ApiChatService implements ChatService {
     const reply = message.replyToId
       ? this.messageCache.get(message.replyToId)
       : undefined;
-    const attachment = message.attachments[0];
-    let uri = localMediaUri;
+    const isDeleted = Boolean(message.deletedAt);
+    const attachment = isDeleted ? undefined : message.attachments[0];
+    let uri = isDeleted ? undefined : localMediaUri;
     let attachmentError: string | undefined;
-    if (!uri && attachment && !deferAttachments) {
+    if (!isDeleted && !uri && attachment && !deferAttachments) {
       try {
         uri = await this.resolveAttachment(attachment);
       } catch (error) {
@@ -1846,19 +1852,20 @@ export class ApiChatService implements ChatService {
     const senderAvatar = extractAvatarFromProfile(sender) || senderContact?.avatarUrl;
     const senderName = displayName(sender, senderContact?.name || "");
 
-    const rich = parseRichMessageContent(message.content);
+    const rich = isDeleted
+      ? { text: "", storyReply: undefined, callInfo: undefined }
+      : parseRichMessageContent(message.content);
 
-    const resolvedStoryReply =
-      !message.deletedAt
-        ? rich.storyReply ?? message.storyReply
-        : undefined;
+    const resolvedStoryReply = !isDeleted
+      ? rich.storyReply ?? message.storyReply
+      : undefined;
 
     const result: ChatMessage = {
-      reactions: message.reactions ?? [],
-      deleted: !!message.deletedAt,
+      reactions: isDeleted ? [] : (message.reactions ?? []),
+      deleted: isDeleted,
       id: message.id,
       conversationId: message.conversationId,
-      text: rich.text,
+      text: isDeleted ? "" : rich.text,
       sentAt: message.createdAt,
       direction:
         message.senderId === this.currentUserId() ? "outgoing" : "incoming",
@@ -1866,15 +1873,19 @@ export class ApiChatService implements ChatService {
       senderId: message.senderId,
       ...(senderName ? { senderName } : {}),
       ...(senderAvatar ? { senderAvatarUrl: senderAvatar } : {}),
-      ...(message.editedAt ? { editedAt: message.editedAt } : {}),
-      ...(message.forwardedFromId ? { forwarded: true } : {}),
+      ...(!isDeleted && message.editedAt ? { editedAt: message.editedAt } : {}),
+      ...(!isDeleted && message.forwardedFromId ? { forwarded: true } : {}),
       ...(resolvedStoryReply ? { storyReply: resolvedStoryReply } : {}),
       ...(rich.callInfo ? { callInfo: rich.callInfo } : {}),
-      ...(reply
+      ...(!isDeleted && reply
         ? {
             replyTo: {
               id: reply.id,
-              text: stripRichMessageTags(reply.content ?? ""),
+              text: reply.deletedAt
+                ? "This message was deleted"
+                : isViewOnceContent(reply.content)
+                  ? "① Photo"
+                  : stripRichMessageTags(reply.content ?? ""),
               direction:
                 reply.senderId === this.currentUserId()
                   ? ("outgoing" as const)
@@ -1882,8 +1893,8 @@ export class ApiChatService implements ChatService {
             },
           }
         : {}),
-      ...(message.poll ? { poll: message.poll } : {}),
-      ...(message.list
+      ...(!isDeleted && message.poll ? { poll: message.poll } : {}),
+      ...(!isDeleted && message.list
         ? { list: mapApiChatList(message.list, message.id, resolveAvatarUrl) }
         : {}),
     };

@@ -1,28 +1,45 @@
 import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
+import * as Haptics from "expo-haptics";
+import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useMemo, useState } from "react";
-import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  Image,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 
 import { EventCard } from "@/components/EventCard";
-import { GlassSurface } from "@/components/GlassSurface";
+import { EventisSaveIcon } from "@/components/icons/EventisActionIcons";
 import { OrganiserAvatar } from "@/components/profile/CustomerTabs";
-import { ProfileSection, ProfileStatGrid, SectionState } from "@/components/profile/ProfileSection";
-import { ProfileSubHeader } from "@/components/profile/ProfileSubHeader";
+import { SectionState } from "@/components/profile/ProfileSection";
+import { getEventImage } from "@/constants/eventImages";
+import { getEventTiming } from "@/constants/eventPresentation";
 import { getAccountType, useAuth } from "@/context/AuthContext";
 import { useEvents } from "@/context/EventsContext";
+import { useStories } from "@/context/StoriesContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
+import { useEventClock } from "@/hooks/useEventClock";
 import { useSavedOrganisers } from "@/hooks/useSavedOrganisers";
 import { eventsByOrganiser } from "@/utils/customerProfile";
-import { getEventTiming } from "@/constants/eventPresentation";
-import { useEventClock } from "@/hooks/useEventClock";
+
+type HostTab = "upcoming" | "past";
+
+const OBSIDIAN = "#08080A";
+const HAIRLINE = "rgba(255, 255, 255, 0.10)";
+const TEXT_MUTED = "rgba(255, 255, 255, 0.58)";
 
 /**
- * Public page for an event organiser: who they are and what they host.
- * Customers can save the organiser privately; there are no follower counts.
- *
- * BACKEND GAP: events only carry the organiser's display name, so the page is
- * built from the events list. Swap to GET /api/v1/organisers/:id once it exists.
+ * Public Host / Organiser page: open-canvas Midnight Obsidian & Amber-Gold
+ * editorial identity, live stats, and tabbed Upcoming / Past events feed.
  */
 export default function OrganiserProfileScreen() {
   const { id, name: nameParam } = useLocalSearchParams<{ id: string; name?: string }>();
@@ -31,26 +48,77 @@ export default function OrganiserProfileScreen() {
   const router = useRouter();
   const { user, isAuthenticated } = useAuth();
   const { events, isLoading: eventsLoading, error: eventsError, refreshEvents } = useEvents();
-  // Customer-only feature: publishers (including a business previewing its own page) don't get Save.
+  const { collections } = useStories();
   const saved = useSavedOrganisers({ active: getAccountType(user) === "customer" });
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [activeTab, setActiveTab] = useState<HostTab>("upcoming");
 
   const organiserId = id ?? "";
   const hosted = useMemo(() => eventsByOrganiser(events, organiserId), [events, organiserId]);
   const savedEntry = saved.organisers.find((o) => o.id === organiserId);
-  const name = hosted[0]?.organizer ?? savedEntry?.name ?? nameParam ?? "Organiser";
+  const name = hosted[0]?.organizer ?? savedEntry?.name ?? nameParam ?? "Host";
+
+  const avatarUrl = useMemo(() => {
+    const fromHosted = hosted.find((e) => e.organizerAvatarUrl)?.organizerAvatarUrl;
+    if (fromHosted) return fromHosted;
+    const ownOrg = (user?.organisations ?? (user?.organisation ? [user.organisation] : [])).find(
+      (o) => o.id === organiserId || o.name.toLowerCase() === name.toLowerCase(),
+    );
+    if (ownOrg?.logoUrl) return ownOrg.logoUrl;
+    if (user?.id === organiserId && user.avatarUrl) return user.avatarUrl;
+    const fromStory = collections.find(
+      (c) =>
+        c.id === organiserId ||
+        c.organizerName.toLowerCase() === name.toLowerCase(),
+    )?.organizerAvatar;
+    return fromStory || undefined;
+  }, [hosted, user, organiserId, name, collections]);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [avatarUrl]);
 
   const now = useEventClock();
-  const upcoming = hosted.filter((e) => getEventTiming(e, now).kind !== "ended").sort((a, b) => a.date.localeCompare(b.date));
-  const past = hosted.filter((e) => getEventTiming(e, now).kind === "ended").sort((a, b) => b.date.localeCompare(a.date));
-  const website = upcoming.find((e) => e.organizerWebsite)?.organizerWebsite;
+  const upcoming = useMemo(
+    () =>
+      hosted
+        .filter((e) => getEventTiming(e, now).kind !== "ended")
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    [hosted, now],
+  );
+  const past = useMemo(
+    () =>
+      hosted
+        .filter((e) => getEventTiming(e, now).kind === "ended")
+        .sort((a, b) => b.date.localeCompare(a.date)),
+    [hosted, now],
+  );
+
+  // If the host only has past events and no upcoming ones, show Past cleanly on first load.
+  useEffect(() => {
+    if (!eventsLoading && upcoming.length === 0 && past.length > 0) {
+      setActiveTab("past");
+    }
+  }, [eventsLoading, upcoming.length, past.length]);
+
+  const heroCoverImage = upcoming[0]?.image ?? past[0]?.image;
+  const website =
+    upcoming.find((e) => e.organizerWebsite)?.organizerWebsite ??
+    past.find((e) => e.organizerWebsite)?.organizerWebsite;
   const location = mostCommon(hosted.map((e) => e.city).filter(Boolean)) ?? savedEntry?.location;
-  const categories = Array.from(new Set(hosted.map((e) => e.category)));
+  const categories = useMemo(
+    () => Array.from(new Set(hosted.map((e) => e.category))).slice(0, 3),
+    [hosted],
+  );
 
   const isSaved = saved.isSaved(organiserId);
   const isPending = saved.isPending(organiserId);
 
   const toggleSave = async () => {
+    if (Platform.OS !== "web") {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    }
     if (!isAuthenticated) {
       router.push("/auth/login" as any);
       return;
@@ -60,132 +128,278 @@ export default function OrganiserProfileScreen() {
 
   const openWebsite = () => {
     if (!website) return;
+    if (Platform.OS !== "web") {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    }
     const url = /^https?:\/\//.test(website) ? website : `https://${website}`;
     void Linking.openURL(url).catch(() => {});
   };
 
   const isEmptyLoad = eventsLoading && !events.length;
+  const coverHeight = insets.top + 148;
+  const visibleEvents = activeTab === "upcoming" ? upcoming : past;
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <ProfileSubHeader title="Organiser" />
+    <View style={styles.root}>
+      {/* Floating Top Back Button */}
+      <View
+        pointerEvents="box-none"
+        style={[styles.topBar, { paddingTop: insets.top + 8 }]}
+      >
+        <Pressable
+          onPress={() => router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          style={({ pressed }) => [
+            styles.backBtn,
+            pressed && { opacity: 0.78, transform: [{ scale: 0.94 }] },
+          ]}
+        >
+          {Platform.OS !== "web" ? (
+            <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} pointerEvents="none" />
+          ) : null}
+          <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
+        </Pressable>
+      </View>
+
       <ScrollView
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 28 }}
         showsVerticalScrollIndicator={false}
       >
-        <GlassSurface style={styles.hero}>
-          {hosted[0]?.organizerAvatarUrl ? (
-            <Image source={{ uri: hosted[0].organizerAvatarUrl }} style={{ width: 72, height: 72, borderRadius: 36 }} />
-          ) : <OrganiserAvatar name={name} size={72} />}
-          <Text style={[styles.name, { color: colors.foreground }]} accessibilityRole="header">
+        {/* Atmospheric full-bleed cover derived from the host's latest event */}
+        <View style={[styles.coverBanner, { height: coverHeight }]}>
+          {heroCoverImage ? (
+            <Image
+              source={getEventImage(heroCoverImage)}
+              style={StyleSheet.absoluteFill}
+              resizeMode="cover"
+              blurRadius={Platform.OS === "ios" ? 26 : 16}
+            />
+          ) : (
+            <LinearGradient
+              colors={["rgba(245, 184, 46, 0.24)", "rgba(245, 184, 46, 0.06)", OBSIDIAN]}
+              locations={[0, 0.55, 1]}
+              style={StyleSheet.absoluteFill}
+            />
+          )}
+
+          {/* Top scrim for status bar & back button */}
+          <LinearGradient
+            colors={["rgba(8,8,10,0.62)", "rgba(8,8,10,0.0)"]}
+            style={styles.topScrim}
+          />
+
+          {/* Seamless fade into Midnight Obsidian canvas */}
+          <LinearGradient
+            colors={["rgba(8,8,10,0.0)", "rgba(8,8,10,0.68)", OBSIDIAN]}
+            locations={[0, 0.60, 1]}
+            style={styles.bottomScrim}
+          />
+        </View>
+
+        {/* Open-canvas Host Identity Block */}
+        <View style={styles.identitySection}>
+          <View style={[styles.avatarRing, { borderColor: `${colors.primary}66` }]}>
+            {avatarUrl && !avatarFailed ? (
+              <Image
+                source={{ uri: avatarUrl }}
+                style={styles.avatarImage}
+                resizeMode="cover"
+                onError={() => setAvatarFailed(true)}
+              />
+            ) : (
+              <OrganiserAvatar name={name} size={84} />
+            )}
+          </View>
+
+          <Text style={styles.name} accessibilityRole="header" numberOfLines={2}>
             {name}
           </Text>
-          {location || categories.length ? (
-            <Text style={[styles.meta, { color: colors.mutedForeground }]}>
-              {[location, categories.slice(0, 3).join(", ")].filter(Boolean).join(" · ")}
+
+          {location || categories.length > 0 ? (
+            <Text style={styles.meta} numberOfLines={1}>
+              {[location, ...categories].filter(Boolean).join(" · ")}
             </Text>
           ) : null}
 
-          <View style={styles.heroActions}>
+          {/* Clean open stats strip — zero boxed stat cards */}
+          {!isEmptyLoad && hosted.length > 0 ? (
+            <View style={styles.statsStrip}>
+              <View style={styles.statItem}>
+                <Text style={styles.statValue}>{upcoming.length}</Text>
+                <Text style={styles.statLabel}>Upcoming</Text>
+              </View>
+              <View style={styles.statDivider} />
+              <View style={styles.statItem}>
+                <Text style={styles.statValue}>{hosted.length}</Text>
+                <Text style={styles.statLabel}>Hosted</Text>
+              </View>
+              {past.length > 0 ? (
+                <>
+                  <View style={styles.statDivider} />
+                  <View style={styles.statItem}>
+                    <Text style={styles.statValue}>{past.length}</Text>
+                    <Text style={styles.statLabel}>Past</Text>
+                  </View>
+                </>
+              ) : null}
+            </View>
+          ) : null}
+
+          {/* Clean action pills */}
+          <View style={styles.actionsRow}>
             {saved.enabled || !isAuthenticated ? (
               <Pressable
                 onPress={toggleSave}
                 disabled={isPending}
                 style={({ pressed }) => [
-                  styles.heroBtn,
+                  styles.actionPill,
                   isSaved
-                    ? { borderWidth: 1, borderColor: colors.primary }
+                    ? {
+                        backgroundColor: "rgba(245, 184, 46, 0.14)",
+                        borderWidth: 1,
+                        borderColor: `${colors.primary}66`,
+                      }
                     : { backgroundColor: colors.primary },
-                  { opacity: pressed || isPending ? 0.8 : 1 },
+                  { opacity: pressed || isPending ? 0.82 : 1 },
                 ]}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isSaved, busy: isPending }}
-                accessibilityLabel={isSaved ? `Remove ${name} from saved organisers` : `Save ${name}`}
+                accessibilityLabel={isSaved ? `Remove ${name} from saved hosts` : `Save ${name}`}
               >
                 {isPending ? (
-                  <ActivityIndicator size="small" color={isSaved ? colors.primary : "#FFFFFF"} />
+                  <ActivityIndicator
+                    size="small"
+                    color={isSaved ? colors.primary : colors.primaryForeground}
+                  />
                 ) : (
-                  <Ionicons
-                    name={isSaved ? "bookmark" : "bookmark-outline"}
-                    size={16}
-                    color={isSaved ? colors.primary : "#FFFFFF"}
+                  <EventisSaveIcon
+                    saved={isSaved}
+                    size={17}
+                    color={isSaved ? colors.primary : colors.primaryForeground}
+                    checkColor={colors.primaryForeground}
                   />
                 )}
-                <Text style={[styles.heroBtnText, { color: isSaved ? colors.primary : "#FFFFFF" }]}>
-                  {isSaved ? "Saved" : "Save organiser"}
+                <Text
+                  style={[
+                    styles.actionPillText,
+                    { color: isSaved ? colors.primary : colors.primaryForeground },
+                  ]}
+                >
+                  {isSaved ? "Saved" : "Save host"}
                 </Text>
               </Pressable>
             ) : null}
+
             {website ? (
               <Pressable
                 onPress={openWebsite}
                 style={({ pressed }) => [
-                  styles.heroBtn,
-                  { borderWidth: 1, borderColor: colors.border, opacity: pressed ? 0.8 : 1 },
+                  styles.actionPill,
+                  styles.secondaryPill,
+                  { opacity: pressed ? 0.78 : 1 },
                 ]}
                 accessibilityRole="link"
                 accessibilityLabel={`Visit ${name}'s website`}
               >
-                <Ionicons name="globe-outline" size={16} color={colors.foreground} />
-                <Text style={[styles.heroBtnText, { color: colors.foreground }]}>Website</Text>
+                <Ionicons name="globe-outline" size={16} color="#FFFFFF" />
+                <Text style={styles.secondaryPillText}>Website</Text>
               </Pressable>
             ) : null}
           </View>
+
           {saveError ? (
-            <Text style={[styles.error, { color: colors.destructive }]} accessibilityLiveRegion="polite">
+            <Text style={styles.error} accessibilityLiveRegion="polite">
               {saveError}
             </Text>
-          ) : !saved.enabled && isAuthenticated ? null : (
-            <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-              Saved organisers are private to you and listed on your profile.
-            </Text>
-          )}
-        </GlassSurface>
+          ) : null}
+        </View>
 
+        {/* Events Feed Section */}
         {isEmptyLoad ? (
-          <SectionState kind="loading" message="Loading events…" />
+          <View style={styles.statePad}>
+            <SectionState kind="loading" message="Loading events…" />
+          </View>
         ) : eventsError && !events.length ? (
-          <SectionState kind="error" message={eventsError} onRetry={() => void refreshEvents()} />
+          <View style={styles.statePad}>
+            <SectionState kind="error" message={eventsError} onRetry={() => void refreshEvents()} />
+          </View>
         ) : (
-          <>
-            <ProfileStatGrid
-              stats={[
-                { label: "Upcoming", value: upcoming.length, icon: "calendar-outline" },
-                { label: "Hosted", value: hosted.length, icon: "albums-outline" },
-              ]}
-            />
+          <View style={styles.feedSection}>
+            {/* Clean Underline Tabs: Upcoming / Past */}
+            <View style={styles.tabBar}>
+              {(
+                [
+                  { key: "upcoming", label: "Upcoming", count: upcoming.length },
+                  { key: "past", label: "Past", count: past.length },
+                ] as const
+              ).map((tab) => {
+                const selected = activeTab === tab.key;
+                return (
+                  <Pressable
+                    key={tab.key}
+                    onPress={() => {
+                      if (Platform.OS !== "web") {
+                        void Haptics.selectionAsync();
+                      }
+                      setActiveTab(tab.key);
+                    }}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    style={styles.tabItem}
+                  >
+                    <Text
+                      style={[
+                        styles.tabLabel,
+                        selected ? { color: "#FFFFFF" } : { color: TEXT_MUTED },
+                      ]}
+                    >
+                      {tab.label}
+                      {tab.count > 0 ? ` (${tab.count})` : ""}
+                    </Text>
+                    <View
+                      style={[
+                        styles.tabIndicator,
+                        { backgroundColor: selected ? colors.primary : "transparent" },
+                      ]}
+                    />
+                  </Pressable>
+                );
+              })}
+            </View>
 
-            <ProfileSection title="Upcoming events">
-              {upcoming.length ? (
-                <View style={styles.list}>
-                  {upcoming.map((event) => (
-                    <EventCard key={event.id} event={event} variant="compact" inset={0} />
-                  ))}
-                </View>
-              ) : (
-                <SectionState
-                  kind="empty"
-                  icon="calendar-outline"
-                  title="No upcoming events"
-                  message={
-                    isSaved
-                      ? "Nothing scheduled right now. You'll find new events here when they're published."
-                      : "Nothing scheduled right now. Save this organiser to find them again quickly."
-                  }
-                />
-              )}
-            </ProfileSection>
-
-            {past.length ? (
-              <ProfileSection title="Past events">
-                <View style={styles.list}>
-                  {past.map((event) => (
-                    <EventCard key={event.id} event={event} variant="compact" inset={0} />
-                  ))}
-                </View>
-              </ProfileSection>
-            ) : null}
-          </>
+            {visibleEvents.length > 0 ? (
+              <View style={styles.eventsList}>
+                {visibleEvents.map((event) => (
+                  <EventCard key={event.id} event={event} variant="feed" />
+                ))}
+              </View>
+            ) : (
+              <View style={styles.emptyWrap}>
+                <Ionicons name="calendar-outline" size={28} color={TEXT_MUTED} />
+                <Text style={styles.emptyTitle}>
+                  {activeTab === "upcoming" ? "No upcoming events" : "No past events"}
+                </Text>
+                <Text style={styles.emptySub}>
+                  {activeTab === "upcoming"
+                    ? "New events from this host will appear here."
+                    : "Completed events from this host will appear here."}
+                </Text>
+                {activeTab === "upcoming" && past.length > 0 ? (
+                  <Pressable
+                    onPress={() => setActiveTab("past")}
+                    style={({ pressed }) => [styles.emptyLinkBtn, pressed && { opacity: 0.72 }]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={[styles.emptyLinkText, { color: colors.primary }]}>
+                      View {past.length} past {past.length === 1 ? "event" : "events"}
+                    </Text>
+                    <Ionicons name="arrow-forward" size={14} color={colors.primary} />
+                  </Pressable>
+                ) : null}
+              </View>
+            )}
+          </View>
         )}
       </ScrollView>
     </View>
@@ -207,22 +421,212 @@ function mostCommon(values: string[]): string | undefined {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  content: { padding: 16, gap: 22 },
-  hero: { alignItems: "center", padding: 20, gap: 8, borderRadius: 22 },
-  name: { fontSize: 22, fontFamily: "Inter_700Bold", textAlign: "center", marginTop: 4 },
-  meta: { fontSize: 13, fontFamily: "Inter_400Regular", textAlign: "center" },
-  heroActions: { flexDirection: "row", gap: 10, marginTop: 8, flexWrap: "wrap", justifyContent: "center" },
-  heroBtn: {
+  root: {
+    flex: 1,
+    backgroundColor: OBSIDIAN,
+  },
+  topBar: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 20,
+    paddingHorizontal: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  backBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: Platform.OS === "ios" ? "rgba(255, 255, 255, 0.14)" : "rgba(14, 14, 20, 0.56)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.20)",
+    overflow: "hidden",
+  },
+  coverBanner: {
+    width: "100%",
+    position: "relative",
+    overflow: "hidden",
+  },
+  topScrim: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 84,
+  },
+  bottomScrim: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 112,
+  },
+  identitySection: {
+    alignItems: "center",
+    paddingHorizontal: 20,
+    marginTop: -48,
+  },
+  avatarRing: {
+    width: 92,
+    height: 92,
+    borderRadius: 46,
+    padding: 3,
+    backgroundColor: OBSIDIAN,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarImage: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+  },
+  name: {
+    color: "#FFFFFF",
+    fontSize: 24,
+    lineHeight: 30,
+    fontFamily: "Inter_800ExtraBold",
+    letterSpacing: -0.5,
+    textAlign: "center",
+    marginTop: 12,
+  },
+  meta: {
+    color: TEXT_MUTED,
+    fontSize: 13.5,
+    fontFamily: "Inter_500Medium",
+    textAlign: "center",
+    marginTop: 4,
+  },
+  statsStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 20,
+    marginTop: 16,
+  },
+  statItem: {
+    alignItems: "center",
+    minWidth: 58,
+  },
+  statValue: {
+    color: "#FFFFFF",
+    fontSize: 17,
+    fontFamily: "Inter_700Bold",
+  },
+  statLabel: {
+    color: TEXT_MUTED,
+    fontSize: 11.5,
+    fontFamily: "Inter_500Medium",
+    marginTop: 2,
+  },
+  statDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 24,
+    backgroundColor: HAIRLINE,
+  },
+  actionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    marginTop: 18,
+    flexWrap: "wrap",
+  },
+  actionPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    height: 42,
+    paddingHorizontal: 20,
+    borderRadius: 999,
+  },
+  actionPillText: {
+    fontSize: 13.5,
+    fontFamily: "Inter_700Bold",
+  },
+  secondaryPill: {
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+  },
+  secondaryPillText: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  error: {
+    color: "#FCA5A5",
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
+    textAlign: "center",
+    marginTop: 10,
+  },
+  statePad: {
+    paddingHorizontal: 16,
+    paddingTop: 24,
+  },
+  feedSection: {
+    marginTop: 26,
+  },
+  tabBar: {
+    flexDirection: "row",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: HAIRLINE,
+    paddingHorizontal: 16,
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: "center",
+    paddingTop: 10,
+    gap: 10,
+  },
+  tabLabel: {
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+  },
+  tabIndicator: {
+    height: 2.5,
+    width: "56%",
+    borderRadius: 999,
+  },
+  eventsList: {
+    paddingTop: 8,
+  },
+  emptyWrap: {
+    alignItems: "center",
+    paddingHorizontal: 28,
+    paddingVertical: 44,
+    gap: 8,
+  },
+  emptyTitle: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontFamily: "Inter_700Bold",
+    marginTop: 4,
+  },
+  emptySub: {
+    color: TEXT_MUTED,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontFamily: "Inter_400Regular",
+    textAlign: "center",
+  },
+  emptyLinkBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    minHeight: 44,
-    paddingHorizontal: 18,
-    borderRadius: 999,
+    marginTop: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
   },
-  heroBtnText: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  hint: { fontSize: 12, fontFamily: "Inter_400Regular", textAlign: "center", marginTop: 4 },
-  error: { fontSize: 13, fontFamily: "Inter_500Medium", textAlign: "center", marginTop: 4 },
-  list: { gap: 10 },
+  emptyLinkText: {
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+  },
 });

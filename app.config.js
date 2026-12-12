@@ -59,7 +59,7 @@ module.exports = ({ config }) => {
       [
         "expo-notifications",
         {
-          color: "#0284C7",
+          color: "#F5B82E",
           defaultChannel: "messages",
           mode: iosPushMode,
           enableRemoteNotifications: true,

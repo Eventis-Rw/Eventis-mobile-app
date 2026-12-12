@@ -61,7 +61,7 @@ export function MediaPreviewModal({
   onAddMore?: () => void;
   onRemoveItem: (index: number) => void;
   onUpdateItem?: (index: number, next: PreviewMediaItem) => void;
-  onSend: (caption: string) => void;
+  onSend: (caption: string, options?: { viewOnce?: boolean }) => void;
   onClose: () => void;
 }) {
   const insets = useAppSafeAreaInsets();
@@ -70,11 +70,14 @@ export function MediaPreviewModal({
   const [activeIndex, setActiveIndex] = useState(0);
   const [caption, setCaption] = useState(initialCaption);
   const [cropping, setCropping] = useState(false);
+  const [viewOnce, setViewOnce] = useState(false);
+  const hasImages = items.some((item) => item.kind === "image");
 
   useEffect(() => {
     if (visible) {
       setCaption(initialCaption);
       setActiveIndex(0);
+      setViewOnce(false);
     }
   }, [visible, initialCaption]);
 
@@ -236,7 +239,20 @@ export function MediaPreviewModal({
               ) : null}
             </ScrollView>
 
-            {/* Caption input pill */}
+            {viewOnce && hasImages ? (
+              <View style={styles.viewOnceBanner}>
+                <View style={styles.viewOnceMiniBadge}>
+                  <Text style={styles.viewOnceMiniText}>1</Text>
+                </View>
+                <Text style={styles.viewOnceBannerText}>
+                  {items.length > 1
+                    ? "Photos set to view once"
+                    : "Photo set to view once"}
+                </Text>
+              </View>
+            ) : null}
+
+            {/* Caption input pill + View Once (①) toggle */}
             <View style={styles.captionBar}>
               <TextInput
                 value={caption}
@@ -249,6 +265,38 @@ export function MediaPreviewModal({
                 maxLength={1000}
                 accessibilityLabel="Add a caption"
               />
+              {hasImages ? (
+                <Pressable
+                  onPress={() => setViewOnce((v) => !v)}
+                  disabled={sending}
+                  hitSlop={6}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: viewOnce }}
+                  accessibilityLabel={
+                    viewOnce ? "Disable view once" : "Set photo to view once"
+                  }
+                  style={({ pressed }) => [
+                    styles.viewOnceBtn,
+                    viewOnce
+                      ? {
+                          backgroundColor: accent,
+                          borderColor: accent,
+                          borderStyle: "solid",
+                        }
+                      : styles.viewOnceBtnOff,
+                    { opacity: pressed ? 0.78 : 1 },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.viewOnceBtnText,
+                      { color: viewOnce ? "#141108" : "#FFFFFF" },
+                    ]}
+                  >
+                    1
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
 
             {/* Recipient chip + Eventis Send button */}
@@ -260,13 +308,19 @@ export function MediaPreviewModal({
               </View>
 
               <Pressable
-                onPress={() => onSend(caption.trim())}
+                onPress={() =>
+                  onSend(caption.trim(), {
+                    viewOnce: viewOnce && hasImages,
+                  })
+                }
                 disabled={sending}
                 accessibilityRole="button"
                 accessibilityLabel={
                   items.length > 1
                     ? `Send ${items.length} items`
-                    : "Send media"
+                    : viewOnce && hasImages
+                      ? "Send view once photo"
+                      : "Send media"
                 }
                 style={({ pressed }) => [
                   styles.sendBtn,
@@ -277,13 +331,13 @@ export function MediaPreviewModal({
                 ]}
               >
                 {sending ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
+                  <ActivityIndicator size="small" color="#141108" />
                 ) : (
                   <>
                     {items.length > 1 ? (
                       <Text style={styles.sendCountText}>{items.length}</Text>
                     ) : null}
-                    <Ionicons name="send" size={20} color="#FFFFFF" />
+                    <Ionicons name="send" size={19} color="#141108" />
                   </>
                 )}
               </Pressable>
@@ -416,22 +470,73 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  viewOnceBanner: {
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.42)",
+  },
+  viewOnceMiniBadge: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: "#F5B82E",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  viewOnceMiniText: {
+    color: "#141108",
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+  },
+  viewOnceBannerText: {
+    color: "#F5B82E",
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+  },
   captionBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
     backgroundColor: "rgba(255,255,255,0.14)",
     borderRadius: 24,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: "rgba(255,255,255,0.18)",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    minHeight: 44,
+    paddingLeft: 16,
+    paddingRight: 8,
+    paddingVertical: 8,
+    minHeight: 46,
     maxHeight: 110,
-    justifyContent: "center",
   },
   captionInput: {
+    flex: 1,
     color: "#FFFFFF",
     fontSize: 15,
     fontFamily: "Inter_400Regular",
     paddingVertical: 0,
+  },
+  viewOnceBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  viewOnceBtnOff: {
+    backgroundColor: "transparent",
+    borderColor: "rgba(255, 255, 255, 0.72)",
+    borderStyle: "dashed",
+  },
+  viewOnceBtnText: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
   },
   sendRow: {
     flexDirection: "row",
@@ -462,7 +567,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   sendCountText: {
-    color: "#FFFFFF",
+    color: "#141108",
     fontSize: 14,
     fontFamily: "Inter_700Bold",
   },

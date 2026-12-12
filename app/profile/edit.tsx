@@ -14,6 +14,7 @@ import {
   View,
 } from "react-native";
 
+import { EventisHeader } from "@/components/EventisHeader";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import {
@@ -141,7 +142,12 @@ export default function EditProfileScreen() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [cropPhoto, setCropPhoto] = useState<Awaited<ReturnType<typeof chooseProfilePhoto>>>();
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+
+  useEffect(() => {
+    setAvatarLoadFailed(false);
+  }, [values?.account.avatarUri]);
 
   const loadPublisherDetails = useCallback(async () => {
     if (!user || !isPublisher) return;
@@ -302,12 +308,12 @@ export default function EditProfileScreen() {
         phone: normalisePhone(account.phone),
         // Once phone is added or edited in profile, keep it confirmed
         isPhoneVerified: true,
+        ...(photoChanged ? { avatarUrl: account.avatarUri } : {}),
         ...(isBusiness
           ? {}
           : {
               bio: account.bio.trim() || undefined,
               location: account.location.trim() || undefined,
-              avatarUrl: account.avatarUri,
             }),
       });
 
@@ -385,7 +391,7 @@ export default function EditProfileScreen() {
             accessibilityRole="button"
             accessibilityState={{ busy: saving }}
           >
-            {saving ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.saveText}>Save</Text>}
+            {saving ? <ActivityIndicator size="small" color={colors.primaryForeground} /> : <Text style={[styles.saveText, { color: colors.primaryForeground }]}>Save</Text>}
           </Pressable>
         }
       />
@@ -423,15 +429,22 @@ export default function EditProfileScreen() {
             <Pressable
               onPress={pickPhoto}
               disabled={saving}
-              style={[styles.avatar, { backgroundColor: colors.primary, borderColor: colors.border }]}
+              style={styles.avatarWrap}
               accessibilityRole="button"
               accessibilityLabel={values.account.avatarUri ? "Change profile photo" : "Add profile photo"}
             >
-              {values.account.avatarUri ? (
-                <Image source={{ uri: values.account.avatarUri }} style={styles.avatarImg} />
-              ) : (
-                <Text style={styles.avatarLetter}>{(values.account.username || "U").charAt(0).toUpperCase()}</Text>
-              )}
+              <View style={[styles.avatar, { backgroundColor: colors.primary, borderColor: colors.border }]}>
+                {values.account.avatarUri && !avatarLoadFailed ? (
+                  <Image
+                    source={{ uri: values.account.avatarUri }}
+                    style={styles.avatarImg}
+                    resizeMode="cover"
+                    onError={() => setAvatarLoadFailed(true)}
+                  />
+                ) : (
+                  <Text style={[styles.avatarLetter, { color: colors.primaryForeground }]}>{(values.account.username || "U").charAt(0).toUpperCase()}</Text>
+                )}
+              </View>
               <View style={[styles.cameraBadge, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <Ionicons name="camera" size={14} color={colors.foreground} />
               </View>
@@ -462,6 +475,66 @@ export default function EditProfileScreen() {
 
         <Section title="Account" hint={isBusiness ? "The person who manages this business account." : undefined}>
           <Card>
+            {isBusiness ? (
+              <View style={styles.personalPhotoRow}>
+                <Pressable
+                  onPress={pickPhoto}
+                  disabled={saving}
+                  style={({ pressed }) => [styles.personalAvatarWrap, { opacity: pressed ? 0.85 : 1 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={values.account.avatarUri ? "Change personal profile photo" : "Add personal profile photo"}
+                >
+                  <View style={[styles.personalAvatar, { backgroundColor: colors.primary, borderColor: colors.border }]}>
+                    {values.account.avatarUri && !avatarLoadFailed ? (
+                      <Image
+                        source={{ uri: values.account.avatarUri }}
+                        style={styles.personalAvatarImg}
+                        resizeMode="cover"
+                        onError={() => setAvatarLoadFailed(true)}
+                      />
+                    ) : (
+                      <Text style={[styles.personalAvatarLetter, { color: colors.primaryForeground }]}>
+                        {(values.account.username || "U").charAt(0).toUpperCase()}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={[styles.personalCameraBadge, { backgroundColor: colors.primary, borderColor: "#151519" }]}>
+                    <Ionicons name="camera" size={11} color={colors.primaryForeground} />
+                  </View>
+                </Pressable>
+                <View style={styles.personalPhotoCopy}>
+                  <Text style={[styles.readOnlyLabel, { color: colors.foreground }]}>Your personal photo</Text>
+                  <Text style={[styles.sectionHint, { color: colors.mutedForeground, paddingHorizontal: 0 }]}>
+                    Shown on your chats, comments and account profile.
+                  </Text>
+                  <View style={styles.personalPhotoActions}>
+                    <Pressable
+                      onPress={pickPhoto}
+                      disabled={saving}
+                      style={[styles.personalPhotoPill, { backgroundColor: `${colors.primary}20` }]}
+                      accessibilityRole="button"
+                    >
+                      <Ionicons name="images-outline" size={13} color={colors.primary} />
+                      <Text style={[styles.personalPhotoPillText, { color: colors.primary }]}>
+                        {values.account.avatarUri ? "Change" : "Add photo"}
+                      </Text>
+                    </Pressable>
+                    {values.account.avatarUri ? (
+                      <Pressable
+                        onPress={() => setAccount("avatarUri", undefined)}
+                        disabled={saving}
+                        style={[styles.personalPhotoPill, { backgroundColor: `${colors.destructive}1A` }]}
+                        accessibilityRole="button"
+                      >
+                        <Ionicons name="trash-outline" size={13} color={colors.destructive} />
+                        <Text style={[styles.personalPhotoPillText, { color: colors.destructive }]}>Remove</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  {photoError ? <InlineError message={photoError} /> : null}
+                </View>
+              </View>
+            ) : null}
             <FormField
               label={isBusiness ? "Account holder name" : "Name"}
               required
@@ -561,7 +634,7 @@ export default function EditProfileScreen() {
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: selected }}
                   >
-                    <Text style={[styles.chipText, { color: selected ? "#FFFFFF" : colors.foreground }]}>{category}</Text>
+                    <Text style={[styles.chipText, { color: selected ? colors.primaryForeground : colors.foreground }]}>{category}</Text>
                   </Pressable>
                 );
               })}
@@ -635,7 +708,7 @@ export default function EditProfileScreen() {
           accessibilityRole="button"
           accessibilityState={{ busy: saving }}
         >
-          {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.bottomSaveText}>Save changes</Text>}
+          {saving ? <ActivityIndicator color={colors.primaryForeground} /> : <Text style={[styles.bottomSaveText, { color: colors.primaryForeground }]}>Save changes</Text>}
         </Pressable>
       </ScrollView>
 
@@ -658,34 +731,7 @@ export default function EditProfileScreen() {
 }
 
 function Header({ title, onBack, right }: { title: string; onBack: () => void; right?: React.ReactNode }) {
-  const colors = useColors();
-  const insets = useAppSafeAreaInsets();
-  return (
-    <View
-      style={[
-        styles.header,
-        {
-          paddingTop: (Platform.OS === "web" ? 67 : insets.top) + 8,
-          borderBottomColor: colors.border,
-          backgroundColor: colors.background,
-        },
-      ]}
-    >
-      <Pressable
-        onPress={onBack}
-        hitSlop={8}
-        style={[styles.iconBtn, { backgroundColor: colors.secondary, borderColor: colors.border }]}
-        accessibilityRole="button"
-        accessibilityLabel="Go back"
-      >
-        <Ionicons name="chevron-back" size={20} color={colors.foreground} />
-      </Pressable>
-      <Text style={[styles.headerTitle, { color: colors.foreground }]} accessibilityRole="header">
-        {title}
-      </Text>
-      <View style={styles.headerRight}>{right}</View>
-    </View>
-  );
+  return <EventisHeader title={title} align="center" onBack={onBack} right={right} />;
 }
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
@@ -700,8 +746,7 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 }
 
 function Card({ children }: { children: React.ReactNode }) {
-  const colors = useColors();
-  return <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>{children}</View>;
+  return <View style={[styles.card, { backgroundColor: "#151519", borderColor: "rgba(255, 255, 255, 0.09)" }]}>{children}</View>;
 }
 
 function Banner({ tone, message }: { tone: "error"; message: string }) {
@@ -765,15 +810,51 @@ const styles = StyleSheet.create({
   iconBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   headerTitle: { flex: 1, fontSize: 18, fontFamily: "Inter_700Bold", textAlign: "center" },
   headerRight: { minWidth: 72, alignItems: "flex-end" },
-  saveBtn: { paddingHorizontal: 18, minHeight: 40, borderRadius: 12, minWidth: 72, alignItems: "center", justifyContent: "center" },
-  saveText: { color: "#FFFFFF", fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  saveBtn: { paddingHorizontal: 18, minHeight: 38, borderRadius: 999, minWidth: 70, alignItems: "center", justifyContent: "center" },
+  saveText: { color: "#141108", fontSize: 14, fontFamily: "Inter_700Bold" },
   content: { padding: 16, gap: 22 },
   banner: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 14, borderWidth: 1 },
   bannerText: { flex: 1, fontSize: 13, lineHeight: 18, fontFamily: "Inter_500Medium" },
   photoBlock: { alignItems: "center", gap: 10 },
-  avatar: { width: 96, height: 96, borderRadius: 48, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  avatarImg: { width: "100%", height: "100%", borderRadius: 48 },
-  avatarLetter: { color: "#FFFFFF", fontSize: 38, fontFamily: "Inter_700Bold" },
+  avatarWrap: { position: "relative", width: 96, height: 96 },
+  avatar: { width: 96, height: 96, borderRadius: 48, borderWidth: 1, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  avatarImg: { width: 96, height: 96, borderRadius: 48 },
+  avatarLetter: { color: "#141108", fontSize: 38, fontFamily: "Inter_700Bold" },
+  personalPhotoRow: { flexDirection: "row", alignItems: "center", gap: 14, paddingBottom: 4 },
+  personalAvatarWrap: { position: "relative", width: 64, height: 64, flexShrink: 0 },
+  personalAvatar: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  personalAvatarImg: { width: 64, height: 64, borderRadius: 32 },
+  personalAvatarLetter: { color: "#141108", fontSize: 24, fontFamily: "Inter_700Bold" },
+  personalCameraBadge: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  personalPhotoCopy: { flex: 1, gap: 4 },
+  personalPhotoActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
+  personalPhotoPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    height: 30,
+    paddingHorizontal: 11,
+    borderRadius: 999,
+  },
+  personalPhotoPillText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
   cameraBadge: {
     position: "absolute",
     right: 0,
@@ -792,7 +873,7 @@ const styles = StyleSheet.create({
   section: { gap: 8 },
   sectionTitle: { fontSize: 12, letterSpacing: 0.8, fontFamily: "Inter_600SemiBold", paddingHorizontal: 4 },
   sectionHint: { fontSize: 12, lineHeight: 17, fontFamily: "Inter_400Regular", paddingHorizontal: 4 },
-  card: { borderRadius: 20, borderWidth: 1, padding: 16, gap: 14 },
+  card: { borderRadius: 22, borderWidth: 1, padding: 16, gap: 14 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   chip: { paddingHorizontal: 14, minHeight: 38, justifyContent: "center", borderRadius: 999, borderWidth: 1 },
   chipText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
@@ -810,6 +891,6 @@ const styles = StyleSheet.create({
     minHeight: 46,
   },
   readOnlyText: { flex: 1, fontSize: 15, fontFamily: "Inter_400Regular" },
-  bottomSave: { minHeight: 52, borderRadius: 14, alignItems: "center", justifyContent: "center", marginTop: 4 },
-  bottomSaveText: { color: "#FFFFFF", fontSize: 16, fontFamily: "Inter_600SemiBold" },
+  bottomSave: { minHeight: 52, borderRadius: 999, alignItems: "center", justifyContent: "center", marginTop: 4 },
+  bottomSaveText: { color: "#141108", fontSize: 15, fontFamily: "Inter_700Bold" },
 });

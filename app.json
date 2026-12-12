@@ -138,13 +138,13 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/logo_splach-mobile.jpeg",
-          "imageWidth": 300,
+          "image": "./assets/images/splash-icon-gold.png",
+          "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#FFFFFF",
+          "backgroundColor": "#08080A",
           "dark": {
-            "backgroundColor": "#FFFFFF",
-            "image": "./assets/images/logo_splach-mobile.jpeg"
+            "backgroundColor": "#08080A",
+            "image": "./assets/images/splash-icon-gold.png"
           }
         }
       ],
@@ -169,7 +169,7 @@
       [
         "expo-notifications",
         {
-          "color": "#0284C7",
+          "color": "#F5B82E",
           "defaultChannel": "messages",
           "enableRemoteNotifications": true,
           "enableBackgroundRemoteNotifications": true,

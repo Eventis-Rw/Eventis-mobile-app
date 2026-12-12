@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 
+import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
 import { SectionState } from "@/components/profile/ProfileSection";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -19,10 +20,10 @@ import {
 const PROVIDER_LABEL: Record<string, string> = { mtn_momo: "MTN MoMo", airtel_money: "Airtel Money" };
 
 const STATUS_COLOR: Record<ManualPaymentSubmission["status"], { bg: string; fg: string }> = {
-  pending: { bg: "rgba(245,158,11,0.16)", fg: "#B45309" },
-  under_review: { bg: "rgba(59,130,246,0.16)", fg: "#1D4ED8" },
-  approved: { bg: "rgba(16,185,129,0.16)", fg: "#047857" },
-  rejected: { bg: "rgba(239,68,68,0.16)", fg: "#B91C1C" },
+  pending: { bg: "rgba(245, 184, 46, 0.18)", fg: "#FCD34D" },
+  under_review: { bg: "rgba(255, 31, 107, 0.18)", fg: "#FF5C93" },
+  approved: { bg: "rgba(34, 197, 94, 0.18)", fg: "#4ADE80" },
+  rejected: { bg: "rgba(248, 113, 113, 0.18)", fg: "#FCA5A5" },
 };
 
 function formatDate(iso: string): string {
@@ -77,6 +78,7 @@ export default function LoveFindLovePaymentsScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <LoveAtmosphere />
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <Pressable onPress={leave} style={[styles.backButton, { backgroundColor: colors.card }]} accessibilityRole="button" accessibilityLabel="Go back">
           <Ionicons name="chevron-back" size={23} color={colors.foreground} />

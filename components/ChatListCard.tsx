@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -14,14 +14,15 @@ import {
 } from "react-native";
 
 import { useChatColors } from "@/hooks/useChatColors";
+import { useChatAppearance, type ChatTheme } from "@/utils/chatThemes";
 import {
   createListEntryId,
   formatEventCountdown,
   formatListAmount,
   formatListAmountOrZero,
   getChatListPermissions,
-  ikibinaFrequencyLabel,
   ikibinaStatusLabel,
+  modeLabel,
   nextToggleStatus,
   statusLabelForMode,
   type ChatListEntry,
@@ -46,31 +47,98 @@ function initialsOf(name: string): string {
   );
 }
 
-function ikibinaPillPalette(status: IkibinaPaymentStatus, onPrimary: boolean) {
+function ListAvatar({
+  uri,
+  name,
+  size,
+  fallbackBg,
+  initialColor,
+}: {
+  uri?: string;
+  name: string;
+  size: number;
+  fallbackBg: string;
+  initialColor: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [uri]);
+
+  if (uri && !failed) {
+    return (
+      <Image
+        source={{ uri }}
+        resizeMode="cover"
+        onError={() => setFailed(true)}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          backgroundColor: fallbackBg,
+        }}
+      />
+    );
+  }
+
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: fallbackBg,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Text
+        style={[
+          styles.avatarInitial,
+          { color: initialColor, fontSize: size <= 24 ? 9.5 : 11 },
+        ]}
+      >
+        {initialsOf(name)}
+      </Text>
+    </View>
+  );
+}
+
+function ikibinaPillPalette(
+  status: IkibinaPaymentStatus,
+  isDarkSurface: boolean,
+) {
   switch (status) {
     case "paid":
       return {
-        bg: onPrimary ? "rgba(134, 239, 172, 0.24)" : "rgba(22, 163, 74, 0.14)",
-        color: onPrimary ? "#BBF7D0" : "#15803D",
+        bg: isDarkSurface ? "rgba(34, 197, 94, 0.18)" : "rgba(22, 163, 74, 0.12)",
+        color: isDarkSurface ? "#4ADE80" : "#15803D",
         icon: "checkmark-circle" as const,
       };
     case "submitted":
     case "verification":
       return {
-        bg: onPrimary ? "rgba(253, 224, 71, 0.24)" : "rgba(245, 158, 11, 0.18)",
-        color: onPrimary ? "#FEF08A" : "#B45309",
+        bg: isDarkSurface
+          ? "rgba(245, 184, 46, 0.20)"
+          : "rgba(245, 158, 11, 0.16)",
+        color: isDarkSurface ? "#FCD34D" : "#B45309",
         icon: "hourglass-outline" as const,
       };
     case "rejected":
       return {
-        bg: onPrimary ? "rgba(252, 165, 165, 0.26)" : "rgba(220, 38, 38, 0.14)",
-        color: onPrimary ? "#FECACA" : "#DC2626",
+        bg: isDarkSurface
+          ? "rgba(248, 113, 113, 0.18)"
+          : "rgba(220, 38, 38, 0.12)",
+        color: isDarkSurface ? "#FCA5A5" : "#DC2626",
         icon: "close-circle-outline" as const,
       };
     default:
       return {
-        bg: onPrimary ? "rgba(252, 165, 165, 0.22)" : "rgba(239, 68, 68, 0.12)",
-        color: onPrimary ? "#FECACA" : "#DC2626",
+        bg: isDarkSurface
+          ? "rgba(248, 113, 113, 0.14)"
+          : "rgba(239, 68, 68, 0.10)",
+        color: isDarkSurface ? "#FCA5A5" : "#DC2626",
         icon: "ellipse-outline" as const,
       };
   }
@@ -84,6 +152,7 @@ export interface ChatListCardProps {
   groupRole?: GroupRoleHint;
   resolveAvatar?: (userId?: string) => string | undefined;
   onPrimary?: boolean;
+  chatTheme?: ChatTheme;
   busy?: boolean;
   onQuickToggleStatus: (entry: ChatListEntry) => void;
   onInlineSave: (payload: {
@@ -108,12 +177,19 @@ export function ChatListCard({
   groupRole,
   resolveAvatar,
   onPrimary = false,
+  chatTheme: chatThemeProp,
   busy = false,
   onQuickToggleStatus,
   onInlineSave,
   onOpenSheet,
 }: ChatListCardProps) {
   const colors = useChatColors();
+  const { theme: appearanceTheme } = useChatAppearance();
+  const activeTheme = chatThemeProp ?? appearanceTheme;
+
+  // Outgoing bubbles are always rich dark tones across every Eventis chat theme;
+  // incoming bubbles are light ONLY on light chat themes (e.g. Soft Light).
+  const isDarkSurface = onPrimary ? true : !activeTheme.isLight;
 
   const perms = getChatListPermissions(list, {
     userId: currentUserId,
@@ -143,13 +219,38 @@ export function ChatListCard({
     setTimeout(() => setCopiedPayment(false), 2000);
   };
 
-  const fg = onPrimary ? "#FFFFFF" : colors.foreground;
-  const muted = onPrimary ? "rgba(255,255,255,0.78)" : colors.mutedForeground;
-  const surfaceBg = onPrimary ? "rgba(0,0,0,0.16)" : colors.secondary;
-  const rowBorder = onPrimary ? "rgba(255,255,255,0.14)" : colors.border;
-  const accent = onPrimary ? "#FFFFFF" : colors.primary;
-  const trackBg = onPrimary ? "rgba(255,255,255,0.2)" : colors.border;
-  const fillColor = onPrimary ? "#FFFFFF" : colors.primary;
+  const fg = onPrimary
+    ? activeTheme.outgoingText
+    : activeTheme.incomingText;
+  const muted = onPrimary
+    ? activeTheme.outgoingMeta
+    : activeTheme.incomingMeta;
+  const surfaceBg = isDarkSurface
+    ? onPrimary
+      ? "rgba(0, 0, 0, 0.22)"
+      : "rgba(255, 255, 255, 0.055)"
+    : "rgba(15, 23, 42, 0.045)";
+  const insetBg = isDarkSurface
+    ? "rgba(255, 255, 255, 0.08)"
+    : "#FFFFFF";
+  const rowBorder = isDarkSurface
+    ? "rgba(255, 255, 255, 0.11)"
+    : "rgba(15, 23, 42, 0.09)";
+  const accent = activeTheme.accent || colors.primary;
+  const accentSoftBg = isDarkSurface
+    ? `${accent}24`
+    : `${colors.primary}18`;
+  const trackBg = isDarkSurface
+    ? "rgba(255, 255, 255, 0.14)"
+    : "rgba(15, 23, 42, 0.10)";
+  const fillColor = accent;
+  const positiveColor = isDarkSurface ? "#4ADE80" : "#15803D";
+  const positiveBarColor = isDarkSurface ? "#4ADE80" : "#16A34A";
+  const negativeColor = isDarkSurface ? "#FCA5A5" : "#DC2626";
+  const negativeBarColor = isDarkSurface ? "#F87171" : "#DC2626";
+  const warningColor = isDarkSurface ? "#FCD34D" : "#B45309";
+  const ctaBg = colors.primary;
+  const ctaInk = colors.primaryForeground;
 
   const isIkibina = list.mode === "ikibina";
   const isAttendance = list.mode === "attendance";
@@ -286,7 +387,7 @@ export function ChatListCard({
       {/* Compact Header */}
       <Pressable
         onPress={() => onOpenSheet({ mode: "view" })}
-        style={styles.header}
+        style={({ pressed }) => [styles.header, { opacity: pressed ? 0.8 : 1 }]}
         accessibilityRole="button"
         accessibilityLabel={`Open ${list.title}`}
       >
@@ -294,9 +395,10 @@ export function ChatListCard({
           style={[
             styles.iconWrap,
             {
-              backgroundColor: onPrimary
-                ? "rgba(255,255,255,0.18)"
-                : `${colors.primary}18`,
+              backgroundColor: accentSoftBg,
+              borderColor: isDarkSurface
+                ? `${accent}36`
+                : `${colors.primary}28`,
             },
           ]}
         >
@@ -313,6 +415,9 @@ export function ChatListCard({
           />
         </View>
         <View style={styles.headerCopy}>
+          <Text style={[styles.typeKicker, { color: accent }]} numberOfLines={1}>
+            {modeLabel(list.mode)}
+          </Text>
           <Text style={[styles.title, { color: fg }]} numberOfLines={2}>
             {list.title}
           </Text>
@@ -320,18 +425,25 @@ export function ChatListCard({
             {headerSubtitle}
           </Text>
         </View>
+        <Ionicons name="chevron-forward" size={16} color={muted} />
       </Pressable>
 
       {/* Ikibina Live Summary Box */}
       {isIkibina && dashboard ? (
         <Pressable
           onPress={() => onOpenSheet({ mode: "view" })}
-          style={[styles.summaryBox, { backgroundColor: surfaceBg }]}
+          style={[
+            styles.summaryBox,
+            { backgroundColor: surfaceBg, borderColor: rowBorder },
+          ]}
         >
           <View style={styles.totalsRow}>
             <View style={styles.totalCol}>
               <Text style={[styles.totalLabel, { color: muted }]}>Collected</Text>
-              <Text style={[styles.totalValue, { color: fg }]} numberOfLines={1}>
+              <Text
+                style={[styles.totalValue, { color: positiveColor }]}
+                numberOfLines={1}
+              >
                 {formatListAmountOrZero(dashboard.totalConfirmedCollected, list.currency)}
               </Text>
             </View>
@@ -351,9 +463,7 @@ export function ChatListCard({
                   width: `${Math.max(dashboard.totalConfirmedCollected > 0 ? 5 : 0, list.progressPercent)}%`,
                   backgroundColor:
                     list.progressPercent >= 100
-                      ? onPrimary
-                        ? "#86EFAC"
-                        : "#16A34A"
+                      ? positiveBarColor
                       : fillColor,
                 },
               ]}
@@ -371,16 +481,16 @@ export function ChatListCard({
                 style={[
                   styles.verifyBadge,
                   {
-                    backgroundColor: onPrimary
-                      ? "rgba(255,255,255,0.22)"
-                      : "rgba(37, 99, 235, 0.14)",
+                    backgroundColor: isDarkSurface
+                      ? "rgba(245, 184, 46, 0.20)"
+                      : "rgba(245, 158, 11, 0.16)",
                   },
                 ]}
               >
                 <Text
                   style={[
                     styles.verifyBadgeText,
-                    { color: onPrimary ? "#FFFFFF" : "#1D4ED8" },
+                    { color: warningColor },
                   ]}
                 >
                   {dashboard.awaitingVerificationCount} to verify
@@ -402,7 +512,7 @@ export function ChatListCard({
                   style={[styles.payToTitle, { color: fg }]}
                   numberOfLines={1}
                 >
-                  Pay to: {list.paymentDetails.provider} ·{" "}
+                  {list.paymentDetails.provider} ·{" "}
                   {list.paymentDetails.accountNumber}
                 </Text>
                 <Text
@@ -420,9 +530,9 @@ export function ChatListCard({
                 style={({ pressed }) => [
                   styles.payCopyBtn,
                   {
-                    backgroundColor: onPrimary
-                      ? "rgba(255,255,255,0.18)"
-                      : colors.card,
+                    backgroundColor: insetBg,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: rowBorder,
                     opacity: pressed ? 0.72 : 1,
                   },
                 ]}
@@ -430,7 +540,7 @@ export function ChatListCard({
                 <Ionicons
                   name={copiedPayment ? "checkmark" : "copy-outline"}
                   size={12}
-                  color={accent}
+                  color={copiedPayment ? positiveColor : accent}
                 />
               </Pressable>
             </View>
@@ -440,11 +550,19 @@ export function ChatListCard({
 
       {/* Legacy Contribution Live Totals */}
       {isContribution ? (
-        <View style={[styles.summaryBox, { backgroundColor: surfaceBg }]}>
+        <View
+          style={[
+            styles.summaryBox,
+            { backgroundColor: surfaceBg, borderColor: rowBorder },
+          ]}
+        >
           <View style={styles.totalsRow}>
             <View style={styles.totalCol}>
               <Text style={[styles.totalLabel, { color: muted }]}>Collected</Text>
-              <Text style={[styles.totalValue, { color: fg }]} numberOfLines={1}>
+              <Text
+                style={[styles.totalValue, { color: positiveColor }]}
+                numberOfLines={1}
+              >
                 {collectedText}
               </Text>
             </View>
@@ -457,9 +575,7 @@ export function ChatListCard({
                   {
                     color:
                       list.remainingBalance === 0 && list.totalCollected > 0
-                        ? onPrimary
-                          ? "#BBF7D0"
-                          : "#15803D"
+                        ? positiveColor
                         : fg,
                   },
                 ]}
@@ -480,9 +596,7 @@ export function ChatListCard({
                     width: `${Math.max(list.totalCollected > 0 ? 5 : 0, list.progressPercent)}%`,
                     backgroundColor:
                       list.progressPercent >= 100
-                        ? onPrimary
-                          ? "#86EFAC"
-                          : "#16A34A"
+                        ? positiveBarColor
                         : fillColor,
                   },
                 ]}
@@ -503,7 +617,7 @@ export function ChatListCard({
                   style={[styles.payToTitle, { color: fg }]}
                   numberOfLines={1}
                 >
-                  Pay to: {list.paymentDetails.provider} ·{" "}
+                  {list.paymentDetails.provider} ·{" "}
                   {list.paymentDetails.accountNumber}
                 </Text>
                 <Text
@@ -524,9 +638,9 @@ export function ChatListCard({
                 style={({ pressed }) => [
                   styles.payCopyBtn,
                   {
-                    backgroundColor: onPrimary
-                      ? "rgba(255,255,255,0.18)"
-                      : colors.card,
+                    backgroundColor: insetBg,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: rowBorder,
                     opacity: pressed ? 0.72 : 1,
                   },
                 ]}
@@ -534,7 +648,7 @@ export function ChatListCard({
                 <Ionicons
                   name={copiedPayment ? "checkmark" : "copy-outline"}
                   size={12}
-                  color={accent}
+                  color={copiedPayment ? positiveColor : accent}
                 />
               </Pressable>
               <Pressable
@@ -545,24 +659,13 @@ export function ChatListCard({
                 style={({ pressed }) => [
                   styles.payCopyBtn,
                   {
-                    backgroundColor: onPrimary ? "#FFFFFF" : colors.primary,
-                    opacity: pressed ? 0.8 : 1,
+                    backgroundColor: ctaBg,
+                    opacity: pressed ? 0.85 : 1,
                   },
                 ]}
               >
-                <Ionicons
-                  name="wallet-outline"
-                  size={12}
-                  color={onPrimary ? colors.primary : "#FFFFFF"}
-                />
-                <Text
-                  style={[
-                    styles.payCopyText,
-                    { color: onPrimary ? colors.primary : "#FFFFFF" },
-                  ]}
-                >
-                  Pay
-                </Text>
+                <Ionicons name="wallet-outline" size={12} color={ctaInk} />
+                <Text style={[styles.payCopyText, { color: ctaInk }]}>Pay</Text>
               </Pressable>
             </View>
           ) : null}
@@ -573,7 +676,10 @@ export function ChatListCard({
       {isAttendance ? (
         <Pressable
           onPress={() => onOpenSheet({ mode: "view" })}
-          style={[styles.summaryBox, { backgroundColor: surfaceBg }]}
+          style={[
+            styles.summaryBox,
+            { backgroundColor: surfaceBg, borderColor: rowBorder },
+          ]}
         >
           <View style={styles.totalsRow}>
             <View style={styles.totalCol}>
@@ -584,10 +690,7 @@ export function ChatListCard({
                 {paidLabel}
               </Text>
               <Text
-                style={[
-                  styles.totalValue,
-                  { color: onPrimary ? "#BBF7D0" : "#15803D" },
-                ]}
+                style={[styles.totalValue, { color: positiveColor }]}
                 numberOfLines={1}
               >
                 {list.paidCount} ({presentPct}%)
@@ -602,10 +705,7 @@ export function ChatListCard({
                 {declinedLabel}
               </Text>
               <Text
-                style={[
-                  styles.totalValue,
-                  { color: onPrimary ? "#FECACA" : "#DC2626" },
-                ]}
+                style={[styles.totalValue, { color: negativeColor }]}
                 numberOfLines={1}
               >
                 {list.declinedCount} ({absentPct}%)
@@ -626,7 +726,7 @@ export function ChatListCard({
                     styles.progressFill,
                     {
                       width: `${presentPct}%`,
-                      backgroundColor: onPrimary ? "#86EFAC" : "#16A34A",
+                      backgroundColor: positiveBarColor,
                       borderRadius: 0,
                     },
                   ]}
@@ -638,7 +738,7 @@ export function ChatListCard({
                     styles.progressFill,
                     {
                       width: `${absentPct}%`,
-                      backgroundColor: onPrimary ? "#FCA5A5" : "#DC2626",
+                      backgroundColor: negativeBarColor,
                       borderRadius: 0,
                     },
                   ]}
@@ -652,7 +752,17 @@ export function ChatListCard({
       {/* Ikibina Member Period Rows */}
       {isIkibina ? (
         previewIkibinaRecords.length > 0 ? (
-          <View style={[styles.rowsWrap, { borderColor: rowBorder }]}>
+          <View
+            style={[
+              styles.rowsWrap,
+              {
+                borderColor: rowBorder,
+                backgroundColor: isDarkSurface
+                  ? "rgba(255, 255, 255, 0.025)"
+                  : "rgba(255, 255, 255, 0.65)",
+              },
+            ]}
+          >
             {previewIkibinaRecords.map((rec, idx) => {
               const isMe = Boolean(
                 (currentUserId && rec.userId === currentUserId) ||
@@ -662,7 +772,7 @@ export function ChatListCard({
                 (isMe ? currentUserAvatarUrl : undefined) ||
                 resolveAvatar?.(rec.userId) ||
                 rec.avatarUrl;
-              const palette = ikibinaPillPalette(rec.status, onPrimary);
+              const palette = ikibinaPillPalette(rec.status, isDarkSurface);
               return (
                 <Pressable
                   key={rec.entryId}
@@ -676,24 +786,13 @@ export function ChatListCard({
                   ]}
                 >
                   <View style={styles.entryMainPress}>
-                    {avatarUri ? (
-                      <Image source={{ uri: avatarUri }} style={styles.avatar} />
-                    ) : (
-                      <View
-                        style={[
-                          styles.avatarFallback,
-                          {
-                            backgroundColor: onPrimary
-                              ? "rgba(255,255,255,0.22)"
-                              : `${colors.primary}20`,
-                          },
-                        ]}
-                      >
-                        <Text style={[styles.avatarInitial, { color: accent }]}>
-                          {initialsOf(rec.memberName)}
-                        </Text>
-                      </View>
-                    )}
+                    <ListAvatar
+                      uri={avatarUri}
+                      name={rec.memberName}
+                      size={28}
+                      fallbackBg={accentSoftBg}
+                      initialColor={accent}
+                    />
                     <View style={styles.entryCopy}>
                       <View style={styles.nameRow}>
                         <Text
@@ -703,8 +802,8 @@ export function ChatListCard({
                           {rec.memberName}
                         </Text>
                         {isMe ? (
-                          <Text style={[styles.youBadge, { color: muted }]}>
-                            (You)
+                          <Text style={[styles.youBadge, { color: accent }]}>
+                            You
                           </Text>
                         ) : null}
                       </View>
@@ -732,13 +831,23 @@ export function ChatListCard({
         ) : (
           <View style={[styles.emptyBox, { borderColor: rowBorder }]}>
             <Text style={[styles.emptyText, { color: muted }]}>
-              No members yet — tap Open to get started.
+              No members yet — tap Details to get started.
             </Text>
           </View>
         )
       ) : previewEntries.length > 0 ? (
         /* Attendance / Contribution / Checklist Rows */
-        <View style={[styles.rowsWrap, { borderColor: rowBorder }]}>
+        <View
+          style={[
+            styles.rowsWrap,
+            {
+              borderColor: rowBorder,
+              backgroundColor: isDarkSurface
+                ? "rgba(255, 255, 255, 0.025)"
+                : "rgba(255, 255, 255, 0.65)",
+            },
+          ]}
+        >
           {previewEntries.map((entry, idx) => {
             const isPaid = entry.status === "paid";
             const isDeclined = entry.status === "declined";
@@ -757,27 +866,21 @@ export function ChatListCard({
               list.attendanceLabels,
             );
             const pillBg = isPaid
-              ? onPrimary
-                ? "rgba(134, 239, 172, 0.24)"
-                : "rgba(22, 163, 74, 0.14)"
+              ? isDarkSurface
+                ? "rgba(34, 197, 94, 0.18)"
+                : "rgba(22, 163, 74, 0.12)"
               : isDeclined
-                ? onPrimary
-                  ? "rgba(252, 165, 165, 0.26)"
-                  : "rgba(220, 38, 38, 0.14)"
-                : onPrimary
-                  ? "rgba(253, 224, 71, 0.22)"
+                ? isDarkSurface
+                  ? "rgba(248, 113, 113, 0.18)"
+                  : "rgba(220, 38, 38, 0.12)"
+                : isDarkSurface
+                  ? "rgba(245, 184, 46, 0.18)"
                   : "rgba(245, 158, 11, 0.14)";
             const pillColor = isPaid
-              ? onPrimary
-                ? "#BBF7D0"
-                : "#15803D"
+              ? positiveColor
               : isDeclined
-                ? onPrimary
-                  ? "#FECACA"
-                  : "#DC2626"
-                : onPrimary
-                  ? "#FEF08A"
-                  : "#B45309";
+                ? negativeColor
+                : warningColor;
             const amountText =
               isContribution && entry.amount && entry.amount > 0
                 ? formatListAmount(entry.amount, list.currency)
@@ -810,24 +913,13 @@ export function ChatListCard({
                   accessibilityRole="button"
                   accessibilityLabel={`View ${entry.name}`}
                 >
-                  {avatarUri ? (
-                    <Image source={{ uri: avatarUri }} style={styles.avatar} />
-                  ) : (
-                    <View
-                      style={[
-                        styles.avatarFallback,
-                        {
-                          backgroundColor: onPrimary
-                            ? "rgba(255,255,255,0.22)"
-                            : `${colors.primary}20`,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.avatarInitial, { color: accent }]}>
-                        {initialsOf(entry.name)}
-                      </Text>
-                    </View>
-                  )}
+                  <ListAvatar
+                    uri={avatarUri}
+                    name={entry.name}
+                    size={28}
+                    fallbackBg={accentSoftBg}
+                    initialColor={accent}
+                  />
 
                   <View style={styles.entryCopy}>
                     <View style={styles.nameRow}>
@@ -838,8 +930,8 @@ export function ChatListCard({
                         {entry.name}
                       </Text>
                       {isMe ? (
-                        <Text style={[styles.youBadge, { color: muted }]}>
-                          (You)
+                        <Text style={[styles.youBadge, { color: accent }]}>
+                          You
                         </Text>
                       ) : null}
                     </View>
@@ -914,27 +1006,13 @@ export function ChatListCard({
         >
           <View style={styles.inlineHeader}>
             <View style={styles.inlineIdentity}>
-              {currentUserAvatarUrl ? (
-                <Image
-                  source={{ uri: currentUserAvatarUrl }}
-                  style={styles.inlineAvatar}
-                />
-              ) : (
-                <View
-                  style={[
-                    styles.inlineAvatarFallback,
-                    {
-                      backgroundColor: onPrimary
-                        ? "rgba(255,255,255,0.24)"
-                        : `${colors.primary}22`,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.avatarInitial, { color: accent }]}>
-                    {initialsOf(currentUserName || "You")}
-                  </Text>
-                </View>
-              )}
+              <ListAvatar
+                uri={currentUserAvatarUrl}
+                name={currentUserName || "You"}
+                size={22}
+                fallbackBg={accentSoftBg}
+                initialColor={accent}
+              />
               <Text style={[styles.inlineName, { color: fg }]} numberOfLines={1}>
                 {isAttendance
                   ? myEntry
@@ -962,9 +1040,7 @@ export function ChatListCard({
                     styles.inlinePayToBox,
                     {
                       borderColor: rowBorder,
-                      backgroundColor: onPrimary
-                        ? "rgba(255,255,255,0.1)"
-                        : colors.card,
+                      backgroundColor: insetBg,
                     },
                   ]}
                 >
@@ -989,16 +1065,16 @@ export function ChatListCard({
                     style={[
                       styles.payCopyBtn,
                       {
-                        backgroundColor: onPrimary
-                          ? "rgba(255,255,255,0.18)"
-                          : colors.secondary,
+                        backgroundColor: surfaceBg,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: rowBorder,
                       },
                     ]}
                   >
                     <Ionicons
                       name={copiedPayment ? "checkmark" : "copy-outline"}
                       size={12}
-                      color={accent}
+                      color={copiedPayment ? positiveColor : accent}
                     />
                   </Pressable>
                   <Pressable
@@ -1006,22 +1082,11 @@ export function ChatListCard({
                     hitSlop={6}
                     style={[
                       styles.payCopyBtn,
-                      {
-                        backgroundColor: onPrimary ? "#FFFFFF" : colors.primary,
-                      },
+                      { backgroundColor: ctaBg },
                     ]}
                   >
-                    <Ionicons
-                      name="wallet-outline"
-                      size={12}
-                      color={onPrimary ? colors.primary : "#FFFFFF"}
-                    />
-                    <Text
-                      style={[
-                        styles.payCopyText,
-                        { color: onPrimary ? colors.primary : "#FFFFFF" },
-                      ]}
-                    >
+                    <Ionicons name="wallet-outline" size={12} color={ctaInk} />
+                    <Text style={[styles.payCopyText, { color: ctaInk }]}>
                       Pay
                     </Text>
                   </Pressable>
@@ -1040,9 +1105,7 @@ export function ChatListCard({
                   {
                     color: fg,
                     borderColor: rowBorder,
-                    backgroundColor: onPrimary
-                      ? "rgba(255,255,255,0.12)"
-                      : colors.card,
+                    backgroundColor: insetBg,
                   },
                 ]}
               />
@@ -1056,13 +1119,7 @@ export function ChatListCard({
                       style={[
                         styles.presetChip,
                         {
-                          backgroundColor: selected
-                            ? onPrimary
-                              ? "#FFFFFF"
-                              : `${colors.primary}22`
-                            : onPrimary
-                              ? "rgba(255,255,255,0.12)"
-                              : colors.card,
+                          backgroundColor: selected ? accentSoftBg : insetBg,
                           borderColor: selected ? accent : rowBorder,
                         },
                       ]}
@@ -1070,7 +1127,7 @@ export function ChatListCard({
                       <Text
                         style={[
                           styles.presetChipText,
-                          { color: selected ? colors.primary : fg },
+                          { color: selected ? accent : fg },
                         ]}
                       >
                         {formatListAmount(val, list.currency)}
@@ -1095,6 +1152,24 @@ export function ChatListCard({
                   ]
             ).map((opt) => {
               const active = statusDraft === opt.id;
+              const optColor =
+                opt.id === "paid"
+                  ? positiveColor
+                  : opt.id === "declined"
+                    ? negativeColor
+                    : warningColor;
+              const optBg =
+                opt.id === "paid"
+                  ? isDarkSurface
+                    ? "rgba(34, 197, 94, 0.20)"
+                    : "rgba(22, 163, 74, 0.14)"
+                  : opt.id === "declined"
+                    ? isDarkSurface
+                      ? "rgba(248, 113, 113, 0.20)"
+                      : "rgba(220, 38, 38, 0.14)"
+                    : isDarkSurface
+                      ? "rgba(245, 184, 46, 0.20)"
+                      : "rgba(245, 158, 11, 0.14)";
               return (
                 <Pressable
                   key={opt.id}
@@ -1102,28 +1177,20 @@ export function ChatListCard({
                   style={[
                     styles.inlineStatusOption,
                     {
-                      backgroundColor: active
-                        ? opt.id === "paid"
-                          ? onPrimary
-                            ? "rgba(134, 239, 172, 0.28)"
-                            : "rgba(22, 163, 74, 0.18)"
-                          : opt.id === "declined"
-                            ? onPrimary
-                              ? "rgba(252, 165, 165, 0.28)"
-                              : "rgba(220, 38, 38, 0.18)"
-                            : onPrimary
-                              ? "rgba(253, 224, 71, 0.25)"
-                              : "rgba(245, 158, 11, 0.18)"
-                        : "transparent",
-                      borderColor: active ? fg : rowBorder,
+                      backgroundColor: active ? optBg : "transparent",
+                      borderColor: active ? optColor : rowBorder,
                     },
                   ]}
                 >
-                  <Ionicons name={opt.icon} size={13} color={active ? fg : muted} />
+                  <Ionicons
+                    name={opt.icon}
+                    size={13}
+                    color={active ? optColor : muted}
+                  />
                   <Text
                     style={[
                       styles.inlineStatusOptionText,
-                      { color: active ? fg : muted },
+                      { color: active ? optColor : muted },
                     ]}
                     numberOfLines={1}
                   >
@@ -1142,29 +1209,17 @@ export function ChatListCard({
             style={({ pressed }) => [
               styles.inlineSaveBtn,
               {
-                backgroundColor: onPrimary ? "#FFFFFF" : colors.primary,
+                backgroundColor: ctaBg,
                 opacity: savingInline || busy ? 0.55 : pressed ? 0.85 : 1,
               },
             ]}
           >
             {savingInline ? (
-              <ActivityIndicator
-                size="small"
-                color={onPrimary ? colors.primary : "#FFFFFF"}
-              />
+              <ActivityIndicator size="small" color={ctaInk} />
             ) : (
               <>
-                <Ionicons
-                  name="checkmark"
-                  size={16}
-                  color={onPrimary ? colors.primary : "#FFFFFF"}
-                />
-                <Text
-                  style={[
-                    styles.inlineSaveText,
-                    { color: onPrimary ? colors.primary : "#FFFFFF" },
-                  ]}
-                >
+                <Ionicons name="checkmark" size={16} color={ctaInk} />
+                <Text style={[styles.inlineSaveText, { color: ctaInk }]}>
                   {myEntry ? "Save changes" : "Join list"}
                 </Text>
               </>
@@ -1218,7 +1273,7 @@ export function ChatListCard({
                 style={({ pressed }) => [
                   styles.primaryBtn,
                   {
-                    backgroundColor: onPrimary ? "#FFFFFF" : colors.primary,
+                    backgroundColor: ctaBg,
                     opacity: busy ? 0.6 : pressed ? 0.85 : 1,
                   },
                 ]}
@@ -1233,14 +1288,9 @@ export function ChatListCard({
                         : "person-add-outline"
                   }
                   size={15}
-                  color={onPrimary ? colors.primary : "#FFFFFF"}
+                  color={ctaInk}
                 />
-                <Text
-                  style={[
-                    styles.primaryBtnText,
-                    { color: onPrimary ? colors.primary : "#FFFFFF" },
-                  ]}
-                >
+                <Text style={[styles.primaryBtnText, { color: ctaInk }]}>
                   {perms.canVerifyPayments &&
                   (dashboard?.awaitingVerificationCount ?? 0) > 0
                     ? `Review (${dashboard?.awaitingVerificationCount})`
@@ -1280,7 +1330,7 @@ export function ChatListCard({
                 style={({ pressed }) => [
                   styles.primaryBtn,
                   {
-                    backgroundColor: onPrimary ? "#FFFFFF" : colors.primary,
+                    backgroundColor: ctaBg,
                     opacity: busy ? 0.6 : pressed ? 0.85 : 1,
                   },
                 ]}
@@ -1288,15 +1338,10 @@ export function ChatListCard({
                 <Ionicons
                   name={myEntry ? "create-outline" : "person-add-outline"}
                   size={15}
-                  color={onPrimary ? colors.primary : "#FFFFFF"}
+                  color={ctaInk}
                 />
-                <Text
-                  style={[
-                    styles.primaryBtnText,
-                    { color: onPrimary ? colors.primary : "#FFFFFF" },
-                  ]}
-                >
-                  {myEntry ? "Update mine" : "Add me to the list"}
+                <Text style={[styles.primaryBtnText, { color: ctaInk }]}>
+                  {myEntry ? "Update mine" : "Add me"}
                 </Text>
               </Pressable>
 
@@ -1332,42 +1377,51 @@ export function ChatListCard({
 
 const styles = StyleSheet.create({
   container: {
-    width: 274,
+    width: 280,
     maxWidth: "100%",
-    gap: 8,
+    gap: 10,
     paddingTop: 2,
   },
   header: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
+    gap: 10,
   },
   iconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
   },
   headerCopy: {
     flex: 1,
     minWidth: 0,
-    gap: 1,
+    gap: 1.5,
+  },
+  typeKicker: {
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+    textTransform: "uppercase",
+    letterSpacing: 0.6,
   },
   title: {
     fontSize: 15,
     lineHeight: 19,
     fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
   },
   countLine: {
     fontSize: 11.5,
     fontFamily: "Inter_500Medium",
   },
   summaryBox: {
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 7,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 11,
+    paddingVertical: 9.5,
+    gap: 8,
   },
   totalsRow: {
     flexDirection: "row",
@@ -1376,11 +1430,11 @@ const styles = StyleSheet.create({
   totalCol: {
     flex: 1,
     minWidth: 0,
-    gap: 1,
+    gap: 2,
   },
   totalDivider: {
     width: StyleSheet.hairlineWidth,
-    height: 26,
+    height: 28,
     marginHorizontal: 10,
   },
   totalLabel: {
@@ -1388,11 +1442,12 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
   },
   totalValue: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
   },
   progressTrack: {
-    height: 4.5,
+    height: 5,
     borderRadius: 999,
     overflow: "hidden",
   },
@@ -1430,8 +1485,8 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
   },
   verifyBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
+    paddingHorizontal: 7.5,
+    paddingVertical: 2.5,
     borderRadius: 999,
   },
   verifyBadgeText: {
@@ -1439,7 +1494,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   rowsWrap: {
-    borderRadius: 12,
+    borderRadius: 13,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
   },
@@ -1447,8 +1502,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 8,
-    paddingVertical: 6.5,
+    paddingHorizontal: 9,
+    paddingVertical: 7.5,
     gap: 8,
   },
   entryMainPress: {
@@ -1456,19 +1511,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-  },
-  avatar: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-  },
-  avatarFallback: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
+    gap: 8.5,
   },
   avatarInitial: {
     fontSize: 11,
@@ -1481,7 +1524,7 @@ const styles = StyleSheet.create({
   nameRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 5,
   },
   entryName: {
     fontSize: 13,
@@ -1490,19 +1533,19 @@ const styles = StyleSheet.create({
   },
   youBadge: {
     fontSize: 10.5,
-    fontFamily: "Inter_500Medium",
+    fontFamily: "Inter_700Bold",
   },
   entryAmount: {
     fontSize: 11,
     fontFamily: "Inter_500Medium",
-    marginTop: 0.5,
+    marginTop: 1,
   },
   statusPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 3.5,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 8.5,
+    paddingVertical: 4.5,
     borderRadius: 999,
   },
   statusPillText: {
@@ -1510,23 +1553,23 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   emptyBox: {
-    borderRadius: 12,
+    borderRadius: 13,
     borderWidth: StyleSheet.hairlineWidth,
     borderStyle: "dashed",
-    paddingVertical: 11,
+    paddingVertical: 12,
     paddingHorizontal: 10,
     alignItems: "center",
   },
   emptyText: {
     fontSize: 12,
-    fontFamily: "Inter_400Regular",
+    fontFamily: "Inter_500Medium",
     textAlign: "center",
   },
   inlineForm: {
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
-    padding: 10,
-    gap: 8,
+    padding: 11,
+    gap: 9,
   },
   inlineHeader: {
     flexDirection: "row",
@@ -1541,65 +1584,18 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
-  inlineAvatar: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-  },
-  inlineAvatarFallback: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   inlineName: {
     fontSize: 12.5,
     fontFamily: "Inter_700Bold",
     flex: 1,
   },
   inlineInput: {
-    height: 38,
-    borderRadius: 10,
+    height: 40,
+    borderRadius: 11,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     fontSize: 13.5,
     fontFamily: "Inter_600SemiBold",
-  },
-  inlineShareBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  inlineShareTitle: {
-    fontSize: 12.5,
-    fontFamily: "Inter_700Bold",
-  },
-  inlineShareSub: {
-    fontSize: 11,
-    fontFamily: "Inter_600SemiBold",
-  },
-  inlineStepper: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-  },
-  inlineStepBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  inlineStepVal: {
-    minWidth: 18,
-    textAlign: "center",
-    fontSize: 13,
-    fontFamily: "Inter_700Bold",
   },
   presetRow: {
     flexDirection: "row",
@@ -1607,7 +1603,7 @@ const styles = StyleSheet.create({
   },
   presetChip: {
     flex: 1,
-    height: 28,
+    height: 30,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
@@ -1624,22 +1620,22 @@ const styles = StyleSheet.create({
   },
   inlineStatusOption: {
     flex: 1,
-    height: 32,
+    height: 34,
     borderRadius: 10,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 3,
-    paddingHorizontal: 4,
+    gap: 4,
+    paddingHorizontal: 6,
   },
   inlineStatusOptionText: {
     fontSize: 11.5,
     fontFamily: "Inter_700Bold",
   },
   inlineSaveBtn: {
-    height: 36,
-    borderRadius: 18,
+    height: 38,
+    borderRadius: 999,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -1656,25 +1652,25 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     flex: 1,
-    height: 36,
+    height: 38,
     borderRadius: 999,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 5,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
   },
   primaryBtnText: {
     fontSize: 12.5,
     fontFamily: "Inter_700Bold",
   },
   secondaryBtn: {
-    height: 36,
+    height: 38,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
   },
   secondaryBtnText: {
     fontSize: 12,
@@ -1683,18 +1679,18 @@ const styles = StyleSheet.create({
   payToStrip: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingTop: 7,
+    gap: 7,
+    paddingTop: 8,
     marginTop: 2,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   inlinePayToBox: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 7,
     paddingHorizontal: 9,
     paddingVertical: 7,
-    borderRadius: 10,
+    borderRadius: 11,
     borderWidth: StyleSheet.hairlineWidth,
   },
   payToTitle: {
@@ -1709,12 +1705,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 3,
-    paddingHorizontal: 8,
-    height: 24,
+    paddingHorizontal: 9,
+    height: 26,
     borderRadius: 999,
   },
   payCopyText: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontFamily: "Inter_700Bold",
   },
 });

@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 import { chooseProfilePhoto, ProfilePhotoCrop } from "@/components/profile/ProfilePhotoCrop";
 import React, { useState } from "react";
-import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { Image, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { LOVE_PHOTO_SLOTS, removeLovePhoto, setLovePhoto } from "@/utils/findLovePhotos";
 import { FormField } from "@/components/OrganisationForm";
@@ -10,6 +11,7 @@ import { InlineError } from "@/components/profile/ProfileSection";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import type { LoveAccountType } from "@/constants/loveProfiles";
 import type { ApiInstallmentPlan } from "@/services/findLoveApi";
+import { FINDLOVE_PHONE_VERIFICATION_ENABLED } from "@/services/findLovePhoneVerification";
 import { USE_FINDLOVE_API } from "@/services/findLoveService";
 import { formatMinorAmount } from "@/services/manualPaymentsService";
 import { useColors } from "@/hooks/useColors";
@@ -36,7 +38,9 @@ export interface LoveProfileFormValues {
   photoUrls: string[];
 }
 
-export type LoveProfileFormErrors = Partial<Record<"username" | "gender" | "interestedIn" | "country" | "accountType" | "photoUrls" | "phone", string>>;
+export type LoveProfileFormErrors = Partial<
+  Record<"username" | "gender" | "interestedIn" | "country" | "accountType" | "photoUrls" | "phone", string>
+>;
 
 interface Props {
   values: LoveProfileFormValues;
@@ -56,27 +60,40 @@ interface Props {
   disabled?: boolean;
 }
 
-/** Fields shared by "Create profile" and "Edit profile". */
-export function LoveProfileForm({ values, errors, onChange, onBlur, phone, phoneSetup, showAccountType, disabled, membershipPlans, membershipPlansLoading, membershipPlansError, onRetryPlans }: Props) {
+const VIVID_ROSE = "#FF1F6B";
+
+function tapHaptic() {
+  if (Platform.OS !== "web") {
+    void Haptics.selectionAsync().catch(() => {});
+  }
+}
+
+/** Fields shared by "Create profile" and "Edit profile" — open-canvas Midnight Obsidian + Vivid Rose layout. */
+export function LoveProfileForm({
+  values,
+  errors,
+  onChange,
+  onBlur,
+  phone,
+  phoneSetup,
+  showAccountType,
+  disabled,
+  membershipPlans,
+  membershipPlansLoading,
+  membershipPlansError,
+  onRetryPlans,
+}: Props) {
   const colors = useColors();
+  const rose = colors.primary ?? VIVID_ROSE;
   const selectedInterval = values.membershipInterval ?? "month";
-  const priceLabel = (type: LoveAccountType) => {
-    if (type === "public") return "Free";
-    if (!USE_FINDLOVE_API) return periodPrice(type, selectedInterval);
-    if (!membershipPlans && !membershipPlansLoading && !membershipPlansError) return "Paid membership";
-    const plan = membershipPlans?.find((row) => row.accountType === type && row.interval === selectedInterval);
-    return plan ? `${formatMinorAmount(plan.priceMinor, plan.currency)} / ${MEMBERSHIP_INTERVALS.find((row) => row.id === selectedInterval)?.periodLabel}`
-      : membershipPlansLoading ? "Loading prices…" : "Not available";
-  };
+
   const set = <K extends keyof LoveProfileFormValues>(key: K, value: LoveProfileFormValues[K]) =>
     onChange({ ...values, [key]: value });
 
   return (
     <View style={styles.root}>
-      <Section
-        title="Pictures"
-        hint="Add a profile picture and a background picture. You can also add two optional extra pictures."
-      >
+      {/* 1. Photos Grid */}
+      <Section title="Photos" hint="Main and cover photos are required. Add up to two more.">
         <PhotoSlots
           photoUrls={values.photoUrls}
           onChange={(photoUrls) => {
@@ -88,52 +105,68 @@ export function LoveProfileForm({ values, errors, onChange, onBlur, phone, phone
         {errors.photoUrls ? <InlineError message={errors.photoUrls} /> : null}
       </Section>
 
+      <View style={styles.hairline} />
+
+      {/* 2. Identity & Preferences (Open-canvas flow — zero heavy card box!) */}
       <Section title="About you">
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <FormField
-            label="Username"
-            required
-            icon="at-outline"
-            placeholder="e.g. amara.k"
-            autoCapitalize="none"
-            autoCorrect={false}
-            maxLength={LOVE_USERNAME_MAX + 1}
-            value={values.username}
-            onChangeText={(text) => set("username", text)}
-            onBlur={() => onBlur("username")}
-            error={errors.username}
-            editable={!disabled}
-          />
-          <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-            Shown to other members instead of your Eventis name. Letters, numbers, dots and underscores.
-          </Text>
+        <View style={styles.fieldStack}>
+          <View style={styles.fieldBlock}>
+            <FormField
+              label="Username"
+              required
+              icon="at-outline"
+              placeholder="e.g. amara.k"
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={LOVE_USERNAME_MAX + 1}
+              value={values.username}
+              onChangeText={(text) => set("username", text)}
+              onBlur={() => onBlur("username")}
+              error={errors.username}
+              editable={!disabled}
+            />
+            <Text style={styles.microHint}>
+              Shown on FindLove instead of your Eventis name.
+            </Text>
+          </View>
 
           <View style={styles.group}>
-            <Text style={[styles.label, { color: colors.foreground }]}>
-              I am a <Text style={{ color: colors.destructive }}>*</Text>
+            <Text style={styles.label}>
+              I am a <Text style={{ color: rose }}>*</Text>
             </Text>
-            <View style={styles.row} accessibilityRole="radiogroup">
+            <View style={styles.pillRow} accessibilityRole="radiogroup">
               {LOVE_GENDERS.map((gender) => {
                 const selected = values.gender === gender;
                 return (
                   <Pressable
                     key={gender}
                     onPress={() => {
+                      tapHaptic();
                       set("gender", gender);
                       onBlur("gender");
                     }}
                     disabled={disabled}
-                    style={[
-                      styles.choice,
-                      {
-                        backgroundColor: selected ? colors.primary : colors.secondary,
-                        borderColor: selected ? colors.primary : errors.gender ? colors.destructive : colors.border,
-                      },
+                    style={({ pressed }) => [
+                      styles.choicePill,
+                      selected
+                        ? [styles.choicePillActive, { backgroundColor: rose, borderColor: rose }]
+                        : {
+                            backgroundColor: "rgba(255, 255, 255, 0.045)",
+                            borderColor: errors.gender ? "#FF5D6C" : "rgba(255, 255, 255, 0.11)",
+                          },
+                      { opacity: pressed ? 0.84 : 1 },
                     ]}
                     accessibilityRole="radio"
                     accessibilityState={{ checked: selected, disabled }}
                   >
-                    <Text style={[styles.choiceText, { color: selected ? "#FFFFFF" : colors.foreground }]}>{gender}</Text>
+                    <Text
+                      style={[
+                        styles.choiceText,
+                        { color: selected ? "#FFFFFF" : "rgba(255, 255, 255, 0.78)" },
+                      ]}
+                    >
+                      {gender}
+                    </Text>
                   </Pressable>
                 );
               })}
@@ -142,124 +175,222 @@ export function LoveProfileForm({ values, errors, onChange, onBlur, phone, phone
           </View>
 
           <View style={styles.group}>
-            <Text style={[styles.label, { color: colors.foreground }]}>
-              Interested in <Text style={{ color: colors.destructive }}>*</Text>
+            <Text style={styles.label}>
+              Interested in <Text style={{ color: rose }}>*</Text>
             </Text>
-            <View style={styles.row} accessibilityRole="radiogroup">
+            <View style={styles.pillRow} accessibilityRole="radiogroup">
               {LOVE_INTERESTED_IN.map(({ value, label }) => {
                 const selected = values.interestedIn === value;
                 return (
                   <Pressable
                     key={value}
                     onPress={() => {
+                      tapHaptic();
                       set("interestedIn", value);
                       onBlur("interestedIn");
                     }}
                     disabled={disabled}
-                    style={[
-                      styles.choice,
-                      {
-                        backgroundColor: selected ? colors.primary : colors.secondary,
-                        borderColor: selected ? colors.primary : errors.interestedIn ? colors.destructive : colors.border,
-                      },
+                    style={({ pressed }) => [
+                      styles.choicePill,
+                      selected
+                        ? [styles.choicePillActive, { backgroundColor: rose, borderColor: rose }]
+                        : {
+                            backgroundColor: "rgba(255, 255, 255, 0.045)",
+                            borderColor: errors.interestedIn ? "#FF5D6C" : "rgba(255, 255, 255, 0.11)",
+                          },
+                      { opacity: pressed ? 0.84 : 1 },
                     ]}
                     accessibilityRole="radio"
                     accessibilityState={{ checked: selected, disabled }}
                   >
-                    <Text style={[styles.choiceText, { color: selected ? "#FFFFFF" : colors.foreground }]}>{label}</Text>
+                    <Text
+                      style={[
+                        styles.choiceText,
+                        { color: selected ? "#FFFFFF" : "rgba(255, 255, 255, 0.78)" },
+                      ]}
+                    >
+                      {label}
+                    </Text>
                   </Pressable>
                 );
               })}
             </View>
             {errors.interestedIn ? <InlineError message={errors.interestedIn} /> : null}
-            <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-              Let people know who you would like to meet.
-            </Text>
           </View>
 
-          <CountryPicker
-            value={values.country}
-            onChange={(country) => {
-              set("country", country);
-              onBlur("country");
-            }}
-            error={errors.country}
-            disabled={disabled}
-          />
-          <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-            Your location appears on your profile.
-          </Text>
-
-          {phoneSetup ?? <View style={styles.group}>
-            <Text style={[styles.label, { color: colors.foreground }]}>Phone number</Text>
-            <View style={[styles.readOnly, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
-              <Ionicons name="call-outline" size={18} color={colors.mutedForeground} />
-              <Text style={[styles.readOnlyText, { color: colors.mutedForeground }]} numberOfLines={1}>
-                {phone || "No FindLove phone number added"}
-              </Text>
-              <Ionicons name="lock-closed-outline" size={14} color={colors.mutedForeground} />
-            </View>
-            <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-              Saved for your FindLove setup on this device (preview). It is never shown to other members.
-            </Text>
-          </View>}
+          <View style={styles.fieldBlock}>
+            <CountryPicker
+              value={values.country}
+              onChange={(country) => {
+                set("country", country);
+                onBlur("country");
+              }}
+              error={errors.country}
+              disabled={disabled}
+            />
+          </View>
         </View>
       </Section>
 
-      {showAccountType ? (
-        <Section title="Account type">
-          {membershipPlansError ? <View><InlineError message={membershipPlansError} /><Pressable onPress={onRetryPlans} accessibilityRole="button"><Text style={{ color: colors.primary }}>Retry membership prices</Text></Pressable></View> : null}
-          <AccountTypeOption
-            type="public"
-            title={priceLabel("public")}
-            description="Discover everyone and connect with Public members."
-            selected={values.accountType === "public"}
-            onPress={() => set("accountType", "public")}
-            disabled={disabled}
-          />
-          <AccountTypeOption
-            type="private"
-            title={priceLabel("private")}
-            description="Connect with anyone, including Private members."
-            selected={values.accountType === "private"}
-            onPress={() => set("accountType", "private")}
-            disabled={disabled}
-          />
-          {errors.accountType ? <InlineError message={errors.accountType} /> : null}
-
-          {values.accountType === "private" ? (
-            <>
-              <Text style={[styles.periodHeading, { color: colors.foreground }]}>Choose a billing period</Text>
-              <View style={styles.periods} accessibilityRole="radiogroup">
-                {MEMBERSHIP_INTERVALS.map((option) => {
-                  const selected = selectedInterval === option.id;
-                  return (
-                    <Pressable
-                      key={option.id}
-                      onPress={() => set("membershipInterval", option.id)}
-                      disabled={disabled}
-                      style={[
-                        styles.period,
-                        {
-                          backgroundColor: selected ? colors.primary : colors.secondary,
-                          borderColor: selected ? colors.primary : colors.border,
-                        },
-                      ]}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked: selected, disabled }}
-                    >
-                      <Text style={[styles.periodText, { color: selected ? "#FFFFFF" : colors.foreground }]}>
-                        {option.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+      {/* 3. Phone Setup / Read-Only Phone (re-enabled via FINDLOVE_PHONE_VERIFICATION_ENABLED) */}
+      {FINDLOVE_PHONE_VERIFICATION_ENABLED ? (
+        <>
+          <View style={styles.hairline} />
+          <Section title="Phone">
+            {phoneSetup ?? (
+              <View style={styles.group}>
+                <View style={styles.readOnly}>
+                  <Ionicons name="call-outline" size={18} color="rgba(255, 255, 255, 0.52)" />
+                  <Text style={styles.readOnlyText} numberOfLines={1}>
+                    {phone || "No phone number added"}
+                  </Text>
+                  <Ionicons name="lock-closed-outline" size={14} color="rgba(255, 255, 255, 0.44)" />
+                </View>
+                <Text style={styles.microHint}>
+                  Kept private and never shown on your profile.
+                </Text>
               </View>
-            </>
-          ) : null}
-        </Section>
+            )}
+          </Section>
+        </>
+      ) : null}
+
+      {/* 4. Membership / Account Type (Create only) */}
+      {showAccountType ? (
+        <>
+          <View style={styles.hairline} />
+          <AccountTypeSection
+            accountType={values.accountType}
+            membershipInterval={selectedInterval}
+            onSelectAccountType={(next) => set("accountType", next)}
+            onSelectInterval={(next) => set("membershipInterval", next)}
+            error={errors.accountType}
+            membershipPlans={membershipPlans}
+            membershipPlansLoading={membershipPlansLoading}
+            membershipPlansError={membershipPlansError}
+            onRetryPlans={onRetryPlans}
+            disabled={disabled}
+          />
+        </>
       ) : null}
     </View>
+  );
+}
+
+/** Reusable Public / Private membership & billing period selector. */
+export function AccountTypeSection({
+  accountType,
+  membershipInterval,
+  onSelectAccountType,
+  onSelectInterval,
+  error,
+  membershipPlans,
+  membershipPlansLoading,
+  membershipPlansError,
+  onRetryPlans,
+  disabled,
+}: {
+  accountType?: LoveAccountType;
+  membershipInterval: MembershipInterval;
+  onSelectAccountType: (next: LoveAccountType) => void;
+  onSelectInterval: (next: MembershipInterval) => void;
+  error?: string;
+  membershipPlans?: ApiInstallmentPlan[];
+  membershipPlansLoading?: boolean;
+  membershipPlansError?: string;
+  onRetryPlans?: () => void;
+  disabled?: boolean;
+}) {
+  const colors = useColors();
+  const rose = colors.primary ?? VIVID_ROSE;
+  const priceLabel = (type: LoveAccountType) => {
+    if (type === "public") return "Free";
+    if (!USE_FINDLOVE_API) return periodPrice(type, membershipInterval);
+    if (!membershipPlans && !membershipPlansLoading && !membershipPlansError) return "Paid plan";
+    const plan = membershipPlans?.find(
+      (row) => row.accountType === type && row.interval === membershipInterval
+    );
+    return plan
+      ? `${formatMinorAmount(plan.priceMinor, plan.currency)} / ${MEMBERSHIP_INTERVALS.find((row) => row.id === membershipInterval)?.periodLabel}`
+      : membershipPlansLoading
+        ? "Loading…"
+        : "Not available";
+  };
+
+  return (
+    <Section title="Membership">
+      {membershipPlansError ? (
+        <View style={styles.planErrorWrap}>
+          <InlineError message={membershipPlansError} />
+          <Pressable onPress={onRetryPlans} accessibilityRole="button">
+            <Text style={[styles.retryText, { color: rose }]}>Retry prices</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      <View style={styles.planList}>
+        <AccountTypeOption
+          type="public"
+          title={priceLabel("public")}
+          description="Discover everyone and connect with Public members."
+          selected={accountType === "public"}
+          onPress={() => {
+            tapHaptic();
+            onSelectAccountType("public");
+          }}
+          disabled={disabled}
+        />
+        <AccountTypeOption
+          type="private"
+          title={priceLabel("private")}
+          description="Connect freely with both Public and Private members."
+          selected={accountType === "private"}
+          onPress={() => {
+            tapHaptic();
+            onSelectAccountType("private");
+          }}
+          disabled={disabled}
+        />
+      </View>
+      {error ? <InlineError message={error} /> : null}
+
+      {accountType === "private" ? (
+        <View style={styles.periodSection}>
+          <Text style={styles.periodHeading}>Billing period</Text>
+          <View style={styles.periodTrack} accessibilityRole="radiogroup">
+            {MEMBERSHIP_INTERVALS.map((option) => {
+              const selected = membershipInterval === option.id;
+              return (
+                <Pressable
+                  key={option.id}
+                  onPress={() => {
+                    tapHaptic();
+                    onSelectInterval(option.id);
+                  }}
+                  disabled={disabled}
+                  style={({ pressed }) => [
+                    styles.periodPill,
+                    selected && [styles.periodPillActive, { backgroundColor: rose }],
+                    { opacity: pressed ? 0.85 : 1 },
+                  ]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected, disabled }}
+                >
+                  <Text
+                    style={[
+                      styles.periodText,
+                      { color: selected ? "#FFFFFF" : "rgba(255, 255, 255, 0.65)" },
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+    </Section>
   );
 }
 
@@ -279,67 +410,171 @@ function PhotoSlots({
   disabled?: boolean;
 }) {
   const colors = useColors();
+  const rose = colors.primary ?? VIVID_ROSE;
   const [pickError, setPickError] = useState<string | null>(null);
 
-  const [crop, setCrop] = useState<{ photo: NonNullable<Awaited<ReturnType<typeof chooseProfilePhoto>>>; index: number }>();
+  const [crop, setCrop] = useState<{
+    photo: NonNullable<Awaited<ReturnType<typeof chooseProfilePhoto>>>;
+    index: number;
+  }>();
+
   const pick = async (index: number) => {
     setPickError(null);
     try {
       const photo = await chooseProfilePhoto();
       if (photo) setCrop({ photo, index });
     } catch {
-      setPickError("We couldn't open your photos. Check photo permissions and try again.");
+      setPickError("Couldn't open your photos. Check permissions and try again.");
     }
   };
 
-  const remove = (index: number) => onChange(removeLovePhoto(photoUrls, index));
+  const remove = (index: number) => {
+    tapHaptic();
+    onChange(removeLovePhoto(photoUrls, index));
+  };
+
+  const profileSlot = LOVE_PHOTO_SLOTS[0];
+  const profileUri = photoUrls[0];
+  const otherSlots = LOVE_PHOTO_SLOTS.slice(1);
 
   return (
     <View style={styles.photoBlock}>
-      {crop && <ProfilePhotoCrop photo={crop.photo} aspectRatio={LOVE_PHOTO_SLOTS[crop.index].aspectRatio} circular={LOVE_PHOTO_SLOTS[crop.index].circular} onCancel={() => setCrop(undefined)} onSave={uri => {
-        onChange(setLovePhoto(photoUrls, crop.index, uri));
-        setCrop(undefined);
-      }} />}
-      <View style={styles.photoRow}>
-        {LOVE_PHOTO_SLOTS.map((slot, index) => {
+      {crop ? (
+        <ProfilePhotoCrop
+          photo={crop.photo}
+          aspectRatio={LOVE_PHOTO_SLOTS[crop.index].aspectRatio}
+          circular={LOVE_PHOTO_SLOTS[crop.index].circular}
+          onCancel={() => setCrop(undefined)}
+          onSave={(uri) => {
+            onChange(setLovePhoto(photoUrls, crop.index, uri));
+            setCrop(undefined);
+          }}
+        />
+      ) : null}
+
+      {/* Centered Circular Profile Photo (Slot 0) */}
+      <View style={styles.avatarSection}>
+        <View style={styles.avatarRingWrap}>
+          <Pressable
+            onPress={() => void pick(0)}
+            disabled={disabled}
+            style={({ pressed }) => [
+              styles.avatarCircleSlot,
+              profileUri ? styles.avatarCircleFilled : styles.avatarCircleEmpty,
+              { opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.97 : 1 }] },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={
+              profileUri
+                ? `Change ${profileSlot.label.toLowerCase()}`
+                : `Add ${profileSlot.label.toLowerCase()}`
+            }
+          >
+            {profileUri ? (
+              <Image source={{ uri: profileUri }} style={styles.photoImg} resizeMode="cover" />
+            ) : (
+              <View style={styles.avatarEmptyInner}>
+                <Ionicons name="camera-outline" size={28} color={rose} />
+              </View>
+            )}
+          </Pressable>
+
+          {profileUri ? (
+            <Pressable
+              onPress={() => remove(0)}
+              disabled={disabled}
+              hitSlop={8}
+              style={({ pressed }) => [styles.avatarRemoveBtn, { opacity: pressed ? 0.75 : 1 }]}
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${profileSlot.label.toLowerCase()}`}
+            >
+              <Ionicons name="close" size={14} color="#FFFFFF" />
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => void pick(0)}
+              disabled={disabled}
+              hitSlop={8}
+              style={[styles.avatarAddBadge, { backgroundColor: rose }]}
+              accessibilityRole="button"
+              accessibilityLabel={`Add ${profileSlot.label.toLowerCase()}`}
+            >
+              <Ionicons name="add" size={16} color="#FFFFFF" />
+            </Pressable>
+          )}
+        </View>
+        <Text style={styles.avatarTitle}>Profile photo</Text>
+        <Text style={styles.avatarSub}>Required</Text>
+      </View>
+
+      {/* Symmetrical 3-Column Row: Cover (Required) + 2 Optional Extras */}
+      <View style={styles.photoRowThree}>
+        {otherSlots.map((slot, offset) => {
+          const index = offset + 1;
           const uri = photoUrls[index];
           const label = slot.label;
+          const shortTag = index === 1 ? "Cover" : `Extra ${index - 1}`;
+
           return (
-            <View key={index} style={styles.photoCell}>
+            <View key={index} style={styles.photoCellThird}>
               <Pressable
                 onPress={() => void pick(index)}
                 disabled={disabled}
-                style={[
+                style={({ pressed }) => [
                   styles.photoSlot,
-                  {
-                    backgroundColor: colors.secondary,
-                    borderColor: uri ? colors.border : colors.primary,
-                    borderRadius: slot.circular ? 999 : 18,
-                  },
+                  uri
+                    ? styles.photoSlotFilled
+                    : slot.required
+                      ? styles.photoSlotRequired
+                      : styles.photoSlotOptional,
+                  { opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] },
                 ]}
                 accessibilityRole="button"
                 accessibilityLabel={uri ? `Change ${label.toLowerCase()}` : `Add ${label.toLowerCase()}`}
               >
                 {uri ? (
-                  <Image source={{ uri }} style={styles.photoImg} />
+                  <>
+                    <Image source={{ uri }} style={styles.photoImg} resizeMode="cover" />
+                    <View style={styles.photoTagPill}>
+                      <Text style={styles.photoTagText}>{shortTag}</Text>
+                    </View>
+                  </>
                 ) : (
                   <View style={styles.photoEmpty}>
-                    <Ionicons name="add" size={28} color={colors.primary} />
-                    <Text style={[styles.photoEmptyText, { color: colors.mutedForeground }]}>{label}</Text>
+                    <View
+                      style={[
+                        styles.photoAddCircle,
+                        slot.required
+                          ? { backgroundColor: "rgba(255, 31, 107, 0.14)", borderColor: "rgba(255, 31, 107, 0.30)" }
+                          : { backgroundColor: "rgba(255, 255, 255, 0.06)", borderColor: "rgba(255, 255, 255, 0.14)" },
+                      ]}
+                    >
+                      <Ionicons
+                        name="add"
+                        size={20}
+                        color={slot.required ? rose : "rgba(255, 255, 255, 0.62)"}
+                      />
+                    </View>
+                    <Text style={styles.photoEmptyTitle} numberOfLines={1}>
+                      {shortTag}
+                    </Text>
+                    <Text style={styles.photoEmptySub} numberOfLines={1}>
+                      {slot.required ? "Required" : "Optional"}
+                    </Text>
                   </View>
                 )}
               </Pressable>
-              <Text style={[styles.photoLabel, { color: colors.foreground }]}>{label} · {slot.required ? "Required" : "Optional"}</Text>
+
               {uri ? (
                 <Pressable
                   onPress={() => remove(index)}
                   disabled={disabled}
                   hitSlop={8}
-                  style={[styles.removeBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+                  style={({ pressed }) => [styles.removeBtn, { opacity: pressed ? 0.75 : 1 }]}
                   accessibilityRole="button"
                   accessibilityLabel={`Remove ${label.toLowerCase()}`}
                 >
-                  <Ionicons name="close" size={16} color={colors.foreground} />
+                  <Ionicons name="close" size={14} color="#FFFFFF" />
                 </Pressable>
               ) : null}
             </View>
@@ -367,17 +602,23 @@ function AccountTypeOption({
   disabled?: boolean;
 }) {
   const colors = useColors();
+  const rose = colors.primary ?? VIVID_ROSE;
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
-      style={[
+      style={({ pressed }) => [
         styles.option,
-        {
-          backgroundColor: colors.card,
-          borderColor: selected ? colors.primary : colors.border,
-          opacity: disabled && !selected ? 0.6 : 1,
-        },
+        selected
+          ? {
+              backgroundColor: "rgba(255, 31, 107, 0.08)",
+              borderColor: rose,
+            }
+          : {
+              backgroundColor: "rgba(255, 255, 255, 0.04)",
+              borderColor: "rgba(255, 255, 255, 0.10)",
+            },
+        { opacity: disabled && !selected ? 0.55 : pressed ? 0.88 : 1 },
       ]}
       accessibilityRole="radio"
       accessibilityState={{ checked: selected, disabled }}
@@ -385,25 +626,37 @@ function AccountTypeOption({
       <View style={styles.optionBody}>
         <View style={styles.optionTitleRow}>
           <MembershipBadge type={type} />
-          <Text style={[styles.optionTitle, { color: colors.foreground }]}>{title}</Text>
+          <Text style={styles.optionTitle}>{title}</Text>
         </View>
-        <Text style={[styles.optionText, { color: colors.mutedForeground }]}>{description}</Text>
+        <Text style={styles.optionText}>{description}</Text>
       </View>
-      <Ionicons
-        name={selected ? "radio-button-on" : "radio-button-off"}
-        size={22}
-        color={selected ? colors.primary : colors.mutedForeground}
-      />
+      <View
+        style={[
+          styles.radioOuter,
+          { borderColor: selected ? rose : "rgba(255, 255, 255, 0.28)" },
+        ]}
+      >
+        {selected ? <View style={[styles.radioInner, { backgroundColor: rose }]} /> : null}
+      </View>
     </Pressable>
   );
 }
 
-export function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
-  const colors = useColors();
+export function Section({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
   return (
     <View style={styles.section}>
-      <Text style={[styles.sectionTitle, { color: colors.mutedForeground }]}>{title.toUpperCase()}</Text>
-      {hint ? <Text style={[styles.hint, { color: colors.mutedForeground }]}>{hint}</Text> : null}
+      <View style={styles.sectionHead}>
+        <Text style={styles.sectionTitle}>{title.toUpperCase()}</Text>
+        {hint ? <Text style={styles.sectionHint}>{hint}</Text> : null}
+      </View>
       {children}
     </View>
   );
@@ -411,33 +664,314 @@ export function Section({ title, hint, children }: { title: string; hint?: strin
 
 const styles = StyleSheet.create({
   root: { gap: 22 },
-  section: { gap: 8 },
-  sectionTitle: { fontSize: 12, letterSpacing: 0.8, fontFamily: "Inter_600SemiBold", paddingHorizontal: 4 },
-  hint: { fontSize: 12, lineHeight: 17, fontFamily: "Inter_400Regular", paddingHorizontal: 4 },
-  card: { borderRadius: 20, borderWidth: 1, padding: 16, gap: 14 },
-  group: { gap: 8 },
-  label: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  periodHeading: { fontSize: 13, fontFamily: "Inter_600SemiBold", paddingHorizontal: 4 },
-  periods: { flexDirection: "row", gap: 8 },
-  period: { flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  periodText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
-  row: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  choice: { flexGrow: 1, flexBasis: "30%", paddingHorizontal: 8, minHeight: 46, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  choiceText: { fontSize: 14, textAlign: "center", fontFamily: "Inter_600SemiBold" },
-  readOnly: { flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, minHeight: 46 },
-  readOnlyText: { flex: 1, fontSize: 15, fontFamily: "Inter_400Regular" },
-  photoBlock: { gap: 8 },
-  photoRow: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
-  photoCell: { flexBasis: "45%", flexGrow: 1, maxWidth: 220 },
-  photoLabel: { fontSize: 12, fontFamily: "Inter_500Medium", marginTop: 6, marginBottom: 8 },
-  photoSlot: { aspectRatio: 1, borderRadius: 18, borderWidth: 1.5, borderStyle: "dashed", overflow: "hidden" },
-  photoImg: { width: "100%", height: "100%" },
-  photoEmpty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 6 },
-  photoEmptyText: { fontSize: 12, fontFamily: "Inter_500Medium" },
-  removeBtn: { position: "absolute", top: 8, right: 8, width: 30, height: 30, borderRadius: 15, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  option: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 18, borderWidth: 1.5, padding: 14 },
-  optionBody: { flex: 1, gap: 3 },
+  hairline: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+  },
+  section: { gap: 12 },
+  sectionHead: { gap: 4 },
+  sectionTitle: {
+    color: "rgba(255, 255, 255, 0.46)",
+    fontSize: 11,
+    letterSpacing: 1.1,
+    fontFamily: "Inter_700Bold",
+  },
+  sectionHint: {
+    color: "rgba(255, 255, 255, 0.54)",
+    fontSize: 13,
+    lineHeight: 19,
+    fontFamily: "Inter_400Regular",
+  },
+  fieldStack: { gap: 18 },
+  fieldBlock: { gap: 6 },
+  microHint: {
+    color: "rgba(255, 255, 255, 0.46)",
+    fontSize: 12,
+    lineHeight: 17,
+    fontFamily: "Inter_400Regular",
+  },
+  group: { gap: 9 },
+  label: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+  },
+  pillRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 9,
+  },
+  choicePill: {
+    flexGrow: 1,
+    flexBasis: "30%",
+    minHeight: 46,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  choicePillActive: {
+    shadowColor: VIVID_ROSE,
+    shadowOpacity: 0.34,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
+  },
+  choiceText: {
+    fontSize: 14,
+    textAlign: "center",
+    fontFamily: "Inter_600SemiBold",
+  },
+  readOnly: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.10)",
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
+    paddingHorizontal: 14,
+    minHeight: 52,
+  },
+  readOnlyText: {
+    flex: 1,
+    color: "rgba(255, 255, 255, 0.72)",
+    fontSize: 15,
+    fontFamily: "Inter_500Medium",
+  },
+  photoBlock: { gap: 16 },
+  avatarSection: {
+    alignItems: "center",
+    paddingTop: 4,
+    gap: 4,
+  },
+  avatarRingWrap: {
+    position: "relative",
+    width: 112,
+    height: 112,
+    marginBottom: 4,
+  },
+  avatarCircleSlot: {
+    width: 112,
+    height: 112,
+    borderRadius: 56,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarCircleEmpty: {
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+    borderColor: "rgba(255, 31, 107, 0.45)",
+    backgroundColor: "rgba(255, 31, 107, 0.06)",
+  },
+  avatarCircleFilled: {
+    borderWidth: 2,
+    borderColor: "rgba(255, 31, 107, 0.65)",
+    backgroundColor: "#14151E",
+  },
+  avatarEmptyInner: {
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarAddBadge: {
+    position: "absolute",
+    right: 2,
+    bottom: 2,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2.5,
+    borderColor: "#07070B",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarRemoveBtn: {
+    position: "absolute",
+    right: 2,
+    top: 2,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "rgba(10, 11, 18, 0.84)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.28)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarTitle: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+  },
+  avatarSub: {
+    color: "rgba(255, 255, 255, 0.46)",
+    fontSize: 11.5,
+    fontFamily: "Inter_500Medium",
+  },
+  photoRowThree: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  photoCellThird: {
+    flex: 1,
+    position: "relative",
+  },
+  photoSlot: {
+    width: "100%",
+    aspectRatio: 0.78,
+    borderRadius: 18,
+    overflow: "hidden",
+    position: "relative",
+  },
+  photoSlotRequired: {
+    borderWidth: 1.25,
+    borderStyle: "dashed",
+    borderColor: "rgba(255, 31, 107, 0.38)",
+    backgroundColor: "rgba(255, 31, 107, 0.04)",
+  },
+  photoSlotOptional: {
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: "rgba(255, 255, 255, 0.15)",
+    backgroundColor: "rgba(255, 255, 255, 0.03)",
+  },
+  photoSlotFilled: {
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+    backgroundColor: "#14151E",
+  },
+  photoImg: {
+    width: "100%",
+    height: "100%",
+  },
+  photoEmpty: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+  },
+  photoAddCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 2,
+  },
+  photoEmptyTitle: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  photoEmptySub: {
+    color: "rgba(255, 255, 255, 0.44)",
+    fontSize: 11.5,
+    fontFamily: "Inter_500Medium",
+  },
+  photoTagPill: {
+    position: "absolute",
+    left: 8,
+    bottom: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(10, 11, 18, 0.74)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+  },
+  photoTagText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+  },
+  removeBtn: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "rgba(10, 11, 18, 0.78)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.26)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  planErrorWrap: { gap: 6 },
+  retryText: { fontSize: 13.5, fontFamily: "Inter_600SemiBold" },
+  planList: { gap: 10 },
+  option: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderRadius: 20,
+    borderWidth: 1.25,
+    padding: 15,
+  },
+  optionBody: { flex: 1, gap: 5 },
   optionTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  optionTitle: { fontSize: 15, fontFamily: "Inter_700Bold" },
-  optionText: { fontSize: 12, lineHeight: 17, fontFamily: "Inter_400Regular" },
+  optionTitle: {
+    color: "#FFFFFF",
+    fontSize: 15.5,
+    fontFamily: "Inter_700Bold",
+  },
+  optionText: {
+    color: "rgba(255, 255, 255, 0.58)",
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontFamily: "Inter_400Regular",
+  },
+  radioOuter: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.75,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  radioInner: {
+    width: 11,
+    height: 11,
+    borderRadius: 5.5,
+  },
+  periodSection: {
+    gap: 9,
+    marginTop: 4,
+  },
+  periodHeading: {
+    color: "rgba(255, 255, 255, 0.68)",
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+  },
+  periodTrack: {
+    flexDirection: "row",
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.10)",
+    backgroundColor: "rgba(255, 255, 255, 0.045)",
+    padding: 4,
+    gap: 4,
+  },
+  periodPill: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  periodPillActive: {
+    shadowColor: VIVID_ROSE,
+    shadowOpacity: 0.34,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+  },
+  periodText: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+  },
 });

@@ -41,8 +41,13 @@ export function UpgradePrompt({
         >
           <BlurredSheetBackdrop />
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
-          <View style={styles.iconWrap}>
-            <Ionicons name="diamond" size={28} color="#D4A017" />
+          <View
+            style={[
+              styles.iconWrap,
+              { backgroundColor: "rgba(255, 31, 107, 0.16)" },
+            ]}
+          >
+            <Ionicons name="diamond" size={28} color={colors.primary} />
           </View>
           <Text style={[styles.title, { color: colors.foreground }]} accessibilityRole="header">
             Private membership needed

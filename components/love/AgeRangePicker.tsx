@@ -714,7 +714,7 @@ export function AgeRangeSheet({
               accessibilityRole="button"
               style={styles.savedLink}
             >
-              <Ionicons name="sparkles-outline" size={14} color={colors.primary} />
+              <Ionicons name="options-outline" size={14} color={colors.primary} />
               <Text style={[styles.reset, { color: colors.primary }]}>Use my saved preference ({formatAgeRange(saved)})</Text>
             </Pressable>
           ) : null}

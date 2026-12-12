@@ -2,7 +2,19 @@ import { appendLocalFile } from "@/utils/formDataFile";
 
 import type { StoryOverlay } from "@/components/StoryCanvas";
 import type { PublishedStory } from "@/services/storyService";
-import { api, ApiError } from "@/utils/apiClient";
+import { API_BASE, api, ApiError } from "@/utils/apiClient";
+
+function resolveStatusMediaUrl(raw?: string | null): string | undefined {
+  if (!raw || typeof raw !== "string") return undefined;
+  const value = raw.trim();
+  if (!value) return undefined;
+  if (/^(https?:|file:|content:|data:|blob:)/i.test(value)) return value;
+  if (value.startsWith("//")) return `https:${value}`;
+  const base = typeof API_BASE === "string" ? API_BASE.replace(/\/$/, "") : "";
+  if (value.startsWith("/")) return base ? `${base}${value}` : value;
+  if (base) return `${base}/${value.replace(/^\/+/, "")}`;
+  return value;
+}
 
 export type StatusMediaType = "image" | "video" | "text";
 export type StatusFit = "cover" | "contain";
@@ -25,6 +37,7 @@ export interface ApiStatus {
     id: string;
     name: string;
     avatar_url: string | null;
+    avatarUrl?: string | null;
   };
 }
 
@@ -205,13 +218,21 @@ export async function fetchStatusViewers(id: string): Promise<StatusViewerList> 
     views_count:
       typeof response?.views_count === "number" ? response.views_count : 0,
     viewers: Array.isArray(response?.viewers)
-      ? response.viewers.filter(
-          (viewer): viewer is StatusViewer =>
-            Boolean(viewer) &&
-            typeof viewer.id === "string" &&
-            typeof viewer.name === "string" &&
-            typeof viewer.viewed_at === "string",
-        )
+      ? response.viewers
+          .filter(
+            (viewer): viewer is StatusViewer =>
+              Boolean(viewer) &&
+              typeof viewer.id === "string" &&
+              typeof viewer.name === "string" &&
+              typeof viewer.viewed_at === "string",
+          )
+          .map((viewer) => ({
+            ...viewer,
+            avatar_url:
+              resolveStatusMediaUrl(
+                viewer.avatar_url ?? (viewer as { avatarUrl?: string | null }).avatarUrl,
+              ) ?? null,
+          }))
       : [],
   };
 }
@@ -281,9 +302,9 @@ export function mapApiStatus(record: ApiStatus): PublishedStory {
     organisationId: record.organisation_id ?? undefined,
     eventId: record.event_id ?? undefined,
     mediaType: record.media_type,
-    mediaUrl: record.media_url ?? undefined,
+    mediaUrl: resolveStatusMediaUrl(record.media_url),
     organizerName: record.owner?.name || "Event organiser",
-    organizerAvatar: record.owner?.avatar_url ?? "",
+    organizerAvatar: resolveStatusMediaUrl(record.owner?.avatar_url ?? record.owner?.avatarUrl) ?? "",
     background: record.background || "#101827",
     fit: record.fit === "contain" ? "contain" : "cover",
     overlays: overlays.length ? overlays : captionOverlay(record.caption),

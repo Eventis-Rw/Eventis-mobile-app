@@ -6,15 +6,16 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
-  Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
@@ -23,17 +24,33 @@ import {
   ChatPopupMenu,
   type ChatMenuAnchor,
 } from "@/components/ChatPopupMenu";
+import {
+  ChatSettingsModal,
+  type ChatSettingsSection,
+} from "@/components/ChatSettingsModal";
 import { useChat } from "@/context/ChatContext";
 import { useChatColors } from "@/hooks/useChatColors";
 import type { ChatContact, ChatConversation, ChatGroupSummary } from "@/services/chatService";
+import { useAwayReplySettings } from "@/utils/chatAwayReply";
+import { hapticRefreshDone, hapticRefreshStart } from "@/utils/haptics";
 
 export default function ChatScreen() {
   const colors = useChatColors();
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const chat = useChat();
+  const { settings: awayReply, update: updateAwayReply } = useAwayReplySettings();
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] =
+    useState<ChatSettingsSection>("menu");
+
+  const openChatSettingsModal = (initial: ChatSettingsSection = "menu") => {
+    setSettingsInitialSection(initial);
+    setSettingsModalOpen(true);
+  };
   const menuButton = useRef<ComponentRef<typeof View>>(null);
-  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [filter, setFilter] = useState<"all" | "unread" | "groups">("all");
+  const [refreshing, setRefreshing] = useState(false);
   const [options, setOptions] = useState<ChatConversation | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ChatConversation | null>(
     null,
@@ -293,6 +310,10 @@ export default function ChatScreen() {
     () => chat.conversations.reduce((acc, curr) => acc + (curr.unreadCount || 0), 0),
     [chat.conversations],
   );
+  const totalGroups = useMemo(
+    () => chat.conversations.filter((curr) => Boolean(curr.isGroup)).length,
+    [chat.conversations],
+  );
 
   // Real data: only include contacts who are genuinely online and not blocked
   const activeContacts = useMemo(() => {
@@ -349,9 +370,26 @@ export default function ChatScreen() {
     }
   };
 
-  const conversations = chat.conversations.filter(
-    (item) => !unreadOnly || item.unreadCount > 0,
-  );
+  const conversations = useMemo(() => {
+    if (filter === "unread") return chat.conversations.filter((item) => item.unreadCount > 0);
+    if (filter === "groups") return chat.conversations.filter((item) => Boolean(item.isGroup));
+    return chat.conversations;
+  }, [chat.conversations, filter]);
+
+  const onRefreshInbox = useCallback(async () => {
+    hapticRefreshStart();
+    setRefreshing(true);
+    let succeeded = false;
+    try {
+      await chat.refresh();
+      succeeded = true;
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : "Could not refresh chats.");
+    } finally {
+      setRefreshing(false);
+      if (succeeded) hapticRefreshDone();
+    }
+  }, [chat]);
   const search = () => router.push("/chat/search");
   const back = () =>
     router.canGoBack() ? router.back() : router.replace("/(tabs)");
@@ -385,12 +423,19 @@ export default function ChatScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Return to Eventis"
                 onPress={back}
-                style={styles.backBtn}
+                style={[
+                  styles.headerIconBtn,
+                  {
+                    backgroundColor: colors.secondary,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                  },
+                ]}
                 hitSlop={8}
               >
                 <Ionicons
                   name="chevron-back"
-                  size={26}
+                  size={20}
                   color={colors.foreground}
                 />
               </Pressable>
@@ -400,7 +445,7 @@ export default function ChatScreen() {
                 </Text>
                 {totalUnread > 0 ? (
                   <View style={[styles.unreadCountBadge, { backgroundColor: colors.primary }]}>
-                    <Text style={styles.unreadCountBadgeText}>{totalUnread}</Text>
+                    <Text style={[styles.unreadCountBadgeText, { color: colors.primaryForeground }]}>{totalUnread}</Text>
                   </View>
                 ) : null}
               </View>
@@ -409,22 +454,55 @@ export default function ChatScreen() {
             <View style={styles.navRight}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="New chat or group"
-                onPress={() => setActionSheetOpen(true)}
-                style={[styles.headerIconBtn, { backgroundColor: colors.secondary }]}
+                accessibilityLabel="Chat settings"
+                onPress={() => openChatSettingsModal("menu")}
+                style={({ pressed }) => [
+                  styles.headerIconBtn,
+                  {
+                    backgroundColor: colors.secondary,
+                    borderWidth: 1,
+                    borderColor: awayReply.enabled
+                      ? "rgba(245, 184, 46, 0.45)"
+                      : colors.border,
+                    opacity: pressed ? 0.78 : 1,
+                  },
+                ]}
               >
-                <Ionicons name="add" size={24} color={colors.foreground} />
+                <Ionicons
+                  name="settings-outline"
+                  size={19}
+                  color={awayReply.enabled ? colors.primary : colors.foreground}
+                />
+                {awayReply.enabled ? (
+                  <View
+                    style={[
+                      styles.settingsActiveDot,
+                      {
+                        backgroundColor: colors.primary,
+                        borderColor: colors.background,
+                      },
+                    ]}
+                  />
+                ) : null}
               </Pressable>
               <Pressable
                 ref={menuButton}
                 accessibilityRole="button"
                 accessibilityLabel="Chat options"
                 onPress={openMenu}
-                style={[styles.headerIconBtn, { backgroundColor: colors.secondary }]}
+                style={({ pressed }) => [
+                  styles.headerIconBtn,
+                  {
+                    backgroundColor: colors.secondary,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                    opacity: pressed ? 0.78 : 1,
+                  },
+                ]}
               >
                 <Ionicons
                   name="ellipsis-horizontal"
-                  size={20}
+                  size={19}
                   color={colors.foreground}
                 />
               </Pressable>
@@ -458,18 +536,27 @@ export default function ChatScreen() {
 
           {/* Filter Chips Bar */}
           <View style={styles.filters}>
-            {[false, true].map((unread) => {
-              const selected = unreadOnly === unread;
+            {(
+              [
+                { key: "all", label: "All" },
+                { key: "unread", label: totalUnread > 0 ? `Unread (${totalUnread})` : "Unread" },
+                { key: "groups", label: totalGroups > 0 ? `Groups (${totalGroups})` : "Groups" },
+              ] as const
+            ).map((tab) => {
+              const selected = filter === tab.key;
               return (
                 <Pressable
-                  key={String(unread)}
-                  onPress={() => setUnreadOnly(unread)}
+                  key={tab.key}
+                  onPress={() => setFilter(tab.key)}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
-                  style={[
+                  style={({ pressed }) => [
                     styles.chip,
                     {
                       backgroundColor: selected ? colors.primary : colors.secondary,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: selected ? colors.primary : colors.border,
+                      opacity: pressed ? 0.82 : 1,
                     },
                   ]}
                 >
@@ -477,12 +564,12 @@ export default function ChatScreen() {
                     style={[
                       styles.chipText,
                       {
-                        color: selected ? "#FFFFFF" : colors.mutedForeground,
+                        color: selected ? colors.primaryForeground : colors.mutedForeground,
                         fontFamily: selected ? "Inter_700Bold" : "Inter_500Medium",
                       },
                     ]}
                   >
-                    {unread ? `Unread (${totalUnread})` : "All"}
+                    {tab.label}
                   </Text>
                 </Pressable>
               );
@@ -497,9 +584,15 @@ export default function ChatScreen() {
                 accessibilityLabel="Sync phone contacts"
                 disabled={syncing}
                 onPress={() => void syncContacts()}
-                style={[
+                style={({ pressed }) => [
                   styles.chip,
-                  { backgroundColor: colors.secondary, marginLeft: "auto" },
+                  {
+                    backgroundColor: colors.secondary,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: colors.border,
+                    marginLeft: "auto",
+                    opacity: pressed ? 0.8 : 1,
+                  },
                 ]}
               >
                 {syncing ? (
@@ -507,13 +600,50 @@ export default function ChatScreen() {
                 ) : (
                   <Ionicons name="sync-outline" size={14} color={colors.primary} />
                 )}
-                <Text style={[styles.chipText, { color: colors.primary }]}>
+                <Text style={[styles.chipText, { color: colors.primary, fontFamily: "Inter_600SemiBold" }]}>
                   Sync
                 </Text>
               </Pressable>
             )}
           </View>
         </View>
+
+        {awayReply.enabled ? (
+          <View
+            style={[
+              styles.awayBanner,
+              {
+                backgroundColor: "rgba(245, 184, 46, 0.11)",
+                borderColor: "rgba(245, 184, 46, 0.28)",
+              },
+            ]}
+          >
+            <Pressable
+              onPress={() => openChatSettingsModal("away")}
+              accessibilityRole="button"
+              accessibilityLabel="Manage away quick reply"
+              style={styles.awayBannerMain}
+            >
+              <Ionicons name="moon" size={14} color={colors.primary} />
+              <Text
+                numberOfLines={1}
+                style={[styles.awayBannerText, { color: colors.foreground }]}
+              >
+                Away auto-reply is on
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => updateAwayReply({ enabled: false })}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Turn off away auto-reply"
+            >
+              <Text style={[styles.awayBannerOff, { color: colors.primary }]}>
+                Turn off
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {syncNotice ? (
           <Text
@@ -540,14 +670,33 @@ export default function ChatScreen() {
         ) : null}
 
         {chat.isLoading ? (
-          <ActivityIndicator style={styles.loading} color={colors.primary} />
+          <View style={styles.skeletonList}>
+            {[0, 1, 2, 3, 4].map((idx) => (
+              <View key={idx} style={styles.skeletonRow}>
+                <View style={styles.skeletonAvatar} />
+                <View style={styles.skeletonCopy}>
+                  <View style={[styles.skeletonLine, { width: idx % 2 === 0 ? "44%" : "56%" }]} />
+                  <View style={[styles.skeletonLine, { width: idx % 2 === 0 ? "78%" : "64%", height: 11 }]} />
+                </View>
+              </View>
+            ))}
+          </View>
         ) : (
           <FlatList
             data={conversations}
             keyExtractor={(item) => item.id}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => void onRefreshInbox()}
+                tintColor={colors.primary}
+                colors={[colors.primary]}
+                progressBackgroundColor="#151519"
+              />
+            }
             contentContainerStyle={{
               paddingTop: 4,
-              paddingBottom: insets.bottom + 92,
+              paddingBottom: insets.bottom + 98,
               flexGrow: 1,
             }}
             renderItem={({ item }) => {
@@ -601,7 +750,7 @@ export default function ChatScreen() {
                       >
                         <View style={styles.activeAvatarBox}>
                           {contact.avatarUrl ? (
-                            <Image source={{ uri: contact.avatarUrl }} style={styles.activeAvatarImg} />
+                            <Image source={{ uri: contact.avatarUrl }} style={styles.activeAvatarImg} resizeMode="cover" />
                           ) : (
                             <View
                               style={[
@@ -619,7 +768,7 @@ export default function ChatScreen() {
                               { backgroundColor: colors.primary, borderColor: colors.card },
                             ]}
                           >
-                            <Ionicons name="sparkles" size={8} color="#FFFFFF" />
+                            <Ionicons name="people" size={8} color={colors.primaryForeground} />
                           </View>
                         </View>
                         <Text
@@ -636,55 +785,78 @@ export default function ChatScreen() {
             }
             ListEmptyComponent={
               <View style={styles.empty}>
-                <Ionicons
-                  name={
-                    unreadOnly
-                      ? "checkmark-done-outline"
-                      : "chatbubbles-outline"
-                  }
-                  size={44}
-                  color={colors.primary}
-                />
+                <View style={styles.emptyIconCircle}>
+                  <Ionicons
+                    name={
+                      filter === "unread"
+                        ? "checkmark-done-outline"
+                        : filter === "groups"
+                          ? "people-outline"
+                          : "chatbubbles-outline"
+                    }
+                    size={32}
+                    color={colors.primary}
+                  />
+                </View>
                 <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-                  {unreadOnly ? "You're all caught up" : "Start a conversation"}
+                  {filter === "unread"
+                    ? "You're all caught up"
+                    : filter === "groups"
+                      ? "No group chats yet"
+                      : "Start a conversation"}
                 </Text>
                 <Text
                   style={[styles.emptyText, { color: colors.mutedForeground }]}
                 >
-                  {unreadOnly
+                  {filter === "unread"
                     ? "Your unread chats will appear here."
-                    : "Find a contact and say hello."}
+                    : filter === "groups"
+                      ? "Create a group or discover public event communities."
+                      : "Find a contact on Eventis and say hello."}
                 </Text>
                 <Pressable
-                  onPress={search}
+                  onPress={filter === "groups" ? () => setActionSheetOpen(true) : search}
                   accessibilityRole="button"
-                  style={styles.notice}
+                  style={({ pressed }) => [
+                    styles.emptyCtaBtn,
+                    { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 },
+                  ]}
                 >
-                  <Text style={{ color: colors.primary }}>Find a contact</Text>
+                  <Ionicons
+                    name={filter === "groups" ? "people" : "search"}
+                    size={16}
+                    color={colors.primaryForeground}
+                  />
+                  <Text style={[styles.emptyCtaText, { color: colors.primaryForeground }]}>
+                    {filter === "groups" ? "Create or Join Group" : "Find a contact"}
+                  </Text>
                 </Pressable>
               </View>
             }
           />
         )}
+
+        {/* Large Floating '+' New Chat / Group Button */}
+        <Pressable
+          onPress={() => setActionSheetOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel="New chat or group"
+          style={({ pressed }) => [
+            styles.fab,
+            {
+              bottom: Math.max(insets.bottom, 16) + 14,
+              backgroundColor: "#F5B82E",
+              opacity: pressed ? 0.86 : 1,
+              transform: [{ scale: pressed ? 0.94 : 1 }],
+            },
+          ]}
+        >
+          <Ionicons name="add" size={34} color="#141108" />
+        </Pressable>
       </View>
-      {/* Floating Action Button for Starting Chat or Group */}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Start chat, group, or join"
-        onPress={() => setActionSheetOpen(true)}
-        style={[
-          styles.fab,
-          {
-            backgroundColor: colors.primary,
-            bottom: insets.bottom + 20,
-          },
-        ]}
-      >
-        <Ionicons name="add" size={28} color="#FFFFFF" />
-      </Pressable>
 
       {/* Start Chat / Group Action Sheet Bottom Sheet */}
-      <Modal
+      <BlurredSheetModal
         visible={actionSheetOpen}
         transparent
         animationType="slide"
@@ -697,11 +869,10 @@ export default function ChatScreen() {
             onPress={() => setActionSheetOpen(false)}
             accessibilityLabel="Dismiss actions"
           />
-          <View
+          <BlurredSheetSurface
             style={[
               styles.modalSheet,
               {
-                backgroundColor: colors.card,
                 paddingBottom: Math.max(insets.bottom, 16) + 12,
               },
             ]}
@@ -710,72 +881,6 @@ export default function ChatScreen() {
             <Text style={[styles.sheetTitle, { color: colors.foreground }]}>
               Start a Conversation
             </Text>
-
-            {/* Active / Online users row inside the bottom sheet */}
-            {activeContacts.length > 0 ? (
-              <View style={styles.sheetActiveSection}>
-                <View style={styles.sheetActiveHeader}>
-                  <View style={styles.sheetOnlineDot} />
-                  <Text style={[styles.sheetActiveTitle, { color: colors.mutedForeground }]}>
-                    Active Now ({activeContacts.length})
-                  </Text>
-                </View>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.sheetActiveScroll}
-                >
-                  {activeContacts.map((contact) => (
-                    <Pressable
-                      key={contact.id}
-                      style={styles.sheetActiveItem}
-                      onPress={() => {
-                        setActionSheetOpen(false);
-                        void chat.startConversation(contact.id).then((convo) => {
-                          router.navigate({
-                            pathname: "/chat/[id]",
-                            params: { id: convo.id },
-                          });
-                        });
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Chat with ${contact.name}`}
-                    >
-                      <View style={styles.activeAvatarBox}>
-                        {contact.avatarUrl ? (
-                          <Image
-                            source={{ uri: contact.avatarUrl }}
-                            style={styles.activeAvatarImg}
-                          />
-                        ) : (
-                          <View
-                            style={[
-                              styles.activeAvatarImg,
-                              styles.activeAvatarFallback,
-                              { backgroundColor: colors.secondary },
-                            ]}
-                          >
-                            <Ionicons name="person" size={19} color={colors.mutedForeground} />
-                          </View>
-                        )}
-                        <View
-                          style={[
-                            styles.activeOnlineDot,
-                            { backgroundColor: "#22C55E", borderColor: colors.card },
-                          ]}
-                        />
-                      </View>
-                      <Text
-                        style={[styles.activeContactName, { color: colors.foreground }]}
-                        numberOfLines={1}
-                      >
-                        {contact.name.split(" ")[0]}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-              </View>
-            ) : null}
 
             <Pressable
               accessibilityRole="button"
@@ -897,12 +1002,12 @@ export default function ChatScreen() {
                 Cancel
               </Text>
             </Pressable>
-          </View>
+          </BlurredSheetSurface>
         </View>
-      </Modal>
+      </BlurredSheetModal>
 
       {/* Create Group Modal */}
-      <Modal
+      <BlurredSheetModal
         visible={createGroupOpen}
         animationType="slide"
         transparent
@@ -920,12 +1025,7 @@ export default function ChatScreen() {
             accessibilityLabel="Close modal"
           />
 
-          <View
-            style={[
-              styles.customGroupSheet,
-              { backgroundColor: colors.isDark ? "#121318" : "#FFFFFF" },
-            ]}
-          >
+          <BlurredSheetSurface style={styles.customGroupSheet}>
             {/* Sheet Handle */}
             <View style={styles.sheetHandle} />
 
@@ -976,7 +1076,7 @@ export default function ChatScreen() {
                   <View style={styles.avatarPickerCircle}>
                     <Image source={{ uri: groupAvatarUri }} style={styles.avatarPickerImg} />
                     <View style={[styles.avatarEditBadge, { backgroundColor: colors.primary }]}>
-                      <Ionicons name="pencil" size={10} color="#FFFFFF" />
+                      <Ionicons name="pencil" size={10} color={colors.primaryForeground} />
                     </View>
                   </View>
                 ) : (
@@ -991,7 +1091,7 @@ export default function ChatScreen() {
                   >
                     <Ionicons name="camera" size={22} color={colors.primary} />
                     <View style={[styles.avatarEditBadge, { backgroundColor: colors.primary }]}>
-                      <Ionicons name="add" size={11} color="#FFFFFF" />
+                      <Ionicons name="add" size={11} color={colors.primaryForeground} />
                     </View>
                   </View>
                 )}
@@ -1057,7 +1157,7 @@ export default function ChatScreen() {
                     styles.privacyIconWrap,
                     {
                       backgroundColor: groupIsPublic
-                        ? "rgba(2,132,199,0.12)"
+                        ? "rgba(245,184,46,0.12)"
                         : colors.isDark
                           ? "#262732"
                           : "#E2E8F0",
@@ -1089,7 +1189,7 @@ export default function ChatScreen() {
                     },
                   ]}
                 >
-                  {groupIsPublic ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
+                  {groupIsPublic ? <Ionicons name="checkmark" size={14} color={colors.primaryForeground} /> : null}
                 </View>
               </Pressable>
             </View>
@@ -1156,7 +1256,7 @@ export default function ChatScreen() {
                                   },
                                 ]}
                               >
-                                <Ionicons name="person" size={12} color="#FFFFFF" />
+                                <Ionicons name="person" size={12} color={colors.primaryForeground} />
                               </View>
                             )}
                             <Text numberOfLines={1} style={[styles.selectedMemberName, { color: colors.foreground }]}>
@@ -1218,7 +1318,7 @@ export default function ChatScreen() {
                   keyExtractor={(contact) => contact.id}
                   showsVerticalScrollIndicator={false}
                   contentContainerStyle={{ paddingBottom: 16 }}
-                  keyboardShouldPersistTaps="handled"
+                  keyboardShouldPersistTaps="always"
                   ListEmptyComponent={
                     <View style={{ paddingVertical: 24, alignItems: "center" }}>
                       <Ionicons
@@ -1295,7 +1395,7 @@ export default function ChatScreen() {
                           ]}
                         >
                           {isSelected ? (
-                            <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                            <Ionicons name="checkmark" size={14} color={colors.primaryForeground} />
                           ) : null}
                         </View>
                       </Pressable>
@@ -1352,7 +1452,7 @@ export default function ChatScreen() {
                 ]}
               >
                 {groupBusy ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
+                  <ActivityIndicator size="small" color={colors.primaryForeground} />
                 ) : (
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                     <Ionicons
@@ -1361,7 +1461,7 @@ export default function ChatScreen() {
                           ? "alert-circle-outline"
                           : selectedMembers.length === 0
                             ? "people"
-                            : "sparkles"
+                            : "checkmark-circle"
                       }
                       size={18}
                       color={
@@ -1371,7 +1471,7 @@ export default function ChatScreen() {
                             : "#94A3B8"
                           : selectedMembers.length === 0
                             ? colors.primary
-                            : "#FFFFFF"
+                            : colors.primaryForeground
                       }
                     />
                     <Text
@@ -1385,7 +1485,7 @@ export default function ChatScreen() {
                                 : "#94A3B8"
                               : selectedMembers.length === 0
                                 ? colors.primary
-                                : "#FFFFFF",
+                                : colors.primaryForeground,
                         },
                       ]}
                     >
@@ -1401,12 +1501,12 @@ export default function ChatScreen() {
                 )}
               </Pressable>
             </View>
-          </View>
+          </BlurredSheetSurface>
         </KeyboardAvoidingView>
-      </Modal>
+      </BlurredSheetModal>
 
       {/* Explore & Search Groups Modal */}
-      <Modal
+      <BlurredSheetModal
         visible={joinGroupOpen}
         animationType="slide"
         transparent
@@ -1418,7 +1518,12 @@ export default function ChatScreen() {
           automaticOffset={Platform.OS !== "web"}
           style={styles.modalOverlay}
         >
-          <View style={[styles.modalSheet, { backgroundColor: colors.card, maxHeight: "90%" }]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setJoinGroupOpen(false)}
+            accessibilityLabel="Close explore groups"
+          />
+          <BlurredSheetSurface style={[styles.modalSheet, { maxHeight: "90%" }]}>
             <View style={styles.sheetHandle} />
             <Text style={[styles.sheetTitle, { color: colors.foreground }]}>
               Explore & Join Groups
@@ -1486,8 +1591,8 @@ export default function ChatScreen() {
                       onPress={() => openCreateGroupWithName(searchGroupQuery.trim())}
                       style={[styles.createAndJoinBtn, { backgroundColor: colors.primary }]}
                     >
-                      <Ionicons name="add" size={16} color="#FFFFFF" />
-                      <Text style={{ color: "#FFFFFF", fontFamily: "Inter_600SemiBold", fontSize: 13 }}>
+                      <Ionicons name="add" size={16} color={colors.primaryForeground} />
+                      <Text style={{ color: colors.primaryForeground, fontFamily: "Inter_700Bold", fontSize: 13 }}>
                         Create "{searchGroupQuery.trim()}"
                       </Text>
                     </Pressable>
@@ -1503,7 +1608,7 @@ export default function ChatScreen() {
                       {group.avatarUrl ? (
                         <Image source={{ uri: group.avatarUrl }} style={{ width: 40, height: 40, borderRadius: 20 }} />
                       ) : (
-                        <Ionicons name="people" size={20} color="#FFFFFF" />
+                        <Ionicons name="people" size={20} color={colors.primaryForeground} />
                       )}
                     </View>
                     <View style={{ flex: 1 }}>
@@ -1560,12 +1665,12 @@ export default function ChatScreen() {
                       ]}
                     >
                       {groupBusy ? (
-                        <ActivityIndicator size="small" color="#FFFFFF" />
+                        <ActivityIndicator size="small" color={colors.primaryForeground} />
                       ) : (
                         <Text
                           style={[
                             styles.joinPillBtnText,
-                            group.hasPendingRequest ? { color: colors.mutedForeground } : null,
+                            { color: group.hasPendingRequest ? colors.mutedForeground : colors.primaryForeground },
                           ]}
                         >
                           {group.isMember ? "Open" : group.hasPendingRequest ? "Pending" : "Join"}
@@ -1594,9 +1699,9 @@ export default function ChatScreen() {
                 </Text>
               </Pressable>
             </View>
-          </View>
+          </BlurredSheetSurface>
         </KeyboardAvoidingView>
-      </Modal>
+      </BlurredSheetModal>
 
       <ChatPopupMenu
         visible={about}
@@ -1605,6 +1710,11 @@ export default function ChatScreen() {
         actions={[
           { label: "New chat", icon: "chatbubble-outline", onPress: search },
           { label: "Search", icon: "search-outline", onPress: search },
+          {
+            label: "Chat settings",
+            icon: "settings-outline",
+            onPress: () => openChatSettingsModal("menu"),
+          },
         ]}
         onClose={() => setAbout(false)}
       />
@@ -1653,6 +1763,11 @@ export default function ChatScreen() {
             void run(() => chat.clearConversation(selected.id, true));
         }}
         onClose={() => setConfirmDelete(null)}
+      />
+      <ChatSettingsModal
+        visible={settingsModalOpen}
+        initialSection={settingsInitialSection}
+        onClose={() => setSettingsModalOpen(false)}
       />
     </View>
   );
@@ -1711,11 +1826,50 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   headerIconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
+    position: "relative",
+  },
+  settingsActiveDot: {
+    position: "absolute",
+    top: 7,
+    right: 7,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5,
+  },
+  awayBanner: {
+    marginHorizontal: 16,
+    marginTop: 8,
+    marginBottom: 2,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 13,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  awayBannerMain: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minWidth: 0,
+  },
+  awayBannerText: {
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+    flexShrink: 1,
+  },
+  awayBannerOff: {
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
   },
   search: {
     height: 42,
@@ -1749,6 +1903,45 @@ const styles = StyleSheet.create({
   demoLabel: { marginLeft: "auto", fontSize: 11 },
   notice: { padding: 16 },
   loading: { marginTop: 50 },
+  skeletonList: { paddingHorizontal: 16, paddingTop: 12, gap: 18 },
+  skeletonRow: { flexDirection: "row", alignItems: "center", gap: 13 },
+  skeletonAvatar: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+  },
+  skeletonCopy: { flex: 1, gap: 8 },
+  skeletonLine: {
+    height: 13,
+    borderRadius: 7,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+  },
+  emptyIconCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.28)",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+  emptyCtaBtn: {
+    marginTop: 6,
+    height: 44,
+    paddingHorizontal: 22,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  emptyCtaText: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+  },
   activeTray: {
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -1813,16 +2006,17 @@ const styles = StyleSheet.create({
   fab: {
     position: "absolute",
     right: 20,
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 6,
+    shadowColor: "#F5B82E",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.36,
+    shadowRadius: 12,
+    elevation: 10,
+    zIndex: 20,
   },
   modalOverlay: {
     flex: 1,
@@ -1897,7 +2091,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 2,
-    borderColor: "#FFFFFF",
+    borderColor: "#151519",
   },
   avatarPickerLabel: {
     fontSize: 11,
@@ -1978,7 +2172,7 @@ const styles = StyleSheet.create({
     borderRadius: 25,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#00A3FF",
+    shadowColor: "#F5B82E",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
     shadowRadius: 8,
@@ -2365,8 +2559,8 @@ const styles = StyleSheet.create({
   },
   joinPillBtnText: {
     fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
-    color: "#FFFFFF",
+    fontFamily: "Inter_700Bold",
+    color: "#141108",
   },
   createAndJoinBtn: {
     flexDirection: "row",

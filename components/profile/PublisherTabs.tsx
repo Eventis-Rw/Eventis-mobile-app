@@ -6,12 +6,15 @@ import { ActivityIndicator, Image, Linking, Pressable, StyleSheet, Text, View } 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { GlassSurface } from "@/components/GlassSurface";
 import {
+  EventisImpressionsIcon,
+  EventisSaveIcon,
+} from "@/components/icons/EventisActionIcons";
+import {
   FilterChips,
   InlineError,
   ProfileCard,
   ProfileNavRow,
   ProfileSection,
-  ProfileStatGrid,
   SectionState,
 } from "@/components/profile/ProfileSection";
 import { PromotionSheet } from "@/components/profile/PromotionSheet";
@@ -96,10 +99,16 @@ function EventRow({ item, onPress, trailing }: { item: ManagedEvent; onPress: ()
             {event.title}
           </Text>
           <Text style={[styles.eventMeta, { color: colors.mutedForeground }]} numberOfLines={1}>
-            {formatDate(event.date)} · {event.time} · {attendance}
+            {formatDate(event.date)} · {event.time}
           </Text>
-          <View style={[styles.pill, { backgroundColor: `${statusColor}22` }]}>
-            <Text style={[styles.pillText, { color: statusColor }]}>{status.label}</Text>
+          <View style={styles.eventBadgeRow}>
+            <View style={[styles.pill, { backgroundColor: `${statusColor}1F`, borderColor: `${statusColor}33` }]}>
+              <View style={[styles.pillDot, { backgroundColor: statusColor }]} />
+              <Text style={[styles.pillText, { color: statusColor }]}>{status.label}</Text>
+            </View>
+            <Text style={[styles.eventAttendance, { color: colors.mutedForeground }]} numberOfLines={1}>
+              {attendance}
+            </Text>
           </View>
         </View>
       </Pressable>
@@ -199,17 +208,8 @@ interface PublisherOverviewTabProps {
 
 export function PublisherOverviewTab(props: PublisherOverviewTabProps) {
   const colors = useColors();
-  const nav = usePublisherNav();
   const { user, accountType, organisation, publisherProfile: pp, onEditProfile } = props;
   const isBusiness = accountType === "business";
-  const items = props.events.items;
-
-  const upcoming = items.filter((m) => !isPast(m) && m.status !== "paused");
-  const stats = [
-    { label: "Published", value: items.filter((m) => m.status !== "paused").length, icon: "calendar-outline" as const, onPress: () => props.onSelectTab("published") },
-    { label: "Upcoming", value: upcoming.length, icon: "time-outline" as const, onPress: () => props.onSelectTab("published") },
-    { label: "Attendees", value: items.reduce((sum, m) => sum + m.event.attendees, 0), icon: "people-outline" as const },
-  ];
 
   const description = organisation?.description || user.bio;
   const email = pp?.contactEmail || user.email;
@@ -223,11 +223,7 @@ export function PublisherOverviewTab(props: PublisherOverviewTabProps) {
 
   return (
     <>
-      <ProfileSection title="At a glance">
-        <ProfileStatGrid stats={stats} />
-      </ProfileSection>
-
-      <ProfileSection title={isBusiness ? "Business info" : "Professional info"}>
+      <ProfileSection title={isBusiness ? "Business info" : "Organiser info"}>
         {props.profileLoading ? (
           <SectionState kind="loading" message="Loading your details…" />
         ) : props.profileError ? (
@@ -312,17 +308,6 @@ export function PublisherOverviewTab(props: PublisherOverviewTabProps) {
         canPublishPaidEvents={props.canPublishPaidEvents}
         paidEventsBlockedReason={props.paidEventsBlockedReason}
       />
-
-      {organisation && props.canManage ? (
-        <ProfileCard>
-          <ProfileNavRow
-            icon="briefcase-outline"
-            label="Organiser portal"
-            sublabel="Posts, stories and the full dashboard"
-            onPress={nav.portal}
-          />
-        </ProfileCard>
-      ) : null}
     </>
   );
 }
@@ -355,15 +340,24 @@ function VerificationSection({
       ? { label: "Verify phone", onPress: () => router.push({ pathname: "/verify-phone", params: { purpose: "settings" } } as any) }
       : undefined;
 
+  const accentColor =
+    status === "verified"
+      ? "#22C55E"
+      : status === "rejected"
+        ? "#EF4444"
+        : "#F5B82E";
+
   return (
     <ProfileSection title="Verification">
-      <GlassSurface style={styles.verifyCard}>
+      <View style={[styles.verifyCard, { borderColor: `${accentColor}30` }]}>
         {copy ? (
           <View style={styles.verifyHeader}>
-            <Ionicons name={copy.icon} size={22} color={colors[copy.colorKey]} />
+            <View style={[styles.verifyIconHalo, { backgroundColor: `${accentColor}1A`, borderColor: `${accentColor}38` }]}>
+              <Ionicons name={copy.icon} size={20} color={accentColor} />
+            </View>
             <View style={styles.detailCopy}>
-              <Text style={[styles.verifyTitle, { color: colors.foreground }]}>{copy.title}</Text>
-              <Text style={[styles.verifyText, { color: colors.mutedForeground }]}>
+              <Text style={[styles.verifyTitle, { color: "#FFFFFF" }]}>{copy.title}</Text>
+              <Text style={[styles.verifyText, { color: "rgba(255, 255, 255, 0.62)" }]}>
                 {status === "rejected" && verification?.rejectionReason ? verification.rejectionReason : copy.message}
               </Text>
             </View>
@@ -374,48 +368,52 @@ function VerificationSection({
           <View style={styles.requirements}>
             {requirements.map((r) => (
               <View key={r.id} style={styles.requirement}>
-                <Ionicons
-                  name={r.completed ? "checkmark-circle" : "ellipse-outline"}
-                  size={16}
-                  color={r.completed ? colors.success : colors.mutedForeground}
-                />
-                <Text style={[styles.requirementText, { color: colors.foreground }]}>{r.label}</Text>
+                <View style={[styles.verifyCheckDot, r.completed ? styles.verifyCheckDone : styles.verifyCheckPending]}>
+                  <Ionicons
+                    name={r.completed ? "checkmark" : "ellipse"}
+                    size={r.completed ? 11 : 5}
+                    color={r.completed ? "#141108" : "rgba(255, 255, 255, 0.35)"}
+                  />
+                </View>
+                <Text style={[styles.requirementText, { color: "rgba(255, 255, 255, 0.86)" }]}>{r.label}</Text>
               </View>
             ))}
           </View>
         ) : (
           <View style={styles.requirement}>
-            <Ionicons
-              name={isPhoneVerified ? "checkmark-circle" : "ellipse-outline"}
-              size={16}
-              color={isPhoneVerified ? colors.success : colors.mutedForeground}
-            />
-            <Text style={[styles.requirementText, { color: colors.foreground }]}>
+            <View style={[styles.verifyCheckDot, isPhoneVerified ? styles.verifyCheckDone : styles.verifyCheckPending]}>
+              <Ionicons
+                name={isPhoneVerified ? "checkmark" : "ellipse"}
+                size={isPhoneVerified ? 11 : 5}
+                color={isPhoneVerified ? "#141108" : "rgba(255, 255, 255, 0.35)"}
+              />
+            </View>
+            <Text style={[styles.requirementText, { color: "rgba(255, 255, 255, 0.86)" }]}>
               {isPhoneVerified ? "Phone verified: you can message attendees" : "Verify your phone to message attendees"}
             </Text>
           </View>
         )}
 
-        <View style={[styles.paidRow, { borderTopColor: colors.border }]}>
+        <View style={styles.paidRow}>
           <Ionicons
-            name={canPublishPaidEvents ? "pricetag" : "lock-closed-outline"}
-            size={16}
-            color={canPublishPaidEvents ? colors.success : colors.mutedForeground}
+            name={canPublishPaidEvents ? "megaphone-outline" : "lock-closed-outline"}
+            size={15}
+            color={canPublishPaidEvents ? "#F5B82E" : "rgba(255, 255, 255, 0.45)"}
           />
-          <Text style={[styles.verifyText, { color: colors.mutedForeground, flex: 1 }]}>
-            {canPublishPaidEvents ? "You can publish paid events." : paidEventsBlockedReason}
+          <Text style={[styles.verifyText, { color: "rgba(255, 255, 255, 0.62)", flex: 1 }]}>
+            {canPublishPaidEvents ? "Ready to publish events on Eventis." : paidEventsBlockedReason}
           </Text>
         </View>
         {action ? (
           <Pressable
             onPress={action.onPress}
-            style={({ pressed }) => [styles.verifyBtn, { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 }]}
+            style={({ pressed }) => [styles.verifyBtn, { backgroundColor: "#F5B82E", opacity: pressed ? 0.85 : 1 }]}
             accessibilityRole="button"
           >
             <Text style={styles.verifyBtnText}>{action.label}</Text>
           </Pressable>
         ) : null}
-      </GlassSurface>
+      </View>
     </ProfileSection>
   );
 }
@@ -591,12 +589,12 @@ export function EventManagementTab({
             title={filter === "live" ? "No live events" : filter === "paused" ? "Nothing paused" : "No past events"}
             message={
               filter === "live"
-                ? "Create an event to start taking bookings."
+                ? "Post an event so attendees can discover and join it on Eventis."
                 : filter === "paused"
                   ? "Paused events are hidden from discovery until you resume them."
                   : "Events move here after they've happened."
             }
-            actionLabel={filter === "live" ? "Create event" : undefined}
+            actionLabel={filter === "live" ? "Post event" : undefined}
             onAction={filter === "live" ? nav.createEvent : undefined}
           />
         )}
@@ -776,7 +774,13 @@ function Metric({ icon, label, value, detail }: { icon: IconName; label: string;
   const colors = useColors();
   return (
     <GlassSurface style={styles.metric}>
-      <Ionicons name={icon} size={18} color={colors.primary} />
+      {icon === "bookmark" || icon === "bookmark-outline" ? (
+        <EventisSaveIcon saved={icon === "bookmark"} size={18} color={colors.primary} />
+      ) : icon === "eye-outline" ? (
+        <EventisImpressionsIcon size={18} color={colors.primary} />
+      ) : (
+        <Ionicons name={icon} size={18} color={colors.primary} />
+      )}
       <Text style={[styles.metricValue, { color: colors.foreground }]}>{value}</Text>
       <Text style={[styles.metricLabel, { color: colors.mutedForeground }]} numberOfLines={1}>
         {label}
@@ -788,46 +792,66 @@ function Metric({ icon, label, value, detail }: { icon: IconName; label: string;
 
 const styles = StyleSheet.create({
   eventRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  eventMain: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 },
-  eventImage: { width: 52, height: 52, borderRadius: 10 },
-  eventCopy: { flex: 1, minWidth: 0, gap: 3 },
-  eventTitle: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  eventMeta: { fontSize: 12, fontFamily: "Inter_400Regular" },
-  pill: { alignSelf: "flex-start", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
+  eventMain: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12 },
+  eventImage: { width: 58, height: 70, borderRadius: 14 },
+  eventCopy: { flex: 1, minWidth: 0, gap: 4 },
+  eventTitle: { fontSize: 14.5, fontFamily: "Inter_600SemiBold" },
+  eventMeta: { fontSize: 12.5, fontFamily: "Inter_400Regular" },
+  eventBadgeRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 1 },
+  eventAttendance: { fontSize: 11.5, fontFamily: "Inter_500Medium", flexShrink: 1 },
+  pill: { flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start", paddingHorizontal: 8, paddingVertical: 2.5, borderRadius: 999, borderWidth: 1, borderColor: "transparent" },
+  pillDot: { width: 5.5, height: 5.5, borderRadius: 3 },
   pillText: { fontSize: 11, fontFamily: "Inter_600SemiBold" },
   rowActions: { flexDirection: "row", alignItems: "center" },
   iconBtn: { width: 40, height: 44, alignItems: "center", justifyContent: "center" },
   viewOnly: { fontSize: 11, fontFamily: "Inter_500Medium" },
   footnote: { fontSize: 12, lineHeight: 17, fontFamily: "Inter_400Regular", paddingHorizontal: 4 },
-  description: { fontSize: 14, lineHeight: 20, fontFamily: "Inter_400Regular", paddingVertical: 12 },
-  categoryBlock: { paddingVertical: 12, gap: 8 },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  categoryChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  description: { fontSize: 14, lineHeight: 21, fontFamily: "Inter_400Regular", paddingVertical: 13 },
+  categoryBlock: { paddingVertical: 13, gap: 8 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  categoryChip: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: "rgba(245, 184, 46, 0.24)" },
   categoryText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
-  detailRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 11 },
+  detailRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12 },
   detailCopy: { flex: 1, minWidth: 0 },
   detailLabel: { fontSize: 11, fontFamily: "Inter_500Medium" },
   detailValue: { fontSize: 14, fontFamily: "Inter_500Medium", marginTop: 1 },
-  socialRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingVertical: 12 },
-  socialBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  verifyCard: { padding: 14, gap: 12, borderRadius: 20 },
-  verifyHeader: { flexDirection: "row", gap: 12, alignItems: "flex-start" },
-  verifyTitle: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
-  verifyText: { fontSize: 13, lineHeight: 18, fontFamily: "Inter_400Regular" },
-  requirements: { gap: 8 },
-  requirement: { flexDirection: "row", alignItems: "center", gap: 8 },
-  requirementText: { fontSize: 13, fontFamily: "Inter_400Regular", flex: 1 },
-  verifyBtn: { minHeight: 44, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  verifyBtnText: { color: "#FFFFFF", fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  paidRow: { flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12 },
-  sampleNote: { flexDirection: "row", alignItems: "center", gap: 8, padding: 12, borderRadius: 14, borderWidth: 1 },
+  socialRow: { flexDirection: "row", flexWrap: "wrap", gap: 9, paddingVertical: 13 },
+  socialBtn: { width: 42, height: 42, borderRadius: 21, borderWidth: 1, backgroundColor: "#1C1C22", alignItems: "center", justifyContent: "center" },
+  verifyCard: {
+    padding: 16,
+    gap: 14,
+    borderRadius: 22,
+    backgroundColor: "#151519",
+    borderWidth: 1,
+  },
+  verifyHeader: { flexDirection: "row", gap: 12, alignItems: "center" },
+  verifyIconHalo: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  verifyTitle: { fontSize: 15.5, fontFamily: "Inter_700Bold" },
+  verifyText: { fontSize: 13, lineHeight: 18.5, fontFamily: "Inter_400Regular", marginTop: 1 },
+  requirements: { gap: 9 },
+  requirement: { flexDirection: "row", alignItems: "center", gap: 10 },
+  verifyCheckDot: { width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  verifyCheckDone: { backgroundColor: "#22C55E" },
+  verifyCheckPending: { backgroundColor: "#1C1C22", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.14)" },
+  requirementText: { fontSize: 13, fontFamily: "Inter_500Medium", flex: 1 },
+  verifyBtn: { minHeight: 46, borderRadius: 999, alignItems: "center", justifyContent: "center" },
+  verifyBtnText: { color: "#141108", fontSize: 14, fontFamily: "Inter_700Bold" },
+  paidRow: { flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(255, 255, 255, 0.08)", paddingTop: 12 },
+  sampleNote: { flexDirection: "row", alignItems: "center", gap: 8, padding: 12, borderRadius: 16, borderWidth: 1 },
   sampleText: { flex: 1, fontSize: 12, lineHeight: 17, fontFamily: "Inter_500Medium" },
   metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  metric: { flexBasis: "47%", flexGrow: 1, padding: 14, gap: 4, borderRadius: 18 },
-  metricValue: { fontSize: 20, fontFamily: "Inter_700Bold" },
-  metricLabel: { fontSize: 12, fontFamily: "Inter_400Regular" },
-  perfRow: { paddingVertical: 12, gap: 4 },
+  metric: { flexBasis: "47%", flexGrow: 1, padding: 15, gap: 4, borderRadius: 20 },
+  metricValue: { fontSize: 21, fontFamily: "Inter_700Bold", letterSpacing: -0.3 },
+  metricLabel: { fontSize: 12, fontFamily: "Inter_500Medium" },
+  perfRow: { paddingVertical: 13, gap: 5 },
   bar: { height: 6, borderRadius: 3, overflow: "hidden", marginTop: 4 },
   barFill: { height: 6, borderRadius: 3 },
-  promoRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 12 },
+  promoRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 13 },
 });

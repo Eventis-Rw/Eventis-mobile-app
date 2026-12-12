@@ -18,11 +18,30 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
-import Animated, { FadeInDown, FadeInUp } from "react-native-reanimated";
+import Animated, {
+  Easing,
+  Extrapolation,
+  FadeInDown,
+  FadeInUp,
+  interpolate,
+  runOnJS,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from "react-native-reanimated";
 
 import { EventInteractions } from "@/components/EventInteractions";
+import { EventLocationMapCard } from "@/components/EventLocationMapCard";
+import {
+  EventisImpressionsIcon,
+  EventisSaveIcon,
+  EventisShareIcon,
+} from "@/components/icons/EventisActionIcons";
 import { getEventImage } from "@/constants/eventImages";
 import { useEventClock } from "@/hooks/useEventClock";
 import { formatEventLocation, getEventTiming } from "@/constants/eventPresentation";
@@ -31,6 +50,7 @@ import { useChat } from "@/context/ChatContext";
 import { useFindLoveChatOptional } from "@/context/FindLoveChatContext";
 import { useFindLoveDemoOptional } from "@/context/FindLoveDemoContext";
 import { useEvents, useListedEvent } from "@/context/EventsContext";
+import { useStories } from "@/context/StoriesContext";
 import { BlurredSheetBackdrop, BlurredSheetModal } from "@/components/BlurredSheet";
 import { useTheme } from "@/context/ThemeContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -42,22 +62,170 @@ import { useAnalytics } from "@/context/AnalyticsContext";
 import type { AnalyticsSource } from "@/services/analyticsService";
 import { admissionLabel, hasTicketPrice, ticketLink } from "@/utils/admission";
 
+function triggerLightHaptic() {
+  if (Platform.OS !== "web") {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  }
+}
+
 export default function EventDetailScreen() {
   const { id, source: routeSource } = useLocalSearchParams<{ id: string; source?: string }>();
   const source: AnalyticsSource = routeSource === "home" || routeSource === "category" || routeSource === "search" || routeSource === "stories" ? routeSource : "direct";
-  const { trackEvent, foreground } = useAnalytics();
+  const { records, trackEvent, foreground } = useAnalytics();
   const [focused, setFocused] = useState(false);
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
   const colors = useColors();
   const { scheme } = useTheme();
-  const styles = createStyles({ ...colors, card: scheme === "dark" ? "#121827" : "#F4F7FC" });
+  const styles = useMemo(() => createStyles({ ...colors, card: "#151519" }), [colors]);
   const insets = useAppSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const heroHeight = Math.round(Math.min(485, Math.max(365, windowHeight * 0.54)));
+  const topBarHeight = insets.top + 60;
+  const dockScrollY = Math.max(1, heroHeight - topBarHeight);
+  const collapseScrollY = dockScrollY + 14;
+  const scrollY = useSharedValue(0);
+  const dockedShared = useSharedValue(false);
+  const [isCollapsedDocked, setIsCollapsedDocked] = useState(false);
+  const ambientPhase = useSharedValue(0);
+
+  useEffect(() => {
+    ambientPhase.value = withRepeat(
+      withTiming(1, { duration: 12000, easing: Easing.inOut(Easing.sin) }),
+      -1,
+      true,
+    );
+  }, [ambientPhase]);
+
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      const y = e.contentOffset.y;
+      scrollY.value = y;
+      const shouldDock = y >= collapseScrollY - 10;
+      if (shouldDock !== dockedShared.value) {
+        dockedShared.value = shouldDock;
+        runOnJS(setIsCollapsedDocked)(shouldDock);
+      }
+    },
+  }, [collapseScrollY]);
+
+  const pinnedPhotoStyle = useAnimatedStyle(() => {
+    const pull = scrollY.value < 0 ? -scrollY.value : 0;
+    const scale = 1 + Math.min(0.18, pull / windowHeight);
+    return {
+      transform: [{ scale }],
+    };
+  }, [windowHeight]);
+
+  // Apple Music living multi-tone banner mesh — gently zooms & breathes while adopting every color of the banner
+  const ambientMeshStyle = useAnimatedStyle(() => {
+    const t = ambientPhase.value;
+    return {
+      transform: [
+        { scale: 1.36 + t * 0.08 },
+        { translateX: (t - 0.5) * 18 },
+        { translateY: (0.5 - t) * 12 },
+      ],
+    };
+  });
+
+  // Blur begins right as the content rises onto the poster and washes uniformly top-to-bottom
+  const pinnedBlurStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      scrollY.value,
+      [14, Math.max(80, heroHeight * 0.46)],
+      [0, 1],
+      Extrapolation.CLAMP,
+    ),
+  }), [heroHeight]);
+
+  const heroMetaFadeStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      scrollY.value,
+      [0, dockScrollY * 0.65],
+      [1, 0],
+      Extrapolation.CLAMP,
+    ),
+  }), [dockScrollY]);
+
+  const topBarBackdropStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      scrollY.value,
+      [Math.max(0, dockScrollY - 56), collapseScrollY + 12],
+      [0, 1],
+      Extrapolation.CLAMP,
+    ),
+  }), [dockScrollY, collapseScrollY]);
+
+  // Expanded circles inside ScrollView fade cleanly as they reach the top bar
+  const expandedCirclesAnimStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      scrollY.value,
+      [Math.max(0, collapseScrollY - 40), collapseScrollY + 4],
+      [1, 0],
+      Extrapolation.CLAMP,
+    ),
+    transform: [
+      {
+        scale: interpolate(
+          scrollY.value,
+          [Math.max(0, collapseScrollY - 40), collapseScrollY + 4],
+          [1, 0.92],
+          Extrapolation.CLAMP,
+        ),
+      },
+    ],
+  }), [collapseScrollY]);
+
+  // Compacted pinned pills glide smoothly into place right beneath the top bar once circles scroll up
+  const collapsedPillsAnimStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      scrollY.value,
+      [Math.max(0, collapseScrollY - 12), collapseScrollY + 24],
+      [0, 1],
+      Extrapolation.CLAMP,
+    ),
+    transform: [
+      {
+        translateY: interpolate(
+          scrollY.value,
+          [Math.max(0, collapseScrollY - 12), collapseScrollY + 24],
+          [-10, 0],
+          Extrapolation.CLAMP,
+        ),
+      },
+    ],
+  }), [collapseScrollY]);
+
   const router = useRouter();
 
   const { user, toggleSaveEvent } = useAuth();
   const requireAccount = useRequireAccount();
   const { event, isLoading } = useListedEvent(id);
   const { events } = useEvents();
+  const { collections: storyCollections } = useStories();
+  const [hostAvatarFailed, setHostAvatarFailed] = useState(false);
+
+  const resolvedOrganizerAvatar = useMemo(() => {
+    if (!event) return undefined;
+    const direct = event.organizerAvatarUrl?.trim();
+    if (direct) return direct;
+    if (user && event.ownerId && event.ownerId === user.id) {
+      const own = user.organisation?.logoUrl || user.avatarUrl;
+      if (own?.trim()) return own.trim();
+    }
+    const normalizedName = event.organizer.trim().toLowerCase();
+    const match = storyCollections.find(
+      (g) =>
+        (event.organisationId && g.id === event.organisationId) ||
+        (event.ownerId && g.id === event.ownerId) ||
+        g.organizerName.trim().toLowerCase() === normalizedName,
+    );
+    return match?.organizerAvatar?.trim() || undefined;
+  }, [event, user, storyCollections]);
+
+  useEffect(() => {
+    setHostAvatarFailed(false);
+  }, [resolvedOrganizerAvatar]);
   const { conversations, getContact, sendMessage } = useChat();
 
   const [showShareModal, setShowShareModal] = useState(false);
@@ -79,8 +247,8 @@ export default function EventDetailScreen() {
     const others = events.filter((e) => e.id !== event.id);
     const sameCategory = others.filter((e) => e.category === event.category);
     const otherCategories = others.filter((e) => e.category !== event.category);
-    // 3 events in a clean single row
-    return [...sameCategory, ...otherCategories].slice(0, 3);
+    // Up to 6 related events for the smooth horizontal swipe carousel
+    return [...sameCategory, ...otherCategories].slice(0, 6);
   }, [events, event]);
   useEffect(() => {
     if (!event || !focused || !foreground || showShareModal || showOptionsModal) return;
@@ -295,7 +463,7 @@ export default function EventDetailScreen() {
               accessibilityRole="button"
               style={[styles.notFoundBtn, { backgroundColor: colors.primary }]}
             >
-              <Text style={styles.notFoundBtnText}>Go back</Text>
+              <Text style={[styles.notFoundBtnText, { color: colors.primaryForeground }]}>Go back</Text>
             </Pressable>
           </>
         )}
@@ -303,11 +471,21 @@ export default function EventDetailScreen() {
     );
   }
 
+  const localViewCount = records.filter(
+    (record) => record.entityType === "event" && record.entityId === event.id && record.type === "detail_view",
+  ).length;
+  const viewsCount = event.ownerId
+    ? Math.max(event.viewCount ?? 0, localViewCount)
+    : localViewCount;
+  const formattedViews =
+    viewsCount >= 1000
+      ? `${(viewsCount / 1000).toFixed(viewsCount >= 10000 ? 0 : 1)}K`
+      : String(viewsCount);
+
   const instructions = (event.instructions ?? []).map((item) => item.trim()).filter(Boolean);
   // Free entry, a paid event with its ticket price, or paid entry whose price is set on the ticket page.
   const ticketPriced = hasTicketPrice(event);
   const price = admissionLabel(event);
-  const admissionText = event.isPaid ? price : "FREE ENTRY";
 
   const isLongDescription = event.description.length > 220;
   const webBlurStyle =
@@ -319,51 +497,58 @@ export default function EventDetailScreen() {
       : null;
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 24 }]}
-        showsVerticalScrollIndicator={false}
+    <View style={[styles.root, { backgroundColor: "#08080A" }]}>
+      {/* LAYER 1: APPLE MUSIC LIVING BANNER BACKDROP — adopts every hue of the event banner */}
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.pinnedPhotoLayer, pinnedPhotoStyle]}
       >
-        {/* HERO IMAGE BANNER */}
-        <ImageBackground
+        {/* Crisp full-screen event poster at rest */}
+        <Image
           source={getEventImage(event.image)}
-          style={styles.hero}
+          style={styles.heroBannerImg}
           resizeMode="cover"
-        >
-          {/* Top subtle vignette */}
-          <LinearGradient
-            colors={["rgba(3,6,18,0.72)", "rgba(3,6,18,0.22)", "transparent"]}
-            locations={[0, 0.45, 1]}
-            style={[StyleSheet.absoluteFill, { height: 160 }]}
+        />
+
+        {/* Light resting atmospheric vignette — preserves rich banner colors while keeping text sharp */}
+        <LinearGradient
+          colors={[
+            "rgba(8,8,10,0.40)",
+            "rgba(8,8,10,0.04)",
+            "rgba(8,8,10,0.16)",
+            "rgba(8,8,10,0.38)",
+            "rgba(8,8,10,0.56)",
+          ]}
+          locations={[0, 0.24, 0.48, 0.74, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+
+        {/* Apple Music deeply-blurred zoomed banner color wash (breathes & glows on scroll) */}
+        <Animated.View style={[styles.pinnedBlurLayer, pinnedBlurStyle]}>
+          <Animated.Image
+            source={getEventImage(event.image)}
+            style={[styles.heroBannerImg, ambientMeshStyle]}
+            resizeMode="cover"
+            blurRadius={Platform.OS === "ios" ? 56 : 36}
           />
+          <View style={styles.pinnedBlurTint} />
+        </Animated.View>
+      </Animated.View>
 
-          {/* Bottom rich moody gradient seamlessly blending into the page */}
-          <LinearGradient
-            colors={["transparent", "rgba(6,9,19,0.55)", "rgba(6,9,19,0.92)", "#060913"]}
-            locations={[0, 0.5, 0.82, 1]}
-            style={StyleSheet.absoluteFill}
-          />
-
-          {/* Floating Top Navigation Bar */}
-          <View style={[styles.heroTop, { paddingTop: insets.top + 10 }]}>
-            <FrostedIconButton
-              icon="chevron-back"
-              label="Back"
-              onPress={() => router.back()}
-            />
-
-            <View style={styles.heroTopActions}>
-              <FrostedIconButton
-                icon="ellipsis-horizontal"
-                label="Options"
-                onPress={() => { if (requireAccount("continue")) setShowOptionsModal(true); }}
-              />
-            </View>
-          </View>
-
-          {/* Hero Bottom Meta Info */}
-          <View style={styles.heroBottomWrap}>
+      {/* LAYER 2: FULL-SCREEN SCROLLVIEW (content scrolls UP right over the full-screen blurred photo) */}
+      <Animated.ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: insets.bottom + 112 },
+        ]}
+        showsVerticalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onScroll={onScroll}
+      >
+        {/* Transparent Hero Window — showcases the full-screen photo & carries badges/title up on scroll */}
+        <View style={[styles.heroSpacer, { height: heroHeight }]}>
+          <Animated.View style={[styles.heroBottomWrap, heroMetaFadeStyle]}>
             {/* Badges Row */}
             <View style={styles.badgeRow}>
               {/* Timing badge */}
@@ -382,134 +567,169 @@ export default function EventDetailScreen() {
               </View>
 
               {/* Category Pill */}
-              <View style={[styles.categoryBadge, { backgroundColor: palette.accent }]}>
-                <Ionicons name="pricetag-outline" size={11} color="#FFFFFF" style={{ marginRight: 4 }} />
-                <Text style={styles.categoryBadgeText}>{event.category.toUpperCase()}</Text>
+              <View style={styles.heroGlassPill}>
+                <Text style={styles.heroGlassPillText}>{event.category}</Text>
               </View>
 
               {/* Price Indicator */}
-              <View style={styles.pricePill}>
-                <Ionicons
-                  name={event.isPaid ? "ticket-outline" : "gift-outline"}
-                  size={12}
-                  color={colors.primary}
-                  style={{ marginRight: 4 }}
-                />
-                <Text style={styles.pricePillText}>{price}</Text>
+              <View style={styles.heroGlassPill}>
+                <Text style={[styles.heroGlassPillText, { color: colors.primary }]}>{price}</Text>
               </View>
             </View>
 
             {/* Event Title */}
-            <Text style={styles.heroTitle}>{event.title}</Text>
+            <Text style={styles.heroTitle} numberOfLines={2}>{event.title}</Text>
+          </Animated.View>
+        </View>
 
-            {/* Venue & Location Row */}
-            <Pressable
-              style={styles.heroLocationRow}
-              onPress={openMaps}
-              accessibilityRole="button"
-              accessibilityLabel={`View ${event.location} on map`}
-            >
-              <View style={styles.locationPinCircle}>
-                <Ionicons name="location" size={14} color={colors.primary} />
-              </View>
-              <Text style={styles.heroLocationText} numberOfLines={1}>
-                {formatEventLocation(event)}
-              </Text>
-              <Ionicons name="chevron-forward" size={14} color="rgba(255,255,255,0.55)" />
-            </Pressable>
-          </View>
-        </ImageBackground>
-
-        {/* MAIN CONTENT BODY */}
-        <Animated.View
-          entering={Platform.OS !== "web" ? FadeInDown.delay(140).springify() : undefined}
-          style={styles.contentContainer}
+        {/* TRANSLUCENT CONTENT FLOW — floats over the full-screen blurred photo */}
+        <View
+          style={[
+            styles.contentSheet,
+            {
+              minHeight: Math.max(480, windowHeight - topBarHeight),
+            },
+          ]}
         >
-          {/* INTERACTIVE SOCIAL BAR: Like, Comment, Share, Save */}
-          <View style={styles.socialBar}>
-            <View style={styles.socialBarLeft}>
-              <EventInteractions event={event} viewer={user} />
+          {/* SEPARATE FROSTED CIRCULAR ACTIONS (Directions, Share, Host) — scroll up & morph into collapsed top pills */}
+          <Animated.View style={[styles.quickCirclesSection, expandedCirclesAnimStyle]}>
+            <View style={styles.quickCirclesRow}>
               <Pressable
-                style={({ pressed }) => [styles.socialActionBtn, pressed && { opacity: 0.7 }]}
-                onPress={handleOpenShare}
+                onPress={() => {
+                  triggerLightHaptic();
+                  void openMaps();
+                }}
+                style={({ pressed }) => [
+                  styles.quickCircleAction,
+                  pressed && { opacity: 0.78, transform: [{ scale: 0.94 }] },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Get directions"
+              >
+                <View style={[styles.quickCircleBtn, webBlurStyle]}>
+                  {Platform.OS === "ios" ? (
+                    <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} pointerEvents="none" />
+                  ) : null}
+                  <Ionicons name="navigate-outline" size={18} color={colors.primary} />
+                </View>
+                <Text style={styles.quickCircleLabel} numberOfLines={1}>Directions</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  triggerLightHaptic();
+                  handleOpenShare();
+                }}
+                style={({ pressed }) => [
+                  styles.quickCircleAction,
+                  pressed && { opacity: 0.78, transform: [{ scale: 0.94 }] },
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel="Share event"
               >
-                <Ionicons name="paper-plane-outline" size={20} color={colors.foreground} />
-                <Text style={[styles.socialActionText, { color: colors.foreground }]}>Share</Text>
+                <View style={[styles.quickCircleBtn, webBlurStyle]}>
+                  {Platform.OS === "ios" ? (
+                    <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} pointerEvents="none" />
+                  ) : null}
+                  <EventisShareIcon size={18} color={colors.primary} />
+                </View>
+                <Text style={styles.quickCircleLabel} numberOfLines={1}>Share</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  triggerLightHaptic();
+                  openOrganiser();
+                }}
+                style={({ pressed }) => [
+                  styles.quickCircleAction,
+                  pressed && { opacity: 0.78, transform: [{ scale: 0.94 }] },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="View host"
+              >
+                <View style={[styles.quickCircleBtn, webBlurStyle]}>
+                  {Platform.OS === "ios" ? (
+                    <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} pointerEvents="none" />
+                  ) : null}
+                  <Ionicons name="person-outline" size={18} color={colors.primary} />
+                </View>
+                <Text style={styles.quickCircleLabel} numberOfLines={1}>Host</Text>
               </Pressable>
             </View>
+          </Animated.View>
 
-            <Pressable
-              style={({ pressed }) => [styles.socialActionBtn, pressed && { opacity: 0.7 }]}
-              onPress={handleSave}
-              accessibilityRole="button"
-              accessibilityLabel={isSaved ? "Saved post" : "Save post"}
+          {/* MAIN CONTENT BODY */}
+          <Animated.View
+            entering={Platform.OS !== "web" ? FadeInDown.delay(140).springify() : undefined}
+            style={styles.contentContainer}
+          >
+          {/* CLEAN ENGAGEMENT ROW: Like, Comment & Impressions */}
+          <View style={styles.socialBar}>
+            <EventInteractions
+              event={
+                resolvedOrganizerAvatar
+                  ? { ...event, organizerAvatarUrl: resolvedOrganizerAvatar }
+                  : event
+              }
+              viewer={user}
+            />
+            <View
+              style={styles.impressionsBadge}
+              accessibilityLabel={`${formattedViews} views`}
             >
-              <Ionicons
-                name={isSaved ? "bookmark" : "bookmark-outline"}
-                size={20}
-                color={isSaved ? colors.primary : colors.foreground}
-              />
-              <Text style={[styles.socialActionText, { color: isSaved ? colors.primary : colors.foreground }]}>
-                {isSaved ? "Saved" : "Save"}
-              </Text>
-            </Pressable>
+              <EventisImpressionsIcon size={18} color="rgba(255, 255, 255, 0.86)" />
+              <Text style={styles.impressionsCount}>{formattedViews}</Text>
+            </View>
           </View>
 
-          {/* SECTION: AT A GLANCE */}
-          <Text style={styles.sectionHeadingTitle}>At a glance</Text>
+          {/* SECTION: SCHEDULE & ADMISSION (Open-canvas, box-free, bare icons matching Apple Music / Luma) */}
+          <View style={styles.openSectionHeader}>
+            <Text style={styles.openSectionEyebrow}>Details</Text>
+            <View style={styles.openSectionHairline} />
+          </View>
 
-          <View style={styles.specList}>
-            {/* Spec 1: Date & Time */}
+          <View style={styles.openSpecList}>
+            {/* Row 1: Date & Time */}
             <View style={styles.specRow}>
-              <View style={[styles.specIconBox, { backgroundColor: `${colors.primary}16` }]}>
-                <Ionicons name="calendar-outline" size={20} color={colors.primary} />
-              </View>
+              <Ionicons
+                name="calendar-outline"
+                size={20}
+                color={colors.primary}
+                style={styles.specBareIcon}
+              />
               <View style={styles.specInfoCol}>
-                <Text style={styles.specEyebrow}>DATE & SCHEDULE</Text>
-                <Text style={styles.specMainText}>{formatFullDate(event.date)}</Text>
+                <Text style={styles.specMainText}>
+                  {event.endDate && event.endDate !== event.date
+                    ? `${formatFullDate(event.date)} – ${formatFullDate(event.endDate)}`
+                    : formatFullDate(event.date)}
+                </Text>
                 <Text style={styles.specSubText}>
                   {event.time} {event.endTime ? `– ${event.endTime}` : "onwards"} · {timing.label}
                 </Text>
               </View>
             </View>
 
-            {/* Spec 2: Venue & Location */}
-            <Pressable
-              onPress={openMaps}
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${event.location} in maps`}
-              style={styles.specRow}
-            >
-              <View style={[styles.specIconBox, { backgroundColor: `${colors.primary}16` }]}>
-                <Ionicons name="location-outline" size={20} color={colors.primary} />
-              </View>
-              <View style={styles.specInfoCol}>
-                <Text style={styles.specEyebrow}>VENUE & LOCATION</Text>
-                <Text style={styles.specMainText} numberOfLines={1}>{event.location}</Text>
-                {formatEventLocation(event) !== event.location && <Text style={styles.specSubText}>{event.city}</Text>}
-              </View>
-              <View style={[styles.specActionPill, { backgroundColor: `${colors.primary}14`, borderColor: `${colors.primary}20` }]}>
-                <Text style={[styles.specActionPillText, { color: colors.primary }]}>Maps</Text>
-                <Ionicons name="open-outline" size={13} color={colors.primary} />
-              </View>
-            </Pressable>
-
-            {/* Spec 3: Admission & Tickets */}
+            {/* Row 2: Admission & Tickets */}
             <View style={[styles.specRow, styles.specRowLast]}>
-              <View style={[styles.specIconBox, { backgroundColor: `${colors.primary}16` }]}>
-                <Ionicons name="ticket-outline" size={20} color={colors.primary} />
-              </View>
+              <Ionicons
+                name="ticket-outline"
+                size={20}
+                color={colors.primary}
+                style={styles.specBareIcon}
+              />
               <View style={styles.specInfoCol}>
-                <Text style={styles.specEyebrow}>ADMISSION & TICKETS</Text>
-                <Text style={styles.specMainText} testID="admission-label">{admissionText}</Text>
+                <Text style={styles.specMainText} testID="admission-label">
+                  {event.isPaid ? price : "Free entry"}
+                </Text>
                 <Text style={styles.specSubText}>
-                  {timing.kind === "ended" ? "This event has ended. Admission is closed." : event.isPaid
-                    ? ticketPriced
-                      ? "Ticket price · Buy on the organiser's ticket page"
-                      : "Price shown on the organiser's ticket page"
-                    : "No reservation needed · Free community access"}
+                  {timing.kind === "ended"
+                    ? "This event has ended"
+                    : event.isPaid
+                      ? ticketPriced
+                        ? "Buy tickets on the organiser's page"
+                        : "Price on the organiser's ticket page"
+                      : "Open admission · No ticket needed"}
                 </Text>
                 {ticketUrl ? (
                   <Pressable
@@ -520,126 +740,172 @@ export default function EventDetailScreen() {
                     testID="get-tickets"
                     style={({ pressed }) => [styles.getTicketsBtn, { opacity: pressed ? 0.85 : 1 }]}
                   >
-                    <Ionicons name="ticket" size={16} color={colors.primaryForeground} />
-                    <Text style={styles.getTicketsText}>Get Tickets</Text>
-                    <Ionicons name="open-outline" size={14} color={colors.primaryForeground} />
+                    <Ionicons name="ticket" size={15} color={colors.primaryForeground} />
+                    <Text style={styles.getTicketsText}>Get tickets</Text>
+                    <Ionicons name="open-outline" size={13} color={colors.primaryForeground} />
                   </Pressable>
                 ) : null}
               </View>
             </View>
           </View>
 
-          {/* SECTION: HOSTED BY ORGANIZER */}
-          <View style={styles.sectionDivider} />
-          <Text style={styles.sectionHeadingTitle}>Hosted by</Text>
-
-          <View style={styles.organizerBlock}>
-            <Pressable
-              style={({ pressed }) => [styles.organizerHeaderRow, { opacity: pressed ? 0.75 : 1 }]}
-              onPress={openOrganiser}
-              accessibilityRole="button"
-              accessibilityLabel={`View ${event.organizer}'s organiser page`}
-            >
-              <View style={[styles.organizerAvatar, { backgroundColor: palette.accent }]}>
-                {event.organizerAvatarUrl ? <Image source={{ uri: event.organizerAvatarUrl }} style={styles.organizerAvatar} /> : (<Text style={styles.organizerAvatarLetter}>
-                  {event.organizer.charAt(0).toUpperCase()}
-                </Text>)}
-              </View>
-              <View style={styles.organizerMetaCol}>
-                <View style={styles.organizerNameRow}>
-                  <Text style={styles.organizerName} numberOfLines={1}>
-                    {event.organizer}
-                  </Text>
-                </View>
-                <Text style={styles.organizerRole}>Event organiser · View profile</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={colors.mutedForeground} />
-            </Pressable>
-
-            {/* Organizer actions */}
-            <View style={styles.organizerActionsRow}>
-              {savedOrganisers.enabled || !user ? (
-                <Pressable
-                  style={[styles.organizerBtn, styles.organizerBtnOutline]}
-                  onPress={toggleSaveOrganiser}
-                  disabled={savedOrganisers.isPending(organiserId)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: isOrganiserSaved }}
-                  accessibilityLabel={isOrganiserSaved ? "Remove organiser from saved" : "Save organiser"}
-                >
-                  <Ionicons name={isOrganiserSaved ? "bookmark" : "bookmark-outline"} size={16} color={colors.primary} />
-                  <Text style={[styles.organizerBtnText, { color: colors.primary }]}>
-                    {isOrganiserSaved ? "Saved" : "Save"}
-                  </Text>
-                </Pressable>
-              ) : null}
-
-              {event.organizerWebsite && (!event.isPaid || timing.kind !== "ended") && (
-                <Pressable
-                  style={[styles.organizerBtn, styles.organizerBtnOutline]}
-                  onPress={openWebsite}
-                  accessibilityRole="button"
-                  accessibilityLabel="Visit organizer website"
-                >
-                  <Ionicons name="globe-outline" size={16} color={colors.primary} />
-                  <Text style={[styles.organizerBtnText, { color: colors.primary }]}>Website</Text>
-                </Pressable>
-              )}
-            </View>
-            {saveOrganiserError ? (
-              <Text style={styles.organizerError} accessibilityLiveRegion="polite">
-                {saveOrganiserError}
-              </Text>
-            ) : null}
+          {/* SECTION: LOCATION & MAP CARD (Luma-style open header + rounded street map card) */}
+          <View style={styles.locationMapSectionWrap}>
+            <EventLocationMapCard
+              location={event.location}
+              city={event.city}
+              fullAddress={formatEventLocation(event)}
+              accentColor={colors.primary}
+              onPress={openMaps}
+            />
           </View>
 
-          {/* SECTION: ABOUT THIS EVENT */}
-          <View style={styles.sectionDivider} />
-          <Text style={styles.sectionHeadingTitle}>About this event</Text>
-
-          <View style={styles.aboutBlock}>
-            <Text
-              style={styles.storyText}
-              numberOfLines={descriptionExpanded ? undefined : 4}
-            >
-              {event.description}
-            </Text>
-
-            {isLongDescription && (
+          {/* SECTION: HOSTED BY ORGANIZER (Open-canvas Luma / Apple Music layout) */}
+          <View style={styles.openSectionBlock}>
+            <View style={styles.openSectionHeaderRow}>
+              <Text style={styles.openSectionEyebrow}>Host</Text>
               <Pressable
-                onPress={() => setDescriptionExpanded((prev) => !prev)}
-                style={styles.readMoreBtn}
+                onPress={openOrganiser}
                 hitSlop={8}
                 accessibilityRole="button"
+                accessibilityLabel={`View ${event.organizer}'s profile`}
+                style={({ pressed }) => [pressed && { opacity: 0.7 }]}
               >
-                <Text style={styles.readMoreText}>
-                  {descriptionExpanded ? "Show less" : "Read more"}
-                </Text>
-                <Ionicons
-                  name={descriptionExpanded ? "chevron-up" : "chevron-down"}
-                  size={14}
-                  color={colors.primary}
-                />
+                <Text style={styles.openSectionAction}>View profile</Text>
               </Pressable>
-            )}
+            </View>
+            <View style={styles.openSectionHairline} />
 
-            {/* Tags Badges */}
-            {event.tags?.length ? (
-              <View style={styles.tagGrid}>
-                {event.tags.map((tag) => (
-                  <View key={tag} style={styles.tagPill}>
-                    <Text style={styles.tagPillText}>#{tag.replace(/\s+/g, "")}</Text>
+            <View style={styles.organizerBlock}>
+              <View style={styles.organizerHeaderRow}>
+                <Pressable
+                  style={({ pressed }) => [styles.organizerIdentityTap, { opacity: pressed ? 0.75 : 1 }]}
+                  onPress={openOrganiser}
+                  accessibilityRole="button"
+                  accessibilityLabel={`View ${event.organizer}'s organiser page`}
+                >
+                  <View style={[styles.organizerAvatar, { backgroundColor: palette.accent }]}>
+                    {resolvedOrganizerAvatar && !hostAvatarFailed ? (
+                      <Image
+                        source={{ uri: resolvedOrganizerAvatar }}
+                        style={styles.organizerAvatarImg}
+                        resizeMode="cover"
+                        onError={() => setHostAvatarFailed(true)}
+                      />
+                    ) : (
+                      <Text style={styles.organizerAvatarLetter}>
+                        {event.organizer.charAt(0).toUpperCase()}
+                      </Text>
+                    )}
                   </View>
-                ))}
+                  <View style={styles.organizerMetaCol}>
+                    <Text style={styles.organizerName} numberOfLines={1}>
+                      {event.organizer}
+                    </Text>
+                    <Text style={styles.organizerRole} numberOfLines={1}>
+                      Event organiser
+                    </Text>
+                  </View>
+                </Pressable>
+
+                {/* Clean bare icon actions matching Luma — zero heavy circle boxes */}
+                <View style={styles.organizerIconActions}>
+                  {savedOrganisers.enabled || !user ? (
+                    <Pressable
+                      hitSlop={8}
+                      style={({ pressed }) => [
+                        styles.organizerBareIconBtn,
+                        pressed && { opacity: 0.65 },
+                      ]}
+                      onPress={toggleSaveOrganiser}
+                      disabled={savedOrganisers.isPending(organiserId)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isOrganiserSaved }}
+                      accessibilityLabel={isOrganiserSaved ? "Remove organiser from saved" : "Save organiser"}
+                    >
+                      <EventisSaveIcon
+                        saved={isOrganiserSaved}
+                        size={20}
+                        color={isOrganiserSaved ? colors.primary : "rgba(255,255,255,0.82)"}
+                        checkColor={colors.primaryForeground}
+                      />
+                    </Pressable>
+                  ) : null}
+
+                  {event.organizerWebsite && (!event.isPaid || timing.kind !== "ended") ? (
+                    <Pressable
+                      hitSlop={8}
+                      style={({ pressed }) => [styles.organizerBareIconBtn, pressed && { opacity: 0.65 }]}
+                      onPress={openWebsite}
+                      accessibilityRole="button"
+                      accessibilityLabel="Visit organizer website"
+                    >
+                      <Ionicons name="globe-outline" size={20} color="rgba(255,255,255,0.82)" />
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
-            ) : null}
+              {saveOrganiserError ? (
+                <Text style={styles.organizerError} accessibilityLiveRegion="polite">
+                  {saveOrganiserError}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+
+          {/* SECTION: ABOUT THIS EVENT (Open editorial typography right on the banner's glowing canvas) */}
+          <View style={styles.openSectionBlock}>
+            <View style={styles.openSectionHeader}>
+              <Text style={styles.openSectionEyebrow}>About event</Text>
+              <View style={styles.openSectionHairline} />
+            </View>
+
+            <View style={styles.aboutBlock}>
+              <Text
+                style={styles.storyText}
+                numberOfLines={descriptionExpanded ? undefined : 5}
+              >
+                {event.description}
+              </Text>
+
+              {isLongDescription && (
+                <Pressable
+                  onPress={() => setDescriptionExpanded((prev) => !prev)}
+                  style={styles.readMoreBtn}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.readMoreText}>
+                    {descriptionExpanded ? "Show less" : "Read more"}
+                  </Text>
+                  <Ionicons
+                    name={descriptionExpanded ? "chevron-up" : "chevron-down"}
+                    size={14}
+                    color={colors.primary}
+                  />
+                </Pressable>
+              )}
+
+              {/* Tags Badges */}
+              {event.tags?.length ? (
+                <View style={styles.tagGrid}>
+                  {event.tags.map((tag) => (
+                    <View key={tag} style={styles.tagPill}>
+                      <Text style={styles.tagPillText}>#{tag.replace(/\s+/g, "")}</Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </View>
           </View>
 
           {/* SECTION: GOOD TO KNOW / BEFORE YOU GO */}
           {instructions.length > 0 && (
-            <>
-              <View style={styles.sectionDivider} />
-              <Text style={styles.sectionHeadingTitle}>Before you go</Text>
+            <View style={styles.openSectionBlock}>
+              <View style={styles.openSectionHeader}>
+                <Text style={styles.openSectionEyebrow}>Before you go</Text>
+                <View style={styles.openSectionHairline} />
+              </View>
 
               <View style={styles.guidelinesBlock}>
                 {instructions.map((item, idx) => (
@@ -650,70 +916,318 @@ export default function EventDetailScreen() {
                       idx < instructions.length - 1 && styles.guidelineRowBorder,
                     ]}
                   >
-                    <View style={styles.guidelineCheckCircle}>
-                      <Ionicons name="checkmark" size={13} color={colors.primary} />
-                    </View>
+                    <Ionicons name="checkmark-circle-outline" size={18} color={colors.primary} style={{ marginTop: 1 }} />
                     <Text style={styles.guidelineText}>{item}</Text>
                   </View>
                 ))}
               </View>
-            </>
+            </View>
           )}
-          {/* SECTION: FEATURED & RELATED EVENTS (2 per row, 2-3 rows) */}
+          {/* SECTION: FEATURED & RELATED EVENTS (Smooth horizontal swipe carousel) */}
           {featuredEvents.length > 0 && (
-            <>
-              <View style={styles.sectionDivider} />
-              <View style={styles.featuredHeaderRow}>
-                <Text style={styles.sectionHeadingTitle}>Featured events</Text>
-                <Text style={[styles.featuredSubTitle, { color: colors.mutedForeground }]}>
-                  More events you may like
-                </Text>
+            <View style={styles.openSectionBlock}>
+              <View style={styles.openSectionHeader}>
+                <Text style={styles.openSectionEyebrow}>More events you may like</Text>
+                <View style={styles.openSectionHairline} />
               </View>
 
-              <View style={styles.featuredGrid}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                decelerationRate="fast"
+                snapToInterval={188}
+                snapToAlignment="start"
+                style={styles.featuredCarousel}
+                contentContainerStyle={styles.featuredCarouselContent}
+              >
                 {featuredEvents.map((item) => (
                   <Pressable
                     key={item.id}
-                    style={styles.featuredGridCard}
+                    style={({ pressed }) => [
+                      styles.featuredGridCard,
+                      pressed && { opacity: 0.88, transform: [{ scale: 0.97 }] },
+                    ]}
                     onPress={() => router.push({ pathname: "/event/[id]", params: { id: item.id, source: "event_detail" } })}
                     accessibilityRole="button"
                     accessibilityLabel={`View ${item.title}`}
                   >
-                    {/* Event Cover Photo */}
-                    <View style={styles.featuredImageWrap}>
-                      <ImageBackground
-                        source={getEventImage(item.image)}
-                        style={styles.featuredGridImage}
-                        imageStyle={styles.featuredGridImageInner}
-                        resizeMode="cover"
-                      />
-                    </View>
+                    <Image
+                      source={getEventImage(item.image)}
+                      style={styles.featuredFullImage}
+                      resizeMode="cover"
+                    />
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={["rgba(8,8,10,0.22)", "rgba(8,8,10,0.04)", "rgba(8,8,10,0.58)", "rgba(8,8,10,0.92)"]}
+                      locations={[0, 0.36, 0.68, 1]}
+                      style={StyleSheet.absoluteFill}
+                    />
 
-                    {/* Event Info */}
-                    <View style={styles.featuredCardBody}>
-                      <View style={styles.featuredDateRow}>
-                        <Ionicons name="calendar-outline" size={11} color={colors.primary} />
-                        <Text style={[styles.featuredDateText, { color: colors.primary }]}>
-                          {formatDate(item.date)} · {item.time}
+                    <View style={styles.featuredTopRow}>
+                      <View style={styles.featuredMiniPrice}>
+                        <Text style={[styles.featuredMiniPriceText, { color: colors.primary }]} numberOfLines={1}>
+                          {admissionLabel(item)}
                         </Text>
                       </View>
-                      <Text style={[styles.featuredCardTitle, { color: colors.foreground }]} numberOfLines={2}>
+                    </View>
+
+                    <View style={styles.featuredCardBody}>
+                      <Text style={[styles.featuredDateText, { color: colors.primary }]} numberOfLines={1}>
+                        {formatDate(item.date)} · {item.time}
+                      </Text>
+                      <Text style={styles.featuredCardTitle} numberOfLines={2}>
                         {item.title}
                       </Text>
                       <View style={styles.featuredLocationRow}>
-                        <Ionicons name="location-outline" size={11} color={colors.mutedForeground} />
-                        <Text style={[styles.featuredLocationText, { color: colors.mutedForeground }]} numberOfLines={1}>
+                        <Ionicons name="location-outline" size={11} color="rgba(255,255,255,0.75)" />
+                        <Text style={styles.featuredLocationText} numberOfLines={1}>
                           {item.city || item.location}
                         </Text>
                       </View>
                     </View>
                   </Pressable>
                 ))}
-              </View>
-            </>
+              </ScrollView>
+            </View>
           )}
-        </Animated.View>
-      </ScrollView>
+          </Animated.View>
+        </View>
+      </Animated.ScrollView>
+
+      {/* SINGLE SEAMLESS DOCKED TOP-BAR VEIL (soft translucent shade behind top nav + collapsed pills) */}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.dockedHeaderVeil,
+          { height: topBarHeight + 52 },
+          topBarBackdropStyle,
+        ]}
+      >
+        <LinearGradient
+          colors={["rgba(8,8,10,0.66)", "rgba(8,8,10,0.44)", "rgba(8,8,10,0.16)", "rgba(8,8,10,0)"]}
+          locations={[0, 0.56, 0.84, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
+
+      {/* COLLAPSED / COMPACTED PINNED PILLS (glide in beneath top bar once the big circles scroll away) */}
+      <Animated.View
+        pointerEvents={isCollapsedDocked ? "box-none" : "none"}
+        style={[
+          styles.collapsedPillsHost,
+          { top: topBarHeight },
+          collapsedPillsAnimStyle,
+        ]}
+      >
+        <View style={styles.collapsedPillsRow}>
+          <Pressable
+            onPress={() => {
+              triggerLightHaptic();
+              void openMaps();
+            }}
+            style={({ pressed }) => [
+              styles.collapsedPillBtn,
+              webBlurStyle,
+              pressed && { opacity: 0.78, transform: [{ scale: 0.95 }] },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Get directions"
+          >
+            {Platform.OS === "ios" ? (
+              <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} pointerEvents="none" />
+            ) : null}
+            <Ionicons name="navigate-outline" size={14} color={colors.primary} />
+            <Text style={styles.collapsedPillText} numberOfLines={1}>Directions</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              triggerLightHaptic();
+              handleOpenShare();
+            }}
+            style={({ pressed }) => [
+              styles.collapsedPillBtn,
+              webBlurStyle,
+              pressed && { opacity: 0.78, transform: [{ scale: 0.95 }] },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Share event"
+          >
+            {Platform.OS === "ios" ? (
+              <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} pointerEvents="none" />
+            ) : null}
+            <EventisShareIcon size={14} color={colors.primary} />
+            <Text style={styles.collapsedPillText} numberOfLines={1}>Share</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              triggerLightHaptic();
+              openOrganiser();
+            }}
+            style={({ pressed }) => [
+              styles.collapsedPillBtn,
+              webBlurStyle,
+              pressed && { opacity: 0.78, transform: [{ scale: 0.95 }] },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="View host"
+          >
+            {Platform.OS === "ios" ? (
+              <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} pointerEvents="none" />
+            ) : null}
+            <Ionicons name="person-outline" size={14} color={colors.primary} />
+            <Text style={styles.collapsedPillText} numberOfLines={1}>Host</Text>
+          </Pressable>
+        </View>
+      </Animated.View>
+
+      {/* LAYER 3: PINNED FLOATING TOP NAVIGATION BAR */}
+      <View
+        pointerEvents="box-none"
+        style={[styles.pinnedTopBar, { height: topBarHeight, paddingTop: insets.top + 8 }]}
+      >
+        <FrostedIconButton
+          icon="chevron-back"
+          label="Back"
+          onPress={() => router.back()}
+        />
+
+        <Animated.Text
+          numberOfLines={1}
+          style={[styles.pinnedTopTitle, topBarBackdropStyle]}
+        >
+          {event.title}
+        </Animated.Text>
+
+        <View style={styles.heroTopActions}>
+          <FrostedIconButton
+            customIcon={
+              <EventisSaveIcon
+                saved={isSaved}
+                size={20}
+                color={isSaved ? colors.primary : "#FFFFFF"}
+                checkColor={colors.primaryForeground}
+              />
+            }
+            label={isSaved ? "Saved post" : "Save post"}
+            active={isSaved}
+            onPress={handleSave}
+          />
+          <FrostedIconButton
+            icon="ellipsis-horizontal"
+            label="Options"
+            onPress={() => { if (requireAccount("continue")) setShowOptionsModal(true); }}
+          />
+        </View>
+      </View>
+
+      {/* SOFT BOTTOM VEIL so scrolling content melts smoothly while preserving banner glow */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={["rgba(8,8,10,0)", "rgba(8,8,10,0.34)", "rgba(8,8,10,0.62)"]}
+        locations={[0, 0.55, 1]}
+        style={[
+          styles.stickyBottomVeil,
+          { height: Math.max(insets.bottom, 14) + 84 },
+        ]}
+      />
+
+      {/* SEPARATE FROSTED FLOATING BOTTOM PILLS: Save + Primary Action / Event Ended */}
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.stickyBottomHost,
+          { bottom: Math.max(insets.bottom, 14) + 8 },
+        ]}
+      >
+        <View style={styles.stickyBottomRow}>
+          <Pressable
+            onPress={handleSave}
+            accessibilityRole="button"
+            accessibilityLabel={isSaved ? "Remove bookmark" : "Bookmark event"}
+            style={({ pressed }) => [
+              styles.stickyBookmarkBtn,
+              webBlurStyle,
+              isSaved && styles.stickyBookmarkBtnActive,
+              pressed && { opacity: 0.78, transform: [{ scale: 0.97 }] },
+            ]}
+          >
+            {Platform.OS === "ios" ? (
+              <BlurView tint="dark" intensity={65} style={StyleSheet.absoluteFill} pointerEvents="none" />
+            ) : null}
+            <EventisSaveIcon
+              saved={isSaved}
+              size={18}
+              color={isSaved ? colors.primary : "#FFFFFF"}
+              checkColor={colors.primaryForeground}
+            />
+            <Text
+              style={[
+                styles.stickyBookmarkText,
+                { color: isSaved ? colors.primary : "#FFFFFF" },
+              ]}
+            >
+              {isSaved ? "Saved" : "Save"}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={
+              timing.kind === "ended"
+                ? undefined
+                : ticketUrl
+                  ? openTickets
+                  : handleOpenShare
+            }
+            disabled={timing.kind === "ended"}
+            accessibilityRole="button"
+            accessibilityLabel={
+              timing.kind === "ended"
+                ? "Event ended"
+                : ticketUrl
+                  ? "Buy a ticket"
+                  : "Share event"
+            }
+            style={({ pressed }) => [
+              styles.stickyPrimaryCta,
+              timing.kind === "ended" && webBlurStyle,
+              timing.kind === "ended"
+                ? styles.stickyPrimaryCtaEnded
+                : { backgroundColor: colors.primary },
+              pressed && timing.kind !== "ended" && { opacity: 0.88, transform: [{ scale: 0.98 }] },
+            ]}
+          >
+            {Platform.OS === "ios" && timing.kind === "ended" ? (
+              <BlurView tint="dark" intensity={65} style={StyleSheet.absoluteFill} pointerEvents="none" />
+            ) : null}
+            {timing.kind === "ended" ? (
+              <View style={styles.endedStatusDot} />
+            ) : ticketUrl ? (
+              <Ionicons name="ticket" size={16} color={colors.primaryForeground} />
+            ) : (
+              <EventisShareIcon size={16} color={colors.primaryForeground} />
+            )}
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.stickyPrimaryCtaText,
+                timing.kind === "ended"
+                  ? styles.stickyPrimaryCtaEndedText
+                  : { color: colors.primaryForeground },
+              ]}
+            >
+              {timing.kind === "ended"
+                ? "Event ended"
+                : ticketUrl
+                  ? event.isPaid
+                    ? `Buy tickets · ${price}`
+                    : "Get tickets"
+                  : "Share event"}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
 
       {/* INSTAGRAM-STYLE TRANSPARENT FROSTED SHARE MODAL */}
       <BlurredSheetModal
@@ -767,7 +1281,7 @@ export default function EventDetailScreen() {
                 onPress={handleSendToAllChats}
                 disabled={sendingAll}
               >
-                <Ionicons name="paper-plane" size={16} color={colors.primary} />
+                <EventisShareIcon size={16} color={colors.primary} />
                 <Text style={[styles.sendAllBtnText, { color: colors.primary }]}>
                   {sendingAll ? "Sending to all..." : `Send to all (${conversations.length} chats)`}
                 </Text>
@@ -900,7 +1414,7 @@ export default function EventDetailScreen() {
               {/* External Apps */}
               <Pressable style={styles.shareQuickAction} onPress={handleNativeShare}>
                 <View style={[styles.shareQuickActionCircle, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                  <Ionicons name="share-social" size={20} color={colors.foreground} />
+                  <EventisShareIcon size={20} color={colors.foreground} />
                 </View>
                 <Text style={[styles.shareQuickActionLabel, { color: colors.mutedForeground }]}>
                   Share to Apps
@@ -1097,32 +1611,41 @@ export default function EventDetailScreen() {
 /** Frosted glass circular top action button */
 function FrostedIconButton({
   icon,
+  customIcon,
   label,
   onPress,
   iconColor = "#FFFFFF",
   active = false,
 }: {
-  icon: React.ComponentProps<typeof Ionicons>["name"];
+  icon?: React.ComponentProps<typeof Ionicons>["name"];
+  customIcon?: React.ReactNode;
   label: string;
   onPress: () => void;
   iconColor?: string;
   active?: boolean;
 }) {
-  const styles = createStyles(useColors());
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      onPress={onPress}
-      style={[
+      onPress={() => {
+        if (Platform.OS !== "web") {
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        }
+        onPress();
+      }}
+      style={({ pressed }) => [
         styles.frostedCircleBtn,
         active && styles.frostedCircleBtnActive,
+        pressed && { opacity: 0.8, transform: [{ scale: 0.94 }] },
       ]}
     >
       {Platform.OS !== "web" ? (
-        <BlurView tint="dark" style={StyleSheet.absoluteFill} pointerEvents="none" />
+        <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} pointerEvents="none" />
       ) : null}
-      <Ionicons name={icon} size={20} color={iconColor} />
+      {customIcon ?? (icon ? <Ionicons name={icon} size={20} color={iconColor} /> : null)}
     </Pressable>
   );
 }
@@ -1149,25 +1672,89 @@ function formatDate(dateStr: string): string {
 const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create({
   root: {
     flex: 1,
+    backgroundColor: "#08080A",
+  },
+  pinnedPhotoLayer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "#08080A",
+    overflow: "hidden",
+    zIndex: 0,
+  },
+  pinnedBlurLayer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  pinnedBlurTint: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(10, 10, 14, 0.34)",
   },
   scroll: {
     flex: 1,
+    zIndex: 2,
+    backgroundColor: "transparent",
   },
   scrollContent: {
     flexGrow: 1,
   },
 
-  // HERO
-  hero: {
-    height: 470,
-    justifyContent: "space-between",
-    backgroundColor: "#060913",
+  // HERO SPACER OVER PINNED FULL-SCREEN PHOTO
+  heroSpacer: {
+    justifyContent: "flex-end",
+    position: "relative",
+    backgroundColor: "transparent",
   },
-  heroTop: {
+  contentSheet: {
+    backgroundColor: "transparent",
+  },
+  dockedHeaderVeil: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 20,
+  },
+  pinnedTopBar: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 30,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
+    paddingBottom: 8,
+    gap: 10,
+  },
+  pinnedTopTitle: {
+    flex: 1,
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
+    textShadowColor: "rgba(0,0,0,0.38)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  heroBannerImg: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    width: "100%",
+    height: "100%",
   },
   heroTopActions: {
     flexDirection: "row",
@@ -1180,19 +1767,19 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.75)",
+    backgroundColor: Platform.OS === "ios" ? "rgba(255, 255, 255, 0.14)" : "rgba(14, 14, 20, 0.44)",
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.16)",
+    borderColor: "rgba(255, 255, 255, 0.22)",
     overflow: "hidden",
   },
   frostedCircleBtnActive: {
-    borderColor: "rgba(56, 189, 248, 0.5)",
-    backgroundColor: "rgba(56, 189, 248, 0.16)",
+    borderColor: "rgba(245, 184, 46, 0.5)",
+    backgroundColor: "rgba(245, 184, 46, 0.16)",
   },
   heroBottomWrap: {
-    paddingHorizontal: 20,
-    paddingBottom: 32,
-    gap: 10,
+    paddingHorizontal: 18,
+    paddingBottom: 14,
+    gap: 8,
   },
   badgeRow: {
     flexDirection: "row",
@@ -1226,174 +1813,287 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     fontFamily: "Inter_700Bold",
     letterSpacing: 0.6,
   },
-  categoryBadge: {
+  heroGlassPill: {
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
+    backgroundColor: "rgba(12, 12, 18, 0.42)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
   },
-  categoryBadgeText: {
-    color: "#FFFFFF",
-    fontSize: 10,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: 0.6,
-  },
-  pricePill: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: "rgba(56, 189, 248, 0.16)",
-    borderWidth: 1,
-    borderColor: "rgba(56, 189, 248, 0.32)",
-  },
-  pricePillText: {
+  heroGlassPillText: {
     color: "#FFFFFF",
     fontSize: 11,
     fontFamily: "Inter_600SemiBold",
   },
   heroTitle: {
     color: "#FFFFFF",
-    fontSize: 32,
-    lineHeight: 38,
+    fontSize: 25,
+    lineHeight: 30,
     fontFamily: "Inter_900Black",
-    letterSpacing: -0.8,
+    letterSpacing: -0.6,
     textShadowColor: "rgba(0,0,0,0.45)",
     textShadowOffset: { width: 0, height: 2 },
     textShadowRadius: 6,
   },
-  heroLocationRow: {
+
+  quickCirclesSection: {
+    paddingHorizontal: 20,
+    paddingTop: 6,
+    paddingBottom: 10,
+  },
+  collapsedPillsHost: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    zIndex: 25,
+    paddingHorizontal: 16,
+    paddingTop: 2,
+    paddingBottom: 6,
+  },
+  collapsedPillsRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    marginTop: 2,
+    justifyContent: "center",
+    gap: 8,
   },
-  locationPinCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: "rgba(56, 189, 248, 0.16)",
+  collapsedPillBtn: {
+    flex: 1,
+    height: 34,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    backgroundColor: Platform.OS === "ios" ? "rgba(255, 255, 255, 0.14)" : "rgba(14, 14, 20, 0.52)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+    overflow: "hidden",
+  },
+  collapsedPillText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+  },
+  quickCirclesRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-evenly",
+  },
+  quickCircleAction: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    minWidth: 68,
+  },
+  quickCircleBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: Platform.OS === "ios" ? "rgba(255, 255, 255, 0.14)" : "rgba(14, 14, 20, 0.42)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+    overflow: "hidden",
+  },
+  quickCircleLabel: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+    textShadowColor: "rgba(0,0,0,0.35)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  openSectionBlock: {
+    marginTop: 26,
+  },
+  openSectionHeader: {
+    marginBottom: 14,
+  },
+  openSectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  openSectionEyebrow: {
+    color: "rgba(255, 255, 255, 0.76)",
+    fontSize: 13.5,
+    fontFamily: "Inter_500Medium",
+  },
+  openSectionAction: {
+    color: "rgba(255, 255, 255, 0.76)",
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+  },
+  openSectionHairline: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255, 255, 255, 0.18)",
+    marginTop: 8,
+  },
+  locationMapSectionWrap: {
+    marginTop: 26,
+  },
+  stickyBottomVeil: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 18,
+  },
+  stickyBottomHost: {
+    position: "absolute",
+    left: 20,
+    right: 20,
+    zIndex: 26,
     alignItems: "center",
     justifyContent: "center",
   },
-  heroLocationText: {
-    color: "rgba(255, 255, 255, 0.82)",
-    fontSize: 13,
-    fontFamily: "Inter_500Medium",
+  stickyBottomRow: {
+    width: "100%",
+    maxWidth: 380,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  stickyBookmarkBtn: {
+    height: 46,
+    paddingHorizontal: 20,
+    borderRadius: 999,
+    backgroundColor: Platform.OS === "ios" ? "rgba(255, 255, 255, 0.16)" : "rgba(16, 16, 22, 0.56)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.30,
+    shadowRadius: 14,
+    elevation: 8,
+  },
+  stickyBookmarkBtnActive: {
+    backgroundColor: "rgba(38, 30, 12, 0.72)",
+    borderColor: "rgba(245, 184, 46, 0.56)",
+  },
+  stickyBookmarkText: {
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  stickyPrimaryCta: {
     flex: 1,
+    height: 46,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    paddingHorizontal: 20,
+    overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.30,
+    shadowRadius: 14,
+    elevation: 8,
+  },
+  stickyPrimaryCtaEnded: {
+    backgroundColor: Platform.OS === "ios" ? "rgba(255, 255, 255, 0.14)" : "rgba(16, 16, 22, 0.56)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.20)",
+  },
+  endedStatusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: "rgba(255, 255, 255, 0.36)",
+  },
+  stickyPrimaryCtaText: {
+    fontSize: 13.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.1,
+  },
+  stickyPrimaryCtaEndedText: {
+    color: "rgba(255, 255, 255, 0.66)",
+    fontFamily: "Inter_600SemiBold",
   },
 
-  // STATS BAR
   // CONTENT CONTAINER
   contentContainer: {
-    paddingHorizontal: 16,
-    marginTop: 20,
+    paddingHorizontal: 18,
+    paddingTop: 8,
   },
   socialBar: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingBottom: 14,
-    marginBottom: 18,
-    borderBottomWidth: 0,
+    gap: 16,
+    paddingVertical: 6,
+    marginBottom: 14,
   },
-  socialBarLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  socialActionBtn: {
+  impressionsBadge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    paddingVertical: 6,
-    paddingHorizontal: 6,
-    borderRadius: 16,
+    paddingVertical: 4,
   },
-  socialActionText: {
-    fontSize: 13,
+  impressionsCount: {
+    color: "rgba(255, 255, 255, 0.88)",
+    fontSize: 13.5,
     fontFamily: "Inter_600SemiBold",
   },
-  sectionDivider: {
-    height: 0,
-    backgroundColor: "transparent",
-    marginVertical: 12,
-  },
-  sectionHeadingTitle: {
-    color: colors.foreground,
-    fontSize: 18,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: -0.3,
-    marginBottom: 14,
-  },
 
-  // AT A GLANCE SPECS LIST (Clean, unified on single page)
-  specList: {
-    backgroundColor: "transparent",
+  // OPEN-CANVAS DETAILS LIST (Box-free, bare icons)
+  openSpecList: {
+    gap: 14,
   },
   specRow: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: 14,
-    paddingVertical: 14,
-    borderBottomWidth: 0,
+    gap: 12,
   },
   specRowLast: {
-    borderBottomWidth: 0,
-    paddingBottom: 4,
+    paddingBottom: 2,
   },
-  specIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
+  specBareIcon: {
     marginTop: 2,
   },
   specInfoCol: {
     flex: 1,
   },
-  specEyebrow: {
-    color: colors.mutedForeground,
-    fontSize: 10,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: 0.8,
-  },
   specMainText: {
-    color: colors.foreground,
-    fontSize: 15,
-    fontFamily: "Inter_700Bold",
-    marginTop: 2,
+    color: "#FFFFFF",
+    fontSize: 16,
+    lineHeight: 21,
+    fontFamily: "Inter_600SemiBold",
+    letterSpacing: -0.2,
   },
   specSubText: {
-    color: colors.mutedForeground,
-    fontSize: 13,
+    color: "rgba(255, 255, 255, 0.72)",
+    fontSize: 13.5,
     fontFamily: "Inter_400Regular",
-    marginTop: 3,
-    lineHeight: 18,
-  },
-  specActionPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 12,
-    borderWidth: 1,
     marginTop: 2,
-  },
-  specActionPillText: {
-    fontSize: 11,
-    fontFamily: "Inter_700Bold",
+    lineHeight: 19,
   },
 
-  // HOSTED BY (Integrated single-surface layout)
+  // HOSTED BY (Open-canvas single-row host block)
   organizerBlock: {
-    gap: 14,
+    gap: 10,
+    paddingTop: 14,
   },
   organizerHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  organizerIdentityTap: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
@@ -1404,52 +2104,46 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderWidth: 1.5,
+    borderColor: "rgba(245, 184, 46, 0.35)",
+    overflow: "hidden",
+  },
+  organizerAvatarImg: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 24,
   },
   organizerAvatarLetter: {
-    color: "#FFFFFF",
-    fontSize: 20,
+    color: "#141108",
+    fontSize: 19,
     fontFamily: "Inter_800ExtraBold",
   },
   organizerMetaCol: {
     flex: 1,
+    minWidth: 0,
   },
-  organizerNameRow: {
+  organizerIconActions: {
     flexDirection: "row",
     alignItems: "center",
+    gap: 14,
+  },
+  organizerBareIconBtn: {
+    padding: 4,
+    alignItems: "center",
+    justifyContent: "center",
   },
   organizerName: {
-    color: colors.foreground,
-    fontSize: 15,
+    color: "#FFFFFF",
+    fontSize: 16,
     fontFamily: "Inter_700Bold",
   },
   organizerRole: {
-    color: colors.mutedForeground,
-    fontSize: 12,
+    color: "rgba(255, 255, 255, 0.72)",
+    fontSize: 12.5,
     fontFamily: "Inter_400Regular",
     marginTop: 2,
   },
   organizerError: { color: "#FCA5A5", fontSize: 13, fontFamily: "Inter_500Medium", marginTop: 8 },
-  organizerActionsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  organizerBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  organizerBtnOutline: {
-    backgroundColor: `${colors.primary}12`,
-    borderColor: `${colors.primary}24`,
-  },
   getTicketsBtn: {
     marginTop: 10,
     alignSelf: "flex-start",
@@ -1466,21 +2160,19 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
-  organizerBtnText: {
-    color: colors.primary,
-    fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
-  },
 
   // ABOUT THIS EVENT (Clean typographic single surface)
   aboutBlock: {
     gap: 8,
   },
   storyText: {
-    color: colors.mutedForeground,
-    fontSize: 14,
-    lineHeight: 22,
+    color: "rgba(255, 255, 255, 0.88)",
+    fontSize: 15,
+    lineHeight: 23,
     fontFamily: "Inter_400Regular",
+    textShadowColor: "rgba(0,0,0,0.24)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
   },
   readMoreBtn: {
     flexDirection: "row",
@@ -1501,13 +2193,16 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     marginTop: 14,
   },
   tagPill: {
-    paddingHorizontal: 11,
+    paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
     borderWidth: 1,
+    backgroundColor: "rgba(255, 255, 255, 0.11)",
+    borderColor: "rgba(255, 255, 255, 0.18)",
   },
   tagPillText: {
-    fontSize: 11,
+    color: "#FFFFFF",
+    fontSize: 11.5,
     fontFamily: "Inter_600SemiBold",
   },
 
@@ -1522,75 +2217,68 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     paddingVertical: 10,
   },
   guidelineRowBorder: {
-    borderBottomWidth: 0,
-  },
-  guidelineCheckCircle: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 2,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255, 255, 255, 0.14)",
   },
   guidelineText: {
-    color: colors.mutedForeground,
-    fontSize: 13,
-    lineHeight: 19,
+    color: "rgba(255, 255, 255, 0.86)",
+    fontSize: 14,
+    lineHeight: 20,
     fontFamily: "Inter_400Regular",
     flex: 1,
   },
 
-  // FEATURED EVENTS (3 per row grid)
-  featuredHeaderRow: {
-    marginBottom: 12,
+  // FEATURED EVENTS (Horizontal swipe carousel)
+  featuredCarousel: {
+    marginHorizontal: -18,
   },
-  featuredSubTitle: {
-    fontSize: 13,
-    fontFamily: "Inter_400Regular",
-    marginTop: -8,
-  },
-  featuredGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    rowGap: 16,
+  featuredCarouselContent: {
+    paddingHorizontal: 18,
+    gap: 12,
+    paddingBottom: 4,
   },
   featuredGridCard: {
-    width: "31%",
-    gap: 6,
-  },
-  featuredImageWrap: {
-    width: "100%",
-    aspectRatio: 1,
-    borderRadius: 12,
+    width: 176,
+    height: 228,
+    backgroundColor: "#0D0D10",
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.20)",
     overflow: "hidden",
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    justifyContent: "space-between",
+    position: "relative",
   },
-  featuredGridImage: {
+  featuredFullImage: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     width: "100%",
     height: "100%",
-    justifyContent: "flex-start",
-    alignItems: "flex-start",
-    padding: 6,
   },
-  featuredGridImageInner: {
-    borderRadius: 12,
+  featuredTopRow: {
+    padding: 10,
+    flexDirection: "row",
+    alignItems: "center",
   },
-  featuredTagPill: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 5,
-    backgroundColor: "rgba(6, 9, 19, 0.8)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.16)",
+  featuredMiniPrice: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: "rgba(12, 12, 16, 0.72)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.36)",
   },
-  featuredTagText: {
-    color: "#FFFFFF",
-    fontSize: 9,
+  featuredMiniPriceText: {
+    fontSize: 10.5,
     fontFamily: "Inter_700Bold",
   },
   featuredCardBody: {
-    gap: 2,
+    paddingHorizontal: 11,
+    paddingBottom: 11,
+    gap: 3,
   },
   featuredDateRow: {
     flexDirection: "row",
@@ -1598,22 +2286,26 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     gap: 3,
   },
   featuredDateText: {
-    fontSize: 10,
+    fontSize: 11,
     fontFamily: "Inter_600SemiBold",
   },
   featuredCardTitle: {
-    fontSize: 12,
+    color: "#FFFFFF",
+    fontSize: 14,
     fontFamily: "Inter_700Bold",
-    lineHeight: 16,
+    lineHeight: 19,
+    letterSpacing: -0.2,
   },
   featuredLocationRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 3,
+    gap: 4,
   },
   featuredLocationText: {
-    fontSize: 10,
+    color: "rgba(255, 255, 255, 0.72)",
+    fontSize: 11.5,
     fontFamily: "Inter_400Regular",
+    flex: 1,
   },
 
   // MODAL OVERLAYS & SHEETS

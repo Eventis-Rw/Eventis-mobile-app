@@ -188,7 +188,9 @@ export function WhatsAppAttachmentDrawer({
                 width:
                   actions.length <= 3
                     ? (`${100 / Math.max(actions.length, 1)}%` as `${number}%`)
-                    : "25%",
+                    : actions.length === 6
+                      ? "33.33%"
+                      : "25%",
                 opacity: pressed ? 0.72 : 1,
                 transform: [{ scale: pressed ? 0.94 : 1 }],
               },
@@ -233,7 +235,9 @@ export function WhatsAppAttachmentDrawer({
         >
           {selectedIds.length > 0
             ? `${selectedIds.length} selected`
-            : "Recent photos"}
+            : allowVideos
+              ? "Recent photos & videos"
+              : "Recent photos"}
         </Text>
 
         {selectedIds.length > 0 ? (

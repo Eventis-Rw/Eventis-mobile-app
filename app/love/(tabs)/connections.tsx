@@ -20,7 +20,8 @@ import {
 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { ConnectionRequestList } from "@/components/love/ConnectionRequests";
-import { MembershipBadge } from "@/components/love/MembershipBadge";
+import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
+import { LoveSwipeDeck } from "@/components/love/LoveSwipeDeck";
 import { useLoveConnect } from "@/components/love/UpgradePrompt";
 import type { LoveProfile } from "@/constants/loveProfiles";
 import { mainTabBarHeight } from "@/constants/tabLayout";
@@ -121,8 +122,10 @@ export default function LoveConnectionsScreen() {
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
   const [refreshing, setRefreshing] = useState(false);
-  // Keep profiles tapped during this session visible in place as "Pending" so the list never jumps.
-  const [sessionSentIds, setSessionSentIds] = useState<Record<string, true>>({});
+  // Endless queue state: passed cards rotate smoothly to the back of the deck; Undo brings them right back.
+  const [deckOrder, setDeckOrder] = useState<string[]>([]);
+  const [passHistory, setPassHistory] = useState<string[]>([]);
+  const [undoToken, setUndoToken] = useState(0);
   const [hiddenIds, setHiddenIds] = useState<Record<string, true>>({});
   const [menuProfile, setMenuProfile] = useState<LoveProfile | null>(null);
   const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
@@ -161,14 +164,16 @@ export default function LoveConnectionsScreen() {
   }, []);
 
   const hideSuggestion = useCallback(
-    (profile: LoveProfile) => {
-      if (Platform.OS !== "web") void Haptics.selectionAsync();
+    (profile: LoveProfile, { silent = false }: { silent?: boolean } = {}) => {
+      if (!silent && Platform.OS !== "web") void Haptics.selectionAsync();
       setHiddenIds((prev) => {
         const next: Record<string, true> = { ...prev, [profile.id]: true };
         void AsyncStorage.setItem(hiddenStorageKey, JSON.stringify(Object.keys(next))).catch(() => {});
         return next;
       });
-      showNotice(`Hidden ${profile.username} from suggestions`);
+      setDeckOrder((prev) => prev.filter((id) => id !== profile.id));
+      setPassHistory((prev) => prev.filter((id) => id !== profile.id));
+      if (!silent) showNotice(`Hidden ${profile.username} from suggestions`);
     },
     [hiddenStorageKey, showNotice],
   );
@@ -216,9 +221,8 @@ export default function LoveConnectionsScreen() {
     });
   }, [connections]);
 
-  // People available to connect with (excludes already-connected and incoming requests,
-  // while keeping just-tapped profiles visible in-place as "Pending" so scrolling stays smooth).
-  const peopleToConnect = useMemo(() => {
+  // Ranked base pool of members available to connect with.
+  const basePeopleToConnect = useMemo(() => {
     const rank = (p: LoveProfile) => {
       const presence = presenceOf(p);
       const presenceScore = presence === "online" ? 2 : presence === "recent" ? 1 : 0;
@@ -227,11 +231,59 @@ export default function LoveConnectionsScreen() {
     return profiles
       .filter((p) => {
         if (hiddenIds[p.id]) return false;
-        const status = getConnectionStatus(p.id);
-        return status === "none" || (status === "pending" && Boolean(sessionSentIds[p.id]));
+        return getConnectionStatus(p.id) === "none";
       })
       .sort((a, b) => rank(b) - rank(a));
-  }, [profiles, getConnectionStatus, sessionSentIds, hiddenIds]);
+  }, [profiles, getConnectionStatus, hiddenIds]);
+
+  // Keep the endless deck order synced when new profiles arrive or connect statuses change.
+  useEffect(() => {
+    const validIds = basePeopleToConnect.map((p) => p.id);
+    const validSet = new Set(validIds);
+    setDeckOrder((prev) => {
+      const kept = prev.filter((id) => validSet.has(id));
+      const keptSet = new Set(kept);
+      const additions = validIds.filter((id) => !keptSet.has(id));
+      if (kept.length === prev.length && additions.length === 0) return prev;
+      return [...kept, ...additions];
+    });
+  }, [basePeopleToConnect]);
+
+  // Endless rotated deck profiles
+  const peopleToConnect = useMemo(() => {
+    if (deckOrder.length === 0) return basePeopleToConnect;
+    const byId = new Map(basePeopleToConnect.map((p) => [p.id, p]));
+    const ordered: LoveProfile[] = [];
+    for (const id of deckOrder) {
+      const p = byId.get(id);
+      if (p) ordered.push(p);
+    }
+    return ordered.length > 0 ? ordered : basePeopleToConnect;
+  }, [basePeopleToConnect, deckOrder]);
+
+  // Swipe left rotates the top card smoothly to the back of the endless deck.
+  const handlePassCard = useCallback((profile: LoveProfile) => {
+    setPassHistory((prev) => [profile.id, ...prev.filter((id) => id !== profile.id)].slice(0, 40));
+    setDeckOrder((prev) => {
+      const base = prev.length > 0 ? prev : basePeopleToConnect.map((p) => p.id);
+      const rest = base.filter((id) => id !== profile.id);
+      return [...rest, profile.id];
+    });
+  }, [basePeopleToConnect]);
+
+  // Undo flies the previously passed card smoothly back to the top of the stack.
+  const handleUndoPass = useCallback(() => {
+    setPassHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const [restoredId, ...restHistory] = prev;
+      setDeckOrder((order) => {
+        const base = order.length > 0 ? order : basePeopleToConnect.map((p) => p.id);
+        return [restoredId, ...base.filter((id) => id !== restoredId)];
+      });
+      setUndoToken((n) => n + 1);
+      return restHistory;
+    });
+  }, [basePeopleToConnect]);
 
   const hasHiddenSuggestions = Object.keys(hiddenIds).length > 0;
 
@@ -253,8 +305,9 @@ export default function LoveConnectionsScreen() {
     () => sortedConnections.slice(0, 5),
     [sortedConnections],
   );
-  const railSlotWidth = Math.floor((Math.min(width, 760) - 32 - 8 * 4) / 5);
-  const railRingSize = Math.min(58, Math.max(48, railSlotWidth - 4));
+  const containerWidth = Math.min(width, 760);
+  const railSlotWidth = Math.floor((containerWidth - 32 - 8 * 4) / 5);
+  const railRingSize = Math.min(54, Math.max(46, railSlotWidth - 6));
 
   const subtitle = "Find and grow your FindLove circle";
 
@@ -279,7 +332,6 @@ export default function LoveConnectionsScreen() {
   };
 
   const handleQuickConnect = (profile: LoveProfile) => {
-    setSessionSentIds((prev) => (prev[profile.id] ? prev : { ...prev, [profile.id]: true }));
     void connectWithNote(profile);
   };
 
@@ -297,6 +349,7 @@ export default function LoveConnectionsScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <LoveAtmosphere />
       {/* Clean Editorial Header */}
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <View style={styles.headerCopy}>
@@ -472,11 +525,12 @@ export default function LoveConnectionsScreen() {
         </View>
 
         {/* Main Content Area */}
-        <View style={styles.bodyWrap}>
+        <View style={activeTab === "connect" ? styles.connectBodyWrap : styles.bodyWrap}>
           {activeTab === "connect" && profilesError ? (
             <View
               style={[
                 styles.errorBanner,
+                styles.connectInlineBanner,
                 {
                   backgroundColor: `${colors.destructive}14`,
                   borderColor: `${colors.destructive}30`,
@@ -494,6 +548,7 @@ export default function LoveConnectionsScreen() {
             <View
               style={[
                 styles.noticeBanner,
+                styles.connectInlineBanner,
                 {
                   backgroundColor: `${colors.primary}14`,
                   borderColor: `${colors.primary}30`,
@@ -509,44 +564,19 @@ export default function LoveConnectionsScreen() {
 
           {activeTab === "connect" ? (
             filteredToConnect.length > 0 ? (
-              <View style={styles.list}>
-                {filteredToConnect.map((profile) => {
-                  const status = getConnectionStatus(profile.id);
-                  const pending = status === "pending";
-                  return (
-                    <PersonToConnectCard
-                      key={profile.id}
-                      profile={profile}
-                      pending={pending}
-                      isDark={isDark}
-                      onOpenProfile={() => openProfile(profile)}
-                      onConnect={() => handleQuickConnect(profile)}
-                      onCancelPending={() =>
-                        setConfirmTarget({ profile, mode: "cancel" })
-                      }
-                      onOpenMenu={() => setMenuProfile(profile)}
-                    />
-                  );
-                })}
-                {hasHiddenSuggestions ? (
-                  <Pressable
-                    onPress={restoreHiddenSuggestions}
-                    accessibilityRole="button"
-                    style={({ pressed }) => [
-                      styles.restoreHiddenBtn,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: colors.border,
-                        opacity: pressed ? 0.8 : 1,
-                      },
-                    ]}
-                  >
-                    <Ionicons name="refresh-outline" size={15} color={colors.primary} />
-                    <Text style={[styles.restoreHiddenText, { color: colors.primary }]}>
-                      Show hidden suggestions
-                    </Text>
-                  </Pressable>
-                ) : null}
+              <View style={styles.deckSection}>
+                <LoveSwipeDeck
+                  profiles={filteredToConnect}
+                  canUndo={passHistory.length > 0}
+                  undoToken={undoToken}
+                  onConnect={(profile) => handleQuickConnect(profile)}
+                  onPass={handlePassCard}
+                  onUndo={handleUndoPass}
+                  onMessage={(profile) => openMessage(profile.id)}
+                  onOpenProfile={(profile) => openProfile(profile)}
+                  onOpenMenu={(profile) => setMenuProfile(profile)}
+                  onRunningLow={() => void refreshProfiles()}
+                />
               </View>
             ) : deferredQuery ? (
               <View style={styles.empty}>
@@ -696,7 +726,7 @@ export default function LoveConnectionsScreen() {
                     ]}
                   >
                     <View style={[styles.menuRowIcon, { backgroundColor: `${colors.primary}14` }]}>
-                      <Ionicons name="heart-outline" size={18} color={colors.primary} />
+                      <Ionicons name="person-add-outline" size={18} color={colors.primary} />
                     </View>
                     <Text style={[styles.menuRowText, { color: colors.foreground }]}>
                       Connect now
@@ -770,14 +800,7 @@ export default function LoveConnectionsScreen() {
           if (target.mode === "unconnect") {
             void unconnect(target.profile.id);
           } else {
-            void cancelRequest(target.profile.id).then((cancelled) => {
-              if (!cancelled) return;
-              setSessionSentIds((prev) => {
-                const next = { ...prev };
-                delete next[target.profile.id];
-                return next;
-              });
-            });
+            void cancelRequest(target.profile.id);
           }
         }}
         onClose={() => setConfirmTarget(null)}
@@ -862,185 +885,6 @@ function ConnectedRailAvatar({
       <Text style={[styles.railName, { color: colors.foreground }]} numberOfLines={1}>
         {profile.username}
       </Text>
-    </Pressable>
-  );
-}
-
-function PersonToConnectCard({
-  profile,
-  pending,
-  isDark,
-  onOpenProfile,
-  onConnect,
-  onCancelPending,
-  onOpenMenu,
-}: {
-  profile: LoveProfile;
-  pending: boolean;
-  isDark: boolean;
-  onOpenProfile: () => void;
-  onConnect: () => void;
-  onCancelPending: () => void;
-  onOpenMenu: () => void;
-}) {
-  const colors = useColors();
-  const [avatarFailed, setAvatarFailed] = useState(false);
-  const presence = formatPresenceLabel(profile);
-  const location = formatLocation(profile);
-  const topInterests = profile.interests.slice(0, 2);
-
-  return (
-    <Pressable
-      onPress={onOpenProfile}
-      accessibilityRole="button"
-      accessibilityLabel={`View ${profile.username}'s profile`}
-      style={({ pressed }) => [
-        styles.personCard,
-        {
-          backgroundColor: colors.card,
-          borderColor: colors.border,
-          transform: [{ scale: pressed ? 0.99 : 1 }],
-        },
-        !isDark && styles.cardLightShadow,
-      ]}
-    >
-      <View style={styles.personRow}>
-        <View
-          style={[
-            styles.avatarRing,
-            {
-              borderColor: presence.online ? colors.primary : colors.border,
-              backgroundColor: colors.card,
-            },
-          ]}
-        >
-          {profile.imageUrl && !avatarFailed ? (
-            <Image
-              source={{ uri: profile.imageUrl }}
-              style={styles.avatar}
-              onError={() => setAvatarFailed(true)}
-            />
-          ) : (
-            <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: colors.secondary }]}>
-              <Text style={[styles.avatarInitials, { color: colors.primary }]}>
-                {profile.username.slice(0, 2).toUpperCase()}
-              </Text>
-            </View>
-          )}
-          {presence.online ? (
-            <View style={[styles.onlineDot, { borderColor: colors.card }]} />
-          ) : null}
-        </View>
-
-        <View style={styles.memberCopy}>
-          <View style={styles.nameRow}>
-            <Text style={[styles.name, { color: colors.foreground }]} numberOfLines={1}>
-              {profile.username}
-            </Text>
-            {profile.verified ? (
-              <Ionicons name="checkmark-circle" size={15} color="#3B82F6" />
-            ) : null}
-            <MembershipBadge type={profile.accountType} size="sm" iconOnly />
-          </View>
-
-          <View style={styles.metaRow}>
-            {presence.online ? (
-              <>
-                <View style={styles.metaOnlineDot} />
-                <Text style={styles.metaOnlineText} numberOfLines={1}>
-                  Online
-                </Text>
-                <Text style={[styles.metaDot, { color: colors.mutedForeground }]}>·</Text>
-              </>
-            ) : null}
-            <Text style={[styles.meta, { color: colors.mutedForeground }]} numberOfLines={1}>
-              {location}
-            </Text>
-          </View>
-
-          {topInterests.length > 0 ? (
-            <View style={styles.chipRow}>
-              {topInterests.map((interest) => (
-                <View
-                  key={interest}
-                  style={[
-                    styles.chip,
-                    { backgroundColor: `${colors.primary}12`, borderColor: `${colors.primary}26` },
-                  ]}
-                >
-                  <Text style={[styles.chipText, { color: colors.primary }]} numberOfLines={1}>
-                    {interest}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          ) : null}
-        </View>
-
-        {/* Rapid 1-tap Connect / Pending Pill + Management Menu (...) */}
-        <View style={styles.cardRightActions}>
-          <Pressable
-            onPress={(e) => {
-              e.stopPropagation();
-              if (pending) onCancelPending();
-              else onConnect();
-            }}
-            hitSlop={4}
-            accessibilityRole="button"
-            accessibilityLabel={
-              pending ? `Cancel pending request to ${profile.username}` : `Connect with ${profile.username}`
-            }
-            style={({ pressed }) => [
-              styles.connectBtn,
-              pending
-                ? {
-                    backgroundColor: colors.secondary,
-                    borderColor: colors.border,
-                  }
-                : {
-                    backgroundColor: colors.primary,
-                    borderColor: colors.primary,
-                  },
-              { opacity: pressed ? 0.84 : 1 },
-            ]}
-          >
-            <Ionicons
-              name={pending ? "time-outline" : "heart-outline"}
-              size={14}
-              color={pending ? colors.mutedForeground : "#FFFFFF"}
-            />
-            <Text
-              style={[
-                styles.connectBtnText,
-                { color: pending ? colors.mutedForeground : "#FFFFFF" },
-              ]}
-              numberOfLines={1}
-            >
-              {pending ? "Pending" : "Connect"}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={(e) => {
-              e.stopPropagation();
-              onOpenMenu();
-            }}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel={`More options for ${profile.username}`}
-            style={({ pressed }) => [
-              styles.moreBtn,
-              {
-                backgroundColor: colors.secondary,
-                borderColor: colors.border,
-                opacity: pressed ? 0.8 : 1,
-              },
-            ]}
-          >
-            <Ionicons name="ellipsis-horizontal" size={16} color={colors.mutedForeground} />
-          </Pressable>
-        </View>
-      </View>
     </Pressable>
   );
 }
@@ -1287,6 +1131,238 @@ const styles = StyleSheet.create({
   },
   bodyWrap: {
     paddingHorizontal: 16,
+  },
+  connectBodyWrap: {
+    paddingHorizontal: 0,
+  },
+  connectInlineBanner: {
+    marginHorizontal: 16,
+  },
+  deckSection: {
+    width: "100%",
+  },
+  swipeCard: {
+    borderRadius: 28,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+    overflow: "hidden",
+    backgroundColor: "#12131B",
+    shadowColor: "#000000",
+    shadowOpacity: 0.44,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 10,
+  },
+  swipeCardImage: {
+    width: "100%",
+    height: "100%",
+  },
+  swipeInitials: {
+    fontSize: 56,
+    fontFamily: "Inter_700Bold",
+  },
+  swipeTopScrim: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 92,
+  },
+  swipeBottomScrim: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: "62%",
+  },
+  swipeTopRow: {
+    position: "absolute",
+    top: 14,
+    left: 14,
+    right: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  swipeGlassPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(15, 16, 24, 0.54)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.24)",
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    overflow: "hidden",
+    maxWidth: "70%",
+  },
+  swipeOnlineDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: "#22C55E",
+  },
+  swipeGlassPillText: {
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  swipeTopRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  swipeMoreBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(15, 16, 24, 0.56)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.24)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  swipeBottomContent: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    bottom: 16,
+    gap: 6,
+  },
+  swipeLocationRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  swipeLocationText: {
+    flexShrink: 1,
+    color: "rgba(255, 255, 255, 0.84)",
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
+  },
+  swipeNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  swipeName: {
+    flexShrink: 1,
+    color: "#FFFFFF",
+    fontSize: 25,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.5,
+  },
+  swipeVerifiedDot: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  swipeSummary: {
+    color: "rgba(255, 255, 255, 0.78)",
+    fontSize: 13,
+    lineHeight: 18.5,
+    fontFamily: "Inter_400Regular",
+  },
+  swipeChipRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 2,
+  },
+  swipeChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+  },
+  swipeChipText: {
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  swipeActionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 8,
+  },
+  swipeCircleAction: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  swipeSkipBtn: {
+    backgroundColor: "rgba(255, 255, 255, 0.10)",
+    borderColor: "rgba(255, 255, 255, 0.18)",
+  },
+  swipeMessageBtn: {
+    backgroundColor: "rgba(255, 31, 107, 0.16)",
+    borderColor: "rgba(255, 31, 107, 0.36)",
+  },
+  swipeConnectPill: {
+    flex: 1,
+    height: 46,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    paddingHorizontal: 16,
+  },
+  swipePendingPill: {
+    backgroundColor: "rgba(255, 255, 255, 0.10)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 31, 107, 0.34)",
+  },
+  swipeConnectText: {
+    color: "#FFFFFF",
+    fontSize: 14.5,
+    fontFamily: "Inter_700Bold",
+  },
+  deckFooter: {
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    gap: 7,
+  },
+  deckIndicatorRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  deckDots: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  deckDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  deckDotActive: {
+    width: 18,
+    borderRadius: 3,
+  },
+  deckCounterText: {
+    color: "rgba(255, 255, 255, 0.56)",
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+  },
+  deckHintText: {
+    color: "rgba(255, 255, 255, 0.42)",
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    textAlign: "center",
   },
   errorBanner: {
     flexDirection: "row",

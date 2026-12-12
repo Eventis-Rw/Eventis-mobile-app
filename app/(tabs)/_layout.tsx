@@ -1,11 +1,13 @@
 import { useRequireAccount } from "@/context/AccountPromptContext";
 import { ChromeVisibilityProvider, useChromeVisibility } from "@/context/ChromeVisibilityContext";
 import { BlurView } from "expo-blur";
+import { LinearGradient } from "expo-linear-gradient";
 import { Tabs, useRouter } from "expo-router";
 import { type BottomTabBarProps } from "expo-router/tabs";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Animated,
   ColorValue,
   Modal,
@@ -27,6 +29,7 @@ import { useChat } from "@/context/ChatContext";
 import { FIND_LOVE_ENABLED } from "@/services/findLoveService";
 import { useOrganiserAccess } from "@/hooks/useOrganiserAccess";
 import { useLiveDirectory } from "@/hooks/useLiveDirectory";
+import { hapticTick } from "@/utils/haptics";
 
 const USE_NATIVE_DRIVER = Platform.OS !== "web";
 
@@ -177,12 +180,12 @@ function TabIcon({
             style={[
               styles.tabBadge,
               {
-                backgroundColor: "#38BDF8",
-                borderColor: isDark ? "#121216" : "#FFFFFF",
+                backgroundColor: colors.primary,
+                borderColor: colors.background,
               },
             ]}
           >
-            <Text style={styles.tabBadgeText}>
+            <Text style={[styles.tabBadgeText, { color: colors.primaryForeground }]}>
               {badgeCount > 99 ? "99+" : badgeCount}
             </Text>
           </View>
@@ -354,6 +357,7 @@ function FloatingPillTabBar({
   const homeDescriptor = homeRoute ? descriptors[homeRoute.key] : undefined;
   const homeOptions = homeDescriptor?.options ?? {};
   const handleCollapsedHomePress = () => {
+    hapticTick();
     showChrome();
     if (!homeRoute) return;
     const event = emitter.emit({
@@ -417,6 +421,7 @@ function FloatingPillTabBar({
                 (typeof options.title === "string" ? options.title : route.name);
 
               const handlePress = () => {
+                hapticTick();
                 const event = emitter.emit({
                   type: "tabPress",
                   target: route.key,
@@ -684,7 +689,7 @@ function TabLayoutInner() {
         <Tabs.Screen name="profile" options={HIDDEN_TAB_OPTIONS} />
       </Tabs>
 
-      {/* Become an organizer to create post modal */}
+      {/* Create / Organiser frosted bottom sheet */}
       <BlurredSheetModal
         visible={showOrganizerSheet}
         transparent
@@ -702,89 +707,174 @@ function TabLayoutInner() {
             style={[
               styles.modalSheet,
               {
-                paddingBottom: Math.max(insets.bottom, 16) + 16,
+                paddingBottom: Math.max(insets.bottom, 16) + 12,
               },
             ]}
           >
-            <View style={[styles.modalHandle, { backgroundColor: colors.border }]} />
+            <View style={styles.modalHandle} />
+
             {isRestoringOrganiser ? (
-              <Text accessibilityLiveRegion="polite" style={[styles.modalTitle, { color: colors.foreground }]}>Checking organiser access…</Text>
+              <View style={styles.sheetLoadingWrap}>
+                <ActivityIndicator size="small" color="#F5B82E" />
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={styles.sheetLoadingText}
+                >
+                  Checking organiser access…
+                </Text>
+              </View>
             ) : user?.isBusinessAccount || hasOrganiserAccess ? (
-              <>
-                <Text style={[styles.modalTitle, { color: colors.foreground }]}>Create something worth sharing</Text>
-                <Text style={[styles.modalBody, { color: colors.mutedForeground }]}>Publish an event or share a story with your audience.</Text>
-                {([
-                  { title: "Event", description: "Date, venue, event details and tickets", icon: "calendar-outline", route: "/business/create-event" },
-                  { title: "Story", description: "A photo or message that lasts 24 hours", icon: "aperture-outline", route: "/business/create-story" },
-                ] as const).map((item) => (
-                  <Pressable key={item.title} accessibilityRole="button" accessibilityLabel={`Create ${item.title.toLowerCase()}`}
-                    onPress={() => { setShowOrganizerSheet(false); router.push(item.route); }}
-                    style={({ pressed }) => [styles.modalFeatureRow, { marginTop: 12, padding: 18, backgroundColor: colors.card, borderColor: colors.border, opacity: pressed ? 0.7 : 1 }]}>
-                    <Ionicons name={item.icon} size={24} color={colors.primary} />
-                    <View style={{ flex: 1, gap: 4 }}><Text style={[styles.modalFeatureText, { color: colors.foreground }]}>{item.title}</Text><Text style={{ color: colors.mutedForeground, fontSize: 13 }}>{item.description}</Text></View>
-                    <Ionicons name="chevron-forward" size={18} color={colors.mutedForeground} />
+              <View style={styles.createSheetBody}>
+                <View style={styles.sheetHeaderRow}>
+                  <View style={styles.sheetHeaderCopy}>
+                    <Text style={styles.sheetTitle}>Create</Text>
+                    <Text style={styles.sheetSubtitle}>
+                      Choose what you want to post on Eventis
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => setShowOrganizerSheet(false)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close create menu"
+                    hitSlop={8}
+                    style={({ pressed }) => [
+                      styles.sheetCloseBtn,
+                      { opacity: pressed ? 0.65 : 1 },
+                    ]}
+                  >
+                    <Ionicons name="close" size={18} color="rgba(255, 255, 255, 0.85)" />
                   </Pressable>
-                ))}
-                <Pressable onPress={() => setShowOrganizerSheet(false)} accessibilityRole="button" style={styles.modalDismissButton}><Text style={[styles.modalDismiss, { color: colors.foreground }]}>Cancel</Text></Pressable>
-              </>
-            ) : (
-              <>
-                <View
-                  style={[
-                    styles.modalIconWrap,
-                    { backgroundColor: `${colors.primary}18`, borderColor: `${colors.primary}40` },
+                </View>
+
+                {/* Two matching side-by-side Eventis Obsidian cards */}
+                <View style={styles.createActionRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Post Event"
+                    onPress={() => {
+                      setShowOrganizerSheet(false);
+                      router.push("/business/create-event");
+                    }}
+                    style={({ pressed }) => [
+                      styles.createActionCard,
+                      {
+                        opacity: pressed ? 0.84 : 1,
+                        transform: [{ scale: pressed ? 0.975 : 1 }],
+                      },
+                    ]}
+                  >
+                    <View style={styles.createActionIconTile}>
+                      <Ionicons name="calendar-outline" size={23} color="#F5B82E" />
+                    </View>
+                    <Text style={styles.createActionTitle}>Post Event</Text>
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Post Story"
+                    onPress={() => {
+                      setShowOrganizerSheet(false);
+                      router.push("/business/create-story");
+                    }}
+                    style={({ pressed }) => [
+                      styles.createActionCard,
+                      {
+                        opacity: pressed ? 0.84 : 1,
+                        transform: [{ scale: pressed ? 0.975 : 1 }],
+                      },
+                    ]}
+                  >
+                    <View style={styles.createActionIconTile}>
+                      <Ionicons name="aperture-outline" size={23} color="#F5B82E" />
+                    </View>
+                    <Text style={styles.createActionTitle}>Post Story</Text>
+                  </Pressable>
+                </View>
+
+                {/* Full rounded button: View my Dashboard */}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="View my Dashboard"
+                  onPress={() => {
+                    setShowOrganizerSheet(false);
+                    router.push("/business/(portal)/dashboard" as any);
+                  }}
+                  style={({ pressed }) => [
+                    styles.dashboardBtn,
+                    {
+                      opacity: pressed ? 0.84 : 1,
+                      transform: [{ scale: pressed ? 0.985 : 1 }],
+                    },
                   ]}
                 >
-                  <Ionicons name="briefcase-outline" size={28} color={colors.primary} />
+                  <Ionicons
+                    name="stats-chart-outline"
+                    size={17}
+                    color="#F5B82E"
+                  />
+                  <Text style={styles.dashboardBtnText}>View my Dashboard</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={styles.createSheetBody}>
+                <View style={styles.sheetHeaderRow}>
+                  <View style={styles.sheetHeaderCopy}>
+                    <Text style={styles.sheetTitle}>Become an organiser</Text>
+                    <Text style={styles.sheetSubtitle}>
+                      Publish events, sell tickets &amp; grow your audience
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => setShowOrganizerSheet(false)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close modal"
+                    hitSlop={8}
+                    style={({ pressed }) => [
+                      styles.sheetCloseBtn,
+                      { opacity: pressed ? 0.65 : 1 },
+                    ]}
+                  >
+                    <Ionicons name="close" size={18} color="rgba(255, 255, 255, 0.85)" />
+                  </Pressable>
                 </View>
-                <Text style={[styles.modalEyebrow, { color: colors.primary }]}>ORGANISER ONBOARDING</Text>
-                <Text style={[styles.modalTitle, { color: colors.foreground }]}>
-                  Become an organiser
-                </Text>
-                <Text style={[styles.modalBody, { color: colors.mutedForeground }]}>
-                  Set up your organiser workspace to publish events, sell tickets, and share stories with attendees across Rwanda.
-                </Text>
-                <View style={styles.modalFeatures}>
+
+                <View style={styles.onboardGroup}>
                   {[
-                    "1. Submit your organiser application",
-                    "2. Choose your subscription package",
-                    "3. Set up your organisation profile",
-                  ].map((f) => (
+                    { num: "01", label: "Submit your organiser details" },
+                    { num: "02", label: "Choose a subscription plan" },
+                    { num: "03", label: "Publish events and share stories" },
+                  ].map((step, index) => (
                     <View
-                      key={f}
+                      key={step.num}
                       style={[
-                        styles.modalFeatureRow,
-                        { backgroundColor: colors.card, borderColor: colors.border },
+                        styles.onboardRow,
+                        index > 0 && styles.onboardRowBorder,
                       ]}
                     >
-                      <View
-                        style={[styles.modalCheck, { backgroundColor: `${colors.primary}24` }]}
-                      >
-                        <Ionicons name="checkmark" size={14} color={colors.primary} />
-                      </View>
-                      <Text style={[styles.modalFeatureText, { color: colors.foreground }]}>{f}</Text>
+                      <Text style={styles.onboardStepIndex}>{step.num}</Text>
+                      <Text style={styles.onboardStepLabel}>{step.label}</Text>
                     </View>
                   ))}
                 </View>
+
                 <Pressable
-                  style={[styles.modalCta, { backgroundColor: colors.primary }]}
                   onPress={() => {
                     setShowOrganizerSheet(false);
                     openOrganiserFlow();
                   }}
                   accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.onboardCta,
+                    {
+                      opacity: pressed ? 0.88 : 1,
+                      transform: [{ scale: pressed ? 0.985 : 1 }],
+                    },
+                  ]}
                 >
-                  <Text style={styles.modalCtaText}>Start application</Text>
-                  <Ionicons name="arrow-forward" size={18} color="#fff" />
+                  <Text style={styles.onboardCtaText}>Start application</Text>
+                  <Ionicons name="arrow-forward" size={17} color="#141108" />
                 </Pressable>
-                <Pressable
-                  onPress={() => setShowOrganizerSheet(false)}
-                  accessibilityRole="button"
-                  style={styles.modalDismissButton}
-                >
-                  <Text style={[styles.modalDismiss, { color: colors.foreground }]}>Maybe later</Text>
-                </Pressable>
-              </>
+              </View>
             )}
           </BlurredSheetSurface>
         </View>
@@ -922,7 +1012,7 @@ const styles = StyleSheet.create({
     minWidth: 17,
     height: 17,
     borderRadius: 8.5,
-    backgroundColor: "#38BDF8",
+    backgroundColor: "#F5B82E",
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 4,
@@ -998,7 +1088,7 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.50)",
+    backgroundColor: "rgba(0, 0, 0, 0.56)",
     justifyContent: "flex-end",
   },
   modalSheet: {
@@ -1006,98 +1096,173 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 28,
     borderWidth: 1,
     borderBottomWidth: 0,
-    paddingHorizontal: 22,
-    paddingTop: 12,
-    alignItems: "center",
-    gap: 10,
+    paddingHorizontal: 20,
+    paddingTop: 10,
     elevation: 24,
     shadowColor: "#000000",
-    shadowOpacity: 0.35,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: -8 },
+    shadowOpacity: 0.42,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: -10 },
   },
   modalHandle: {
-    width: 40,
+    alignSelf: "center",
+    width: 38,
     height: 4,
-    borderRadius: 2,
-    marginBottom: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.22)",
+    marginBottom: 16,
   },
-  modalIconWrap: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    borderWidth: 1,
+  sheetLoadingWrap: {
+    paddingVertical: 32,
     alignItems: "center",
     justifyContent: "center",
-    marginTop: 4,
+    gap: 10,
   },
-  modalEyebrow: {
-    fontSize: 11,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: 1,
-    marginTop: 2,
+  sheetLoadingText: {
+    color: "#E4E4E7",
+    fontSize: 14,
+    fontFamily: "Inter_500Medium",
   },
-  modalTitle: {
-    fontSize: 20,
+  createSheetBody: {
+    width: "100%",
+    gap: 12,
+  },
+  sheetHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    marginBottom: 4,
+  },
+  sheetHeaderCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  sheetTitle: {
+    color: "#FFFFFF",
+    fontSize: 21,
     fontFamily: "Inter_700Bold",
-    textAlign: "center",
+    letterSpacing: -0.4,
     lineHeight: 26,
   },
-  modalBody: {
+  sheetSubtitle: {
+    color: "#9CA3AF",
     fontSize: 13,
     fontFamily: "Inter_400Regular",
-    textAlign: "center",
-    lineHeight: 19,
-    paddingHorizontal: 8,
+    lineHeight: 18,
   },
-  modalFeatures: {
-    width: "100%",
-    gap: 8,
-    marginTop: 4,
-  },
-  modalFeatureRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  modalCheck: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+  sheetCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.12)",
     alignItems: "center",
     justifyContent: "center",
   },
-  modalFeatureText: {
-    fontSize: 13,
-    fontFamily: "Inter_500Medium",
+  createActionRow: {
+    width: "100%",
+    flexDirection: "row",
+    gap: 12,
+  },
+  createActionCard: {
     flex: 1,
-  },
-  modalCta: {
-    width: "100%",
-    flexDirection: "row",
+    minWidth: 0,
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    paddingVertical: 14,
-    borderRadius: 26,
-    marginTop: 6,
+    gap: 12,
+    paddingVertical: 22,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    backgroundColor: "rgba(21, 21, 25, 0.90)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.10)",
   },
-  modalCtaText: {
+  createActionIconTile: {
+    width: 48,
+    height: 48,
+    borderRadius: 15,
+    backgroundColor: "rgba(245, 184, 46, 0.13)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.28)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  createActionTitle: {
     color: "#FFFFFF",
     fontSize: 15,
     fontFamily: "Inter_600SemiBold",
+    letterSpacing: -0.15,
+    textAlign: "center",
   },
-  modalOr: { borderTopWidth: StyleSheet.hairlineWidth, marginVertical: 18 },
-  modalDismissButton: {
-    paddingVertical: 8,
+  dashboardBtn: {
+    width: "100%",
+    height: 48,
+    borderRadius: 999,
+    marginTop: 4,
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
   },
-  modalDismiss: {
-    fontSize: 13,
+  dashboardBtnText: {
+    color: "#FFFFFF",
+    fontSize: 14.5,
+    fontFamily: "Inter_600SemiBold",
+    letterSpacing: -0.1,
+  },
+  onboardGroup: {
+    width: "100%",
+    borderRadius: 18,
+    backgroundColor: "rgba(21, 21, 25, 0.88)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.09)",
+    overflow: "hidden",
+    marginTop: 2,
+  },
+  onboardRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  onboardRowBorder: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255, 255, 255, 0.08)",
+  },
+  onboardStepIndex: {
+    color: "#F5B82E",
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
+    fontVariant: ["tabular-nums"],
+  },
+  onboardStepLabel: {
+    flex: 1,
+    color: "#F4F4F5",
+    fontSize: 14,
     fontFamily: "Inter_500Medium",
+  },
+  onboardCta: {
+    width: "100%",
+    height: 50,
+    borderRadius: 999,
+    backgroundColor: "#F5B82E",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 4,
+  },
+  onboardCtaText: {
+    color: "#141108",
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
   },
 });
 

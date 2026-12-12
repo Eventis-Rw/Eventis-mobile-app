@@ -177,15 +177,27 @@ export function ChatDatePicker({
               styles.countdownPill,
               {
                 backgroundColor: countdown.isPast
-                  ? "rgba(220, 38, 38, 0.12)"
-                  : "rgba(13, 148, 136, 0.14)",
+                  ? colors.isDark
+                    ? "rgba(248, 113, 113, 0.18)"
+                    : "rgba(220, 38, 38, 0.12)"
+                  : colors.isDark
+                    ? "rgba(45, 212, 191, 0.16)"
+                    : "rgba(13, 148, 136, 0.14)",
               },
             ]}
           >
             <Text
               style={[
                 styles.countdownPillText,
-                { color: countdown.isPast ? "#DC2626" : "#0D9488" },
+                {
+                  color: countdown.isPast
+                    ? colors.isDark
+                      ? "#FCA5A5"
+                      : "#DC2626"
+                    : colors.isDark
+                      ? "#2DD4BF"
+                      : "#0D9488",
+                },
               ]}
             >
               {countdown.countdownLabel}
@@ -328,7 +340,7 @@ export function ChatDatePicker({
                         styles.dayText,
                         {
                           color: isSelected
-                            ? "#FFFFFF"
+                            ? colors.primaryForeground
                             : isToday
                               ? colors.primary
                               : colors.foreground,

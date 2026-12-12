@@ -1,13 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback } from "react";
-import { Pressable, StyleSheet, Text } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
 } from "react-native-reanimated";
 
-import { useTheme } from "@/context/ThemeContext";
+import { useColors } from "@/hooks/useColors";
 
 interface CategoryPillProps {
   category: string;
@@ -19,6 +19,7 @@ const CATEGORY_ICONS: Record<
   string,
   { active: keyof typeof Ionicons.glyphMap; inactive: keyof typeof Ionicons.glyphMap }
 > = {
+  All: { active: "apps", inactive: "apps-outline" },
   Music: { active: "musical-notes", inactive: "musical-notes-outline" },
   Sports: { active: "football", inactive: "football-outline" },
   Business: { active: "briefcase", inactive: "briefcase-outline" },
@@ -32,108 +33,84 @@ const CATEGORY_ICONS: Record<
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export function CategoryPill({ category, isSelected, onPress }: CategoryPillProps) {
-  const { scheme } = useTheme();
-  const isDark = scheme === "dark";
+  const colors = useColors();
   const scale = useSharedValue(1);
-  const iconSpec = CATEGORY_ICONS[category];
+  const iconSpec = CATEGORY_ICONS[category] ?? {
+    active: "sparkles",
+    inactive: "sparkles-outline",
+  };
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
   }));
 
   const handlePressIn = useCallback(() => {
-    scale.value = withSpring(0.94, { damping: 16, stiffness: 320 });
+    scale.value = withSpring(0.92, { damping: 16, stiffness: 320 });
   }, [scale]);
 
   const handlePressOut = useCallback(() => {
     scale.value = withSpring(1, { damping: 16, stiffness: 320 });
   }, [scale]);
 
-  const bgColor = isSelected
-    ? isDark
-      ? "#FFFFFF"
-      : "#0A1022"
-    : isDark
-      ? "rgba(255, 255, 255, 0.08)"
-      : "rgba(10, 16, 34, 0.05)";
-
-  const borderColor = isSelected
-    ? isDark
-      ? "#FFFFFF"
-      : "#0A1022"
-    : isDark
-      ? "rgba(255, 255, 255, 0.12)"
-      : "rgba(10, 16, 34, 0.09)";
-
-  const labelColor = isSelected
-    ? isDark
-      ? "#09090B"
-      : "#FFFFFF"
-    : isDark
-      ? "rgba(255, 255, 255, 0.84)"
-      : "#1E293B";
-
-  const iconColor = isSelected
-    ? labelColor
-    : isDark
-      ? "rgba(255, 255, 255, 0.64)"
-      : "#475569";
+  const iconColor = isSelected ? colors.primary : "rgba(255, 255, 255, 0.62)";
+  const labelColor = isSelected ? colors.primary : "rgba(255, 255, 255, 0.64)";
 
   return (
     <AnimatedPressable
       accessibilityRole="button"
       accessibilityState={{ selected: isSelected }}
-      style={[
-        styles.pill,
-        animatedStyle,
-        {
-          backgroundColor: bgColor,
-          borderColor,
-        },
-      ]}
+      style={[styles.item, animatedStyle]}
       onPress={() => onPress(category)}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
     >
-      {iconSpec ? (
-        <Ionicons
-          name={isSelected ? iconSpec.active : iconSpec.inactive}
-          size={14}
-          color={iconColor}
-        />
-      ) : null}
+      <Ionicons
+        name={isSelected ? iconSpec.active : iconSpec.inactive}
+        size={25}
+        color={iconColor}
+      />
       <Text
         numberOfLines={1}
         style={[
-          styles.text,
+          styles.label,
           {
             color: labelColor,
-            fontFamily: isSelected ? "Inter_600SemiBold" : "Inter_500Medium",
+            fontFamily: isSelected ? "Inter_700Bold" : "Inter_500Medium",
           },
         ]}
       >
         {category}
       </Text>
+      <View
+        style={[
+          styles.activeBar,
+          { backgroundColor: isSelected ? colors.primary : "transparent" },
+        ]}
+      />
     </AnimatedPressable>
   );
 }
 
 const styles = StyleSheet.create({
-  pill: {
-    height: 36,
-    flexShrink: 0,
-    flexDirection: "row",
+  item: {
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
-    paddingHorizontal: 14,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginRight: 8,
+    minWidth: 58,
+    paddingHorizontal: 6,
+    paddingTop: 2,
+    marginRight: 10,
+    gap: 5,
   },
-  text: {
-    fontSize: 13,
+  label: {
+    fontSize: 11.5,
+    lineHeight: 15,
     letterSpacing: -0.1,
-    lineHeight: 16,
+    textAlign: "center",
+  },
+  activeBar: {
+    width: 20,
+    height: 2.5,
+    borderRadius: 999,
+    marginTop: 1,
   },
 });

@@ -578,7 +578,7 @@ export function LiveRoomView({
                   onPress={sendMessage}
                   style={ui.send}
                 >
-                  <Ionicons name="arrow-up" size={20} color="#FFF" />
+                  <Ionicons name="send" size={15} color="#141108" style={{ marginLeft: 1.5 }} />
                 </Pressable>
               ) : null}
             </View>
@@ -1232,9 +1232,9 @@ const ui = StyleSheet.create({
     flex: 1,
     minHeight: 44,
     borderRadius: 24,
-    backgroundColor: "#11182780",
-    borderWidth: 1,
-    borderColor: "#FFFFFF30",
+    backgroundColor: "rgba(21, 21, 25, 0.72)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.18)",
     flexDirection: "row",
     alignItems: "center",
     paddingRight: 4,
@@ -1253,7 +1253,7 @@ const ui = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: "#0284C7",
+    backgroundColor: "#F5B82E",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1261,7 +1261,7 @@ const ui = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: "#111827E6",
+    backgroundColor: "rgba(21, 21, 25, 0.90)",
     borderRadius: 12,
     padding: 11,
   },
@@ -1277,7 +1277,9 @@ const ui = StyleSheet.create({
     alignItems: "center",
     alignSelf: "flex-start",
     maxWidth: "100%",
-    backgroundColor: "#080D19B3",
+    backgroundColor: "rgba(8, 8, 10, 0.72)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.28)",
     gap: 7,
     paddingVertical: 8,
     paddingHorizontal: 10,
@@ -1290,7 +1292,9 @@ const ui = StyleSheet.create({
     flexShrink: 1,
   },
   invite: {
-    backgroundColor: "#111827E6",
+    backgroundColor: "rgba(21, 21, 25, 0.92)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.12)",
     borderRadius: 15,
     padding: 12,
     gap: 10,

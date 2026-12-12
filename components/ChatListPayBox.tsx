@@ -96,12 +96,19 @@ export function ChatListPayBox({
 
   const formattedAmt =
     amount && amount > 0 ? formatListAmount(amount, currency) : "";
+  const positiveInk = colors.isDark ? "#4ADE80" : "#15803D";
+  const positiveBg = colors.isDark
+    ? "rgba(34, 197, 94, 0.18)"
+    : "rgba(22, 163, 74, 0.14)";
+  const surfaceBg = colors.isDark
+    ? "rgba(255, 255, 255, 0.04)"
+    : colors.card;
 
   return (
     <View
       style={[
         styles.card,
-        { backgroundColor: colors.background, borderColor: colors.border },
+        { backgroundColor: surfaceBg, borderColor: colors.border },
       ]}
     >
       {/* Compact Receiver Header */}
@@ -256,21 +263,19 @@ export function ChatListPayBox({
                 style={[
                   styles.copyChip,
                   {
-                    backgroundColor: isCopied
-                      ? "rgba(22, 163, 74, 0.14)"
-                      : colors.secondary,
+                    backgroundColor: isCopied ? positiveBg : colors.secondary,
                   },
                 ]}
               >
                 <Ionicons
                   name={isCopied ? "checkmark" : "copy-outline"}
                   size={12}
-                  color={isCopied ? "#15803D" : colors.foreground}
+                  color={isCopied ? positiveInk : colors.foreground}
                 />
                 <Text
                   style={[
                     styles.copyChipText,
-                    { color: isCopied ? "#15803D" : colors.foreground },
+                    { color: isCopied ? positiveInk : colors.foreground },
                   ]}
                 >
                   {isCopied ? "Copied" : "Copy"}
@@ -302,9 +307,14 @@ export function ChatListPayBox({
           <Ionicons
             name={selected.ussdCode ? "call-outline" : "copy-outline"}
             size={16}
-            color="#FFFFFF"
+            color={colors.primaryForeground}
           />
-          <Text style={styles.primaryBtnText}>
+          <Text
+            style={[
+              styles.primaryBtnText,
+              { color: colors.primaryForeground },
+            ]}
+          >
             {selected.ussdCode
               ? selected.viaEkash
                 ? `Pay via ${selected.title} eKash${formattedAmt ? ` (${formattedAmt})` : ""}`
@@ -415,15 +425,14 @@ const styles = StyleSheet.create({
   primaryBtn: {
     marginHorizontal: 11,
     marginBottom: 11,
-    height: 42,
-    borderRadius: 11,
+    height: 44,
+    borderRadius: 999,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 7,
   },
   primaryBtnText: {
-    color: "#FFFFFF",
     fontSize: 13.5,
     fontFamily: "Inter_700Bold",
   },

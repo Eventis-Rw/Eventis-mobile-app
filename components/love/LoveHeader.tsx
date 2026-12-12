@@ -42,18 +42,25 @@ export function LoveHeader({ title, right, showExit = true }: { title: string; r
         <Pressable
           onPress={exit}
           hitSlop={8}
-          style={[styles.exit, { backgroundColor: colors.card, borderColor: colors.border }]}
+          style={({ pressed }) => [
+            styles.exit,
+            {
+              backgroundColor: "rgba(255, 255, 255, 0.07)",
+              borderColor: "rgba(255, 255, 255, 0.12)",
+              opacity: pressed ? 0.78 : 1,
+            },
+          ]}
           accessibilityRole="button"
           accessibilityLabel="Back to Eventis"
         >
-          <Ionicons name="chevron-back" size={18} color={colors.foreground} />
+          <Ionicons name="chevron-back" size={17} color={colors.foreground} />
           <Text style={[styles.exitText, { color: colors.foreground }]}>Eventis</Text>
         </Pressable>
       ) : (
         <View style={styles.right} />
       )}
       <View style={styles.titleWrap}>
-        <Ionicons name="heart" size={18} color={colors.primary} />
+        <Ionicons name="heart" size={17} color={colors.primary} />
         <Text style={[styles.title, { color: colors.foreground }]} numberOfLines={1}>{title}</Text>
       </View>
       <View style={styles.right}>{right}</View>

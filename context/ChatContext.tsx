@@ -62,6 +62,14 @@ import {
   type ChatActivityEntry,
   type ChatActivityKind,
 } from "@/utils/chatActivity";
+import {
+  composeAwayReplyText,
+  getCachedAwayReplySettings,
+  hasAwayRepliedInSession,
+  markAwayRepliedInSession,
+  syncAwayReplyFromServer,
+  unmarkAwayRepliedInSession,
+} from "@/utils/chatAwayReply";
 import { stripRichMessageTags } from "@/utils/chatRichMessages";
 import { stripGroupCallTag } from "@/utils/groupCallInvite";
 import {
@@ -99,15 +107,30 @@ interface IncomingContactJoined {
 
 interface IncomingRealtimeActivity {
   conversationId?: string;
+  chatId?: string;
+  roomId?: string;
   userId?: string;
   senderId?: string;
+  actorId?: string;
   userName?: string;
   senderName?: string;
+  actorName?: string;
+  displayName?: string;
   name?: string;
+  user?: {
+    id?: string;
+    name?: string;
+    displayName?: string;
+    username?: string;
+  } | null;
   activity?: string | null;
   type?: string | null;
+  state?: string | null;
+  status?: string | null;
+  mediaType?: string | null;
   isTyping?: boolean;
   isRecording?: boolean;
+  isRecordingVideo?: boolean;
   active?: boolean;
 }
 
@@ -225,6 +248,7 @@ interface ChatContextValue {
   simulateIncoming: (conversationId: string) => Promise<void>;
   typingConversationId: string | null;
   activityByConversation: Record<string, ChatActivityEntry[]>;
+  getActivityEntries: (conversationId: string) => ChatActivityEntry[];
   getActivityHint: (
     conversationId: string,
     isGroup?: boolean,
@@ -381,6 +405,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const contactsRef = useRef<ChatContact[]>(contacts);
   const notificationsCtx = useNotificationsOptional();
   useEffect(() => {
+    if (user && !user.isDemo) {
+      void syncAwayReplyFromServer();
+    }
+  }, [user?.id, user?.isDemo]);
+  useEffect(() => {
     conversationsRef.current = conversations;
   }, [conversations]);
   useEffect(() => {
@@ -438,6 +467,33 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         }));
       });
       setAllMessages(snapshot.messages);
+
+      // Catch-up Away auto-reply for any unread 1-on-1 messages that arrived
+      // while the app was offline/backgrounded during an active Away session.
+      const away = getCachedAwayReplySettings();
+      const awayText = composeAwayReplyText(away);
+      if (away.enabled && away.enabledAt > 0 && awayText) {
+        const contactMap = new Map(snapshot.contacts.map((c) => [c.id, c]));
+        for (const item of snapshot.conversations) {
+          if (
+            item.isGroup ||
+            item.unreadCount <= 0 ||
+            item.lastMessageStatus !== undefined ||
+            activeConversation.current === item.id ||
+            hasAwayRepliedInSession(item.id, away.sessionId)
+          ) {
+            continue;
+          }
+          const peer = contactMap.get(item.contactId);
+          if (peer?.blocked) continue;
+          const lastAt = item.lastMessageAt ? Date.parse(item.lastMessageAt) : 0;
+          if (!Number.isFinite(lastAt) || lastAt < away.enabledAt) continue;
+          markAwayRepliedInSession(item.id, away.sessionId);
+          void source
+            .sendMessage(item.id, awayText)
+            .catch(() => unmarkAwayRepliedInSession(item.id));
+        }
+      }
       return true;
     } catch (cause) {
       if (source !== serviceRef.current) return true;
@@ -867,16 +923,41 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   );
   const deleteMessage = useCallback(
     async (conversationId: string, messageId: string) => {
-      const existing = (messagesByConversation[conversationId] ?? []).find(
-        (m) => m.id === messageId,
-      );
-      if (existing && !canDeleteForEveryone(existing.sentAt)) {
-        throw new Error("Messages can only be deleted for everyone within 1 hour of sending.");
-      }
       await serviceRef.current.deleteMessage(conversationId, messageId);
-      await Promise.all([loadMessages(conversationId), refresh()]);
+      const markDeleted = (items: ChatMessage[]) =>
+        items.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                deleted: true,
+                text: "",
+                editedAt: undefined,
+                forwarded: undefined,
+                reactions: [],
+                replyTo: undefined,
+                storyReply: undefined,
+                callInfo: undefined,
+                poll: undefined,
+                list: undefined,
+                imageUri: undefined,
+                videoUri: undefined,
+                audioUri: undefined,
+                fileUri: undefined,
+                attachmentName: undefined,
+                attachmentMimeType: undefined,
+                attachmentDeferred: undefined,
+                attachmentError: undefined,
+              }
+            : m,
+        );
+      setAllMessages(markDeleted);
+      setMessagesByConversation((current) => ({
+        ...current,
+        [conversationId]: markDeleted(current[conversationId] ?? []),
+      }));
+      await Promise.all([loadMessages(conversationId), refresh()]).catch(() => undefined);
     },
-    [loadMessages, messagesByConversation, refresh],
+    [loadMessages, refresh],
   );
   const deleteMessageForMe = useCallback(
     async (conversationId: string, messageId: string) => {
@@ -1319,13 +1400,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       if (!socket?.connected) return;
       const now = Date.now();
       const prev = lastActivityEmitRef.current;
-      // Throttle identical active heartbeats to once every 2.2s; stop events always send immediately.
+      // Throttle identical active heartbeats to once every 2.0s; state changes and stop events always send immediately.
       if (
         kind !== null &&
         prev &&
         prev.conversationId === conversationId &&
         prev.kind === kind &&
-        now - prev.at < 2200
+        now - prev.at < 2000
       ) {
         return;
       }
@@ -1336,26 +1417,100 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       ) {
         return;
       }
+      const previousKind = prev?.conversationId === conversationId ? prev.kind : null;
       lastActivityEmitRef.current = { conversationId, kind, at: now };
-      const payload = {
+      const actorMeta = {
         conversationId,
+        ...(user?.id ? { userId: user.id, senderId: user.id } : {}),
+        ...(user?.username ? { userName: user.username, displayName: user.username, name: user.username } : {}),
+      };
+      const payload = {
+        ...actorMeta,
         activity: kind,
+        type: kind,
         isTyping: kind === "typing",
-        isRecording: kind === "recording",
+        isRecording: kind === "recording" || kind === "recording_video",
+        isRecordingVideo: kind === "recording_video",
+        mediaType:
+          kind === "recording_video"
+            ? "video"
+            : kind === "recording"
+              ? "audio"
+              : null,
         active: kind !== null,
       };
       socket.emit("chat:activity", payload);
-      if (kind === "recording") {
-        socket.emit("chat:recording", { conversationId, isRecording: true, activity: "recording" });
-        socket.emit("chat:typing", { conversationId, isTyping: true, isRecording: true, activity: "recording" });
+      if (kind === "recording_video") {
+        if (previousKind === "typing") {
+          socket.emit("chat:typing:stop", { ...actorMeta, isTyping: false, activity: null });
+        }
+        if (previousKind === "recording") {
+          socket.emit("chat:recording:stop", { ...actorMeta, isRecording: false, activity: null });
+        }
+        const videoPayload = {
+          ...actorMeta,
+          activity: "recording_video",
+          isRecording: true,
+          isRecordingVideo: true,
+          mediaType: "video",
+          active: true,
+        };
+        socket.emit("chat:recording_video", videoPayload);
+        socket.emit("chat:recording:start", videoPayload);
+      } else if (kind === "recording") {
+        if (previousKind === "typing") {
+          socket.emit("chat:typing:stop", { ...actorMeta, isTyping: false, activity: null });
+        }
+        socket.emit("chat:recording", {
+          ...actorMeta,
+          isRecording: true,
+          isRecordingVideo: false,
+          mediaType: "audio",
+          active: true,
+          activity: "recording",
+        });
+        socket.emit("chat:recording:start", {
+          ...actorMeta,
+          isRecording: true,
+          isRecordingVideo: false,
+          mediaType: "audio",
+          active: true,
+          activity: "recording",
+        });
       } else if (kind === "typing") {
-        socket.emit("chat:typing", { conversationId, isTyping: true, isRecording: false, activity: "typing" });
+        if (previousKind === "recording" || previousKind === "recording_video") {
+          socket.emit("chat:recording:stop", {
+            ...actorMeta,
+            isRecording: false,
+            isRecordingVideo: false,
+            activity: null,
+          });
+        }
+        socket.emit("chat:typing", {
+          ...actorMeta,
+          isTyping: true,
+          isRecording: false,
+          isRecordingVideo: false,
+          active: true,
+          activity: "typing",
+        });
+        socket.emit("chat:typing:start", {
+          ...actorMeta,
+          isTyping: true,
+          isRecording: false,
+          isRecordingVideo: false,
+          active: true,
+          activity: "typing",
+        });
       } else {
-        socket.emit("chat:typing", { conversationId, isTyping: false, isRecording: false, activity: null });
-        socket.emit("chat:recording", { conversationId, isRecording: false, activity: null });
+        socket.emit("chat:typing", { ...actorMeta, isTyping: false, isRecording: false, isRecordingVideo: false, active: false, activity: null });
+        socket.emit("chat:typing:stop", { ...actorMeta, isTyping: false, active: false, activity: null });
+        socket.emit("chat:recording", { ...actorMeta, isRecording: false, isRecordingVideo: false, active: false, activity: null });
+        socket.emit("chat:recording_video", { ...actorMeta, isRecording: false, isRecordingVideo: false, active: false, activity: null });
+        socket.emit("chat:recording:stop", { ...actorMeta, isRecording: false, isRecordingVideo: false, active: false, activity: null });
       }
     },
-    [isDemoMode],
+    [isDemoMode, user?.id, user?.username],
   );
 
   // Automatically clear stale typing/recording hints if a peer disconnects mid-activity.
@@ -1466,6 +1621,33 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               }));
             }
           }
+
+          // Away quick-reply auto-responder (runs when Away mode is enabled in Chat Settings)
+          if (!parseGroupCallInvite(payload.content)) {
+            const away = getCachedAwayReplySettings();
+            const awayText = composeAwayReplyText(away);
+            if (away.enabled && awayText) {
+              const convo = conversationsRef.current.find(
+                (c) => c.id === conversationId,
+              );
+              const isGroup = convo?.isGroup === true;
+              const senderContact = payload.senderId
+                ? contactsRef.current.find((c) => c.id === payload.senderId)
+                : undefined;
+              const isBlocked = Boolean(senderContact?.blocked);
+              if (!isBlocked && !isGroup) {
+                if (!hasAwayRepliedInSession(conversationId, away.sessionId)) {
+                  markAwayRepliedInSession(conversationId, away.sessionId);
+                  void serviceRef.current
+                    .sendMessage(conversationId, awayText)
+                    .then(() => sync())
+                    .catch(() => {
+                      unmarkAwayRepliedInSession(conversationId);
+                    });
+                }
+              }
+            }
+          }
         }
       }
 
@@ -1484,27 +1666,52 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         forcedKind?: ChatActivityKind | null,
       ) => {
         if (cancelled) return;
-        const conversationId = raw?.conversationId;
-        const actorId = raw?.userId ?? raw?.senderId;
+        const conversationId = raw?.conversationId ?? raw?.chatId ?? raw?.roomId;
+        const actorId = raw?.userId ?? raw?.senderId ?? raw?.actorId ?? raw?.user?.id;
         if (!conversationId || !actorId || actorId === user.id) return;
         const actorName =
           raw.userName?.trim() ||
           raw.senderName?.trim() ||
+          raw.actorName?.trim() ||
+          raw.displayName?.trim() ||
           raw.name?.trim() ||
+          raw.user?.displayName?.trim() ||
+          raw.user?.name?.trim() ||
+          raw.user?.username?.trim() ||
           undefined;
+
+        const normalizedToken = String(
+          raw.activity ?? raw.type ?? raw.state ?? raw.status ?? "",
+        )
+          .trim()
+          .toLowerCase();
+        const normalizedMedia = String(raw.mediaType ?? "").trim().toLowerCase();
+        const isVideoRecording =
+          normalizedToken === "recording_video" ||
+          normalizedToken === "recording-video" ||
+          normalizedToken === "video" ||
+          normalizedToken === "video_note" ||
+          normalizedMedia === "video" ||
+          raw.isRecordingVideo === true;
 
         let nextKind: ChatActivityKind | null = null;
         if (forcedKind !== undefined) {
-          nextKind = forcedKind;
+          nextKind =
+            forcedKind === "recording" && isVideoRecording
+              ? "recording_video"
+              : forcedKind;
+        } else if (isVideoRecording) {
+          nextKind = "recording_video";
         } else if (
-          raw.activity === "recording" ||
-          raw.type === "recording" ||
+          normalizedToken === "recording" ||
+          normalizedToken === "recording_audio" ||
+          normalizedToken === "voice" ||
+          normalizedToken === "audio" ||
           raw.isRecording === true
         ) {
           nextKind = "recording";
         } else if (
-          raw.activity === "typing" ||
-          raw.type === "typing" ||
+          normalizedToken === "typing" ||
           raw.isTyping === true ||
           raw.active === true
         ) {
@@ -1620,11 +1827,55 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       );
       client.on("chat:activity", (raw: IncomingRealtimeActivity) => applyActivityEvent(raw));
       client.on("chat:typing", (raw: IncomingRealtimeActivity) => applyActivityEvent(raw));
+      client.on("chat:user:typing", (raw: IncomingRealtimeActivity) => applyActivityEvent(raw));
+      client.on("typing", (raw: IncomingRealtimeActivity) => applyActivityEvent(raw));
       client.on("chat:recording", (raw: IncomingRealtimeActivity) =>
         applyActivityEvent(raw, raw?.isRecording === false || raw?.active === false ? null : "recording"),
       );
+      client.on("chat:user:recording", (raw: IncomingRealtimeActivity) =>
+        applyActivityEvent(raw, raw?.isRecording === false || raw?.active === false ? null : "recording"),
+      );
+      client.on("chat:recording_video", (raw: IncomingRealtimeActivity) =>
+        applyActivityEvent(
+          raw,
+          raw?.isRecordingVideo === false || raw?.isRecording === false || raw?.active === false
+            ? null
+            : "recording_video",
+        ),
+      );
+      client.on("chat:user:recording_video", (raw: IncomingRealtimeActivity) =>
+        applyActivityEvent(
+          raw,
+          raw?.isRecordingVideo === false || raw?.isRecording === false || raw?.active === false
+            ? null
+            : "recording_video",
+        ),
+      );
+      client.on("chat:video:recording", (raw: IncomingRealtimeActivity) =>
+        applyActivityEvent(
+          raw,
+          raw?.isRecordingVideo === false || raw?.isRecording === false || raw?.active === false
+            ? null
+            : "recording_video",
+        ),
+      );
+      client.on("chat:recording:video", (raw: IncomingRealtimeActivity) =>
+        applyActivityEvent(
+          raw,
+          raw?.isRecordingVideo === false || raw?.isRecording === false || raw?.active === false
+            ? null
+            : "recording_video",
+        ),
+      );
       client.on("chat:typing:start", (raw: IncomingRealtimeActivity) =>
-        applyActivityEvent(raw, raw?.activity === "recording" || raw?.isRecording ? "recording" : "typing"),
+        applyActivityEvent(
+          raw,
+          raw?.activity === "recording_video" || raw?.isRecordingVideo
+            ? "recording_video"
+            : raw?.activity === "recording" || raw?.isRecording
+              ? "recording"
+              : "typing",
+        ),
       );
       client.on("chat:typing:stop", (raw: IncomingRealtimeActivity) =>
         applyActivityEvent(raw, null),
@@ -1677,6 +1928,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [realtimeActive, user?.id, refresh, router]);
+
+  const getActivityEntries = useCallback(
+    (conversationId: string): ChatActivityEntry[] => {
+      if (!conversationId) return [];
+      return activityByConversation[conversationId] ?? [];
+    },
+    [activityByConversation],
+  );
 
   const getActivityHint = useCallback(
     (conversationId: string, isGroup?: boolean) => {
@@ -1738,6 +1997,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       simulateIncoming,
       typingConversationId,
       activityByConversation,
+      getActivityEntries,
       getActivityHint,
       setChatActivity,
       notification,
@@ -1810,6 +2070,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       simulateIncoming,
       typingConversationId,
       activityByConversation,
+      getActivityEntries,
       getActivityHint,
       setChatActivity,
       notification,
