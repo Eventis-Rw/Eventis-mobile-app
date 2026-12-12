@@ -53,8 +53,14 @@ export interface PublisherEventInput {
   capacity: number;
   isPaid: boolean;
   price: number;
-  /** Organiser's payment site; required for paid events (customers pay there). */
+  /** Organiser's payment site; required for external paid ticketing. */
   websiteUrl?: string;
+  /** Luma-style in-app ticketing mode (defaults to external when omitted for legacy callers). */
+  ticketingMode?: "in_app" | "external";
+  /** Optional 1-tap Free RSVP with QR pass. */
+  rsvpEnabled?: boolean;
+  /** Optional host approval gate for registrations. */
+  requiresApproval?: boolean;
 }
 
 export const EVENT_TITLE_MAX = 90;
@@ -89,9 +95,12 @@ export function validateEventInput(input: PublisherEventInput, today = localDate
   }
   if (!Number.isInteger(input.capacity) || input.capacity < 0) return "Enter a valid capacity, or leave it blank.";
   if (input.isPaid) {
-    // Paid entry: the ticket price is optional (0 = not shown), the ticket link is required.
     if (!Number.isFinite(input.price) || input.price < 0) return "Enter a valid ticket price, or leave it blank.";
-    if (!isWebsite(input.websiteUrl)) return "Paid entry needs the link where people buy tickets (https://…).";
+    if (input.ticketingMode === "in_app") {
+      if (input.price <= 0) return "Add at least one paid ticket tier with a price above 0 RWF.";
+    } else if (!isWebsite(input.websiteUrl)) {
+      return "Paid entry needs the link where people buy tickets (https://…).";
+    }
   }
   return null;
 }

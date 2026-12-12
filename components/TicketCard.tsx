@@ -114,15 +114,24 @@ export function TicketCard({ booking, index, onPress }: TicketCardProps) {
 
         <View style={[styles.qrSection, { backgroundColor: "rgba(255, 255, 255, 0.04)" }]}>
           <View style={styles.qrPad}>
-            <TicketCodePattern code={booking.ticketCode} size={52} dimmed={isCancelled} />
+            <TicketCodePattern
+              code={booking.qrPayload || booking.ticketCode}
+              size={52}
+              dimmed={isCancelled}
+            />
           </View>
           <View style={styles.ticketInfo}>
-            <Text style={[styles.ticketLabel, { color: colors.mutedForeground }]}>Ticket Code</Text>
+            <Text style={[styles.ticketLabel, { color: colors.mutedForeground }]}>
+              {booking.tableLabel
+                ? `Table ${booking.tableLabel} · ${booking.attendeeName || "Guest"}`
+                : booking.tierName || (booking.isPaid ? "General Admission" : "Free RSVP")}
+            </Text>
             <Text style={[styles.ticketCode, { color: colors.foreground }]}>
               {booking.ticketCode}
             </Text>
             <Text style={[styles.quantityText, { color: colors.mutedForeground }]}>
               {booking.quantity} {booking.quantity === 1 ? "ticket" : "tickets"}
+              {booking.checkedInAt ? " · Checked in" : ""}
             </Text>
           </View>
         </View>

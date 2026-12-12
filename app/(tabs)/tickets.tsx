@@ -16,6 +16,7 @@ import { TicketCard } from "@/components/TicketCard";
 import { useBookings } from "@/context/BookingsContext";
 import { useColors } from "@/hooks/useColors";
 import { localToday } from "@/utils/dates";
+import { hapticTick } from "@/utils/haptics";
 
 type Tab = "upcoming" | "past" | "cancelled";
 
@@ -74,7 +75,10 @@ export default function TicketsScreen() {
                     { backgroundColor: colors.primary },
                   ],
                 ]}
-                onPress={() => setActiveTab(tab.value)}
+                onPress={() => {
+                  hapticTick();
+                  setActiveTab(tab.value);
+                }}
               >
                 <Text
                   style={[

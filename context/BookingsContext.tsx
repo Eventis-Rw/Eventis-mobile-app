@@ -9,6 +9,13 @@ import React, {
 } from "react";
 
 import { useAuth } from "@/context/AuthContext";
+import {
+  buildTicketQrPayload,
+  recordGuestFromBooking,
+  updateGuestStatus,
+  type TicketPaymentMethod,
+} from "@/services/ticketingService";
+import { releaseVenueTableBooking } from "@/services/venueLayoutService";
 import { api, getToken } from "@/utils/apiClient";
 
 export interface Booking {
@@ -27,13 +34,43 @@ export interface Booking {
   currency: string;
   purchasedAt: string;
   isPaid: boolean;
+  /** Optional Luma ticketing metadata. */
+  tierId?: string;
+  tierName?: string;
+  unitPrice?: number;
+  attendeeName?: string;
+  attendeeEmail?: string;
+  attendeePhone?: string;
+  paymentMethod?: TicketPaymentMethod;
+  paymentRef?: string;
+  checkedInAt?: string;
+  checkedInBy?: string;
+  qrPayload?: string;
+  /** Shared order reference when multiple individual guest passes are bought together. */
+  orderId?: string;
+  /** Optional assigned table / booth / zone from the 2D/3D venue map. */
+  tableId?: string;
+  tableLabel?: string;
 }
+
+export type AddBookingInput = Omit<
+  Booking,
+  "id" | "purchasedAt" | "ticketCode" | "status"
+> & {
+  /** Override initial status (e.g. `"pending"` when host approval is required). */
+  initialStatus?: "confirmed" | "pending";
+};
 
 interface BookingsContextType {
   bookings: Booking[];
   isLoading: boolean;
-  addBooking: (booking: Omit<Booking, "id" | "purchasedAt" | "ticketCode" | "status">) => Promise<Booking>;
+  addBooking: (booking: AddBookingInput) => Promise<Booking>;
+  addBookings: (bookings: AddBookingInput[]) => Promise<Booking[]>;
   cancelBooking: (bookingId: string) => Promise<void>;
+  updateBookingStatus: (
+    bookingId: string,
+    status: "confirmed" | "pending" | "cancelled",
+  ) => Promise<void>;
   getBooking: (bookingId: string) => Booking | undefined;
   hasBookedEvent: (eventId: string) => boolean;
   refreshBookings: () => Promise<void>;
@@ -92,42 +129,80 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
     })();
   }, [authLoading, userId, loadLocal, refreshBookings]);
 
-  const addBooking = useCallback(
-    async (
-      bookingData: Omit<Booking, "id" | "purchasedAt" | "ticketCode" | "status">
-    ): Promise<Booking> => {
+  const addBookings = useCallback(
+    async (inputs: AddBookingInput[]): Promise<Booking[]> => {
+      if (!inputs.length) return [];
       const token = await getToken();
-      if (token) {
-        try {
-          const data = await api.post<{ booking: Booking }>("/bookings", bookingData);
-          const updated = [data.booking, ...bookings];
-          setBookings(updated);
-          await saveLocal(updated);
-          return data.booking;
-        } catch (err) {
-          const existing = bookings.find(
-            (b) => b.eventId === bookingData.eventId && b.status === "confirmed"
-          );
-          if (existing) return existing;
+      const created: Booking[] = [];
+      const baseTs = Date.now();
+
+      for (let i = 0; i < inputs.length; i++) {
+        const { initialStatus, ...bookingData } = inputs[i];
+        let issued: Booking | null = null;
+        if (token) {
+          try {
+            const data = await api.post<{ booking: Booking }>("/bookings", {
+              ...bookingData,
+              status: initialStatus,
+            });
+            issued = {
+              ...bookingData,
+              ...data.booking,
+              qrPayload:
+                data.booking.qrPayload ||
+                buildTicketQrPayload(data.booking.eventId, data.booking.ticketCode),
+            };
+          } catch {
+            // Fall back to local issuance until backend /bookings checkout ships.
+          }
         }
+        if (!issued) {
+          const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+          const ticketCode = `EVT-${(baseTs + i).toString(36).toUpperCase().slice(-5)}-${suffix}`;
+          issued = {
+            ...bookingData,
+            id: `${baseTs + i}-${suffix.toLowerCase()}`,
+            ticketCode,
+            qrPayload: buildTicketQrPayload(bookingData.eventId, ticketCode),
+            status: initialStatus ?? "confirmed",
+            purchasedAt: new Date().toISOString(),
+          };
+        }
+        created.push(issued);
+        await recordGuestFromBooking(issued);
       }
-      const local: Booking = {
-        ...bookingData,
-        id: Date.now().toString(),
-        ticketCode: `EVT-${Date.now().toString(36).toUpperCase()}`,
-        status: "confirmed",
-        purchasedAt: new Date().toISOString(),
-      };
-      const updated = [local, ...bookings];
+
+      const updated = [...created, ...bookings];
       setBookings(updated);
       await saveLocal(updated);
-      return local;
+      return created;
     },
-    [bookings, saveLocal]
+    [bookings, saveLocal],
+  );
+
+  const addBooking = useCallback(
+    async (bookingInput: AddBookingInput): Promise<Booking> => {
+      const [first] = await addBookings([bookingInput]);
+      return first;
+    },
+    [addBookings],
+  );
+
+  const updateBookingStatus = useCallback(
+    async (bookingId: string, status: "confirmed" | "pending" | "cancelled") => {
+      const updated = bookings.map((b) =>
+        b.id === bookingId ? { ...b, status } : b,
+      );
+      setBookings(updated);
+      await saveLocal(updated);
+      await updateGuestStatus(bookingId, status);
+    },
+    [bookings, saveLocal],
   );
 
   const cancelBooking = useCallback(
     async (bookingId: string) => {
+      const target = bookings.find((b) => b.id === bookingId);
       const token = await getToken();
       if (token) {
         try {
@@ -135,12 +210,16 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
         } catch {}
       }
       const updated = bookings.map((b) =>
-        b.id === bookingId ? { ...b, status: "cancelled" as const } : b
+        b.id === bookingId ? { ...b, status: "cancelled" as const } : b,
       );
       setBookings(updated);
       await saveLocal(updated);
+      await updateGuestStatus(bookingId, "cancelled");
+      if (target?.tableId) {
+        await releaseVenueTableBooking(target.eventId, target.tableId, target.quantity);
+      }
     },
-    [bookings, saveLocal]
+    [bookings, saveLocal],
   );
 
   const getBooking = useCallback(
@@ -156,7 +235,17 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <BookingsContext.Provider
-      value={{ bookings, isLoading, addBooking, cancelBooking, getBooking, hasBookedEvent, refreshBookings }}
+      value={{
+        bookings,
+        isLoading,
+        addBooking,
+        addBookings,
+        cancelBooking,
+        updateBookingStatus,
+        getBooking,
+        hasBookedEvent,
+        refreshBookings,
+      }}
     >
       {children}
     </BookingsContext.Provider>

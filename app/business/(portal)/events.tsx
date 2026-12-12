@@ -357,6 +357,9 @@ export default function OrganiserEventsScreen() {
               onEdit={() =>
                 router.push({ pathname: "/business/create-event", params: { id: event.id } })
               }
+              onGuests={() =>
+                router.push({ pathname: "/business/guests/[id]", params: { id: event.id } })
+              }
               onManage={() =>
                 router.push({ pathname: "/business/event/[id]", params: { id: event.id } })
               }
@@ -376,6 +379,7 @@ function EventWorkspaceCard({
   comments,
   saves,
   onEdit,
+  onGuests,
   onManage,
 }: {
   event: PublisherEvent;
@@ -385,6 +389,7 @@ function EventWorkspaceCard({
   comments: number | null;
   saves: number;
   onEdit: () => void;
+  onGuests: () => void;
   onManage: () => void;
 }) {
   const palette = useOrganiserPalette();
@@ -548,6 +553,27 @@ function EventWorkspaceCard({
           >
             <Ionicons name="create-outline" size={15} color={palette.onBlue} />
             <Text style={[styles.actionBtnPrimaryText, { color: palette.onBlue }]}>Edit</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={onGuests}
+            accessibilityRole="button"
+            accessibilityLabel={`Guests and check-in for ${event.title}`}
+            style={({ pressed }) => [
+              styles.actionBtn,
+              {
+                backgroundColor: "rgba(245, 184, 46, 0.14)",
+                borderColor: "rgba(245, 184, 46, 0.34)",
+                borderWidth: 1,
+                opacity: pressed ? 0.8 : 1,
+                transform: [{ scale: pressed ? 0.97 : 1 }],
+              },
+            ]}
+          >
+            <Ionicons name="scan-outline" size={15} color="#F5B82E" />
+            <Text style={[styles.actionBtnSecondaryText, { color: "#F5B82E" }]}>
+              Guests
+            </Text>
           </Pressable>
 
           <Pressable

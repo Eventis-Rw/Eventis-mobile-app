@@ -37,6 +37,19 @@ import Animated, {
 
 import { EventInteractions } from "@/components/EventInteractions";
 import { EventLocationMapCard } from "@/components/EventLocationMapCard";
+import { LumaCheckoutSheet } from "@/components/ticketing/LumaCheckoutSheet";
+import { useBookings } from "@/context/BookingsContext";
+import {
+  getEventTicketingConfig,
+  lowestTierPrice,
+  resolveEventTicketing,
+  type EventTicketingConfig,
+} from "@/services/ticketingService";
+import {
+  getEventVenueLayout,
+  summarizeVenueLayout,
+  type VenueLayout,
+} from "@/services/venueLayoutService";
 import {
   EventisImpressionsIcon,
   EventisSaveIcon,
@@ -199,11 +212,52 @@ export default function EventDetailScreen() {
   const router = useRouter();
 
   const { user, toggleSaveEvent } = useAuth();
+  const { bookings } = useBookings();
   const requireAccount = useRequireAccount();
   const { event, isLoading } = useListedEvent(id);
   const { events } = useEvents();
   const { collections: storyCollections } = useStories();
   const [hostAvatarFailed, setHostAvatarFailed] = useState(false);
+  const [savedTicketingCfg, setSavedTicketingCfg] = useState<EventTicketingConfig | null>(null);
+  const [venueLayout, setVenueLayout] = useState<VenueLayout | null>(null);
+  const [showCheckoutSheet, setShowCheckoutSheet] = useState(false);
+
+  useEffect(() => {
+    if (!event?.id) {
+      setSavedTicketingCfg(null);
+      setVenueLayout(null);
+      return;
+    }
+    let active = true;
+    void Promise.all([
+      getEventTicketingConfig(event.id),
+      getEventVenueLayout(event.id),
+    ]).then(([cfg, vLayout]) => {
+      if (active) {
+        setSavedTicketingCfg(cfg);
+        setVenueLayout(vLayout);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [event?.id]);
+
+  const ticketingConfig = useMemo(
+    () => (event ? resolveEventTicketing(event, savedTicketingCfg) : null),
+    [event, savedTicketingCfg],
+  );
+
+  const activeUserBookings = useMemo(
+    () =>
+      event
+        ? bookings.filter((b) => b.eventId === event.id && b.status !== "cancelled")
+        : [],
+    [bookings, event],
+  );
+  const activeUserBooking = activeUserBookings[0];
+
+  const isEventHost = Boolean(user && event?.ownerId && event.ownerId === user.id);
 
   const resolvedOrganizerAvatar = useMemo(() => {
     if (!event) return undefined;
@@ -401,8 +455,47 @@ export default function EventDetailScreen() {
     } catch { /* An unavailable maps app isn't a completed action. */ }
   }, [event, trackEvent, requireAccount]);
 
-  // Paid entry: tickets are bought on the organiser's external ticket link.
+  // Paid entry: supports Luma in-app checkout by default, or external organiser link when configured.
   const ticketUrl = event && timing?.kind !== "ended" ? ticketLink(event) : undefined;
+  const useInAppTicketing = Boolean(
+    event &&
+      timing?.kind !== "ended" &&
+      ticketingConfig &&
+      ((event.isPaid && ticketingConfig.mode === "in_app") ||
+        (!event.isPaid && ticketingConfig.rsvpEnabled)),
+  );
+  const useExternalTicketing = Boolean(
+    !useInAppTicketing && ticketUrl,
+  );
+  const startingTierPrice = ticketingConfig ? lowestTierPrice(ticketingConfig) : null;
+  const displayTicketPrice =
+    event && event.isPaid
+      ? startingTierPrice && startingTierPrice > 0
+        ? ticketingConfig && ticketingConfig.tiers.length > 1
+          ? `From ${event.currency} ${startingTierPrice.toLocaleString()}`
+          : `${event.currency} ${startingTierPrice.toLocaleString()}`
+        : admissionLabel(event)
+      : "Free";
+
+  const openLumaCheckout = useCallback(() => {
+    if (!requireAccount("book")) return;
+    if (!event || getEventTiming(event).kind === "ended") return;
+    triggerLightHaptic();
+    setShowCheckoutSheet(true);
+  }, [event, requireAccount]);
+
+  const openUserTicket = useCallback(() => {
+    if (!activeUserBooking) return;
+    triggerLightHaptic();
+    router.push({ pathname: "/ticket/[id]", params: { id: activeUserBooking.id } } as any);
+  }, [activeUserBooking, router]);
+
+  const openGuestManager = useCallback(() => {
+    if (!event) return;
+    triggerLightHaptic();
+    router.push({ pathname: "/business/guests/[id]", params: { id: event.id } } as any);
+  }, [event, router]);
+
   const openTickets = useCallback(async () => {
     if (!requireAccount("book")) return;
     if (!event || !ticketUrl || getEventTiming(event).kind === "ended") return;
@@ -713,36 +806,115 @@ export default function EventDetailScreen() {
             {/* Row 2: Admission & Tickets */}
             <View style={[styles.specRow, styles.specRowLast]}>
               <Ionicons
-                name="ticket-outline"
+                name={activeUserBooking ? "qr-code-outline" : "ticket-outline"}
                 size={20}
                 color={colors.primary}
                 style={styles.specBareIcon}
               />
               <View style={styles.specInfoCol}>
                 <Text style={styles.specMainText} testID="admission-label">
-                  {event.isPaid ? price : "Free entry"}
+                  {activeUserBooking
+                    ? "You're going"
+                    : event.isPaid
+                      ? displayTicketPrice
+                      : "Free entry"}
                 </Text>
                 <Text style={styles.specSubText}>
                   {timing.kind === "ended"
                     ? "This event has ended"
-                    : event.isPaid
-                      ? ticketPriced
-                        ? "Buy tickets on the organiser's page"
-                        : "Price on the organiser's ticket page"
-                      : "Open admission · No ticket needed"}
+                    : activeUserBooking
+                      ? activeUserBookings.length > 1
+                        ? `${activeUserBookings.length} individual passes · ${activeUserBookings.map((b) => b.attendeeName || "Guest").slice(0, 2).join(", ")}${activeUserBookings.length > 2 ? ` +${activeUserBookings.length - 2}` : ""}`
+                        : `${activeUserBooking.attendeeName ? `${activeUserBooking.attendeeName} · ` : ""}${activeUserBooking.tierName ?? (activeUserBooking.isPaid ? "Pass" : "RSVP")} · ${activeUserBooking.ticketCode}`
+                      : useInAppTicketing
+                        ? event.isPaid
+                          ? venueLayout
+                            ? `${venueLayout.name} · Choose your table in 2D / 3D (${summarizeVenueLayout(venueLayout).availableTables} open)`
+                            : `${ticketingConfig && ticketingConfig.tiers.length > 1 ? `${ticketingConfig.tiers.length} ticket tiers · ` : ""}MTN MoMo, Airtel & Card · Instant QR pass`
+                          : "1-tap RSVP · Instant digital QR pass"
+                        : event.isPaid
+                          ? ticketPriced
+                            ? "Buy tickets on the organiser's page"
+                            : "Price on the organiser's ticket page"
+                          : "Open admission · No ticket needed"}
                 </Text>
-                {ticketUrl ? (
+                {timing.kind !== "ended" ? (
+                  <View style={styles.ticketActionRow}>
+                    {activeUserBooking ? (
+                      <>
+                        <Pressable
+                          onPress={openUserTicket}
+                          accessibilityRole="button"
+                          accessibilityLabel="View your digital pass"
+                          style={({ pressed }) => [styles.getTicketsBtn, { opacity: pressed ? 0.85 : 1 }]}
+                        >
+                          <Ionicons name="qr-code-outline" size={14} color={colors.primaryForeground} />
+                          <Text style={styles.getTicketsText}>
+                            {activeUserBookings.length > 1
+                              ? `Open ${activeUserBookings.length} passes`
+                              : "Open pass"}
+                          </Text>
+                        </Pressable>
+                        {event.isPaid && useInAppTicketing ? (
+                          <Pressable
+                            onPress={openLumaCheckout}
+                            accessibilityRole="button"
+                            accessibilityLabel="Book another ticket for someone else"
+                            style={({ pressed }) => [styles.hostGuestsBtn, { opacity: pressed ? 0.82 : 1 }]}
+                          >
+                            <Ionicons name="person-add-outline" size={14} color="#F5B82E" />
+                            <Text style={styles.hostGuestsBtnText}>Book for another</Text>
+                          </Pressable>
+                        ) : null}
+                      </>
+                    ) : useInAppTicketing ? (
+                      <Pressable
+                        onPress={openLumaCheckout}
+                        accessibilityRole="button"
+                        accessibilityLabel={event.isPaid ? "Get tickets" : "Register for free"}
+                        testID="get-tickets"
+                        style={({ pressed }) => [styles.getTicketsBtn, { opacity: pressed ? 0.85 : 1 }]}
+                      >
+                        <Ionicons name="ticket" size={15} color={colors.primaryForeground} />
+                        <Text style={styles.getTicketsText}>
+                          {event.isPaid ? "Buy tickets" : "Register · Free"}
+                        </Text>
+                      </Pressable>
+                    ) : useExternalTicketing ? (
+                      <Pressable
+                        onPress={openTickets}
+                        accessibilityRole="link"
+                        accessibilityLabel="Get tickets"
+                        accessibilityHint="Opens the organiser's ticket page"
+                        testID="get-tickets"
+                        style={({ pressed }) => [styles.getTicketsBtn, { opacity: pressed ? 0.85 : 1 }]}
+                      >
+                        <Ionicons name="ticket" size={15} color={colors.primaryForeground} />
+                        <Text style={styles.getTicketsText}>Get tickets</Text>
+                        <Ionicons name="open-outline" size={13} color={colors.primaryForeground} />
+                      </Pressable>
+                    ) : null}
+
+                    {isEventHost ? (
+                      <Pressable
+                        onPress={openGuestManager}
+                        accessibilityRole="button"
+                        accessibilityLabel="Open guest list and QR check-in scanner"
+                        style={({ pressed }) => [styles.hostGuestsBtn, { opacity: pressed ? 0.82 : 1 }]}
+                      >
+                        <Ionicons name="scan-outline" size={14} color="#F5B82E" />
+                        <Text style={styles.hostGuestsBtnText}>Guests & Check-in</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : isEventHost ? (
                   <Pressable
-                    onPress={openTickets}
-                    accessibilityRole="link"
-                    accessibilityLabel="Get tickets"
-                    accessibilityHint="Opens the organiser's ticket page"
-                    testID="get-tickets"
-                    style={({ pressed }) => [styles.getTicketsBtn, { opacity: pressed ? 0.85 : 1 }]}
+                    onPress={openGuestManager}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [styles.hostGuestsBtn, { marginTop: 10, opacity: pressed ? 0.82 : 1 }]}
                   >
-                    <Ionicons name="ticket" size={15} color={colors.primaryForeground} />
-                    <Text style={styles.getTicketsText}>Get tickets</Text>
-                    <Ionicons name="open-outline" size={13} color={colors.primaryForeground} />
+                    <Ionicons name="people-outline" size={14} color="#F5B82E" />
+                    <Text style={styles.hostGuestsBtnText}>View guest list</Text>
                   </Pressable>
                 ) : null}
               </View>
@@ -1176,18 +1348,28 @@ export default function EventDetailScreen() {
             onPress={
               timing.kind === "ended"
                 ? undefined
-                : ticketUrl
-                  ? openTickets
-                  : handleOpenShare
+                : activeUserBooking
+                  ? openUserTicket
+                  : useInAppTicketing
+                    ? openLumaCheckout
+                    : useExternalTicketing
+                      ? openTickets
+                      : handleOpenShare
             }
             disabled={timing.kind === "ended"}
             accessibilityRole="button"
             accessibilityLabel={
               timing.kind === "ended"
                 ? "Event ended"
-                : ticketUrl
-                  ? "Buy a ticket"
-                  : "Share event"
+                : activeUserBooking
+                  ? "View your pass"
+                  : useInAppTicketing
+                    ? event.isPaid
+                      ? "Get tickets"
+                      : "Register for free"
+                    : useExternalTicketing
+                      ? "Buy a ticket"
+                      : "Share event"
             }
             style={({ pressed }) => [
               styles.stickyPrimaryCta,
@@ -1203,7 +1385,9 @@ export default function EventDetailScreen() {
             ) : null}
             {timing.kind === "ended" ? (
               <View style={styles.endedStatusDot} />
-            ) : ticketUrl ? (
+            ) : activeUserBooking ? (
+              <Ionicons name="qr-code-outline" size={16} color={colors.primaryForeground} />
+            ) : useInAppTicketing || useExternalTicketing ? (
               <Ionicons name="ticket" size={16} color={colors.primaryForeground} />
             ) : (
               <EventisShareIcon size={16} color={colors.primaryForeground} />
@@ -1219,15 +1403,46 @@ export default function EventDetailScreen() {
             >
               {timing.kind === "ended"
                 ? "Event ended"
-                : ticketUrl
-                  ? event.isPaid
-                    ? `Buy tickets · ${price}`
-                    : "Get tickets"
-                  : "Share event"}
+                : activeUserBooking
+                  ? activeUserBookings.length > 1
+                    ? `View ${activeUserBookings.length} passes`
+                    : "View your pass"
+                  : useInAppTicketing
+                    ? event.isPaid
+                      ? `Buy tickets · ${displayTicketPrice}`
+                      : "Register · Free"
+                    : useExternalTicketing
+                      ? event.isPaid
+                        ? `Buy tickets · ${price}`
+                        : "Get tickets"
+                      : "Share event"}
             </Text>
           </Pressable>
         </View>
       </View>
+
+      {/* LUMA-STYLE FROSTED BOTTOM-SHEET TICKET CHECKOUT */}
+      {ticketingConfig ? (
+        <LumaCheckoutSheet
+          visible={showCheckoutSheet}
+          event={event}
+          config={ticketingConfig}
+          venueLayout={venueLayout}
+          onClose={() => setShowCheckoutSheet(false)}
+          onOpenTicket={(bookingId) =>
+            router.push({ pathname: "/ticket/[id]", params: { id: bookingId } } as any)
+          }
+          onBooked={() => {
+            void Promise.all([
+              getEventTicketingConfig(event.id),
+              getEventVenueLayout(event.id),
+            ]).then(([cfg, vLayout]) => {
+              if (cfg) setSavedTicketingCfg(cfg);
+              if (vLayout) setVenueLayout(vLayout);
+            });
+          }}
+        />
+      ) : null}
 
       {/* INSTAGRAM-STYLE TRANSPARENT FROSTED SHARE MODAL */}
       <BlurredSheetModal
@@ -2144,16 +2359,39 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     marginTop: 2,
   },
   organizerError: { color: "#FCA5A5", fontSize: 13, fontFamily: "Inter_500Medium", marginTop: 8 },
-  getTicketsBtn: {
+  ticketActionRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 8,
     marginTop: 10,
+  },
+  getTicketsBtn: {
     alignSelf: "flex-start",
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 12,
+    paddingVertical: 9,
+    paddingHorizontal: 15,
+    borderRadius: 999,
     backgroundColor: colors.primary,
+  },
+  hostGuestsBtn: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.36)",
+  },
+  hostGuestsBtnText: {
+    color: "#F5B82E",
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
   },
   getTicketsText: {
     color: colors.primaryForeground,

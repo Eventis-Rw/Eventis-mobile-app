@@ -44,6 +44,10 @@ export interface Event {
   interactions?: { liked: boolean; likeCount: number; commentCount: number };
   /** Organizer notes (dress code, entry rules, what to bring), one per item. Not in the events API yet. */
   instructions?: string[];
+  /** Luma-style in-app ticketing metadata (optional until returned by backend). */
+  ticketingMode?: "in_app" | "external";
+  rsvpEnabled?: boolean;
+  requiresApproval?: boolean;
 }
 
 export interface Organizer {
