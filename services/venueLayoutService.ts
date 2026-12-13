@@ -758,23 +758,128 @@ async function readEventLayouts(): Promise<Record<string, VenueLayout>> {
   }
 }
 
+interface ApiVenueLayoutWire {
+  id: string;
+  event_id: string;
+  name: string;
+  template_id: string;
+  aspect_ratio: number;
+  updated_at: string;
+  items: Array<{
+    id: string;
+    client_key?: string | null;
+    kind: string;
+    label: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    rotation?: number;
+    elevation?: number;
+    bookable: boolean;
+    book_mode: string;
+    seats: number;
+    sold_seats: number;
+    held_seats?: number;
+    price_minor: string;
+    currency: string;
+    perk?: string | null;
+  }>;
+}
+
+function mapApiVenueLayout(wire: ApiVenueLayoutWire): VenueLayout {
+  return {
+    eventId: wire.event_id,
+    name: wire.name,
+    templateId: (wire.template_id || "blank") as VenueTemplateId,
+    aspectRatio: wire.aspect_ratio || 1.05,
+    updatedAt: wire.updated_at || new Date().toISOString(),
+    items: (wire.items ?? []).map((it) => ({
+      id: it.id,
+      kind: it.kind as VenueItemKind,
+      label: it.label,
+      x: it.x,
+      y: it.y,
+      width: it.width,
+      height: it.height,
+      rotation: it.rotation ?? 0,
+      elevation: (it.elevation === 2 ? 2 : it.elevation === 1 ? 1 : 0) as 0 | 1 | 2,
+      bookable: Boolean(it.bookable),
+      bookMode: it.book_mode === "seat" ? "seat" : "table",
+      seats: it.seats ?? 0,
+      soldSeats: (it.sold_seats ?? 0) + (it.held_seats ?? 0),
+      price: Number(it.price_minor || 0),
+      currency: it.currency || "RWF",
+      perk: it.perk ?? undefined,
+    })),
+  };
+}
+
 export async function getEventVenueLayout(eventId: string): Promise<VenueLayout | null> {
   if (!eventId) return null;
+  if (eventId !== "draft") {
+    try {
+      const res = await api.get<{ venue_layout?: ApiVenueLayoutWire | null }>(
+        `/api/v1/events/${encodeURIComponent(eventId)}/venue-layout`,
+      );
+      if (res?.venue_layout) {
+        const mapped = mapApiVenueLayout(res.venue_layout);
+        const all = await readEventLayouts();
+        all[eventId] = mapped;
+        try {
+          await AsyncStorage.setItem(EVENT_LAYOUTS_KEY, JSON.stringify(all));
+        } catch {}
+        return mapped;
+      }
+      if (res && res.venue_layout === null) {
+        const all = await readEventLayouts();
+        return all[eventId] ?? null;
+      }
+    } catch {}
+  }
   const all = await readEventLayouts();
   return all[eventId] ?? null;
 }
 
 export async function saveEventVenueLayout(layout: VenueLayout): Promise<VenueLayout> {
-  const next: VenueLayout = {
+  let next: VenueLayout = {
     ...layout,
     updatedAt: new Date().toISOString(),
   };
 
   const token = await getToken().catch(() => null);
   if (token && layout.eventId !== "draft") {
-    void api
-      .put(`/events/${encodeURIComponent(layout.eventId)}/venue-layout`, next)
-      .catch(() => {});
+    try {
+      const res = await api.put<{ venue_layout?: ApiVenueLayoutWire }>(
+        `/api/v1/events/${encodeURIComponent(layout.eventId)}/venue-layout`,
+        {
+          name: layout.name,
+          template_id: layout.templateId,
+          aspect_ratio: layout.aspectRatio,
+          items: layout.items.map((item) => ({
+            id: item.id,
+            client_key: item.id,
+            kind: item.kind,
+            label: item.label,
+            x: item.x,
+            y: item.y,
+            width: item.width,
+            height: item.height,
+            rotation: item.rotation ?? 0,
+            elevation: item.elevation ?? 0,
+            bookable: item.bookable,
+            book_mode: item.bookMode,
+            seats: item.seats,
+            price_minor: String(Math.max(0, Math.round(item.price || 0))),
+            currency: item.currency || "RWF",
+            perk: item.perk ?? null,
+          })),
+        },
+      );
+      if (res?.venue_layout) {
+        next = mapApiVenueLayout(res.venue_layout);
+      }
+    } catch {}
   }
 
   const all = await readEventLayouts();

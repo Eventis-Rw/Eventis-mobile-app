@@ -230,7 +230,7 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
     if (!token) return;
     setIsLoading(true);
     try {
-      const res = await api.get<{ passes?: ApiTicketPassWithEventWire[] }>("/bookings/me");
+      const res = await api.get<{ passes?: ApiTicketPassWithEventWire[] }>("/api/v1/bookings/me");
       if (Array.isArray(res?.passes)) {
         const remote = res.passes.map((p) => mapApiPassToBooking(p));
         const remoteIds = new Set(remote.map((b) => b.id));
@@ -288,7 +288,7 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
               : "mtn_momo"
             : "free";
 
-          const data = await api.post<ApiCheckoutResponse>("/bookings", {
+          const data = await api.post<ApiCheckoutResponse>("/api/v1/bookings", {
             event_id: first.eventId,
             ...(first.tierId ? { tier_id: first.tierId } : {}),
             ...(first.tableId ? { table_id: first.tableId } : {}),
@@ -392,7 +392,7 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
       const token = await getToken();
       if (token) {
         try {
-          await api.delete(`/bookings/${bookingId}`);
+          await api.delete(`/api/v1/bookings/${encodeURIComponent(bookingId)}`);
         } catch {}
       }
       const updated = bookings.map((b) =>

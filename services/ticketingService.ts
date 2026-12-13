@@ -258,6 +258,54 @@ export async function getEventTicketingConfig(
   eventId: string,
 ): Promise<EventTicketingConfig | null> {
   if (!eventId) return null;
+  try {
+    const res = await api.get<{
+      ticketing?: {
+        event_id: string;
+        mode: string;
+        rsvp_enabled: boolean;
+        currency: string;
+        updated_at: string;
+        tiers: Array<{
+          id: string;
+          name: string;
+          description?: string | null;
+          price_minor: string;
+          currency: string;
+          capacity?: number | null;
+          sold_count: number;
+          per_order_max?: number;
+        }>;
+      };
+    }>(`/api/v1/events/${encodeURIComponent(eventId)}/ticketing`);
+    if (res?.ticketing) {
+      const mapped: EventTicketingConfig = {
+        eventId: res.ticketing.event_id,
+        mode: res.ticketing.mode === "external" ? "external" : "in_app",
+        rsvpEnabled: Boolean(res.ticketing.rsvp_enabled),
+        requiresApproval: false,
+        tiers: (res.ticketing.tiers ?? []).map((t) => ({
+          id: t.id,
+          name: t.name,
+          description: t.description ?? undefined,
+          price: Number(t.price_minor || 0),
+          currency: t.currency || res.ticketing!.currency || "RWF",
+          capacity: t.capacity ?? undefined,
+          soldCount: t.sold_count ?? 0,
+          perOrderMax: t.per_order_max ?? 10,
+        })),
+        updatedAt: res.ticketing.updated_at || new Date().toISOString(),
+      };
+      const all = await readAllConfigs();
+      all[eventId] = mapped;
+      try {
+        await AsyncStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(all));
+      } catch {}
+      return mapped;
+    }
+  } catch {
+    // Fall back to local cache when offline or for demo events.
+  }
   const all = await readAllConfigs();
   return all[eventId] ?? null;
 }
@@ -265,17 +313,67 @@ export async function getEventTicketingConfig(
 export async function saveEventTicketingConfig(
   config: EventTicketingConfig,
 ): Promise<EventTicketingConfig> {
-  const next: EventTicketingConfig = {
+  let next: EventTicketingConfig = {
     ...config,
     updatedAt: new Date().toISOString(),
   };
 
-  // Opportunistic API sync when backend ticketing route is live
+  // Sync with live Eventis-api ticketing config endpoint
   const token = await getToken().catch(() => null);
   if (token) {
-    void api
-      .put(`/events/${encodeURIComponent(config.eventId)}/ticketing`, next)
-      .catch(() => {});
+    try {
+      const res = await api.put<{
+        ticketing?: {
+          event_id: string;
+          mode: string;
+          rsvp_enabled: boolean;
+          currency: string;
+          updated_at: string;
+          tiers: Array<{
+            id: string;
+            name: string;
+            description?: string | null;
+            price_minor: string;
+            currency: string;
+            capacity?: number | null;
+            sold_count: number;
+            per_order_max?: number;
+          }>;
+        };
+      }>(`/api/v1/events/${encodeURIComponent(config.eventId)}/ticketing`, {
+        mode: config.mode,
+        rsvp_enabled: config.rsvpEnabled,
+        currency: config.tiers[0]?.currency || "RWF",
+        tiers: config.tiers.map((t) => ({
+          ...(t.id ? { id: t.id } : {}),
+          name: t.name,
+          description: t.description ?? null,
+          price_minor: String(Math.max(0, Math.round(t.price || 0))),
+          currency: t.currency || "RWF",
+          capacity: t.capacity && t.capacity > 0 ? t.capacity : null,
+          per_order_max: t.perOrderMax ?? 10,
+        })),
+      });
+      if (res?.ticketing) {
+        next = {
+          eventId: res.ticketing.event_id,
+          mode: res.ticketing.mode === "external" ? "external" : "in_app",
+          rsvpEnabled: Boolean(res.ticketing.rsvp_enabled),
+          requiresApproval: false,
+          tiers: (res.ticketing.tiers ?? []).map((t) => ({
+            id: t.id,
+            name: t.name,
+            description: t.description ?? undefined,
+            price: Number(t.price_minor || 0),
+            currency: t.currency || "RWF",
+            capacity: t.capacity ?? undefined,
+            soldCount: t.sold_count ?? 0,
+            perOrderMax: t.per_order_max ?? 10,
+          })),
+          updatedAt: res.ticketing.updated_at || next.updatedAt,
+        };
+      }
+    } catch {}
   }
 
   const all = await readAllConfigs();
@@ -306,6 +404,61 @@ async function writeAllGuests(list: EventGuestRecord[]): Promise<void> {
 }
 
 export async function listEventGuests(eventId: string): Promise<EventGuestRecord[]> {
+  const token = await getToken().catch(() => null);
+  if (token && eventId) {
+    try {
+      const res = await api.get<{
+        guests?: Array<{
+          id: string;
+          event_id: string;
+          ticket_code: string;
+          qr_payload: string;
+          tier_id: string | null;
+          tier_name: string;
+          table_id: string | null;
+          table_label: string | null;
+          attendee_name: string;
+          attendee_email: string | null;
+          unit_price_minor: string;
+          currency: string;
+          status: string;
+          checked_in_at: string | null;
+          checked_in_by: string | null;
+          created_at: string;
+        }>;
+      }>(`/api/v1/events/${encodeURIComponent(eventId)}/guests`);
+      if (Array.isArray(res?.guests)) {
+        const mapped: EventGuestRecord[] = res.guests.map((g) => {
+          const price = Number(g.unit_price_minor || 0);
+          return {
+            bookingId: g.id,
+            eventId: g.event_id,
+            ticketCode: g.ticket_code,
+            qrPayload: g.qr_payload,
+            tierId: g.tier_id ?? (price > 0 ? "general" : "free-rsvp"),
+            tierName: g.tier_name,
+            quantity: 1,
+            unitPrice: price,
+            totalPrice: price,
+            currency: g.currency || "RWF",
+            attendeeName: g.attendee_name,
+            attendeeEmail: g.attendee_email ?? undefined,
+            paymentMethod: price > 0 ? "mtn_momo" : "free",
+            status: g.status.toLowerCase() === "cancelled" ? "cancelled" : "confirmed",
+            purchasedAt: g.created_at,
+            checkedInAt: g.checked_in_at ?? undefined,
+            checkedInBy: g.checked_in_by ?? undefined,
+            tableId: g.table_id ?? undefined,
+            tableLabel: g.table_label ?? undefined,
+          };
+        });
+        const others = (await readAllGuests()).filter((g) => g.eventId !== eventId);
+        await writeAllGuests([...mapped, ...others]);
+        return mapped;
+      }
+    } catch {}
+  }
+
   const all = await readAllGuests();
   return all
     .filter((g) => g.eventId === eventId)
@@ -379,13 +532,6 @@ export async function updateGuestStatus(
   bookingId: string,
   status: "confirmed" | "pending" | "cancelled",
 ): Promise<EventGuestRecord | null> {
-  const token = await getToken().catch(() => null);
-  if (token) {
-    void api
-      .patch(`/bookings/${encodeURIComponent(bookingId)}/status`, { status })
-      .catch(() => {});
-  }
-
   const all = await readAllGuests();
   let updatedRecord: EventGuestRecord | null = null;
   const next = all.map((g) => {
@@ -422,8 +568,8 @@ export async function toggleGuestCheckIn(
     const token = await getToken().catch(() => null);
     if (token) {
       void api
-        .post(`/bookings/${encodeURIComponent(bookingId)}/check-in`, {
-          checkedIn: Boolean((updatedRecord as EventGuestRecord).checkedInAt),
+        .post(`/api/v1/bookings/${encodeURIComponent(bookingId)}/check-in`, {
+          checked_in: Boolean((updatedRecord as EventGuestRecord).checkedInAt),
         })
         .catch(() => {});
     }
@@ -436,6 +582,75 @@ export async function scanTicketAtDoor(
   rawQrOrCode: string,
   scannedBy?: string,
 ): Promise<CheckInScanOutcome> {
+  const token = await getToken().catch(() => null);
+  if (token && eventId) {
+    try {
+      const res = await api.post<{
+        outcome: string;
+        scanned_event_id?: string | null;
+        ticket_code?: string | null;
+        pass?: {
+          id: string;
+          event_id: string;
+          ticket_code: string;
+          qr_payload: string;
+          tier_id: string | null;
+          tier_name: string;
+          table_id: string | null;
+          table_label: string | null;
+          attendee_name: string;
+          attendee_email: string | null;
+          unit_price_minor: string;
+          currency: string;
+          status: string;
+          checked_in_at: string | null;
+          checked_in_by: string | null;
+          created_at: string;
+        } | null;
+      }>(`/api/v1/events/${encodeURIComponent(eventId)}/check-in`, {
+        qr_payload: rawQrOrCode.trim(),
+      });
+
+      if (res?.outcome === "wrong_event") {
+        return {
+          kind: "wrong_event",
+          scannedEventId: res.scanned_event_id ?? "",
+          ticketCode: res.ticket_code ?? rawQrOrCode,
+        };
+      }
+      if (res?.outcome === "not_found") {
+        return { kind: "not_found", raw: rawQrOrCode };
+      }
+      if (res?.pass) {
+        const price = Number(res.pass.unit_price_minor || 0);
+        const guest: EventGuestRecord = {
+          bookingId: res.pass.id,
+          eventId: res.pass.event_id,
+          ticketCode: res.pass.ticket_code,
+          qrPayload: res.pass.qr_payload,
+          tierId: res.pass.tier_id ?? (price > 0 ? "general" : "free-rsvp"),
+          tierName: res.pass.tier_name,
+          quantity: 1,
+          unitPrice: price,
+          totalPrice: price,
+          currency: res.pass.currency || "RWF",
+          attendeeName: res.pass.attendee_name,
+          attendeeEmail: res.pass.attendee_email ?? undefined,
+          paymentMethod: price > 0 ? "mtn_momo" : "free",
+          status: res.pass.status.toLowerCase() === "cancelled" ? "cancelled" : "confirmed",
+          purchasedAt: res.pass.created_at,
+          checkedInAt: res.pass.checked_in_at ?? undefined,
+          checkedInBy: res.pass.checked_in_by ?? undefined,
+          tableId: res.pass.table_id ?? undefined,
+          tableLabel: res.pass.table_label ?? undefined,
+        };
+        if (res.outcome === "checked_in") return { kind: "checked_in", guest };
+        if (res.outcome === "already_checked_in") return { kind: "already_checked_in", guest };
+        if (res.outcome === "cancelled") return { kind: "cancelled", guest };
+      }
+    } catch {}
+  }
+
   const parsed = parseTicketQrPayload(rawQrOrCode);
   if (!parsed) {
     return { kind: "not_found", raw: rawQrOrCode };
