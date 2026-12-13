@@ -246,8 +246,8 @@ export function MediaPreviewModal({
                 </View>
                 <Text style={styles.viewOnceBannerText}>
                   {items.length > 1
-                    ? "Photos set to view once"
-                    : "Photo set to view once"}
+                    ? "Photos set to view once · Screenshots blocked"
+                    : "Photo set to view once · Screenshots blocked"}
                 </Text>
               </View>
             ) : null}

@@ -52,7 +52,7 @@ import Animated, {
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
 import { BlurredSheetBackdrop } from "@/components/BlurredSheet";
-import { hapticLight, hapticTick } from "@/utils/haptics";
+import { hapticLight, hapticTick, hapticWarning } from "@/utils/haptics";
 import { ChatActionSheet, type ChatAction } from "@/components/ChatActionSheet";
 import { ChatActivityBubble, type ActivityActor } from "@/components/ChatActivityBubble";
 import {
@@ -68,6 +68,7 @@ import {
   readOpenedViewOnceIds,
   stripViewOnceTag,
 } from "@/utils/viewOnce";
+import { useViewOnceScreenProtection } from "@/utils/screenCaptureGuard";
 import { localFileExists } from "@/utils/openChatDocument";
 import {
   canDeleteForEveryone,
@@ -1385,6 +1386,14 @@ export default function ConversationScreen() {
     senderName: string;
     caption?: string;
   } | null>(null);
+  const { isObscured: viewOnceObscured } = useViewOnceScreenProtection(
+    Boolean(viewOnceViewer),
+    () => {
+      setViewOnceViewer(null);
+      hapticWarning();
+      setNotice("Screenshots are blocked for View Once photos to protect privacy.");
+    },
+  );
   const [loadingViewOnceId, setLoadingViewOnceId] = useState<string | null>(
     null,
   );
@@ -4277,7 +4286,8 @@ export default function ConversationScreen() {
                 {viewOnceViewer?.senderName}
               </Text>
               <View style={styles.viewOncePillTag}>
-                <Text style={styles.viewOncePillTagText}>① View once</Text>
+                <Ionicons name="shield-checkmark-outline" size={12} color="#F5B82E" />
+                <Text style={styles.viewOncePillTagText}>View once · Protected</Text>
               </View>
             </View>
             <Pressable
@@ -4293,11 +4303,32 @@ export default function ConversationScreen() {
             </Pressable>
           </View>
 
-          <View style={styles.viewOnceStage}>
-            {viewOnceViewer?.uri ? (
+          <View
+            style={styles.viewOnceStage}
+            {...(Platform.OS === "web"
+              ? ({
+                  onContextMenu: (e: { preventDefault: () => void }) =>
+                    e.preventDefault(),
+                } as object)
+              : {})}
+          >
+            {viewOnceObscured ? (
+              <View style={styles.viewOncePrivacyShield}>
+                <Ionicons name="lock-closed-outline" size={38} color="#F5B82E" />
+                <Text style={styles.viewOnceShieldTitle}>
+                  Protected View Once photo
+                </Text>
+                <Text style={styles.viewOnceShieldSub}>
+                  Hidden while app is inactive or screen capture is attempted
+                </Text>
+              </View>
+            ) : viewOnceViewer?.uri ? (
               <Image
                 source={{ uri: viewOnceViewer.uri }}
-                style={styles.fullImage}
+                style={[
+                  styles.fullImage,
+                  Platform.OS === "web" ? ({ userSelect: "none" } as object) : null,
+                ]}
                 resizeMode="contain"
               />
             ) : null}
@@ -5157,6 +5188,9 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   viewOncePillTag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
@@ -5831,5 +5865,24 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: "Inter_400Regular",
     marginTop: 1,
+  },
+  viewOncePrivacyShield: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    paddingHorizontal: 32,
+  },
+  viewOnceShieldTitle: {
+    color: "#FFFFFF",
+    fontSize: 17,
+    fontFamily: "Inter_700Bold",
+    textAlign: "center",
+  },
+  viewOnceShieldSub: {
+    color: "rgba(255,255,255,0.68)",
+    fontSize: 13,
+    fontFamily: "Inter_400Regular",
+    textAlign: "center",
+    lineHeight: 19,
   },
 });
