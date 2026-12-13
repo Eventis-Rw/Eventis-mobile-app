@@ -3,7 +3,6 @@ import { BlurView } from "expo-blur";
 import * as Clipboard from "expo-clipboard";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import * as Haptics from "expo-haptics";
-import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
@@ -46,6 +45,34 @@ function triggerLightHaptic() {
   if (Platform.OS !== "web") {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   }
+}
+
+// Flat, refined muted poster tones (zero gradients) for contacts without a photo
+const MONOGRAM_POSTER_TONES = [
+  "#2B3444", // slate blue
+  "#343044", // muted indigo
+  "#2A3B36", // deep sage
+  "#3E352D", // warm stone
+  "#3C2F3D", // muted plum
+  "#273A45", // deep teal slate
+] as const;
+
+function contactInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
+}
+
+function contactPosterTone(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return MONOGRAM_POSTER_TONES[hash % MONOGRAM_POSTER_TONES.length];
 }
 
 export default function ContactDetails() {
@@ -312,17 +339,19 @@ export default function ContactDetails() {
   const attendedCount = stats?.attendedEventsCount ?? 0;
   const hostedCount = stats?.hostedEventsCount ?? 0;
   const topControlsTop = insets.top + 8;
+  const initials = contactInitials(contact.name);
+  const posterTone = contactPosterTone(contact.id || contact.name);
 
   return (
-    <View style={styles.root}>
-      {/* LAYER 1: PINNED FULL-SCREEN CONTACT POSTER (crisp portrait at rest -> full uniform color blur on scroll) */}
+    <View style={[styles.root, { backgroundColor: hasPhoto ? "#0B0C10" : posterTone }]}>
+      {/* LAYER 1: PINNED FULL-SCREEN CONTACT POSTER (crisp photo -> full uniform blur on scroll, or flat muted tone) */}
       <Animated.View
         pointerEvents="none"
         style={[styles.pinnedPhotoLayer, pinnedPhotoStyle]}
       >
         {hasPhoto ? (
           <>
-            {/* Crisp edge-to-edge portrait visible in the upper poster */}
+            {/* Crisp edge-to-edge portrait at rest */}
             <Image
               source={{ uri: contact.avatarUrl }}
               style={styles.fullPhoto}
@@ -330,18 +359,8 @@ export default function ContactDetails() {
               onError={() => setAvatarFailed(true)}
             />
 
-            {/* Soft progressive resting vignette — keeps face crisp while smoothly grounding name & cards */}
-            <LinearGradient
-              colors={[
-                "rgba(10,12,18,0.28)",
-                "rgba(10,12,18,0.02)",
-                "rgba(10,12,18,0.14)",
-                "rgba(10,12,18,0.44)",
-                "rgba(10,12,18,0.68)",
-              ]}
-              locations={[0, 0.22, 0.44, 0.72, 1]}
-              style={StyleSheet.absoluteFill}
-            />
+            {/* Subtle uniform contrast veil — no gradient banding */}
+            <View style={styles.restingPhotoVeil} />
 
             {/* Full-screen living blurred color wash — smoothly washes top-to-bottom as user scrolls up */}
             <Animated.View style={[StyleSheet.absoluteFill, fullBlurOverlayStyle]}>
@@ -353,7 +372,7 @@ export default function ContactDetails() {
               />
               {Platform.OS === "ios" ? (
                 <BlurView
-                  intensity={48}
+                  intensity={50}
                   tint="dark"
                   style={StyleSheet.absoluteFill}
                 />
@@ -362,15 +381,11 @@ export default function ContactDetails() {
             </Animated.View>
           </>
         ) : (
-          <LinearGradient
-            colors={["#2B2112", "#16130E", "#0C0D12", "#08080B"]}
-            locations={[0, 0.34, 0.7, 1]}
-            style={StyleSheet.absoluteFill}
-          />
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: posterTone }]} />
         )}
       </Animated.View>
 
-      {/* LAYER 2: STICKY DOCKED MINI-HEADER ON SCROLL (mini circular avatar + name + frosted top wash) */}
+      {/* LAYER 2: STICKY DOCKED MINI-HEADER ON SCROLL (mini circular avatar + name + frosted top bar) */}
       <Animated.View
         pointerEvents="none"
         style={[
@@ -380,17 +395,9 @@ export default function ContactDetails() {
         ]}
       >
         {Platform.OS === "ios" ? (
-          <BlurView intensity={55} tint="dark" style={StyleSheet.absoluteFill} />
+          <BlurView intensity={58} tint="dark" style={StyleSheet.absoluteFill} />
         ) : null}
-        <LinearGradient
-          colors={[
-            "rgba(12,14,20,0.78)",
-            "rgba(12,14,20,0.52)",
-            "rgba(12,14,20,0.0)",
-          ]}
-          locations={[0, 0.72, 1]}
-          style={StyleSheet.absoluteFill}
-        />
+        <View style={styles.dockedHeaderTint} />
 
         <Animated.View style={[styles.dockedAvatarRing, dockedAvatarScaleStyle]}>
           {hasPhoto ? (
@@ -401,7 +408,7 @@ export default function ContactDetails() {
             />
           ) : (
             <View style={styles.dockedAvatarFallback}>
-              <Ionicons name="person" size={22} color="#F5B82E" />
+              <Text style={styles.dockedInitials}>{initials}</Text>
             </View>
           )}
         </Animated.View>
@@ -485,8 +492,8 @@ export default function ContactDetails() {
           />
         ) : (
           <View style={styles.noPhotoHero}>
-            <View style={styles.noPhotoAvatarCircle}>
-              <Ionicons name="person" size={48} color="#F5B82E" />
+            <View style={[styles.noPhotoAvatarCircle, webGlassStyle]}>
+              <Text style={styles.noPhotoInitials}>{initials}</Text>
             </View>
           </View>
         )}
@@ -715,131 +722,107 @@ export default function ContactDetails() {
         ) : null}
 
         {/* CARD 3: Conversation & Invite Controls */}
-        <View style={[styles.glassCard, webGlassStyle]}>
-          {conversation ? (
-            <Pressable
-              onPress={() => {
-                triggerLightHaptic();
-                void run(async () => {
-                  const nextMuted = !conversation.muted;
-                  await chat.setMuted(conversation.id, nextMuted);
-                  setNotice(
-                    nextMuted
-                      ? "Notifications muted"
-                      : "Notifications unmuted",
-                  );
-                });
-              }}
-              accessibilityRole="button"
-              style={({ pressed }) => [
-                styles.actionRow,
-                styles.rowDivider,
-                pressed && styles.rowPressed,
-              ]}
-            >
-              <Ionicons
-                name={
-                  conversation.muted
-                    ? "notifications-off-outline"
-                    : "notifications-outline"
-                }
-                size={20}
-                color="#F5B82E"
-              />
-              <Text style={styles.actionRowLabel}>
-                {conversation.muted ? "Unmute notifications" : "Mute notifications"}
-              </Text>
-              <Ionicons
-                name="chevron-forward"
-                size={18}
-                color="rgba(255,255,255,0.45)"
-              />
-            </Pressable>
-          ) : null}
-
-          <Pressable
-            onPress={() => {
-              triggerLightHaptic();
-              router.push({
-                pathname: "/chat/edit-contact/[id]",
-                params: { id: contact.id },
-              } as never);
-            }}
-            accessibilityRole="button"
-            style={({ pressed }) => [
-              styles.actionRow,
-              !contact.isEventisUser ? styles.rowDivider : null,
-              pressed && styles.rowPressed,
-            ]}
-          >
-            <Ionicons name="person-outline" size={20} color="#F5B82E" />
-            <Text style={styles.actionRowLabel}>
-              {contact.isInAddressBook ? "Edit contact" : "Add to contacts"}
-            </Text>
-            <Ionicons
-              name="chevron-forward"
-              size={18}
-              color="rgba(255,255,255,0.45)"
-            />
-          </Pressable>
-
-          {!contact.isEventisUser ? (
-            <>
+        {conversation || !contact.isEventisUser ? (
+          <View style={[styles.glassCard, webGlassStyle]}>
+            {conversation ? (
               <Pressable
                 onPress={() => {
                   triggerLightHaptic();
-                  void run(() => chat.inviteContact(contact.id, "share"));
+                  void run(async () => {
+                    const nextMuted = !conversation.muted;
+                    await chat.setMuted(conversation.id, nextMuted);
+                    setNotice(
+                      nextMuted
+                        ? "Notifications muted"
+                        : "Notifications unmuted",
+                    );
+                  });
                 }}
                 accessibilityRole="button"
                 style={({ pressed }) => [
                   styles.actionRow,
-                  styles.rowDivider,
+                  !contact.isEventisUser ? styles.rowDivider : null,
                   pressed && styles.rowPressed,
                 ]}
               >
-                <Ionicons name="share-social-outline" size={20} color="#F5B82E" />
+                <Ionicons
+                  name={
+                    conversation.muted
+                      ? "notifications-off-outline"
+                      : "notifications-outline"
+                  }
+                  size={20}
+                  color="#F5B82E"
+                />
                 <Text style={styles.actionRowLabel}>
-                  {contact.invited
-                    ? "Invite again via any app"
-                    : "Invite to Eventis"}
+                  {conversation.muted ? "Unmute notifications" : "Mute notifications"}
                 </Text>
+                <Ionicons
+                  name="chevron-forward"
+                  size={18}
+                  color="rgba(255,255,255,0.45)"
+                />
               </Pressable>
+            ) : null}
 
-              <Pressable
-                onPress={() => {
-                  triggerLightHaptic();
-                  void run(() => chat.inviteContact(contact.id, "whatsapp"));
-                }}
-                accessibilityRole="button"
-                style={({ pressed }) => [
-                  styles.actionRow,
-                  contact.phone ? styles.rowDivider : null,
-                  pressed && styles.rowPressed,
-                ]}
-              >
-                <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
-                <Text style={styles.actionRowLabel}>Invite via WhatsApp</Text>
-              </Pressable>
-
-              {contact.phone ? (
+            {!contact.isEventisUser ? (
+              <>
                 <Pressable
                   onPress={() => {
                     triggerLightHaptic();
-                    void run(() => chat.inviteContact(contact.id, "sms"));
+                    void run(() => chat.inviteContact(contact.id, "share"));
                   }}
                   accessibilityRole="button"
                   style={({ pressed }) => [
                     styles.actionRow,
+                    styles.rowDivider,
                     pressed && styles.rowPressed,
                   ]}
                 >
-                  <Ionicons name="chatbox-outline" size={20} color="#F5B82E" />
-                  <Text style={styles.actionRowLabel}>Send via SMS</Text>
+                  <Ionicons name="share-social-outline" size={20} color="#F5B82E" />
+                  <Text style={styles.actionRowLabel}>
+                    {contact.invited
+                      ? "Invite again via any app"
+                      : "Invite to Eventis"}
+                  </Text>
                 </Pressable>
-              ) : null}
-            </>
-          ) : null}
-        </View>
+
+                <Pressable
+                  onPress={() => {
+                    triggerLightHaptic();
+                    void run(() => chat.inviteContact(contact.id, "whatsapp"));
+                  }}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.actionRow,
+                    contact.phone ? styles.rowDivider : null,
+                    pressed && styles.rowPressed,
+                  ]}
+                >
+                  <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
+                  <Text style={styles.actionRowLabel}>Invite via WhatsApp</Text>
+                </Pressable>
+
+                {contact.phone ? (
+                  <Pressable
+                    onPress={() => {
+                      triggerLightHaptic();
+                      void run(() => chat.inviteContact(contact.id, "sms"));
+                    }}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [
+                      styles.actionRow,
+                      pressed && styles.rowPressed,
+                    ]}
+                  >
+                    <Ionicons name="chatbox-outline" size={20} color="#F5B82E" />
+                    <Text style={styles.actionRowLabel}>Send via SMS</Text>
+                  </Pressable>
+                ) : null}
+              </>
+            ) : null}
+          </View>
+        ) : null}
 
         {/* CARD 4: Safety & Chat Management */}
         {conversation || contact.isEventisUser || chat.isDemoMode ? (
@@ -1087,6 +1070,14 @@ const styles = StyleSheet.create({
     width: "100%",
     height: "100%",
   },
+  restingPhotoVeil: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(10, 12, 18, 0.26)",
+  },
   scrolledBlurTint: {
     position: "absolute",
     top: 0,
@@ -1102,9 +1093,19 @@ const styles = StyleSheet.create({
     right: 0,
     zIndex: 18,
     alignItems: "center",
-    paddingBottom: 18,
+    paddingBottom: 14,
     paddingHorizontal: 72,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255,255,255,0.14)",
     overflow: "hidden",
+  },
+  dockedHeaderTint: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(14, 18, 28, 0.62)",
   },
   dockedAvatarRing: {
     width: 52,
@@ -1126,9 +1127,15 @@ const styles = StyleSheet.create({
     width: "100%",
     height: "100%",
     borderRadius: 24,
-    backgroundColor: "rgba(245, 184, 46, 0.18)",
+    backgroundColor: "rgba(255, 255, 255, 0.16)",
     alignItems: "center",
     justifyContent: "center",
+  },
+  dockedInitials: {
+    fontFamily: "Inter_800ExtraBold",
+    fontSize: 18,
+    color: "#FFFFFF",
+    letterSpacing: -0.3,
   },
   dockedEyebrow: {
     fontFamily: "Inter_500Medium",
@@ -1195,18 +1202,24 @@ const styles = StyleSheet.create({
   },
   noPhotoHero: {
     alignItems: "center",
-    paddingTop: 22,
-    paddingBottom: 12,
+    paddingTop: 28,
+    paddingBottom: 16,
   },
   noPhotoAvatarCircle: {
-    width: 112,
-    height: 112,
-    borderRadius: 56,
+    width: 118,
+    height: 118,
+    borderRadius: 59,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    backgroundColor: "rgba(255, 255, 255, 0.16)",
     borderWidth: 1.5,
-    borderColor: "rgba(245, 184, 46, 0.34)",
+    borderColor: "rgba(255, 255, 255, 0.28)",
+  },
+  noPhotoInitials: {
+    fontFamily: "Inter_800ExtraBold",
+    fontSize: 42,
+    color: "#FFFFFF",
+    letterSpacing: -1,
   },
   heroIdentity: {
     alignItems: "center",
