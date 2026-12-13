@@ -80,6 +80,10 @@
         "android.permission.VIBRATE",
         "android.permission.USE_FULL_SCREEN_INTENT"
       ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon-foreground.png",
+        "backgroundColor": "#08080A"
+      },
       "package": "com.nzizaprince5.mobile",
       "softwareKeyboardLayoutMode": "resize"
     },
