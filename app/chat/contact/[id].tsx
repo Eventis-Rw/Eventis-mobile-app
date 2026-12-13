@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
+import * as Clipboard from "expo-clipboard";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
@@ -73,6 +74,13 @@ export default function ContactDetails() {
   const [stats, setStats] = useState<UserAttendanceStats | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
 
+  const hasPhoto = Boolean(contact?.avatarUrl && !avatarFailed);
+  const heroSpacerHeight = hasPhoto
+    ? Math.round(Math.min(340, Math.max(240, windowHeight * 0.36)))
+    : 28;
+  const dockStart = hasPhoto ? Math.max(90, heroSpacerHeight - 100) : 70;
+  const dockEnd = dockStart + 90;
+
   const scrollY = useSharedValue(0);
   const ambientPhase = useSharedValue(0);
 
@@ -135,35 +143,60 @@ export default function ContactDetails() {
     },
   });
 
-  // Living Apple-Music style backdrop that breathes & adopts the profile photo's colors
-  const ambientMeshStyle = useAnimatedStyle(() => {
-    const t = ambientPhase.value;
+  // Elastic pull-down zoom on the crisp edge-to-edge full-screen portrait
+  const pinnedPhotoStyle = useAnimatedStyle(() => {
     const pull = scrollY.value < 0 ? -scrollY.value : 0;
-    const pullZoom = Math.min(0.16, pull / Math.max(1, windowHeight));
-    return {
-      transform: [
-        { scale: 1.34 + t * 0.08 + pullZoom },
-        { translateX: (t - 0.5) * 20 },
-        { translateY: (0.5 - t) * 14 },
-      ],
-    };
+    const scale = 1 + Math.min(0.18, pull / Math.max(1, windowHeight));
+    return { transform: [{ scale }] };
   }, [windowHeight]);
 
-  // Extra frosted depth veil as user scrolls down through cards
-  const scrollDepthScrimStyle = useAnimatedStyle(() => ({
+  // Living breathing mesh for the full-screen blurred color wash on scroll
+  const ambientMeshStyle = useAnimatedStyle(() => {
+    const t = ambientPhase.value;
+    return {
+      transform: [
+        { scale: 1.32 + t * 0.08 },
+        { translateX: (t - 0.5) * 16 },
+        { translateY: (0.5 - t) * 12 },
+      ],
+    };
+  });
+
+  // Progressive full-screen blur washes cleanly top-to-bottom as user scrolls up (like iOS Contact Poster)
+  const fullBlurOverlayStyle = useAnimatedStyle(() => ({
     opacity: interpolate(
       scrollY.value,
-      [10, 180],
+      [12, dockEnd],
       [0, 1],
       Extrapolation.CLAMP,
     ),
-  }));
+  }), [dockEnd]);
 
-  // Floating header bar title fades in cleanly once the hero name scrolls past
-  const compactTitleStyle = useAnimatedStyle(() => ({
+  // Hero name & circular actions fade smoothly as the user scrolls up into the docked compact header
+  const heroIdentityFadeStyle = useAnimatedStyle(() => ({
     opacity: interpolate(
       scrollY.value,
-      [110, 175],
+      [dockStart - 30, dockStart + 50],
+      [1, 0],
+      Extrapolation.CLAMP,
+    ),
+    transform: [
+      {
+        translateY: interpolate(
+          scrollY.value,
+          [dockStart - 30, dockStart + 50],
+          [0, -10],
+          Extrapolation.CLAMP,
+        ),
+      },
+    ],
+  }), [dockStart]);
+
+  // Sticky compact header (mini circular avatar + name + frosted top veil) docks cleanly on scroll
+  const dockedHeaderStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      scrollY.value,
+      [dockStart + 10, dockEnd],
       [0, 1],
       Extrapolation.CLAMP,
     ),
@@ -171,23 +204,26 @@ export default function ContactDetails() {
       {
         translateY: interpolate(
           scrollY.value,
-          [110, 175],
-          [8, 0],
+          [dockStart + 10, dockEnd],
+          [12, 0],
           Extrapolation.CLAMP,
         ),
       },
     ],
-  }));
+  }), [dockStart, dockEnd]);
 
-  const heroAvatarParallaxStyle = useAnimatedStyle(() => {
-    const scale = interpolate(
-      scrollY.value,
-      [-80, 0, 140],
-      [1.08, 1, 0.88],
-      Extrapolation.CLAMP,
-    );
-    return { transform: [{ scale }] };
-  });
+  const dockedAvatarScaleStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        scale: interpolate(
+          scrollY.value,
+          [dockStart + 10, dockEnd],
+          [0.72, 1],
+          Extrapolation.CLAMP,
+        ),
+      },
+    ],
+  }), [dockStart, dockEnd]);
 
   const back = () => {
     triggerLightHaptic();
@@ -234,6 +270,26 @@ export default function ContactDetails() {
     });
   };
 
+  const openChat = () => {
+    if (!contact || contact.blocked) return;
+    triggerLightHaptic();
+    void run(async () => {
+      const target = conversation ?? (await chat.startConversation(id));
+      router.dismissTo({
+        pathname: "/chat/[id]",
+        params: { id: target.id },
+      });
+    });
+  };
+
+  const copyPhone = async () => {
+    if (!contact?.phone) return;
+    triggerLightHaptic();
+    await Clipboard.setStringAsync(contact.phone);
+    setNotice("Phone number copied");
+    setTimeout(() => setNotice((curr) => (curr === "Phone number copied" ? "" : curr)), 2200);
+  };
+
   if (!contact) {
     return (
       <View style={[styles.center, { backgroundColor: colors.background }]}>
@@ -245,100 +301,164 @@ export default function ContactDetails() {
     );
   }
 
-  const hasPhoto = Boolean(contact.avatarUrl && !avatarFailed);
   const webGlassStyle =
     Platform.OS === "web"
       ? ({
-          backdropFilter: "blur(24px) saturate(1.45)",
-          WebkitBackdropFilter: "blur(24px) saturate(1.45)",
+          backdropFilter: "blur(26px) saturate(1.5)",
+          WebkitBackdropFilter: "blur(26px) saturate(1.5)",
         } as object)
       : null;
 
   const attendedCount = stats?.attendedEventsCount ?? 0;
   const hostedCount = stats?.hostedEventsCount ?? 0;
-  const topBarHeight = insets.top + 56;
+  const topControlsTop = insets.top + 8;
 
   return (
     <View style={styles.root}>
-      {/* LAYER 1: FULL-BLEED LIVING BLURRED PROFILE COLOR BACKDROP */}
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {/* LAYER 1: PINNED FULL-SCREEN CONTACT POSTER (crisp portrait at rest -> full uniform color blur on scroll) */}
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.pinnedPhotoLayer, pinnedPhotoStyle]}
+      >
         {hasPhoto ? (
           <>
-            <Animated.Image
+            {/* Crisp edge-to-edge portrait visible in the upper poster */}
+            <Image
               source={{ uri: contact.avatarUrl }}
-              style={[StyleSheet.absoluteFill, ambientMeshStyle]}
+              style={styles.fullPhoto}
               resizeMode="cover"
-              blurRadius={Platform.OS === "ios" ? 58 : 38}
               onError={() => setAvatarFailed(true)}
             />
-            {Platform.OS === "ios" ? (
-              <BlurView
-                intensity={52}
-                tint="dark"
-                style={StyleSheet.absoluteFill}
-              />
-            ) : null}
-            {/* Smooth atmospheric veil preserving rich avatar tones while keeping text razor sharp */}
+
+            {/* Soft progressive resting vignette — keeps face crisp while smoothly grounding name & cards */}
             <LinearGradient
               colors={[
-                "rgba(10,10,14,0.28)",
-                "rgba(10,10,14,0.38)",
-                "rgba(10,10,14,0.58)",
-                "rgba(8,8,12,0.82)",
+                "rgba(10,12,18,0.28)",
+                "rgba(10,12,18,0.02)",
+                "rgba(10,12,18,0.14)",
+                "rgba(10,12,18,0.44)",
+                "rgba(10,12,18,0.68)",
               ]}
-              locations={[0, 0.34, 0.68, 1]}
+              locations={[0, 0.22, 0.44, 0.72, 1]}
               style={StyleSheet.absoluteFill}
             />
+
+            {/* Full-screen living blurred color wash — smoothly washes top-to-bottom as user scrolls up */}
+            <Animated.View style={[StyleSheet.absoluteFill, fullBlurOverlayStyle]}>
+              <Animated.Image
+                source={{ uri: contact.avatarUrl }}
+                style={[styles.fullPhoto, ambientMeshStyle]}
+                resizeMode="cover"
+                blurRadius={Platform.OS === "ios" ? 56 : 36}
+              />
+              {Platform.OS === "ios" ? (
+                <BlurView
+                  intensity={48}
+                  tint="dark"
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : null}
+              <View style={styles.scrolledBlurTint} />
+            </Animated.View>
           </>
         ) : (
           <LinearGradient
-            colors={["#261D10", "#14110D", "#0B0B0F", "#08080A"]}
-            locations={[0, 0.35, 0.72, 1]}
+            colors={["#2B2112", "#16130E", "#0C0D12", "#08080B"]}
+            locations={[0, 0.34, 0.7, 1]}
             style={StyleSheet.absoluteFill}
           />
         )}
+      </Animated.View>
 
-        {/* Scroll-reactive depth wash as cards rise */}
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            styles.scrollDepthScrim,
-            scrollDepthScrimStyle,
-          ]}
-        />
-      </View>
-
-      {/* LAYER 2: FLOATING GLASS TOP BAR */}
-      <View
+      {/* LAYER 2: STICKY DOCKED MINI-HEADER ON SCROLL (mini circular avatar + name + frosted top wash) */}
+      <Animated.View
+        pointerEvents="none"
         style={[
-          styles.floatingHeader,
-          { paddingTop: insets.top + 8, height: topBarHeight },
+          styles.dockedHeaderWrap,
+          { paddingTop: topControlsTop + 2 },
+          dockedHeaderStyle,
         ]}
+      >
+        {Platform.OS === "ios" ? (
+          <BlurView intensity={55} tint="dark" style={StyleSheet.absoluteFill} />
+        ) : null}
+        <LinearGradient
+          colors={[
+            "rgba(12,14,20,0.78)",
+            "rgba(12,14,20,0.52)",
+            "rgba(12,14,20,0.0)",
+          ]}
+          locations={[0, 0.72, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+
+        <Animated.View style={[styles.dockedAvatarRing, dockedAvatarScaleStyle]}>
+          {hasPhoto ? (
+            <Image
+              source={{ uri: contact.avatarUrl }}
+              style={styles.dockedAvatarImg}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={styles.dockedAvatarFallback}>
+              <Ionicons name="person" size={22} color="#F5B82E" />
+            </View>
+          )}
+        </Animated.View>
+
+        <Text numberOfLines={1} style={styles.dockedEyebrow}>
+          {contact.isEventisUser
+            ? contact.isOnline
+              ? "Active on Eventis"
+              : "Eventis Member"
+            : "Contact"}
+        </Text>
+        <Text numberOfLines={1} style={styles.dockedName}>
+          {contact.name}
+        </Text>
+      </Animated.View>
+
+      {/* LAYER 3: ALWAYS-VISIBLE LIQUID GLASS TOP CONTROLS (< Back + Edit Pill) */}
+      <View
+        pointerEvents="box-none"
+        style={[styles.topControlsRow, { top: topControlsTop }]}
       >
         <Pressable
           onPress={back}
           accessibilityRole="button"
           accessibilityLabel="Back"
           style={({ pressed }) => [
-            styles.backCircle,
+            styles.glassBackCircle,
             webGlassStyle,
-            pressed && { opacity: 0.75, transform: [{ scale: 0.96 }] },
+            pressed && { opacity: 0.75, transform: [{ scale: 0.95 }] },
           ]}
         >
-          <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
+          <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
         </Pressable>
 
-        <Animated.Text
-          numberOfLines={1}
-          style={[styles.floatingTitle, compactTitleStyle]}
+        <Pressable
+          onPress={() => {
+            triggerLightHaptic();
+            router.push({
+              pathname: "/chat/edit-contact/[id]",
+              params: { id: contact.id },
+            } as never);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={contact.isInAddressBook ? "Edit contact" : "Add contact"}
+          style={({ pressed }) => [
+            styles.glassEditPill,
+            webGlassStyle,
+            pressed && { opacity: 0.78, transform: [{ scale: 0.96 }] },
+          ]}
         >
-          {contact.name}
-        </Animated.Text>
-
-        <View style={{ width: 40, height: 40 }} />
+          <Text style={styles.glassEditPillText}>
+            {contact.isInAddressBook ? "Edit" : "Add"}
+          </Text>
+        </Pressable>
       </View>
 
-      {/* LAYER 3: SCROLLING FROSTED GLASS PROFILE CONTENT */}
+      {/* LAYER 4: SCROLLING POSTER CONTENT & LIQUID GLASS CARDS */}
       <Animated.ScrollView
         style={styles.scroll}
         onScroll={onScroll}
@@ -347,75 +467,46 @@ export default function ContactDetails() {
         contentContainerStyle={[
           styles.content,
           {
-            paddingTop: topBarHeight + 12,
+            paddingTop: topControlsTop + 52,
             paddingBottom: insets.bottom + 36,
           },
         ]}
       >
-        {/* Hero Identity */}
-        <View style={styles.identity}>
-          <Animated.View style={heroAvatarParallaxStyle}>
-            <Pressable
-              disabled={!hasPhoto}
-              onPress={() => {
-                triggerLightHaptic();
-                setPhotoPreviewOpen(true);
-              }}
-              accessibilityRole={hasPhoto ? "button" : "image"}
-              accessibilityLabel={`Photo of ${contact.name}`}
-              style={({ pressed }) => [
-                styles.avatarRing,
-                pressed && hasPhoto && { opacity: 0.9, transform: [{ scale: 0.98 }] },
-              ]}
-            >
-              {hasPhoto ? (
-                <Image
-                  source={{ uri: contact.avatarUrl }}
-                  style={styles.avatarImg}
-                  resizeMode="cover"
-                  onError={() => setAvatarFailed(true)}
-                />
-              ) : (
-                <View style={styles.avatarFallback}>
-                  <Ionicons name="person" size={46} color="#F5B82E" />
-                </View>
-              )}
-              {contact.isOnline ? <View style={styles.onlineDot} /> : null}
-            </Pressable>
-          </Animated.View>
+        {/* Tap the open upper portrait area to view full photo */}
+        {hasPhoto ? (
+          <Pressable
+            onPress={() => {
+              triggerLightHaptic();
+              setPhotoPreviewOpen(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`View full photo of ${contact.name}`}
+            style={{ height: heroSpacerHeight, width: "100%" }}
+          />
+        ) : (
+          <View style={styles.noPhotoHero}>
+            <View style={styles.noPhotoAvatarCircle}>
+              <Ionicons name="person" size={48} color="#F5B82E" />
+            </View>
+          </View>
+        )}
 
-          <Text
-            numberOfLines={2}
-            maxFontSizeMultiplier={1.35}
-            style={styles.name}
-          >
-            {contact.name}
-          </Text>
-
-          {contact.phone ? (
-            <Text
-              numberOfLines={1}
-              maxFontSizeMultiplier={1.3}
-              style={styles.phone}
-            >
-              {contact.phone}
-            </Text>
-          ) : null}
-
-          <View style={[styles.memberPill, webGlassStyle]}>
+        {/* Hero Identity Overlay (fades cleanly into docked top bar on scroll) */}
+        <Animated.View style={[styles.heroIdentity, heroIdentityFadeStyle]}>
+          <View style={styles.heroStatusRow}>
             <View
               style={[
-                styles.memberDot,
+                styles.heroStatusDot,
                 {
                   backgroundColor: contact.isEventisUser
                     ? contact.isOnline
                       ? "#34D399"
                       : "#F5B82E"
-                    : "rgba(255,255,255,0.45)",
+                    : "rgba(255,255,255,0.5)",
                 },
               ]}
             />
-            <Text style={styles.memberPillText}>
+            <Text style={styles.heroStatusText}>
               {contact.isEventisUser
                 ? contact.isOnline
                   ? "Active on Eventis"
@@ -423,155 +514,249 @@ export default function ContactDetails() {
                 : "Not on Eventis yet"}
             </Text>
           </View>
-        </View>
 
-        {/* Attended Events Stat Strip (Live count from Eventis-api) */}
+          <Text
+            numberOfLines={2}
+            maxFontSizeMultiplier={1.3}
+            style={styles.heroName}
+          >
+            {contact.name}
+          </Text>
+
+          {/* 4 Circular Liquid-Glass Quick Action Buttons (iOS Contact Poster style) */}
+          {contact.isEventisUser ? (
+            <View style={styles.circleActionsRow}>
+              <Pressable
+                onPress={openChat}
+                disabled={contact.blocked}
+                accessibilityRole="button"
+                accessibilityLabel="Message"
+                style={({ pressed }) => [
+                  styles.circleActionBtn,
+                  webGlassStyle,
+                  { opacity: contact.blocked ? 0.42 : pressed ? 0.72 : 1 },
+                ]}
+              >
+                <Ionicons name="chatbubble" size={22} color="#FFFFFF" />
+              </Pressable>
+
+              <Pressable
+                onPress={() => startCall("VOICE")}
+                disabled={contact.blocked}
+                accessibilityRole="button"
+                accessibilityLabel="Audio call"
+                style={({ pressed }) => [
+                  styles.circleActionBtn,
+                  webGlassStyle,
+                  { opacity: contact.blocked ? 0.42 : pressed ? 0.72 : 1 },
+                ]}
+              >
+                <Ionicons name="call" size={22} color="#FFFFFF" />
+              </Pressable>
+
+              <Pressable
+                onPress={() => startCall("VIDEO")}
+                disabled={contact.blocked}
+                accessibilityRole="button"
+                accessibilityLabel="Video call"
+                style={({ pressed }) => [
+                  styles.circleActionBtn,
+                  webGlassStyle,
+                  { opacity: contact.blocked ? 0.42 : pressed ? 0.72 : 1 },
+                ]}
+              >
+                <Ionicons name="videocam" size={22} color="#FFFFFF" />
+              </Pressable>
+
+              {conversation ? (
+                <Pressable
+                  onPress={() => {
+                    triggerLightHaptic();
+                    router.replace({
+                      pathname: "/chat/[id]",
+                      params: {
+                        id: conversation.id,
+                        openSearch: String(Date.now()),
+                      },
+                    } as never);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Search messages"
+                  style={({ pressed }) => [
+                    styles.circleActionBtn,
+                    webGlassStyle,
+                    { opacity: pressed ? 0.72 : 1 },
+                  ]}
+                >
+                  <Ionicons name="search" size={22} color="#FFFFFF" />
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={() => {
+                    triggerLightHaptic();
+                    void copyPhone();
+                  }}
+                  disabled={!contact.phone}
+                  accessibilityRole="button"
+                  accessibilityLabel="Copy phone"
+                  style={({ pressed }) => [
+                    styles.circleActionBtn,
+                    webGlassStyle,
+                    { opacity: !contact.phone ? 0.42 : pressed ? 0.72 : 1 },
+                  ]}
+                >
+                  <Ionicons name="copy-outline" size={21} color="#FFFFFF" />
+                </Pressable>
+              )}
+            </View>
+          ) : null}
+
+          {/* Centered Attended Events Liquid-Glass Pill */}
+          {contact.isEventisUser ? (
+            <View style={[styles.attendedPill, webGlassStyle]}>
+              <Ionicons name="ticket-outline" size={14} color="#F5B82E" />
+              <Text style={styles.attendedPillValue}>
+                {statsLoading ? "…" : attendedCount}
+              </Text>
+              <Text style={styles.attendedPillLabel}>
+                {attendedCount === 1 ? "Event attended" : "Events attended"}
+              </Text>
+              {hostedCount > 0 ? (
+                <>
+                  <View style={styles.pillDotDivider} />
+                  <Text style={styles.attendedPillValue}>{hostedCount}</Text>
+                  <Text style={styles.attendedPillLabel}>Hosted</Text>
+                </>
+              ) : null}
+            </View>
+          ) : null}
+        </Animated.View>
+
+        {/* CARD 1: Event Activity Summary */}
         {contact.isEventisUser ? (
-          <View style={[styles.statsCard, webGlassStyle]}>
-            <View style={styles.statItem}>
-              <View style={styles.statIconBadge}>
-                <Ionicons name="ticket-outline" size={18} color="#F5B82E" />
+          <View style={[styles.glassCard, webGlassStyle]}>
+            <View style={[styles.cardRow, hostedCount > 0 ? styles.rowDivider : null]}>
+              <View style={styles.cardRowLeft}>
+                <Text style={styles.rowCaption}>Eventis Activity</Text>
+                <Text style={styles.rowPrimary}>Events attended</Text>
               </View>
-              <View style={styles.statCopy}>
-                <Text style={styles.statValue}>
+              <View style={styles.countBadge}>
+                <Ionicons name="ticket-outline" size={14} color="#F5B82E" />
+                <Text style={styles.countBadgeText}>
                   {statsLoading ? "—" : attendedCount}
-                </Text>
-                <Text style={styles.statLabel}>
-                  {attendedCount === 1 ? "Event attended" : "Events attended"}
                 </Text>
               </View>
             </View>
 
             {hostedCount > 0 ? (
-              <>
-                <View style={styles.statDivider} />
-                <View style={styles.statItem}>
-                  <View style={styles.statIconBadge}>
-                    <Ionicons name="calendar-outline" size={18} color="#F5B82E" />
-                  </View>
-                  <View style={styles.statCopy}>
-                    <Text style={styles.statValue}>{hostedCount}</Text>
-                    <Text style={styles.statLabel}>
-                      {hostedCount === 1 ? "Event hosted" : "Events hosted"}
-                    </Text>
-                  </View>
+              <View style={styles.cardRow}>
+                <View style={styles.cardRowLeft}>
+                  <Text style={styles.rowCaption}>Organiser</Text>
+                  <Text style={styles.rowPrimary}>Events hosted</Text>
                 </View>
-              </>
+                <View style={styles.countBadge}>
+                  <Ionicons name="calendar-outline" size={14} color="#F5B82E" />
+                  <Text style={styles.countBadgeText}>{hostedCount}</Text>
+                </View>
+              </View>
             ) : null}
           </View>
         ) : null}
 
-        {/* Frosted Quick Actions Row */}
-        {contact.isEventisUser ? (
-          <View style={styles.quickGrid}>
-            <Pressable
-              onPress={() => startCall("VOICE")}
-              disabled={contact.blocked}
-              accessibilityRole="button"
-              accessibilityLabel="Audio call"
-              style={({ pressed }) => [
-                styles.quickTile,
-                webGlassStyle,
-                { opacity: contact.blocked ? 0.45 : pressed ? 0.72 : 1 },
-              ]}
-            >
-              <Ionicons name="call-outline" size={21} color="#F5B82E" />
-              <Text style={styles.quickLabel}>Audio</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => startCall("VIDEO")}
-              disabled={contact.blocked}
-              accessibilityRole="button"
-              accessibilityLabel="Video call"
-              style={({ pressed }) => [
-                styles.quickTile,
-                webGlassStyle,
-                { opacity: contact.blocked ? 0.45 : pressed ? 0.72 : 1 },
-              ]}
-            >
-              <Ionicons name="videocam-outline" size={21} color="#F5B82E" />
-              <Text style={styles.quickLabel}>Video</Text>
-            </Pressable>
-
-            {conversation ? (
-              <Pressable
-                onPress={() => {
-                  triggerLightHaptic();
-                  router.replace({
-                    pathname: "/chat/[id]",
-                    params: {
-                      id: conversation.id,
-                      openSearch: String(Date.now()),
-                    },
-                  } as never);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Search messages"
-                style={({ pressed }) => [
-                  styles.quickTile,
-                  webGlassStyle,
-                  { opacity: pressed ? 0.72 : 1 },
-                ]}
-              >
-                <Ionicons name="search-outline" size={21} color="#F5B82E" />
-                <Text style={styles.quickLabel}>Search</Text>
-              </Pressable>
-            ) : null}
-
-            {conversation ? (
-              <Pressable
-                onPress={() => {
-                  triggerLightHaptic();
-                  void run(async () => {
-                    const nextMuted = !conversation.muted;
-                    await chat.setMuted(conversation.id, nextMuted);
-                    setNotice(
-                      nextMuted
-                        ? "Notifications muted"
-                        : "Notifications unmuted",
-                    );
-                  });
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  conversation.muted
-                    ? "Unmute conversation"
-                    : "Mute conversation"
-                }
-                style={({ pressed }) => [
-                  styles.quickTile,
-                  webGlassStyle,
-                  { opacity: pressed ? 0.72 : 1 },
-                ]}
-              >
-                <Ionicons
-                  name={
-                    conversation.muted
-                      ? "notifications-off"
-                      : "notifications-outline"
-                  }
-                  size={21}
-                  color="#F5B82E"
-                />
-                <Text style={styles.quickLabel}>
-                  {conversation.muted ? "Unmute" : "Mute"}
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-        ) : null}
-
-        {/* About Card */}
-        {contact.headline ? (
+        {/* CARD 2: Contact Info (Mobile / Username / About) */}
+        {contact.phone || contact.username || contact.headline ? (
           <View style={[styles.glassCard, webGlassStyle]}>
-            <Text style={styles.cardEyebrow}>About</Text>
-            <Text style={styles.about}>{contact.headline}</Text>
+            {contact.phone ? (
+              <Pressable
+                onPress={() => void copyPhone()}
+                accessibilityRole="button"
+                accessibilityLabel="Copy phone number"
+                style={({ pressed }) => [
+                  styles.cardRow,
+                  (contact.username || contact.headline) ? styles.rowDivider : null,
+                  pressed && styles.rowPressed,
+                ]}
+              >
+                <View style={styles.cardRowLeft}>
+                  <Text style={styles.rowCaption}>mobile</Text>
+                  <Text style={styles.rowPrimary}>{contact.phone}</Text>
+                </View>
+                <Ionicons
+                  name="copy-outline"
+                  size={17}
+                  color="rgba(255,255,255,0.58)"
+                />
+              </Pressable>
+            ) : null}
+
+            {contact.username ? (
+              <View
+                style={[
+                  styles.cardRow,
+                  contact.headline ? styles.rowDivider : null,
+                ]}
+              >
+                <View style={styles.cardRowLeft}>
+                  <Text style={styles.rowCaption}>username</Text>
+                  <Text style={styles.rowPrimary}>@{contact.username}</Text>
+                </View>
+              </View>
+            ) : null}
+
+            {contact.headline ? (
+              <View style={styles.cardRow}>
+                <View style={styles.cardRowLeft}>
+                  <Text style={styles.rowCaption}>About</Text>
+                  <Text style={styles.aboutText}>{contact.headline}</Text>
+                </View>
+              </View>
+            ) : null}
           </View>
         ) : null}
 
-        {/* Primary Contact Actions Group */}
-        <View style={[styles.groupCard, webGlassStyle]}>
+        {/* CARD 3: Conversation & Invite Controls */}
+        <View style={[styles.glassCard, webGlassStyle]}>
+          {conversation ? (
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                void run(async () => {
+                  const nextMuted = !conversation.muted;
+                  await chat.setMuted(conversation.id, nextMuted);
+                  setNotice(
+                    nextMuted
+                      ? "Notifications muted"
+                      : "Notifications unmuted",
+                  );
+                });
+              }}
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                styles.actionRow,
+                styles.rowDivider,
+                pressed && styles.rowPressed,
+              ]}
+            >
+              <Ionicons
+                name={
+                  conversation.muted
+                    ? "notifications-off-outline"
+                    : "notifications-outline"
+                }
+                size={20}
+                color="#F5B82E"
+              />
+              <Text style={styles.actionRowLabel}>
+                {conversation.muted ? "Unmute notifications" : "Mute notifications"}
+              </Text>
+              <Ionicons
+                name="chevron-forward"
+                size={18}
+                color="rgba(255,255,255,0.45)"
+              />
+            </Pressable>
+          ) : null}
+
           <Pressable
             onPress={() => {
               triggerLightHaptic();
@@ -582,13 +767,13 @@ export default function ContactDetails() {
             }}
             accessibilityRole="button"
             style={({ pressed }) => [
-              styles.groupRow,
-              styles.groupRowBorder,
-              pressed && styles.groupRowPressed,
+              styles.actionRow,
+              !contact.isEventisUser ? styles.rowDivider : null,
+              pressed && styles.rowPressed,
             ]}
           >
-            <Ionicons name="pencil-outline" size={20} color="#F5B82E" />
-            <Text style={styles.rowLabel}>
+            <Ionicons name="person-outline" size={20} color="#F5B82E" />
+            <Text style={styles.actionRowLabel}>
               {contact.isInAddressBook ? "Edit contact" : "Add to contacts"}
             </Text>
             <Ionicons
@@ -598,46 +783,7 @@ export default function ContactDetails() {
             />
           </Pressable>
 
-          {contact.isEventisUser ? (
-            <Pressable
-              onPress={() => {
-                triggerLightHaptic();
-                void run(async () => {
-                  const target =
-                    conversation ?? (await chat.startConversation(id));
-                  router.dismissTo({
-                    pathname: "/chat/[id]",
-                    params: { id: target.id },
-                  });
-                });
-              }}
-              disabled={contact.blocked}
-              accessibilityRole="button"
-              style={({ pressed }) => [
-                styles.groupRow,
-                pressed && !contact.blocked && styles.groupRowPressed,
-              ]}
-            >
-              <Ionicons
-                name="chatbubble-outline"
-                size={20}
-                color={contact.blocked ? "rgba(255,255,255,0.32)" : "#F5B82E"}
-              />
-              <Text
-                style={[
-                  styles.rowLabel,
-                  contact.blocked && { color: "rgba(255,255,255,0.38)" },
-                ]}
-              >
-                Message
-              </Text>
-              <Ionicons
-                name="chevron-forward"
-                size={18}
-                color="rgba(255,255,255,0.45)"
-              />
-            </Pressable>
-          ) : (
+          {!contact.isEventisUser ? (
             <>
               <Pressable
                 onPress={() => {
@@ -646,13 +792,13 @@ export default function ContactDetails() {
                 }}
                 accessibilityRole="button"
                 style={({ pressed }) => [
-                  styles.groupRow,
-                  styles.groupRowBorder,
-                  pressed && styles.groupRowPressed,
+                  styles.actionRow,
+                  styles.rowDivider,
+                  pressed && styles.rowPressed,
                 ]}
               >
                 <Ionicons name="share-social-outline" size={20} color="#F5B82E" />
-                <Text style={styles.rowLabel}>
+                <Text style={styles.actionRowLabel}>
                   {contact.invited
                     ? "Invite again via any app"
                     : "Invite to Eventis"}
@@ -666,13 +812,13 @@ export default function ContactDetails() {
                 }}
                 accessibilityRole="button"
                 style={({ pressed }) => [
-                  styles.groupRow,
-                  contact.phone ? styles.groupRowBorder : null,
-                  pressed && styles.groupRowPressed,
+                  styles.actionRow,
+                  contact.phone ? styles.rowDivider : null,
+                  pressed && styles.rowPressed,
                 ]}
               >
                 <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
-                <Text style={styles.rowLabel}>Invite via WhatsApp</Text>
+                <Text style={styles.actionRowLabel}>Invite via WhatsApp</Text>
               </Pressable>
 
               {contact.phone ? (
@@ -683,21 +829,21 @@ export default function ContactDetails() {
                   }}
                   accessibilityRole="button"
                   style={({ pressed }) => [
-                    styles.groupRow,
-                    pressed && styles.groupRowPressed,
+                    styles.actionRow,
+                    pressed && styles.rowPressed,
                   ]}
                 >
                   <Ionicons name="chatbox-outline" size={20} color="#F5B82E" />
-                  <Text style={styles.rowLabel}>Send via SMS</Text>
+                  <Text style={styles.actionRowLabel}>Send via SMS</Text>
                 </Pressable>
               ) : null}
             </>
-          )}
+          ) : null}
         </View>
 
-        {/* Destructive & Safety Group */}
+        {/* CARD 4: Safety & Chat Management */}
         {conversation || contact.isEventisUser || chat.isDemoMode ? (
-          <View style={[styles.groupCard, webGlassStyle]}>
+          <View style={[styles.glassCard, webGlassStyle]}>
             {conversation ? (
               <>
                 <Pressable
@@ -707,13 +853,13 @@ export default function ContactDetails() {
                   }}
                   accessibilityRole="button"
                   style={({ pressed }) => [
-                    styles.groupRow,
-                    styles.groupRowBorder,
-                    pressed && styles.groupRowPressed,
+                    styles.actionRow,
+                    styles.rowDivider,
+                    pressed && styles.rowPressed,
                   ]}
                 >
                   <Ionicons name="trash-outline" size={20} color="#F87171" />
-                  <Text style={[styles.rowLabel, styles.destructiveText]}>
+                  <Text style={[styles.actionRowLabel, styles.destructiveText]}>
                     Clear chat
                   </Text>
                 </Pressable>
@@ -724,11 +870,11 @@ export default function ContactDetails() {
                   }}
                   accessibilityRole="button"
                   style={({ pressed }) => [
-                    styles.groupRow,
+                    styles.actionRow,
                     contact.isEventisUser || chat.isDemoMode
-                      ? styles.groupRowBorder
+                      ? styles.rowDivider
                       : null,
-                    pressed && styles.groupRowPressed,
+                    pressed && styles.rowPressed,
                   ]}
                 >
                   <Ionicons
@@ -736,7 +882,7 @@ export default function ContactDetails() {
                     size={20}
                     color="#F87171"
                   />
-                  <Text style={[styles.rowLabel, styles.destructiveText]}>
+                  <Text style={[styles.actionRowLabel, styles.destructiveText]}>
                     Delete chat
                   </Text>
                 </Pressable>
@@ -752,13 +898,13 @@ export default function ContactDetails() {
                   }}
                   accessibilityRole="button"
                   style={({ pressed }) => [
-                    styles.groupRow,
-                    styles.groupRowBorder,
-                    pressed && styles.groupRowPressed,
+                    styles.actionRow,
+                    styles.rowDivider,
+                    pressed && styles.rowPressed,
                   ]}
                 >
                   <Ionicons name="ban-outline" size={20} color="#F87171" />
-                  <Text style={[styles.rowLabel, styles.destructiveText]}>
+                  <Text style={[styles.actionRowLabel, styles.destructiveText]}>
                     {contact.blocked ? "Unblock contact" : "Block contact"}
                   </Text>
                 </Pressable>
@@ -769,12 +915,12 @@ export default function ContactDetails() {
                   }}
                   accessibilityRole="button"
                   style={({ pressed }) => [
-                    styles.groupRow,
-                    pressed && styles.groupRowPressed,
+                    styles.actionRow,
+                    pressed && styles.rowPressed,
                   ]}
                 >
                   <Ionicons name="flag-outline" size={20} color="#F87171" />
-                  <Text style={[styles.rowLabel, styles.destructiveText]}>
+                  <Text style={[styles.actionRowLabel, styles.destructiveText]}>
                     Report contact
                   </Text>
                 </Pressable>
@@ -927,7 +1073,109 @@ export default function ContactDetails() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: "#08080A",
+    backgroundColor: "#08080B",
+  },
+  pinnedPhotoLayer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    overflow: "hidden",
+  },
+  fullPhoto: {
+    width: "100%",
+    height: "100%",
+  },
+  scrolledBlurTint: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(12, 16, 26, 0.34)",
+  },
+  dockedHeaderWrap: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 18,
+    alignItems: "center",
+    paddingBottom: 18,
+    paddingHorizontal: 72,
+    overflow: "hidden",
+  },
+  dockedAvatarRing: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    padding: 2,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.34)",
+    backgroundColor: "rgba(255,255,255,0.12)",
+    marginBottom: 4,
+    overflow: "hidden",
+  },
+  dockedAvatarImg: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 24,
+  },
+  dockedAvatarFallback: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 24,
+    backgroundColor: "rgba(245, 184, 46, 0.18)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dockedEyebrow: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 11,
+    color: "rgba(255,255,255,0.74)",
+    marginBottom: 1,
+  },
+  dockedName: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 19,
+    color: "#FFFFFF",
+    letterSpacing: -0.2,
+  },
+  topControlsRow: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    zIndex: 25,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  glassBackCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.28)",
+    backgroundColor: "rgba(24, 28, 38, 0.38)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  glassEditPill: {
+    minWidth: 64,
+    height: 42,
+    paddingHorizontal: 18,
+    borderRadius: 21,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.28)",
+    backgroundColor: "rgba(24, 28, 38, 0.38)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  glassEditPillText: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 15,
+    color: "#FFFFFF",
   },
   scroll: {
     flex: 1,
@@ -937,7 +1185,7 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 640,
     alignSelf: "center",
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
   },
   center: {
     flex: 1,
@@ -945,250 +1193,184 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 15,
   },
-  scrollDepthScrim: {
-    backgroundColor: "rgba(8, 8, 12, 0.34)",
-  },
-  floatingHeader: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 20,
-    flexDirection: "row",
+  noPhotoHero: {
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 18,
-    gap: 10,
+    paddingTop: 22,
+    paddingBottom: 12,
   },
-  backCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.20)",
-    backgroundColor: "rgba(18, 18, 24, 0.48)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  floatingTitle: {
-    flex: 1,
-    textAlign: "center",
-    fontFamily: "Inter_700Bold",
-    fontSize: 16,
-    color: "#FFFFFF",
-  },
-  identity: {
-    width: "100%",
-    alignItems: "center",
-    paddingHorizontal: 8,
-    paddingTop: 6,
-    paddingBottom: 20,
-    gap: 6,
-  },
-  avatarRing: {
-    width: 118,
-    height: 118,
-    borderRadius: 59,
-    padding: 3,
-    borderWidth: 1.5,
-    borderColor: "rgba(255,255,255,0.32)",
-    backgroundColor: "rgba(255,255,255,0.10)",
-    marginBottom: 8,
-    shadowColor: "#000000",
-    shadowOpacity: 0.42,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 10,
-  },
-  avatarImg: {
-    width: "100%",
-    height: "100%",
-    borderRadius: 56,
-  },
-  avatarFallback: {
-    width: "100%",
-    height: "100%",
+  noPhotoAvatarCircle: {
+    width: 112,
+    height: 112,
     borderRadius: 56,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(245, 184, 46, 0.16)",
+    borderWidth: 1.5,
+    borderColor: "rgba(245, 184, 46, 0.34)",
   },
-  onlineDot: {
-    position: "absolute",
-    right: 6,
-    bottom: 6,
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: "#34D399",
-    borderWidth: 2.5,
-    borderColor: "#0C0C10",
+  heroIdentity: {
+    alignItems: "center",
+    paddingHorizontal: 8,
+    paddingBottom: 22,
   },
-  name: {
-    maxWidth: "100%",
-    fontFamily: "Inter_800ExtraBold",
-    fontSize: 26,
-    lineHeight: 32,
-    color: "#FFFFFF",
-    textAlign: "center",
-    letterSpacing: -0.4,
-  },
-  phone: {
-    fontFamily: "Inter_500Medium",
-    fontSize: 14,
-    color: "rgba(255,255,255,0.72)",
-  },
-  memberPill: {
-    marginTop: 4,
+  heroStatusRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: "rgba(255,255,255,0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.18)",
+    marginBottom: 4,
   },
-  memberDot: {
+  heroStatusDot: {
     width: 7,
     height: 7,
     borderRadius: 4,
   },
-  memberPillText: {
+  heroStatusText: {
     fontFamily: "Inter_600SemiBold",
-    fontSize: 12,
-    color: "rgba(255,255,255,0.92)",
+    fontSize: 13,
+    color: "rgba(255,255,255,0.88)",
+    textShadowColor: "rgba(0,0,0,0.45)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 6,
   },
-  statsCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.16)",
-    backgroundColor: "rgba(255,255,255,0.10)",
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    marginBottom: 14,
-  },
-  statItem: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 11,
-  },
-  statIconBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.28)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  statCopy: {
-    gap: 1,
-  },
-  statValue: {
+  heroName: {
     fontFamily: "Inter_800ExtraBold",
-    fontSize: 19,
+    fontSize: 34,
+    lineHeight: 40,
     color: "#FFFFFF",
-    lineHeight: 22,
+    textAlign: "center",
+    letterSpacing: -0.6,
+    marginBottom: 18,
+    textShadowColor: "rgba(0,0,0,0.42)",
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 10,
   },
-  statLabel: {
-    fontFamily: "Inter_500Medium",
-    fontSize: 12,
-    color: "rgba(255,255,255,0.70)",
-  },
-  statDivider: {
-    width: 1,
-    height: 32,
-    backgroundColor: "rgba(255,255,255,0.16)",
-    marginHorizontal: 8,
-  },
-  quickGrid: {
+  circleActionsRow: {
     flexDirection: "row",
-    gap: 8,
-    marginBottom: 14,
-  },
-  quickTile: {
-    flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
-    paddingVertical: 14,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.16)",
-    backgroundColor: "rgba(255,255,255,0.10)",
+    gap: 14,
+    marginBottom: 18,
   },
-  quickLabel: {
-    fontFamily: "Inter_600SemiBold",
-    fontSize: 12,
+  circleActionBtn: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.22)",
+    backgroundColor: "rgba(28, 36, 52, 0.56)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  attendedPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 15,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.20)",
+    backgroundColor: "rgba(24, 30, 44, 0.54)",
+  },
+  attendedPillValue: {
+    fontFamily: "Inter_800ExtraBold",
+    fontSize: 13,
     color: "#FFFFFF",
+  },
+  attendedPillLabel: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 13,
+    color: "rgba(255,255,255,0.82)",
+  },
+  pillDotDivider: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "rgba(255,255,255,0.38)",
+    marginHorizontal: 2,
   },
   glassCard: {
-    borderRadius: 18,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.16)",
-    backgroundColor: "rgba(255,255,255,0.10)",
-    padding: 16,
+    borderColor: "rgba(255,255,255,0.18)",
+    backgroundColor: "rgba(26, 34, 52, 0.54)",
     marginBottom: 14,
-    gap: 6,
+    overflow: "hidden",
   },
-  cardEyebrow: {
+  cardRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+    paddingVertical: 15,
+    gap: 12,
+  },
+  cardRowLeft: {
+    flex: 1,
+    gap: 3,
+  },
+  rowCaption: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 12,
+    color: "rgba(255,255,255,0.68)",
+  },
+  rowPrimary: {
     fontFamily: "Inter_600SemiBold",
-    fontSize: 11,
-    letterSpacing: 0.8,
-    textTransform: "uppercase",
-    color: "rgba(255,255,255,0.60)",
+    fontSize: 16,
+    color: "#FFFFFF",
   },
-  about: {
+  aboutText: {
     fontFamily: "Inter_400Regular",
     fontSize: 15,
     lineHeight: 22,
     color: "#FFFFFF",
   },
-  groupCard: {
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.16)",
-    backgroundColor: "rgba(255,255,255,0.10)",
-    marginBottom: 14,
-    overflow: "hidden",
-  },
-  groupRow: {
+  countBadge: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 15,
-    minHeight: 54,
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.30)",
   },
-  groupRowBorder: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "rgba(255,255,255,0.14)",
-  },
-  groupRowPressed: {
-    backgroundColor: "rgba(255,255,255,0.08)",
-  },
-  rowLabel: {
-    flex: 1,
-    fontFamily: "Inter_600SemiBold",
+  countBadgeText: {
+    fontFamily: "Inter_800ExtraBold",
     fontSize: 15,
     color: "#FFFFFF",
   },
+  actionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    minHeight: 54,
+  },
+  actionRowLabel: {
+    flex: 1,
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 16,
+    color: "#FFFFFF",
+  },
+  rowDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255,255,255,0.16)",
+  },
+  rowPressed: {
+    backgroundColor: "rgba(255,255,255,0.08)",
+  },
   destructiveText: {
-    color: "#F87171",
+    color: "#FCA5A5",
   },
   disclaimer: {
     fontFamily: "Inter_400Regular",
     fontSize: 12,
     lineHeight: 18,
     textAlign: "center",
-    color: "rgba(255,255,255,0.55)",
+    color: "rgba(255,255,255,0.60)",
     marginTop: 6,
     paddingHorizontal: 12,
   },
