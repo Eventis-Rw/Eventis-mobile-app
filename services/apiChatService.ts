@@ -286,15 +286,115 @@ async function appendChatFile(
   if (Platform.OS === "web") {
     const response = await fetch(uri);
     if (!response.ok) throw new Error("This attachment could not be opened.");
-    form.append("file", await response.blob(), name);
+    const blob = await response.blob();
+    const actualType = blob.type || type;
+    form.append("file", blob, name);
     return;
   }
+
+  const isImage =
+    type.toLowerCase().startsWith("image/") ||
+    /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i.test(name);
+
+  let bytes: Uint8Array | null = null;
+  try {
+    const file = new File(uri);
+    const read = await file.bytes();
+    if (read && read.length > 0) bytes = read;
+  } catch {
+    try {
+      const response = await fetch(uri);
+      if (response.ok) {
+        const buf = await response.arrayBuffer();
+        if (buf.byteLength > 0) bytes = new Uint8Array(buf);
+      }
+    } catch {
+      // Handled below via image normalization or fallback.
+    }
+  }
+
+  let resolvedType = type.toLowerCase() === "image/jpg" ? "image/jpeg" : type;
+  let resolvedName = name;
+
+  if (isImage) {
+    // Detect real image format from magic bytes (prevents PNG screenshots failing JPEG validation)
+    if (bytes && bytes.length >= 12) {
+      if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+        resolvedType = "image/jpeg";
+      } else if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+        resolvedType = "image/png";
+      } else if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45) {
+        resolvedType = "image/webp";
+      } else if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+        resolvedType = "image/heic";
+      }
+    }
+
+    // Chat backend allows jpeg/png/webp up to 15 MB — convert HEIC/unreadable/oversized photos to crisp JPEG
+    const needsJpeg =
+      !bytes ||
+      bytes.length > 4.5 * 1024 * 1024 ||
+      !["image/jpeg", "image/png", "image/webp"].includes(resolvedType.toLowerCase());
+
+    if (needsJpeg) {
+      try {
+        const mod = await import("expo-image-manipulator");
+        const ctx = mod.ImageManipulator.manipulate(uri);
+        try {
+          ctx.resize({ width: 1600 });
+          const rendered = await ctx.renderAsync();
+          try {
+            const saved = await rendered.saveAsync({
+              format: mod.SaveFormat.JPEG,
+              compress: 0.84,
+            });
+            const savedFile = new File(saved.uri);
+            const savedBytes = await savedFile.bytes();
+            if (savedBytes && savedBytes.length > 0) {
+              bytes = savedBytes;
+              resolvedType = "image/jpeg";
+            }
+          } finally {
+            rendered.release?.();
+          }
+        } finally {
+          ctx.release?.();
+        }
+      } catch {
+        // Keep original bytes if manipulator is unavailable (e.g. test VM).
+      }
+    }
+
+    const extMap: Record<string, string> = {
+      "image/jpeg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
+    };
+    const desiredExt = extMap[resolvedType.toLowerCase()];
+    if (desiredExt) {
+      resolvedName = `${resolvedName.replace(/\.[a-z0-9]+$/i, "")}.${desiredExt}`;
+    }
+  }
+
+  if (bytes) {
+    const finalBytes = bytes;
+    form.append(
+      "file",
+      {
+        name: resolvedName,
+        type: resolvedType,
+        bytes: () => finalBytes,
+      } as unknown as Blob,
+    );
+    return;
+  }
+
   const file = new File(uri);
   form.append(
     "file",
     {
-      name,
-      type,
+      name: resolvedName,
+      type: resolvedType,
       bytes: () => file.bytes(),
     } as unknown as Blob,
   );

@@ -217,17 +217,80 @@ async function appendCoverImage(form: FormData, input: EventWriteInput) {
     return;
   }
 
+  let bytes: Uint8Array | null = null;
   try {
     const file = new ExpoFile(input.image);
-    const bytes = await file.bytes();
-    form.append("cover_image", {
-      name: imageFileName(input, mimeType),
-      type: mimeType,
-      bytes: () => bytes,
-    } as unknown as Blob);
+    const read = await file.bytes();
+    if (read && read.length > 0) bytes = read;
   } catch {
+    try {
+      const response = await fetch(input.image);
+      if (response.ok) {
+        const buf = await response.arrayBuffer();
+        if (buf.byteLength > 0) bytes = new Uint8Array(buf);
+      }
+    } catch {
+      // Fall through to manipulator normalization.
+    }
+  }
+
+  // Detect real format from magic bytes so Android screenshots/WebP/HEIC never fail validation
+  if (bytes && bytes.length >= 12) {
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+      mimeType = "image/jpeg";
+    } else if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+      mimeType = "image/png";
+    } else if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45) {
+      mimeType = "image/webp";
+    } else if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+      mimeType = "image/heic";
+    }
+  }
+
+  // Normalize unreadable content:// URIs, HEIC photos, or >8 MB banners into crisp JPEG
+  const needsNormalization =
+    !bytes ||
+    bytes.length > 8 * 1024 * 1024 ||
+    mimeType === "image/heic" ||
+    mimeType === "image/heif";
+  if (needsNormalization) {
+    try {
+      const mod = await import("expo-image-manipulator");
+      const ctx = mod.ImageManipulator.manipulate(input.image);
+      try {
+        ctx.resize({ width: 1800 });
+        const rendered = await ctx.renderAsync();
+        try {
+          const saved = await rendered.saveAsync({
+            format: mod.SaveFormat.JPEG,
+            compress: 0.86,
+          });
+          const savedBytes = await new ExpoFile(saved.uri).bytes();
+          if (savedBytes && savedBytes.length > 0) {
+            bytes = savedBytes;
+            mimeType = "image/jpeg";
+          }
+        } finally {
+          rendered.release?.();
+        }
+      } finally {
+        ctx.release?.();
+      }
+    } catch {
+      // Keep original bytes if available.
+    }
+  }
+
+  if (!bytes || bytes.length === 0) {
     throw new Error("We couldn't read this image from your device. Choose it again from your gallery.");
   }
+
+  const finalBytes = bytes;
+  form.append("cover_image", {
+    name: imageFileName(input, mimeType),
+    type: mimeType,
+    bytes: () => finalBytes,
+  } as unknown as Blob);
 }
 
 export function mapApiEvent(record: ApiEvent, organizer?: string): Event {
@@ -332,6 +395,9 @@ export async function getApiEvent(id: string): Promise<ApiEvent> {
   return api.get<ApiEvent>(`/api/v1/events/${encodeURIComponent(id)}`);
 }
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function toApiPayload(
   input: EventWriteInput,
   status?: "published",
@@ -339,13 +405,17 @@ function toApiPayload(
   const endDate = input.endDate?.trim() || "";
   const endTime = input.endTime?.trim() || "";
   const normalizedEndDate = endDate && endDate !== input.date ? endDate : "";
+  const cityTail = input.location.includes(",")
+    ? input.location.split(",").pop()?.trim().slice(0, 120) || ""
+    : "";
+  const orgId = input.organisationId?.trim();
   return {
     title: input.title.trim(),
     description: input.description.trim(),
     category: input.category,
     location: input.location.trim(),
-    ...(input.location.includes(",") ? { city: input.location.split(",").pop()?.trim() } : {}),
-    ...(input.organisationId ? { organisation_id: input.organisationId } : {}),
+    ...(cityTail ? { city: cityTail } : {}),
+    ...(orgId && UUID_PATTERN.test(orgId) ? { organisation_id: orgId } : {}),
     start_date: input.date,
     time: input.time,
     ...(status
@@ -373,6 +443,7 @@ function toApiPayload(
 async function createEventForm(input: EventWriteInput): Promise<FormData> {
   const form = new FormData();
   for (const [key, value] of Object.entries(toApiPayload(input, "published"))) {
+    if (value === undefined) continue;
     form.append(key, Array.isArray(value) ? value.join(",") : String(value));
   }
   await appendCoverImage(form, input);

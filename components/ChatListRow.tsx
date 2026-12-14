@@ -201,7 +201,7 @@ export const ChatListRow = React.memo(function ChatListRow({
             {isUnread ? (
               <View style={[styles.badge, { backgroundColor: colors.primary }]}>
                 <Text style={[styles.count, { color: colors.primaryForeground }]}>
-                  {unreadCount > 99 ? "99+" : unreadCount}
+                  {unreadCount > 9 ? "9+" : unreadCount}
                 </Text>
               </View>
             ) : null}

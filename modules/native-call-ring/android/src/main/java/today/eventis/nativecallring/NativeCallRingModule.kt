@@ -163,6 +163,15 @@ class NativeCallRingModule : Module() {
       stopRingtoneInternal()
     }
 
+    AsyncFunction("startOngoingCallService") { peerName: String, isVideo: Boolean ->
+      val context = reactContext ?: return@AsyncFunction false
+      OngoingCallForegroundService.start(context, peerName, isVideo)
+    }
+
+    AsyncFunction("stopOngoingCallService") {
+      reactContext?.let { OngoingCallForegroundService.stop(it) }
+    }
+
     // iOS CallKit methods exposed as safe no-ops on Android.
     AsyncFunction("reportIncomingCall") { _: String, _: String, _: Boolean ->
       false
@@ -174,10 +183,12 @@ class NativeCallRingModule : Module() {
 
     AsyncFunction("endCall") { _: String? ->
       stopRingtoneInternal()
+      reactContext?.let { OngoingCallForegroundService.stop(it) }
     }
 
     OnDestroy {
       stopRingtoneInternal()
+      reactContext?.let { OngoingCallForegroundService.stop(it) }
     }
   }
 }

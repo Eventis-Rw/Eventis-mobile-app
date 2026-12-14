@@ -20,8 +20,12 @@ export async function prepareLiveMedia() {
   await sdk.AudioSession.startAudioSession();
 }
 export async function stopLiveMedia() {
-  if (!registered) return;
-  const { AudioSession } = require("@livekit/react-native") as typeof import("@livekit/react-native");
-  await AudioSession.stopAudioSession();
+  if (Platform.OS === "web") return;
+  try {
+    const { AudioSession } = require("@livekit/react-native") as typeof import("@livekit/react-native");
+    await AudioSession.stopAudioSession();
+  } catch {
+    // Ignore when LiveKit native module is unavailable (e.g. Expo Go).
+  }
 }
 export function attachRoomAudio(_room: Room) { return () => {}; }

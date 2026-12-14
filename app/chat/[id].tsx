@@ -24,6 +24,7 @@ import React, { type ComponentRef,
 } from "react";
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   Image,
   Keyboard,
@@ -2417,6 +2418,23 @@ export default function ConversationScreen() {
       setBusy(false);
     }
   }
+
+  // Release the microphone immediately if the user backgrounds Eventis mid-voice-note.
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state !== "active" && recordingSessionActive.current) {
+        recordingSessionActive.current = false;
+        setRecordingActive(false);
+        void Promise.resolve(audioRecorder.stop()).catch(() => {});
+        void setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+        }).catch(() => {});
+      }
+    });
+    return () => sub.remove();
+  }, [audioRecorder]);
 
   const selectedList = selected
     ? listsByMessageId[selected.id] ?? selected.list

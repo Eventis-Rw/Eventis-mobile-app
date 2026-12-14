@@ -1,9 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
 import * as Clipboard from "expo-clipboard";
-import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useState } from "react";
 import {
+  ActivityIndicator,
+  Alert,
   Image,
   Pressable,
   ScrollView,
@@ -17,14 +19,18 @@ import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { EventisHeader } from "@/components/EventisHeader";
 import { EventisShareIcon } from "@/components/icons/EventisActionIcons";
 import { SectionState } from "@/components/profile/ProfileSection";
-import { QrCodeSvg } from "@/components/ticketing/QrCodeSvg";
+import {
+  EventTicketStubCard,
+  resolveMobileTicketPalette,
+} from "@/components/ticketing/EventTicketStubCard";
 import { getEventImage } from "@/constants/eventImages";
 import { getAccountType, useAuth } from "@/context/AuthContext";
 import { useBookings } from "@/context/BookingsContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
+import { downloadTicketPdf } from "@/services/ticketPdfService";
 import { localToday } from "@/utils/dates";
-import { hapticLight, hapticRefreshDone, hapticTick } from "@/utils/haptics";
+import { hapticLight, hapticRefreshDone, hapticTick, hapticWarning } from "@/utils/haptics";
 
 function formatDate(date: string) {
   const parsed = new Date(`${date}T12:00:00`);
@@ -64,6 +70,7 @@ export default function TicketScreen() {
   const [copied, setCopied] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [selectedId, setSelectedId] = useState<string>(id ?? "");
 
   React.useEffect(() => {
@@ -121,8 +128,25 @@ export default function TicketScreen() {
           : { label: "Confirmed", color: "#34D399", bg: "rgba(52, 211, 153, 0.18)" };
 
   const tierLabel = booking.tierName || (booking.isPaid ? "General Admission" : "Free RSVP");
-  const qrValue = booking.qrPayload || booking.ticketCode;
   const methodLabel = paymentMethodLabel(booking.paymentMethod);
+
+  const handleDownloadPdf = async () => {
+    if (downloadingPdf) return;
+    setDownloadingPdf(true);
+    hapticLight();
+    try {
+      await downloadTicketPdf(booking.id, booking.ticketCode);
+      hapticRefreshDone();
+    } catch (err) {
+      hapticWarning();
+      Alert.alert(
+        "PDF Ticket",
+        err instanceof Error ? err.message : "Could not download the PDF ticket right now.",
+      );
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
 
   const copyCode = async () => {
     await Clipboard.setStringAsync(booking.ticketCode).catch(() => {});
@@ -151,24 +175,50 @@ export default function TicketScreen() {
     }
   };
 
+  const passPalette = resolveMobileTicketPalette(booking);
+
   return (
-    <View style={[styles.root, { backgroundColor: "#08080A" }]}>
-      <EventisHeader
-        title="Digital Pass"
-        align="center"
-        onBack={() => router.back()}
-        right={
-          <Pressable
-            onPress={() => void sharePass()}
-            hitSlop={10}
-            style={styles.headerShareBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Share ticket details"
-          >
-            <EventisShareIcon size={18} color="#FFFFFF" />
-          </Pressable>
-        }
+    <View style={[styles.root, { backgroundColor: "#0A090D" }]}>
+      {/* Live event-banner color adoption backdrop */}
+      <Image
+        source={getEventImage(booking.eventImage)}
+        style={StyleSheet.absoluteFill}
+        resizeMode="cover"
+        blurRadius={64}
       />
+      <BlurView tint="dark" intensity={72} style={StyleSheet.absoluteFill} pointerEvents="none" />
+      <View
+        style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(8, 8, 12, 0.62)" }]}
+        pointerEvents="none"
+      />
+
+      {/* Transparent Floating Dark-Safe Top Bar (always crisp in both Light & Dark phone modes) */}
+      <View style={[styles.floatingHeader, { paddingTop: Math.max(insets.top, 12) + 6 }]}>
+        <Pressable
+          onPress={() => {
+            hapticTick();
+            router.back();
+          }}
+          hitSlop={10}
+          style={({ pressed }) => [styles.headerGlassBtn, pressed && { opacity: 0.72 }]}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
+        </Pressable>
+
+        <Text style={styles.floatingHeaderTitle}>Digital Pass</Text>
+
+        <Pressable
+          onPress={() => void sharePass()}
+          hitSlop={10}
+          style={({ pressed }) => [styles.headerGlassBtn, pressed && { opacity: 0.72 }]}
+          accessibilityRole="button"
+          accessibilityLabel="Share ticket details"
+        >
+          <EventisShareIcon size={18} color="#FFFFFF" />
+        </Pressable>
+      </View>
 
       <ScrollView
         contentContainerStyle={[
@@ -218,145 +268,52 @@ export default function TicketScreen() {
           </ScrollView>
         ) : null}
 
-        {/* Luxury Obsidian-Gold Perforated Pass */}
-        <View style={styles.passCard}>
-          {/* Cover Header */}
-          <View style={styles.coverWrap}>
-            <Image
-              source={getEventImage(booking.eventImage)}
-              style={StyleSheet.absoluteFill}
-              resizeMode="cover"
-            />
-            <LinearGradient
-              colors={["rgba(8,8,10,0.22)", "rgba(20,20,24,0.82)", "#141418"]}
-              locations={[0, 0.65, 1]}
-              style={StyleSheet.absoluteFill}
-            />
-            <View style={styles.coverTopRow}>
-              <View style={styles.tierChip}>
-                <Ionicons name="ticket" size={12} color="#141108" />
-                <Text style={styles.tierChipText}>
-                  {booking.tableLabel
-                    ? `TABLE · ${booking.tableLabel.toUpperCase()}`
-                    : tierLabel.toUpperCase()}
-                </Text>
-              </View>
-              <View style={[styles.statusChip, { backgroundColor: statusMeta.bg }]}>
-                <View style={[styles.statusDot, { backgroundColor: statusMeta.color }]} />
-                <Text style={[styles.statusChipText, { color: statusMeta.color }]}>
-                  {statusMeta.label}
-                </Text>
-              </View>
-            </View>
+        {/* Event-Branded Boarding-Pass Stub (adopts event banner colors for paid & free tickets) */}
+        <EventTicketStubCard
+          booking={booking}
+          attendeeDisplayName={booking.attendeeName || user?.username || "Guest"}
+          formattedDate={formatDate(booking.eventDate)}
+          tierLabel={tierLabel}
+          statusMeta={statusMeta}
+          methodLabel={methodLabel}
+          isPending={isPending}
+          isValid={isValid}
+          isCheckedIn={isCheckedIn}
+          isCancelled={isCancelled}
+          isPast={isPast}
+          copied={copied}
+          onCopyCode={() => void copyCode()}
+        />
 
-            <View style={styles.coverBottom}>
-              <Text style={styles.eventTitle} numberOfLines={2}>
-                {booking.eventTitle}
-              </Text>
-              <Text style={styles.eventDateLine}>
-                {formatDate(booking.eventDate)} · {booking.eventTime}
-              </Text>
-            </View>
-          </View>
-
-          {/* Details Grid */}
-          <View style={styles.detailsBody}>
-            <View style={styles.infoGrid}>
-              <PassMeta label="GUEST" value={booking.attendeeName || user?.username || "Guest"} />
-              <PassMeta
-                label={booking.tableLabel ? "TABLE / ZONE" : "ADMITS"}
-                value={
-                  booking.tableLabel
-                    ? booking.tableLabel
-                    : `${booking.quantity} ${booking.quantity === 1 ? "person" : "people"}`
-                }
-                align="right"
-                accent={Boolean(booking.tableLabel)}
-              />
-            </View>
-
-            <View style={styles.infoGrid}>
-              <PassMeta label="VENUE" value={booking.eventLocation} />
-              <PassMeta
-                label={booking.totalPrice === 0 ? "ENTRY" : "PAID"}
-                value={
-                  booking.totalPrice === 0
-                    ? "Free"
-                    : `${booking.currency} ${booking.totalPrice.toLocaleString()}`
-                }
-                align="right"
-                accent={booking.totalPrice > 0}
-              />
-            </View>
-
-            {methodLabel || booking.paymentRef ? (
-              <View style={styles.paymentStrip}>
-                <Ionicons name="shield-checkmark-outline" size={14} color="#F5B82E" />
-                <Text style={styles.paymentStripText} numberOfLines={1}>
-                  {[methodLabel, booking.paymentRef].filter(Boolean).join(" · Ref ")}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-
-          {/* Perforated Boarding-Pass Tear Line */}
-          <View style={styles.tearRow}>
-            <View style={[styles.notch, styles.notchLeft]} />
-            <View style={styles.dashTrack}>
-              {Array.from({ length: 22 }).map((_, i) => (
-                <View key={i} style={styles.dash} />
-              ))}
-            </View>
-            <View style={[styles.notch, styles.notchRight]} />
-          </View>
-
-          {/* Scannable QR Pass Section (hidden cleanly while pending host approval, matching Luma) */}
-          <View style={styles.qrSection}>
-            {isPending ? (
-              <View style={styles.pendingBox}>
-                <View style={styles.pendingIconWrap}>
-                  <Ionicons name="time-outline" size={24} color="#F5B82E" />
-                </View>
-                <Text style={styles.pendingTitle}>Pending host approval</Text>
-                <Text style={styles.scanHint}>
-                  Your scannable QR pass will appear here automatically as soon as the host approves your request.
-                </Text>
-                <Text style={styles.pendingRefText}>Request Ref · {booking.ticketCode}</Text>
-              </View>
+        {/* Primary Download PDF Ticket CTA adopting event's accent color */}
+        {!isPending && !isCancelled ? (
+          <Pressable
+            onPress={() => void handleDownloadPdf()}
+            disabled={downloadingPdf}
+            style={({ pressed }) => [
+              styles.pdfPrimaryBtn,
+              { backgroundColor: passPalette.accentPrimary },
+              downloadingPdf && { opacity: 0.72 },
+              pressed && !downloadingPdf && { opacity: 0.88, transform: [{ scale: 0.985 }] },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Download PDF ticket"
+          >
+            {downloadingPdf ? (
+              <ActivityIndicator size="small" color={passPalette.textOnPrimary} />
             ) : (
               <>
-                <QrCodeSvg value={qrValue} size={184} quietZone={12} dimmed={!isValid && !isCheckedIn} />
-
-                <Pressable
-                  onPress={() => void copyCode()}
-                  style={({ pressed }) => [styles.codeBtn, pressed && { opacity: 0.72 }]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Ticket code ${booking.ticketCode}. Tap to copy`}
-                >
-                  <Text style={styles.codeText}>{booking.ticketCode}</Text>
-                  <Ionicons
-                    name={copied ? "checkmark-circle" : "copy-outline"}
-                    size={16}
-                    color="#F5B82E"
-                  />
-                </Pressable>
-
-                <Text style={styles.scanHint}>
-                  {isCancelled
-                    ? "This pass has been cancelled and can't be used at the door."
-                    : isCheckedIn
-                      ? "You're checked in — enjoy the event!"
-                      : isPast
-                        ? "This event has ended."
-                        : "Present this QR code at the entrance for instant check-in."}
+                <Ionicons name="download-outline" size={18} color={passPalette.textOnPrimary} />
+                <Text style={[styles.pdfPrimaryBtnText, { color: passPalette.textOnPrimary }]}>
+                  Download PDF Ticket
                 </Text>
               </>
             )}
-          </View>
-        </View>
+          </Pressable>
+        ) : null}
 
-        {/* Open-Canvas Clean Action Rows */}
-        <View style={styles.actionsList}>
+        {/* Frosted Action Card */}
+        <View style={styles.actionsCard}>
           <ActionRow
             icon="calendar-outline"
             label="View event details"
@@ -483,15 +440,30 @@ function ActionRow({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   missing: { padding: 16 },
-  headerShareBtn: {
+  floatingHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+  },
+  floatingHeaderTitle: {
+    color: "#FFFFFF",
+    fontSize: 17,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
+  },
+  headerGlassBtn: {
     width: 38,
     height: 38,
     borderRadius: 19,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    backgroundColor: "rgba(255, 255, 255, 0.12)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.18)",
   },
-  content: { padding: 16, gap: 18 },
+  content: { paddingHorizontal: 16, paddingTop: 6, gap: 16 },
   siblingRow: {
     flexDirection: "row",
     gap: 8,
@@ -708,23 +680,40 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     paddingHorizontal: 8,
   },
-  actionsList: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: "rgba(255, 255, 255, 0.10)",
+  actionsCard: {
+    borderRadius: 20,
+    backgroundColor: "rgba(18, 18, 24, 0.62)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+    paddingHorizontal: 14,
+    overflow: "hidden",
   },
   actionRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 13,
-    minHeight: 54,
-    paddingHorizontal: 4,
+    minHeight: 52,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: "rgba(255, 255, 255, 0.08)",
   },
   actionLabel: {
     flex: 1,
     color: "#FFFFFF",
-    fontSize: 15,
+    fontSize: 14.5,
     fontFamily: "Inter_500Medium",
+  },
+  pdfPrimaryBtn: {
+    height: 52,
+    borderRadius: 999,
+    backgroundColor: "#F5B82E",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  pdfPrimaryBtnText: {
+    color: "#141108",
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
   },
 });

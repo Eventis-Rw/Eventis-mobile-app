@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { BlurredSheetModal } from "@/components/BlurredSheet";
 import { useChatColors } from "@/hooks/useChatColors";
 import { hapticLight, hapticTick, hapticWarning } from "@/utils/haptics";
 
@@ -40,12 +41,14 @@ export function ChatConfirmDialog({
   };
 
   return (
-    <Modal
+    <BlurredSheetModal
       visible={visible}
       transparent
       animationType="fade"
       onRequestClose={onClose}
       statusBarTranslucent
+      haptics={false}
+      swipeToDismiss={false}
     >
       <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
         <View
@@ -97,7 +100,7 @@ export function ChatConfirmDialog({
           </View>
         </View>
       </View>
-    </Modal>
+    </BlurredSheetModal>
   );
 }
 

@@ -919,7 +919,129 @@ export async function readDraftVenueLayout(): Promise<VenueLayout | null> {
   }
 }
 
+export interface TableHold {
+  id: string;
+  eventId: string;
+  tierId?: string | null;
+  tableId?: string | null;
+  quantity: number;
+  expiresAt: string;
+}
+
+interface ApiTableHoldWire {
+  id: string;
+  event_id: string;
+  tier_id: string | null;
+  table_id: string | null;
+  quantity: number;
+  expires_at: string;
+}
+
+interface ApiSavedTemplateWire {
+  id: string;
+  owner_id: string;
+  name: string;
+  template_id: string;
+  aspect_ratio: number;
+  updated_at: string;
+  items: Array<{
+    client_key?: string | null;
+    kind: string;
+    label: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    rotation?: number;
+    elevation?: number;
+    bookable: boolean;
+    book_mode: string;
+    seats: number;
+    price_minor: string;
+    currency: string;
+    perk?: string | null;
+  }>;
+}
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Acquires an atomic 10-minute server hold for a 2D/3D table or ticket tier. */
+export async function createTableHold(
+  eventId: string,
+  params: { tableId?: string; tierId?: string; quantity: number },
+): Promise<TableHold | null> {
+  if (!eventId || !UUID_PATTERN.test(eventId)) return null;
+  const token = await getToken().catch(() => null);
+  if (!token) return null;
+  const res = await api.post<{ hold?: ApiTableHoldWire }>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/table-holds`,
+    {
+      ...(params.tableId ? { table_id: params.tableId } : {}),
+      ...(params.tierId ? { tier_id: params.tierId } : {}),
+      quantity: Math.max(1, params.quantity),
+    },
+  );
+  if (!res?.hold) return null;
+  return {
+    id: res.hold.id,
+    eventId: res.hold.event_id,
+    tierId: res.hold.tier_id,
+    tableId: res.hold.table_id,
+    quantity: res.hold.quantity,
+    expiresAt: res.hold.expires_at,
+  };
+}
+
+/** Releases an active table/tier hold early when the buyer backs out of checkout. */
+export async function releaseTableHold(holdId: string): Promise<void> {
+  if (!holdId) return;
+  const token = await getToken().catch(() => null);
+  if (!token) return;
+  try {
+    await api.delete(`/api/v1/table-holds/${encodeURIComponent(holdId)}`);
+  } catch {}
+}
+
 export async function listSavedVenueTemplates(ownerId: string): Promise<SavedVenueTemplate[]> {
+  const token = await getToken().catch(() => null);
+  if (token) {
+    try {
+      const res = await api.get<{ templates?: ApiSavedTemplateWire[] }>("/api/v1/venues/templates");
+      if (Array.isArray(res?.templates)) {
+        const mapped: SavedVenueTemplate[] = res.templates.map((tpl) => ({
+          id: tpl.id,
+          ownerId: tpl.owner_id,
+          name: tpl.name,
+          templateId: (tpl.template_id || "blank") as VenueTemplateId,
+          aspectRatio: tpl.aspect_ratio || 1.05,
+          updatedAt: tpl.updated_at || new Date().toISOString(),
+          items: (tpl.items ?? []).map((it, idx) => ({
+            id: it.client_key || `tpl_item_${idx}`,
+            kind: it.kind as VenueItemKind,
+            label: it.label,
+            x: it.x,
+            y: it.y,
+            width: it.width,
+            height: it.height,
+            rotation: it.rotation ?? 0,
+            elevation: (it.elevation === 2 ? 2 : it.elevation === 1 ? 1 : 0) as 0 | 1 | 2,
+            bookable: Boolean(it.bookable),
+            bookMode: it.book_mode === "seat" ? "seat" : "table",
+            seats: it.seats ?? 0,
+            soldSeats: 0,
+            price: Number(it.price_minor || 0),
+            currency: it.currency || "RWF",
+            perk: it.perk ?? undefined,
+          })),
+        }));
+        try {
+          await AsyncStorage.setItem(SAVED_TEMPLATES_KEY, JSON.stringify(mapped));
+        } catch {}
+        return mapped;
+      }
+    } catch {}
+  }
   try {
     const raw = await AsyncStorage.getItem(SAVED_TEMPLATES_KEY);
     const list = raw ? (JSON.parse(raw) as SavedVenueTemplate[]) : [];
@@ -934,7 +1056,7 @@ export async function saveReusableVenueTemplate(
   name: string,
   layout: VenueLayout,
 ): Promise<SavedVenueTemplate> {
-  const template: SavedVenueTemplate = {
+  let template: SavedVenueTemplate = {
     id: `tpl_${Date.now().toString(36)}`,
     ownerId,
     name: name.trim() || layout.name || "My Venue",
@@ -943,6 +1065,43 @@ export async function saveReusableVenueTemplate(
     items: layout.items.map((item) => ({ ...item, soldSeats: 0 })),
     updatedAt: new Date().toISOString(),
   };
+
+  const token = await getToken().catch(() => null);
+  if (token) {
+    try {
+      const res = await api.post<{ template?: ApiSavedTemplateWire }>("/api/v1/venues/templates", {
+        name: template.name,
+        template_id: template.templateId,
+        aspect_ratio: template.aspectRatio,
+        items: template.items.map((item) => ({
+          client_key: item.id,
+          kind: item.kind,
+          label: item.label,
+          x: item.x,
+          y: item.y,
+          width: item.width,
+          height: item.height,
+          rotation: item.rotation ?? 0,
+          elevation: item.elevation ?? 0,
+          bookable: item.bookable,
+          book_mode: item.bookMode,
+          seats: item.seats,
+          price_minor: String(Math.max(0, Math.round(item.price || 0))),
+          currency: item.currency || "RWF",
+          perk: item.perk ?? null,
+        })),
+      });
+      if (res?.template) {
+        template = {
+          ...template,
+          id: res.template.id,
+          ownerId: res.template.owner_id,
+          updatedAt: res.template.updated_at || template.updatedAt,
+        };
+      }
+    } catch {}
+  }
+
   try {
     const raw = await AsyncStorage.getItem(SAVED_TEMPLATES_KEY);
     const list = raw ? (JSON.parse(raw) as SavedVenueTemplate[]) : [];
@@ -952,15 +1111,18 @@ export async function saveReusableVenueTemplate(
   return template;
 }
 
+/** Updates local cached table availability after booking (server owns authoritative counts). */
 export async function markVenueTableBooked(
   eventId: string,
   itemId: string,
   seatsBooked: number,
 ): Promise<VenueLayout | null> {
-  const layout = await getEventVenueLayout(eventId);
+  const all = await readEventLayouts();
+  const layout = all[eventId];
   if (!layout) return null;
   const updated: VenueLayout = {
     ...layout,
+    updatedAt: new Date().toISOString(),
     items: layout.items.map((item) => {
       if (item.id !== itemId) return item;
       const nextSold =
@@ -970,18 +1132,25 @@ export async function markVenueTableBooked(
       return { ...item, soldSeats: nextSold };
     }),
   };
-  return saveEventVenueLayout(updated);
+  all[eventId] = updated;
+  try {
+    await AsyncStorage.setItem(EVENT_LAYOUTS_KEY, JSON.stringify(all));
+  } catch {}
+  return updated;
 }
 
+/** Updates local cached table availability after cancellation (server releases authoritative counts). */
 export async function releaseVenueTableBooking(
   eventId: string,
   itemId: string,
   seatsReleased: number,
 ): Promise<VenueLayout | null> {
-  const layout = await getEventVenueLayout(eventId);
+  const all = await readEventLayouts();
+  const layout = all[eventId];
   if (!layout) return null;
   const updated: VenueLayout = {
     ...layout,
+    updatedAt: new Date().toISOString(),
     items: layout.items.map((item) => {
       if (item.id !== itemId) return item;
       const nextSold =
@@ -991,5 +1160,9 @@ export async function releaseVenueTableBooking(
       return { ...item, soldSeats: nextSold };
     }),
   };
-  return saveEventVenueLayout(updated);
+  all[eventId] = updated;
+  try {
+    await AsyncStorage.setItem(EVENT_LAYOUTS_KEY, JSON.stringify(all));
+  } catch {}
+  return updated;
 }

@@ -45,6 +45,18 @@ export async function getGoogleCredential(): Promise<SocialCredential | null> {
   }
 }
 
+export async function signOutGoogleSession(): Promise<void> {
+  if (Platform.OS === "web") return;
+  try {
+    const { GoogleSignin } = await import(
+      "@react-native-google-signin/google-signin"
+    );
+    await GoogleSignin.signOut();
+  } catch {
+    // User may not have signed in with Google, or native module may be absent in Expo Go.
+  }
+}
+
 export async function getAppleCredential(): Promise<SocialCredential | null> {
   if (Platform.OS !== "ios")
     throw new Error("Apple sign-in is available on iOS.");

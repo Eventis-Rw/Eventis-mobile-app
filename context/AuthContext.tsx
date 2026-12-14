@@ -10,6 +10,7 @@ import React, {
 import { AppState } from "react-native";
 
 import { unregisterDevicePush } from "@/services/devicePush";
+import { signOutGoogleSession } from "@/services/socialAuth";
 import { appendLocalFile } from "@/utils/formDataFile";
 import { DEMO_AUTH, type LoginInput, type SignupInput } from "@/constants/auth";
 import { getAppleCredential, getGoogleCredential } from "@/services/socialAuth";
@@ -504,19 +505,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (organiserSync.current) {
         await organiserSync.current.catch((error) => console.warn("Could not finish organiser refresh:", error));
       }
-      const token = await getToken();
-      const refreshToken = await getRefreshToken();
+      const token = await getToken().catch(() => null);
+      const refreshToken = await getRefreshToken().catch(() => null);
       if (user && !user.isDemo && token && !token.startsWith("demo_token_") && refreshToken) {
-        await unregisterDevicePush();
-        await api.post<void>("/api/v1/auth/logout", { refreshToken });
+        await unregisterDevicePush().catch(() => {});
+        await api.post<void>("/api/v1/auth/logout", { refreshToken }).catch(() => {});
       }
-    } catch (error) {
-      userRef.current = user;
-      throw error;
+      await signOutGoogleSession().catch(() => {});
+    } catch {
+      // Best-effort remote cleanup; always finish local sign-out cleanly.
     }
-    await clearToken();
-    await AsyncStorage.multiRemove([USER_CACHE_KEY, BOOKINGS_CACHE_KEY]);
-    await AsyncStorage.multiSet([[ONBOARDING_KEY, "true"], [ONBOARDING_COMPLETE_KEY, "true"]]);
+    await clearToken().catch(() => {});
+    await AsyncStorage.multiRemove([USER_CACHE_KEY, BOOKINGS_CACHE_KEY]).catch(() => {});
+    await AsyncStorage.multiSet([[ONBOARDING_KEY, "true"], [ONBOARDING_COMPLETE_KEY, "true"]]).catch(() => {});
     setHasCompletedOnboarding(true);
     setPendingSignup(null);
     setUser(null);

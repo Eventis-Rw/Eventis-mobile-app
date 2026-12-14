@@ -66,6 +66,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   Image,
   Keyboard,
@@ -951,6 +952,20 @@ export default function LoveChatScreen() {
       void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
     }
   }
+
+  // Release the microphone immediately if the user backgrounds Eventis mid-voice-note.
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state !== "active" && recordingSession.current) {
+        recordingSession.current = false;
+        setRecording(false);
+        void Promise.resolve(recorder.stop()).catch(() => {});
+        void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+      }
+    });
+    return () => sub.remove();
+  }, [recorder]);
 
   const startCall = async (type: "VOICE" | "VIDEO") => {
     if (calling) return;

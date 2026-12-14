@@ -88,7 +88,15 @@ async function forgetDeviceToken(token: string) {
 export async function unregisterDevicePush() {
   revision++;
   await pendingWrite.catch(() => {});
-  const token = await AsyncStorage.getItem(STORAGE_KEY);
-  if (token) await forgetDeviceToken(token);
-  await syncAppBadgeCount(0);
+  try {
+    const token = await AsyncStorage.getItem(STORAGE_KEY);
+    if (token) {
+      await forgetDeviceToken(token).catch(async () => {
+        await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+      });
+    }
+  } catch {
+    // Non-fatal on logout.
+  }
+  await syncAppBadgeCount(0).catch(() => {});
 }

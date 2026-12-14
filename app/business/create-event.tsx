@@ -53,6 +53,14 @@ import { useAuth } from "@/context/AuthContext";
 import { useEvents } from "@/context/EventsContext";
 import { useOrganiserColors, useOrganiserPalette } from "@/hooks/useOrganiserPalette";
 import { describeProfileError } from "@/services/profileService";
+import { ApiError } from "@/utils/apiClient";
+import {
+  clearCreateEventDraft,
+  hasDraftContent,
+  isPackageRequiredError,
+  readCreateEventDraft,
+  saveCreateEventDraft,
+} from "@/services/eventDraftService";
 import {
   createPublisherEvent,
   EVENT_DESCRIPTION_MAX,
@@ -243,20 +251,70 @@ export default function CreateEventScreen() {
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const { id: editId } = useLocalSearchParams<{ id?: string }>();
-  const { user, consumePost } = useAuth();
+  const { user, consumePost, refreshOrganiserSubscription } = useAuth();
   const { refreshEvents } = useEvents(false);
 
   const [form, setForm] = useState<FormState>(INITIAL);
   const [initialSnapshot, setInitialSnapshot] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [needsPlanUpgrade, setNeedsPlanUpgrade] = useState(false);
+  const [planNoticeMessage, setPlanNoticeMessage] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftHydrated, setDraftHydrated] = useState(Boolean(editId));
   const [imageError, setImageError] = useState<string | null>(null);
   const [pickingImage, setPickingImage] = useState(false);
   const [loadingEvent, setLoadingEvent] = useState(!!editId);
   const [cropSource, setCropSource] = useState<{ uri: string; width: number; height: number } | null>(null);
   const [venueLayout, setVenueLayout] = useState<VenueLayout | null>(null);
 
-  // Pick up any 2D/3D room layout saved in the Venue Builder when returning to this screen.
+  const noActivePackage =
+    !editId &&
+    Boolean(user) &&
+    (!user?.organiserSubscription || user.organiserSubscription.postsRemaining === 0);
+
+  // Restore any saved Create Event draft once per new-event session.
+  useEffect(() => {
+    if (editId || !user?.id) {
+      setDraftHydrated(true);
+      return;
+    }
+    let cancelled = false;
+    void readCreateEventDraft(user.id)
+      .then((saved) => {
+        if (cancelled || !saved) return;
+        setForm({
+          ...INITIAL,
+          ...saved.form,
+          tiers:
+            Array.isArray(saved.form.tiers) && saved.form.tiers.length > 0
+              ? saved.form.tiers
+              : DEFAULT_EDITABLE_TIERS,
+        });
+        if (saved.venueLayout) {
+          setVenueLayout(saved.venueLayout);
+        }
+        setDraftRestored(true);
+      })
+      .finally(() => {
+        if (!cancelled) setDraftHydrated(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [editId, user?.id]);
+
+  // Auto-save new event draft so upgrading a plan or returning later never loses filled fields.
+  useEffect(() => {
+    if (editId || !user?.id || !draftHydrated) return;
+    const timer = setTimeout(() => {
+      void saveCreateEventDraft(user.id, { form, venueLayout });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [editId, user?.id, draftHydrated, form, venueLayout]);
+
+  // Pick up any 2D/3D room layout saved in the Venue Builder and refresh subscription
+  // whenever returning to this screen (e.g. right after upgrading a plan).
   useFocusEffect(
     useCallback(() => {
       let active = true;
@@ -265,18 +323,52 @@ export default function CreateEventScreen() {
           setVenueLayout(draft);
         }
       });
+      if (!editId) {
+        void refreshOrganiserSubscription().catch(() => {});
+      }
       return () => {
         active = false;
       };
-    }, []),
+    }, [editId, refreshOrganiserSubscription]),
   );
 
-  // Clear stale draft when leaving Create Event without saving.
+  // Clear the plan-upgrade gate automatically as soon as an active package with posts is detected.
   useEffect(() => {
-    return () => {
-      void saveDraftVenueLayout(null);
-    };
-  }, []);
+    if (!noActivePackage && needsPlanUpgrade) {
+      setNeedsPlanUpgrade(false);
+      setPlanNoticeMessage(null);
+      setError(null);
+    }
+  }, [noActivePackage, needsPlanUpgrade]);
+
+  const handleOpenUpgradePlan = useCallback(async () => {
+    if (Platform.OS !== "web") {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    }
+    if (!editId && user?.id) {
+      await saveCreateEventDraft(user.id, { form, venueLayout });
+    }
+    router.push({
+      pathname: "/organiser/subscribe" as any,
+      params: { returnTo: "create-event" },
+    });
+  }, [editId, user?.id, form, venueLayout, router]);
+
+  const handleDiscardDraft = useCallback(async () => {
+    if (Platform.OS !== "web") {
+      void Haptics.selectionAsync();
+    }
+    setForm(INITIAL);
+    setVenueLayout(null);
+    setDraftRestored(false);
+    setError(null);
+    setNeedsPlanUpgrade(false);
+    setPlanNoticeMessage(null);
+    await saveDraftVenueLayout(null);
+    if (user?.id) {
+      await clearCreateEventDraft(user.id);
+    }
+  }, [user?.id]);
 
   useEffect(() => {
     if (!editId || !user) return;
@@ -347,16 +439,19 @@ export default function CreateEventScreen() {
     setPickingImage(true);
     setImageError(null);
     try {
-      if (Platform.OS !== "web") {
-        const permission =
-          source === "camera"
-            ? await ImagePicker.requestCameraPermissionsAsync()
-            : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (Platform.OS !== "web" && source === "camera") {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
         if (!permission.granted) {
           setImageError(
-            source === "camera"
-              ? "Allow camera access in your phone settings, or choose a photo from your gallery."
-              : "Allow photo access in your phone settings so you can choose an event image.",
+            "Allow camera access in your phone settings, or choose a photo from your gallery.",
+          );
+          return;
+        }
+      } else if (Platform.OS === "ios" && source === "library") {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted && permission.accessPrivileges !== "limited") {
+          setImageError(
+            "Allow photo access in your phone settings so you can choose an event image.",
           );
           return;
         }
@@ -393,12 +488,21 @@ export default function CreateEventScreen() {
       setError(problem);
       return;
     }
-    if (!editId && user.organiserSubscription?.postsRemaining === 0) {
-      setError("You've used all your posts. Buy more posts to publish another event.");
+    if (!editId && (!user.organiserSubscription || user.organiserSubscription.postsRemaining === 0)) {
+      const msg =
+        user.organiserSubscription?.postsRemaining === 0
+          ? "You've used all your event posts. Upgrade or buy a plan to publish — your event details are saved."
+          : "No active package found. Buy or upgrade a plan to publish — your event details are saved.";
+      setNeedsPlanUpgrade(true);
+      setPlanNoticeMessage(msg);
+      setError(null);
+      await saveCreateEventDraft(user.id, { form, venueLayout });
       return;
     }
     setSubmitting(true);
     setError(null);
+    setNeedsPlanUpgrade(false);
+    setPlanNoticeMessage(null);
     try {
       let savedEvent: PublisherEvent;
       if (editId) {
@@ -435,6 +539,9 @@ export default function CreateEventScreen() {
         await removeEventVenueLayout(savedEvent.id);
       }
       await saveDraftVenueLayout(null);
+      if (!editId) {
+        await clearCreateEventDraft(user.id);
+      }
       void refreshEvents();
       if (Platform.OS !== "web") {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -443,12 +550,37 @@ export default function CreateEventScreen() {
       else if (router.canGoBack()) router.back();
       else router.replace("/business/dashboard" as any);
     } catch (err) {
-      setError(
-        describeProfileError(
-          err,
-          editId ? "We couldn't save your changes." : "We couldn't publish your event.",
-        ),
-      );
+      if (__DEV__) {
+        console.warn("[create-event] submit failed:", err);
+      }
+      const fallback = editId
+        ? "We couldn't save your changes."
+        : "We couldn't publish your event.";
+      let msg = describeProfileError(err, fallback);
+      // Surface actionable server messages (e.g. 502 Cloudinary image error or 503) instead of a generic blind fallback.
+      if (msg === fallback && err instanceof ApiError) {
+        const cleanServerMsg = err.message?.trim();
+        if (
+          cleanServerMsg &&
+          !/^request failed/i.test(cleanServerMsg) &&
+          !/\/api\/v\d+\//i.test(cleanServerMsg) &&
+          cleanServerMsg !== "This service is temporarily unavailable. Please try again later."
+        ) {
+          msg = cleanServerMsg;
+        } else {
+          msg = `${fallback} (HTTP ${err.status}${err.code ? ` · ${err.code}` : ""})`;
+        }
+      }
+      if (!editId && isPackageRequiredError(err, msg)) {
+        setNeedsPlanUpgrade(true);
+        setPlanNoticeMessage(
+          `${msg} Your event details are saved — upgrade or buy a plan and come right back to publish.`,
+        );
+        setError(null);
+        await saveCreateEventDraft(user.id, { form, venueLayout });
+      } else {
+        setError(msg);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -521,6 +653,74 @@ export default function CreateEventScreen() {
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
+            {/* Restored Draft Notice */}
+            {!editId && draftRestored && hasDraftContent(form, venueLayout) ? (
+              <View
+                style={[
+                  styles.draftBanner,
+                  {
+                    backgroundColor: palette.surfaceRaised,
+                    borderColor: palette.line,
+                  },
+                ]}
+              >
+                <View style={styles.draftBannerLeft}>
+                  <Ionicons name="bookmark-outline" size={16} color={palette.accent} />
+                  <Text style={[styles.draftBannerText, { color: palette.text }]}>
+                    Saved draft restored — ready to publish
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => void handleDiscardDraft()}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Discard saved event draft"
+                >
+                  <Text style={[styles.draftDiscardText, { color: palette.muted }]}>Clear</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            {/* Proactive Upgrade Banner when organiser has no active publishing package */}
+            {noActivePackage ? (
+              <View
+                style={[
+                  styles.planBanner,
+                  {
+                    backgroundColor: palette.dark
+                      ? "rgba(245, 184, 46, 0.12)"
+                      : "rgba(245, 184, 46, 0.14)",
+                    borderColor: "rgba(245, 184, 46, 0.45)",
+                  },
+                ]}
+              >
+                <View style={styles.planBannerBody}>
+                  <View style={styles.planBannerTitleRow}>
+                    <Ionicons name="card-outline" size={16} color="#F5B82E" />
+                    <Text style={[styles.planBannerTitle, { color: palette.text }]}>
+                      {user?.organiserSubscription?.postsRemaining === 0
+                        ? "Out of event posts"
+                        : "No active package"}
+                    </Text>
+                  </View>
+                  <Text style={[styles.planBannerSub, { color: palette.muted }]}>
+                    Fill in your details now — your draft is saved automatically when you upgrade.
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => void handleOpenUpgradePlan()}
+                  style={({ pressed }) => [
+                    styles.planBannerBtn,
+                    pressed && { opacity: 0.85 },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Upgrade or buy a plan"
+                >
+                  <Text style={styles.planBannerBtnText}>Upgrade</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
             {/* Hero Cover Poster */}
             <View style={styles.coverBlock}>
               {form.image ? (
@@ -763,6 +963,7 @@ export default function CreateEventScreen() {
                   onChangeText={(v) => set("location", v)}
                   placeholder="e.g. Kigali Convention Centre"
                   colors={colors}
+                  showMapPreview
                 />
               </Field>
 
@@ -926,6 +1127,45 @@ export default function CreateEventScreen() {
 
             {/* Centered independent Publish Event button at the bottom of the form */}
             <View style={styles.bottomSubmitWrap}>
+              {needsPlanUpgrade ? (
+                <View
+                  style={[
+                    styles.upgradePromptCard,
+                    {
+                      backgroundColor: palette.surfaceRaised,
+                      borderColor: "rgba(245, 184, 46, 0.55)",
+                    },
+                  ]}
+                >
+                  <View style={styles.upgradePromptHeader}>
+                    <View style={styles.upgradePromptIcon}>
+                      <Ionicons name="card-outline" size={19} color="#F5B82E" />
+                    </View>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={[styles.upgradePromptTitle, { color: palette.text }]}>
+                        Active package required
+                      </Text>
+                      <Text style={[styles.upgradePromptBody, { color: palette.muted }]}>
+                        {planNoticeMessage ||
+                          "No active package found. Buy or upgrade a plan to publish — your event details are safely saved."}
+                      </Text>
+                    </View>
+                  </View>
+                  <Pressable
+                    onPress={() => void handleOpenUpgradePlan()}
+                    style={({ pressed }) => [
+                      styles.upgradePromptBtn,
+                      pressed && { opacity: 0.88, transform: [{ scale: 0.985 }] },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Upgrade or buy plan"
+                  >
+                    <Text style={styles.upgradePromptBtnText}>Upgrade / Buy Plan</Text>
+                    <Ionicons name="arrow-forward" size={16} color="#141108" />
+                  </Pressable>
+                </View>
+              ) : null}
+
               {error ? (
                 <View style={styles.floatingErrorWrap}>
                   <InlineError message={error} />
@@ -1349,6 +1589,114 @@ const styles = StyleSheet.create({
   },
   submitText: {
     fontSize: 15.5,
+    fontFamily: "Inter_700Bold",
+  },
+  draftBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  draftBannerLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flex: 1,
+  },
+  draftBannerText: {
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+    flex: 1,
+  },
+  draftDiscardText: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+  },
+  planBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  planBannerBody: {
+    flex: 1,
+    gap: 3,
+  },
+  planBannerTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  planBannerTitle: {
+    fontSize: 13.5,
+    fontFamily: "Inter_700Bold",
+  },
+  planBannerSub: {
+    fontSize: 12,
+    lineHeight: 17,
+    fontFamily: "Inter_400Regular",
+  },
+  planBannerBtn: {
+    backgroundColor: "#F5B82E",
+    paddingHorizontal: 14,
+    height: 36,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  planBannerBtnText: {
+    color: "#141108",
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
+  },
+  upgradePromptCard: {
+    width: "100%",
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 16,
+    gap: 14,
+  },
+  upgradePromptHeader: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  upgradePromptIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  upgradePromptTitle: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+  },
+  upgradePromptBody: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontFamily: "Inter_400Regular",
+  },
+  upgradePromptBtn: {
+    backgroundColor: "#F5B82E",
+    height: 46,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  upgradePromptBtnText: {
+    color: "#141108",
+    fontSize: 14.5,
     fontFamily: "Inter_700Bold",
   },
 });

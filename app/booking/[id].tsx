@@ -2,6 +2,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useState } from "react";
 import {
+  ActivityIndicator,
+  Alert,
   ImageBackground,
   Platform,
   Pressable,
@@ -10,9 +12,10 @@ import {
   Text,
   View,
 } from "react-native";
-import Animated, { FadeInDown, FadeInUp } from "react-native-reanimated";
+import Animated, { FadeInDown } from "react-native-reanimated";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
+import { getEventImage } from "@/constants/eventImages";
 import { useEventClock } from "@/hooks/useEventClock";
 import { getEventTiming } from "@/constants/eventPresentation";
 import { useBookings } from "@/context/BookingsContext";
@@ -20,12 +23,8 @@ import { useListedEvent } from "@/context/EventsContext";
 import { useColors } from "@/hooks/useColors";
 import { EventisHeader } from "@/components/EventisHeader";
 import { GlassSurface } from "@/components/GlassSurface";
-
-const EVENT_IMAGES: Record<string, number> = {
-  concert: require("../../assets/images/banner-concert.png"),
-  tech: require("../../assets/images/banner-tech.png"),
-  food: require("../../assets/images/banner-food.png"),
-};
+import { downloadTicketPdf } from "@/services/ticketPdfService";
+import { hapticLight, hapticRefreshDone } from "@/utils/haptics";
 
 export default function BookingScreen() {
   // `id` is the event; `bookingId` (from My Bookings / a ticket) opens that booking's summary.
@@ -36,12 +35,31 @@ export default function BookingScreen() {
   const { bookings, hasBookedEvent } = useBookings();
   const { event } = useListedEvent(id);
   const [quantity, setQuantity] = useState(1);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const isAlreadyBooked = hasBookedEvent(id ?? "");
   const activeBooking = bookings.find((b) => b.eventId === id && b.status !== "cancelled");
   const existingBooking = bookings.find((b) => b.id === bookingId && b.eventId === id) ?? activeBooking;
   const openTicket = () =>
     activeBooking && router.push({ pathname: "/ticket/[id]", params: { id: activeBooking.id } } as any);
+
+  const handleDownloadPdf = async () => {
+    const target = existingBooking ?? activeBooking;
+    if (!target || downloadingPdf) return;
+    hapticLight();
+    setDownloadingPdf(true);
+    try {
+      await downloadTicketPdf(target.id, target.ticketCode);
+      hapticRefreshDone();
+    } catch (err) {
+      Alert.alert(
+        "Download PDF Ticket",
+        err instanceof Error ? err.message : "Could not download the PDF ticket right now.",
+      );
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
 
   const total = (event?.price ?? 0) * quantity;
 
@@ -103,14 +121,35 @@ export default function BookingScreen() {
               <Text style={[styles.eventMetaText, { color: colors.mutedForeground }]}>
                 This event has ended or is no longer listed.
               </Text>
-              <Pressable
-                onPress={() => router.push({ pathname: "/ticket/[id]", params: { id: existingBooking.id } } as any)}
-                style={({ pressed }) => [styles.confirmBtn, { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 }]}
-                accessibilityRole="button"
-              >
-                <Ionicons name="qr-code-outline" size={20} color={colors.primaryForeground} />
-                <Text style={[styles.confirmBtnText, { color: colors.primaryForeground }]}>View Ticket</Text>
-              </Pressable>
+              <View style={styles.actionRow}>
+                <Pressable
+                  onPress={() => router.push({ pathname: "/ticket/[id]", params: { id: existingBooking.id } } as any)}
+                  style={({ pressed }) => [styles.confirmBtn, { flex: 1, backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 }]}
+                  accessibilityRole="button"
+                >
+                  <Ionicons name="qr-code-outline" size={18} color={colors.primaryForeground} />
+                  <Text style={[styles.confirmBtnText, { color: colors.primaryForeground }]}>View Ticket</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => void handleDownloadPdf()}
+                  disabled={downloadingPdf}
+                  style={({ pressed }) => [
+                    styles.pdfSecondaryBtn,
+                    { borderColor: colors.border, backgroundColor: colors.secondary, opacity: pressed ? 0.8 : 1 },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Download PDF Ticket"
+                >
+                  {downloadingPdf ? (
+                    <ActivityIndicator size="small" color={colors.foreground} />
+                  ) : (
+                    <>
+                      <Ionicons name="download-outline" size={18} color={colors.foreground} />
+                      <Text style={[styles.pdfSecondaryBtnText, { color: colors.foreground }]}>PDF</Text>
+                    </>
+                  )}
+                </Pressable>
+              </View>
             </View>
           ) : (
             <View style={styles.notFound}>
@@ -149,7 +188,7 @@ export default function BookingScreen() {
             <BookedRow label="Ticket code" value={existingBooking.ticketCode} />
             <BookedRow
               label="Tickets"
-              value={`${existingBooking.quantity} × ${existingBooking.isPaid ? "General Admission" : "Free Reservation"}`}
+              value={`${existingBooking.quantity} × ${existingBooking.tableLabel ? `${existingBooking.tableLabel}` : existingBooking.tierName || (existingBooking.isPaid ? "General Admission" : "Free Reservation")}`}
             />
             <BookedRow
               label="Total"
@@ -168,11 +207,23 @@ export default function BookingScreen() {
           entering={Platform.OS !== "web" ? FadeInDown.delay(80).springify() : undefined}
           style={[styles.eventCard, { backgroundColor: colors.card, borderColor: colors.border }]}
         >
-          <ImageBackground
-            source={EVENT_IMAGES[event.image] ?? EVENT_IMAGES.concert}
-            style={styles.eventImage}
-            imageStyle={styles.eventImageStyle}
-          />
+          {(() => {
+            const rawCover = (existingBooking?.eventImage || event.image || "").trim();
+            if (!rawCover) {
+              return (
+                <View style={[styles.eventImage, styles.eventImageFallback, { backgroundColor: colors.secondary }]}>
+                  <Ionicons name="ticket-outline" size={28} color={colors.primary} />
+                </View>
+              );
+            }
+            return (
+              <ImageBackground
+                source={getEventImage(rawCover)}
+                style={styles.eventImage}
+                imageStyle={styles.eventImageStyle}
+              />
+            );
+          })()}
           <View style={styles.eventInfo}>
             <Text style={[styles.eventCategory, { color: colors.primary }]}>
               {event.category}
@@ -269,7 +320,7 @@ export default function BookingScreen() {
               <Text style={[styles.paymentNoteText, { color: colors.mutedForeground }]}>
                 {event.organizerWebsite
                   ? "You'll be redirected to the organizer's website to complete payment securely."
-                  : "Accepted: Credit/Debit Card, Mobile Money, Apple Pay, Google Pay, Wallet"}
+                  : "Accepted: MTN MoMo & Airtel Money"}
               </Text>
             </View>
           </Animated.View>
@@ -318,26 +369,55 @@ export default function BookingScreen() {
           },
         ]}
       >
-        <Pressable
-          style={[
-            styles.confirmBtn,
-            {
-              backgroundColor: colors.primary,
-              borderRadius: 999,
-            },
-          ]}
-          onPress={openTicket}
-          accessibilityRole="button"
-        >
-          <Ionicons
-            name="qr-code-outline"
-            size={20}
-            color={colors.primaryForeground}
-          />
-          <Text style={[styles.confirmBtnText, { color: colors.primaryForeground }]}>
-            View Ticket
-          </Text>
-        </Pressable>
+        <View style={styles.actionRow}>
+          <Pressable
+            style={[
+              styles.confirmBtn,
+              {
+                flex: 1,
+                backgroundColor: colors.primary,
+                borderRadius: 999,
+              },
+            ]}
+            onPress={openTicket}
+            accessibilityRole="button"
+          >
+            <Ionicons
+              name="qr-code-outline"
+              size={20}
+              color={colors.primaryForeground}
+            />
+            <Text style={[styles.confirmBtnText, { color: colors.primaryForeground }]}>
+              View Ticket
+            </Text>
+          </Pressable>
+          <Pressable
+            style={({ pressed }) => [
+              styles.pdfSecondaryBtn,
+              {
+                borderColor: colors.border,
+                backgroundColor: colors.card,
+                borderRadius: 999,
+                opacity: pressed || downloadingPdf ? 0.8 : 1,
+              },
+            ]}
+            onPress={() => void handleDownloadPdf()}
+            disabled={downloadingPdf}
+            accessibilityRole="button"
+            accessibilityLabel="Download PDF Ticket"
+          >
+            {downloadingPdf ? (
+              <ActivityIndicator size="small" color={colors.foreground} />
+            ) : (
+              <>
+                <Ionicons name="download-outline" size={19} color={colors.foreground} />
+                <Text style={[styles.pdfSecondaryBtnText, { color: colors.foreground }]}>
+                  PDF
+                </Text>
+              </>
+            )}
+          </Pressable>
+        </View>
       </GlassSurface> : null}
     </View>
   );
@@ -478,4 +558,28 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   confirmBtnText: { color: "#fff", fontSize: 17, fontFamily: "Inter_700Bold" },
+  actionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  pdfSecondaryBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 18,
+    paddingVertical: 18,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  pdfSecondaryBtnText: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+  },
+  eventImageFallback: {
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 14,
+  },
 });

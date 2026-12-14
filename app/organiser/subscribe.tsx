@@ -183,7 +183,18 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
   const palette = useOrganiserPalette();
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
+  const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
+  const returningToEventDraft = returnTo === "create-event";
   const { user, isLoading, refreshOrganiserSubscription } = useAuth();
+
+  const returnToEventDraft = useCallback(() => {
+    void refreshOrganiserSubscription().catch(() => {});
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/business/create-event" as any);
+    }
+  }, [refreshOrganiserSubscription, router]);
 
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [plansLoading, setPlansLoading] = useState(true);
@@ -520,14 +531,26 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
               </View>
             </View>
 
+            {returningToEventDraft ? (
+              <Text style={[styles.statusText, { color: palette.muted, marginTop: 12, fontSize: 13 }]}>
+                Your event draft is safely saved on this device. Once approved, come back to Create Event and tap Publish without re-entering anything.
+              </Text>
+            ) : null}
+
             <View style={[styles.statusActions, { marginTop: 18 }]}>
               <Pressable
                 style={[styles.primaryPayBtn, { backgroundColor: colors.primary }]}
-                onPress={() => router.replace("/(tabs)" as any)}
+                onPress={() =>
+                  returningToEventDraft
+                    ? returnToEventDraft()
+                    : router.replace("/(tabs)" as any)
+                }
                 accessibilityRole="button"
-                accessibilityLabel="Back to Discover"
+                accessibilityLabel={returningToEventDraft ? "Back to Event Draft" : "Back to Discover"}
               >
-                <Text style={styles.primaryPayBtnText}>Back to Discover</Text>
+                <Text style={styles.primaryPayBtnText}>
+                  {returningToEventDraft ? "Back to Event Draft" : "Back to Discover"}
+                </Text>
               </Pressable>
 
               <Pressable
@@ -566,11 +589,17 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
                 <Text style={styles.primaryPayBtnText}>View my payments</Text>
               </Pressable>
               <Pressable
-                onPress={() => router.replace("/(tabs)" as any)}
+                onPress={() =>
+                  returningToEventDraft
+                    ? returnToEventDraft()
+                    : router.replace("/(tabs)" as any)
+                }
                 style={styles.cancelSheetBtn}
                 accessibilityRole="button"
               >
-                <Text style={[styles.cancelSheetText, { color: colors.mutedForeground }]}>Back to home</Text>
+                <Text style={[styles.cancelSheetText, { color: colors.mutedForeground }]}>
+                  {returningToEventDraft ? "Back to Event Draft" : "Back to home"}
+                </Text>
               </Pressable>
             </View>
           </Animated.View>
@@ -1007,6 +1036,49 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
           />
         }
       >
+        {/* Reassurance banner when coming from Create Event draft */}
+        {returningToEventDraft ? (
+          <View
+            style={[
+              styles.subPendingCard,
+              {
+                backgroundColor: palette.surface,
+                borderColor: "rgba(245, 184, 46, 0.48)",
+              },
+            ]}
+          >
+            <View style={[styles.subPendingIcon, { backgroundColor: "rgba(245, 184, 46, 0.16)" }]}>
+              <Ionicons name="bookmark-outline" size={18} color="#F5B82E" />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.subPendingTitle, { color: palette.text }]}>
+                Event draft saved
+              </Text>
+              <Text style={{ fontSize: 12, color: palette.muted, marginTop: 2 }}>
+                {currentSub && currentSub.postsRemaining !== 0
+                  ? "Your plan is active — head back to publish your event."
+                  : "Pick a plan below and you'll come right back to publish without re-entering anything."}
+              </Text>
+            </View>
+            {currentSub && currentSub.postsRemaining !== 0 ? (
+              <Pressable
+                onPress={returnToEventDraft}
+                style={{
+                  backgroundColor: "#F5B82E",
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 999,
+                }}
+                accessibilityRole="button"
+              >
+                <Text style={{ color: "#141108", fontSize: 12, fontFamily: "Inter_700Bold" }}>
+                  Publish
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+
         {/* Active Plan + Live Countdown + Quick Actions */}
         {currentSub ? (
           <OrganiserSubscriptionCard
@@ -1242,7 +1314,8 @@ function DemoSubscribeCheckout() {
   const palette = useOrganiserPalette();
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
-  const { from } = useLocalSearchParams<{ from?: string }>();
+  const { from, returnTo } = useLocalSearchParams<{ from?: string; returnTo?: string }>();
+  const returningToEventDraft = returnTo === "create-event";
   const { user, subscribeAsOrganiser } = useAuth();
 
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
@@ -1428,9 +1501,17 @@ function DemoSubscribeCheckout() {
               }
               renewsAt={user?.organiserSubscription?.renewsAt}
               failure={failure}
-              onContinue={goToSetup}
+              onContinue={
+                returningToEventDraft
+                  ? () => (router.canGoBack() ? router.back() : router.replace("/business/create-event" as any))
+                  : goToSetup
+              }
               postPack={activePlan?.interval === "post"}
-              onPostNow={() => router.replace("/business/create-event" as any)}
+              onPostNow={() =>
+                returningToEventDraft && router.canGoBack()
+                  ? router.back()
+                  : router.replace("/business/create-event" as any)
+              }
               onRetry={() => setPhase("form")}
               onLeave={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)" as any))}
             />

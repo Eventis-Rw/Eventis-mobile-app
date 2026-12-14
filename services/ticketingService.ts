@@ -514,15 +514,23 @@ export async function recordGuestFromBooking(
   const next = [record, ...all.filter((g) => g.bookingId !== record.bookingId)];
   await writeAllGuests(next);
 
-  // Also bump tier soldCount if config exists locally
-  const cfg = await getEventTicketingConfig(booking.eventId);
+  // Also bump local cached tier soldCount (never PUT organiser config as an attendee)
+  const allConfigs = await readAllConfigs();
+  const cfg = allConfigs[booking.eventId];
   if (cfg && booking.status !== "cancelled") {
     const updatedTiers = cfg.tiers.map((t) =>
       t.id === record.tierId
         ? { ...t, soldCount: t.soldCount + booking.quantity }
         : t,
     );
-    await saveEventTicketingConfig({ ...cfg, tiers: updatedTiers });
+    allConfigs[booking.eventId] = {
+      ...cfg,
+      tiers: updatedTiers,
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      await AsyncStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(allConfigs));
+    } catch {}
   }
 
   return record;
