@@ -1,12 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { type ComponentRef, useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Animated,
   ImageBackground,
   Keyboard,
   Platform,
   Pressable,
-  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -36,6 +35,16 @@ import {
   liveStyles as s,
 } from "./LivePrimitives";
 import { LiveGiftPicker, LiveRecharge } from "./LiveCoins";
+import { LiveFloatingComments } from "./LiveFloatingComments";
+import { LiveCommentsPanel } from "./LiveCommentsPanel";
+import {
+  getLiveRoomRevenuePolicy,
+  getRoomGiftRevenue,
+  setLiveRoomRevenuePolicy,
+  type LiveRoomRevenue,
+  type LiveRoomRevenuePolicy,
+} from "@/services/liveCoinsService";
+import { formatCoinPrice } from "@/utils/money";
 import { LiveReportForm } from "./LiveReport";
 import { LiveSeats } from "./LiveSeats";
 import { LiveBroadcastStage } from "./LiveBroadcastStage";
@@ -55,6 +64,10 @@ type Props = {
   closeSignal: number;
   act: (actor: LivePerson, action: LiveAction) => Promise<LiveState>;
   onClose: () => void;
+  /** Fires with the real backend wallet balance right after a coin purchase completes,
+   * so the gift tray can reflect it immediately — without this, a purchased coin only
+   * shows up after leaving and re-entering the room (which refetches the wallet fresh). */
+  onBalanceChange?: (balance: number) => void;
   broadcast?: {
     stage: (actions: LiveStageActions) => React.ReactNode;
     controls: React.ReactNode;
@@ -75,9 +88,12 @@ type Panel =
   | "recharge"
   | "report"
   | "settings"
+  | "topic"
+  | "revenue"
   | "leave"
   | "simulate"
   | "event"
+  | "comments"
   | null;
 const samplePeople: LivePerson[] = [
   {
@@ -99,18 +115,18 @@ export function LiveRoomView({
   closeSignal,
   act,
   onClose,
+  onBalanceChange,
   broadcast,
 }: Props) {
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const { events } = useEvents();
-  const { height } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
   const [chatVisible, setChatVisible] = useState(true);
   const [typing, setTyping] = useState(false);
   const [headerHeight, setHeaderHeight] = useState(insets.top + 105);
   const [bottomHeight, setBottomHeight] = useState(insets.bottom + 240);
   const [footerHeight, setFooterHeight] = useState(insets.bottom + 70);
-  const followChat = useRef(true);
   useEffect(() => {
     const subscription = Keyboard.addListener("keyboardDidHide", () =>
       setTyping(false),
@@ -122,6 +138,13 @@ export function LiveRoomView({
     events.find((e) => e.id === room.eventId) ??
     (linkedEvent && linkedEvent.id === room.eventId ? linkedEvent : undefined);
   const host = person.id === room.host.id;
+  const isModerator = host || (room.moderatorIds ?? []).includes(person.id);
+  const [topicDraft, setTopicDraft] = useState(room.title);
+  const [revenue, setRevenue] = useState<LiveRoomRevenue | null>(null);
+  const [revenueError, setRevenueError] = useState("");
+  const [revenueLoading, setRevenueLoading] = useState(false);
+  const [revenuePolicy, setRevenuePolicyState] = useState<LiveRoomRevenuePolicy | null>(null);
+  const [revenuePolicyBusy, setRevenuePolicyBusy] = useState(false);
   const ended = !!room.endedAt;
   const blocked = room.blockedIds.includes(person.id);
   const guest = room.guests.some((p) => p.id === person.id);
@@ -131,13 +154,47 @@ export function LiveRoomView({
   useEffect(() => {
     if (closeSignal) setPanel("leave");
   }, [closeSignal]);
+  useEffect(() => {
+    if (panel !== "revenue" || !broadcast) return;
+    let cancelled = false;
+    setRevenueLoading(true);
+    setRevenueError("");
+    getRoomGiftRevenue(room.id)
+      .then((r) => {
+        if (!cancelled) setRevenue(r);
+      })
+      .catch((e) => {
+        if (!cancelled)
+          setRevenueError(e instanceof Error ? e.message : "Couldn't load live revenue.");
+      })
+      .finally(() => {
+        if (!cancelled) setRevenueLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [panel, broadcast, room.id]);
+  // Fetched when the host opens their settings panel (to show/change the policy),
+  // and when someone invited to the stage needs to see the arrangement before
+  // accepting — both read the same per-room policy, which only real broadcasts have.
+  useEffect(() => {
+    if (!broadcast || !((panel === "settings" && host) || invited)) return;
+    let cancelled = false;
+    getLiveRoomRevenuePolicy(room.id)
+      .then((p) => {
+        if (!cancelled) setRevenuePolicyState(p);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [panel, broadcast, host, invited, room.id]);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [reaction, setReaction] = useState<{ emoji: string } | null>(null);
   const animation = useRef(new Animated.Value(0)).current;
-  const chat = useRef<ComponentRef<typeof ScrollView>>(null);
   const lastGift = room.messages.filter((m) => m.kind === "gift").at(-1);
   useEffect(() => {
     if (!lastGift || Date.now() - lastGift.at > 5000) return;
@@ -181,6 +238,7 @@ export function LiveRoomView({
       setError(e instanceof Error ? e.message : "Couldn't send your like. Try again."),
     );
   };
+  const pinned = room.messages.find((m) => m.id === room.pinnedMessageId);
   const elapsed = Math.max(0, Math.floor((now - room.startedAt) / 1000));
   const received = state.transactions
     .filter((t) => t.roomId === room.id)
@@ -243,17 +301,9 @@ export function LiveRoomView({
     void run(
       { type: "message", roomId: room.id, text: message },
       person,
-      () => {
-        setMessage("");
-        followChat.current = true;
-      },
+      () => setMessage(""),
     );
   };
-  const commentsHeight = typing
-    ? 96
-    : room.guests.length > 0
-      ? 120
-      : Math.min(190, height * 0.23);
   const sharedStage = room.mode === "voice" || room.guests.length > 0;
   const immersiveStage = room.mode === "video" && sharedStage;
   const stageActions: LiveStageActions = {
@@ -286,6 +336,13 @@ export function LiveRoomView({
         pointerEvents="none"
         colors={["#0009", "#0000"]}
         style={ui.topShade}
+      />
+      <LiveFloatingComments
+        room={room}
+        width={width}
+        areaTop={headerHeight + 10}
+        areaBottom={height - bottomHeight - 10}
+        visible={chatVisible}
       />
       <View
         pointerEvents="box-none"
@@ -341,9 +398,23 @@ export function LiveRoomView({
             onPress={close}
           />
         </View>
-        {!immersiveStage ? <Text numberOfLines={1} style={ui.roomTitle}>
-          {room.title}
-        </Text> : null}
+        {!immersiveStage ? (
+          <Pressable
+            disabled={!host}
+            accessibilityRole={host ? "button" : undefined}
+            accessibilityLabel={host ? "Edit live topic" : undefined}
+            onPress={() => {
+              setTopicDraft(room.title);
+              setPanel("topic");
+            }}
+            style={ui.titleRow}
+          >
+            <Text numberOfLines={1} style={[ui.roomTitle, { flex: 1 }]}>
+              {room.title || (host ? "Add a topic…" : "")}
+            </Text>
+            {host ? <Ionicons name="pencil" size={13} color="#FFF" /> : null}
+          </Pressable>
+        ) : null}
         {sharedStage && !typing ? <View style={ui.stageHeading}>
           <Text numberOfLines={1} style={immersiveStage ? [ui.roomTitle, { flex: 1 }] : ui.stageMeta}>{immersiveStage ? room.title : `Audio Live · ${room.guests.length + 1} on stage`}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={host ? "Manage guests" : guest ? "Your stage controls" : stageActions.emptyLabel}
@@ -446,6 +517,13 @@ export function LiveRoomView({
                 <Text style={ui.commentText}>
                   You’re invited to join the stage
                 </Text>
+                {broadcast && revenuePolicy ? (
+                  <Text style={ui.commentText}>
+                    {revenuePolicy.share_with_co_hosts
+                      ? "This host shares gift revenue with co-hosts."
+                      : "This host does not share gift revenue with co-hosts."}
+                  </Text>
+                ) : null}
                 <View style={s.wrap}>
                   <LiveButton
                     compact
@@ -467,49 +545,24 @@ export function LiveRoomView({
                 </View>
               </View>
             ) : null}
-            {chatVisible ? (
-              <ScrollView
-                ref={chat}
-                testID="live-floating-chat"
-                style={{ height: commentsHeight, flexGrow: 0 }}
-                showsVerticalScrollIndicator={false}
-                onScroll={(event) => {
-                  const { contentOffset, contentSize, layoutMeasurement } =
-                    event.nativeEvent;
-                  followChat.current =
-                    contentSize.height -
-                      contentOffset.y -
-                      layoutMeasurement.height <
-                    48;
-                }}
-                scrollEventThrottle={100}
-                onContentSizeChange={() => {
-                  if (followChat.current)
-                    chat.current?.scrollToEnd({ animated: true });
-                }}
-                contentContainerStyle={ui.comments}
-                keyboardShouldPersistTaps="handled"
-              >
-                <Text style={ui.welcome}>
-                  {host ? "You’re live. Say hello to the room." : "Welcome in. Say hello and keep it kind."}
+            {chatVisible && pinned ? (
+              <View style={ui.pinnedComment}>
+                <Ionicons name="pin" size={13} color={c.blue} />
+                <Text numberOfLines={2} style={ui.pinnedCommentText}>
+                  <Text style={ui.commentName}>{pinned.person.name}: </Text>
+                  {pinned.text}
                 </Text>
-                {room.messages.slice(-40).map((m) => (
-                  <View key={m.id} style={ui.comment}>
-                    <LiveAvatar person={m.person} size={25} />
-                    <View style={ui.commentBubble}>
-                      <Text style={ui.commentName}>{m.person.name}</Text>
-                      <Text
-                        style={[
-                          ui.commentText,
-                          m.kind === "gift" ? { color: c.blue } : null,
-                        ]}
-                      >
-                        {m.text}
-                      </Text>
-                    </View>
-                  </View>
-                ))}
-              </ScrollView>
+                {isModerator ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Unpin comment"
+                    hitSlop={8}
+                    onPress={() => void run({ type: "unpinMessage", roomId: room.id })}
+                  >
+                    <Ionicons name="close" size={14} color="#FFF" />
+                  </Pressable>
+                ) : null}
+              </View>
             ) : null}
             {error || broadcast?.notice ? (
               <View style={ui.notice}>
@@ -585,6 +638,11 @@ export function LiveRoomView({
             {!typing ? (
               <>
                 <LiveOverlayAction
+                  name="chatbubbles-outline"
+                  label="All comments"
+                  onPress={() => setPanel("comments")}
+                />
+                <LiveOverlayAction
                   name="ellipsis-horizontal"
                   label={host ? "Host controls" : "Live options"}
                   onPress={() => setPanel("settings")}
@@ -627,9 +685,12 @@ export function LiveRoomView({
               recharge: "Recharge coins",
               report: "Report Live",
               settings: host ? "Host controls" : "Live options",
+              topic: "Edit live topic",
+              revenue: "Live gift revenue",
               leave: host ? "End your Live?" : "Leave this Live?",
               simulate: "Test the room",
               event: "Featured event",
+              comments: "Live comments",
             }[panel]
           }
           onClose={() => {
@@ -821,6 +882,12 @@ export function LiveRoomView({
                         disabled={busy || !broadcast.voice?.[p.id]?.microphone}
                         onPress={() => void run({ type: "muteMicrophone", roomId: room.id, person: p })}
                       /> : null}
+                      {room.guests.some(g => g.id === p.id) ? <LiveButton
+                        secondary compact icon="shield-checkmark-outline"
+                        label={(room.moderatorIds ?? []).includes(p.id) ? "Remove moderator" : "Make comment moderator"}
+                        disabled={busy}
+                        onPress={() => void run({ type: "setModerator", roomId: room.id, person: p, enabled: !(room.moderatorIds ?? []).includes(p.id) })}
+                      /> : null}
                       <LiveButton
                         secondary
                         compact
@@ -860,6 +927,19 @@ export function LiveRoomView({
               ))}
             </>
           ) : null}
+          {panel === "comments" ? (
+            <LiveCommentsPanel
+              room={room}
+              person={person}
+              host={host}
+              isModerator={isModerator}
+              busy={busy}
+              message={message}
+              onChangeMessage={setMessage}
+              onSend={sendMessage}
+              onModerate={(action) => void run(action)}
+            />
+          ) : null}
           {panel === "gifts" ? (
             <LiveGiftPicker
               balance={liveBalance(state, person.id)}
@@ -867,11 +947,14 @@ export function LiveRoomView({
               enabled={room.giftsEnabled}
               busy={busy}
               onRecharge={() => setPanel("recharge")}
-              onSend={(giftId) =>
+              onSend={(gift) =>
                 void run({
                   type: "gift",
                   roomId: room.id,
-                  giftId,
+                  giftId: gift.id,
+                  giftName: gift.name,
+                  giftEmoji: gift.emoji,
+                  coins: gift.coinCost,
                   transactionId: `gift_${person.id}_${Date.now()}_${Math.random().toString(36).slice(2)}`,
                 })
               }
@@ -881,6 +964,7 @@ export function LiveRoomView({
             <LiveRecharge
               balance={liveBalance(state, person.id)}
               onDone={() => setPanel("gifts")}
+              onBalanceChange={onBalanceChange}
             />
           ) : null}
           {panel === "report" ? (
@@ -894,6 +978,79 @@ export function LiveRoomView({
                 void run({ type: "leave", roomId: room.id }, person, onClose);
               }}
             />
+          ) : null}
+          {panel === "topic" ? (
+            <>
+              <Text style={s.body}>
+                Let viewers know what this Live is about. This is optional and
+                updates instantly for everyone watching.
+              </Text>
+              <TextInput
+                accessibilityLabel="Live topic"
+                value={topicDraft}
+                onChangeText={setTopicDraft}
+                maxLength={80}
+                placeholder="Add a topic…"
+                placeholderTextColor={c.muted}
+                style={s.input}
+              />
+              <LiveButton
+                label="Save topic"
+                disabled={busy || topicDraft.trim() === room.title}
+                onPress={() =>
+                  void run(
+                    { type: "updateTopic", roomId: room.id, title: topicDraft },
+                    person,
+                    () => setPanel(null),
+                  )
+                }
+              />
+              <LiveButton
+                secondary
+                label="Cancel"
+                onPress={() => setPanel(null)}
+              />
+            </>
+          ) : null}
+          {panel === "revenue" ? (
+            <>
+              {revenueLoading ? <Text style={s.body}>Loading…</Text> : null}
+              {revenueError ? <Text style={s.error}>{revenueError}</Text> : null}
+              {!revenueLoading && !revenueError && revenue ? (
+                revenue.gift_count === 0 ? (
+                  <Text style={s.body}>No gifts have been split yet this session.</Text>
+                ) : (
+                  <>
+                    <Text style={s.body}>
+                      {revenue.gift_count} gift{revenue.gift_count === 1 ? "" : "s"} split so far ·
+                      total {formatCoinPrice(revenue.total_amount_minor, revenue.currency)}
+                    </Text>
+                    {[...revenue.participants]
+                      .sort((a, b) => (a.role === b.role ? 0 : a.role === "HOST" ? -1 : 1))
+                      .map((p) => (
+                        <View key={p.user_id} style={s.card}>
+                          <View style={s.row}>
+                            <Text style={s.label}>
+                              {p.user_id === person.id ? "You" : p.role === "HOST" ? "Host" : "Co-host"}
+                            </Text>
+                            <Text style={s.body}>{p.share_percent}%</Text>
+                          </View>
+                          <Text style={s.body}>{formatCoinPrice(p.amount_minor, revenue.currency)}</Text>
+                        </View>
+                      ))}
+                    <View style={s.card}>
+                      <View style={s.row}>
+                        <Text style={s.label}>Platform</Text>
+                        <Text style={s.body}>{revenue.platform.share_percent}%</Text>
+                      </View>
+                      <Text style={s.body}>
+                        {formatCoinPrice(revenue.platform.amount_minor, revenue.currency)}
+                      </Text>
+                    </View>
+                  </>
+                )
+              ) : null}
+            </>
           ) : null}
           {panel === "settings" ? (
             <>
@@ -910,6 +1067,14 @@ export function LiveRoomView({
                 setPanel(null);
                 share();
               }} />
+              {broadcast && (host || guest) ? (
+                <LiveButton
+                  secondary
+                  icon="pie-chart-outline"
+                  label="Live gift revenue"
+                  onPress={() => setPanel("revenue")}
+                />
+              ) : null}
               {!host ? (
                 <LiveButton
                   secondary
@@ -953,6 +1118,36 @@ export function LiveRoomView({
                     secondary
                     label={`Guest requests (${room.requests.length})`}
                     onPress={() => setPanel("people")}
+                  />
+                  {broadcast ? (
+                    <LiveButton
+                      secondary
+                      label={
+                        revenuePolicy
+                          ? revenuePolicy.share_with_co_hosts
+                            ? "Sharing gift revenue with co-hosts: On"
+                            : "Share gift revenue with co-hosts"
+                          : "Share gift revenue with co-hosts"
+                      }
+                      disabled={revenuePolicyBusy || !revenuePolicy}
+                      onPress={() => {
+                        if (!revenuePolicy) return;
+                        setRevenuePolicyBusy(true);
+                        setLiveRoomRevenuePolicy(room.id, !revenuePolicy.share_with_co_hosts)
+                          .then(setRevenuePolicyState)
+                          .catch((e) =>
+                            setError(e instanceof Error ? e.message : "Couldn't update revenue sharing."),
+                          )
+                          .finally(() => setRevenuePolicyBusy(false));
+                      }}
+                    />
+                  ) : null}
+                  <LiveButton
+                    secondary
+                    icon="trash-outline"
+                    label="Clear all comments"
+                    disabled={busy || room.messages.length === 0}
+                    onPress={() => void run({ type: "clearMessages", roomId: room.id })}
                   />
                   {!broadcast ? (
                     <LiveButton
@@ -1185,28 +1380,16 @@ const ui = StyleSheet.create({
     textShadowColor: "#000",
     textShadowRadius: 5,
   },
+  titleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingRight: 10,
+  },
   rail: { position: "absolute", right: 14, alignItems: "center", gap: 15 },
   reaction: { position: "absolute", bottom: 180, right: 22, fontSize: 56 },
   bottomAnchor: { marginTop: "auto", paddingTop: 36 },
   bottomContent: { paddingLeft: 14, gap: 10, marginBottom: 4 },
-  comments: {
-    flexGrow: 1,
-    justifyContent: "flex-end",
-    gap: 10,
-    paddingTop: 12,
-    paddingBottom: 4,
-  },
-  welcome: {
-    color: "#E2E5ED",
-    fontSize: 11,
-    lineHeight: 16,
-    fontFamily: "Inter_400Regular",
-    marginBottom: 2,
-    textShadowColor: "#000",
-    textShadowRadius: 5,
-  },
-  comment: { flexDirection: "row", alignItems: "flex-start", gap: 7 },
-  commentBubble: { flexShrink: 1, gap: 2, paddingRight: 4 },
   commentName: {
     color: "#FFFFFFB3",
     fontSize: 11,
@@ -1222,6 +1405,18 @@ const ui = StyleSheet.create({
     textShadowColor: "#000",
     textShadowRadius: 4,
   },
+  pinnedComment: {
+    marginHorizontal: 14,
+    marginBottom: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    borderRadius: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+  },
+  pinnedCommentText: { flex: 1, color: "#FFF", fontSize: 12, fontFamily: "Inter_400Regular" },
   composerRow: {
     paddingHorizontal: 14,
     flexDirection: "row",

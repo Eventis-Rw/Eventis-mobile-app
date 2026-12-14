@@ -154,7 +154,17 @@ async function writeLocalExtras(userId: string, patch: LocalExtras): Promise<voi
 interface ApiAccountSubscriptionResponse {
   account_type: "private" | "public";
   has_active_subscription: boolean;
-  subscription: { account_type: "private" | "public"; expires_at: string } | null;
+  subscription: {
+    account_type: "private" | "public";
+    expires_at: string;
+    installment?: { interval?: string } | null;
+  } | null;
+  /** Newer API only: with no active subscription, the most recent one that already ended. */
+  last_subscription?: {
+    account_type: "private" | "public";
+    expires_at: string;
+    installment?: { interval?: string } | null;
+  } | null;
 }
 
 /**
@@ -166,13 +176,29 @@ interface ApiAccountSubscriptionResponse {
 export async function apiFetchFindLoveSubscription(): Promise<LoveMembership> {
   const reply = await api.get<ApiAccountSubscriptionResponse>(`${BASE}/subscription`);
   if (reply?.has_active_subscription && reply.subscription) {
+    const planInterval = INTERVAL_FROM_API[String(reply.subscription.installment?.interval ?? "")];
     return {
       type: reply.subscription.account_type === "private" ? "private" : "public",
       status: "active",
       expiresAt: reply.subscription.expires_at,
+      ...(planInterval ? { planInterval } : {}),
     };
   }
-  return { type: reply?.account_type === "private" ? "private" : "public", status: "pending_payment" };
+  const type: LoveAccountType = reply?.account_type === "private" ? "private" : "public";
+  const last = reply?.last_subscription;
+  if (last?.expires_at) {
+    const interval = INTERVAL_FROM_API[String(last.installment?.interval ?? "")];
+    return {
+      type,
+      status: "expired",
+      previous: {
+        type: last.account_type === "private" ? "private" : "public",
+        endedAt: last.expires_at,
+        ...(interval ? { interval } : {}),
+      },
+    };
+  }
+  return { type, status: "pending_payment" };
 }
 
 export interface ApiInstallmentPlan {

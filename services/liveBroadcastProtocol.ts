@@ -197,10 +197,64 @@ export function parseGuestAction(
       giftId: String(a.giftId),
       transactionId: a.transactionId,
     };
+  // Real (non-demo) gifts are charged via a direct REST call before this ever
+  // reaches the room channel — this only carries the "it was sent" notice so
+  // the room can display/animate it, so it's allowed for every room, sample
+  // or not (unlike the wallet-simulated "gift" type above).
+  if (
+    a.type === "giftDelivered" &&
+    typeof a.giftId === "string" &&
+    a.giftId.length > 0 &&
+    a.giftId.length <= 80 &&
+    typeof a.transactionId === "string" &&
+    a.transactionId.length > 0 &&
+    a.transactionId.length <= 160 &&
+    typeof a.giftName === "string" &&
+    a.giftName.length > 0 &&
+    a.giftName.length <= 80 &&
+    (a.giftEmoji === null || (typeof a.giftEmoji === "string" && a.giftEmoji.length <= 16)) &&
+    typeof a.coins === "number" &&
+    Number.isSafeInteger(a.coins) &&
+    a.coins > 0
+  )
+    return {
+      type: "giftDelivered",
+      roomId,
+      giftId: a.giftId,
+      transactionId: a.transactionId,
+      giftName: a.giftName,
+      giftEmoji: a.giftEmoji ?? null,
+      coins: a.coins,
+    };
   if (a.type === "message")
     return typeof a.text === "string" && a.text.length <= 240
       ? { type: "message", roomId, text: a.text }
       : null;
+  // Comment-moderation actions a co-host with moderator rights may take. These
+  // still go through the host's device for authoritative processing — the
+  // reducer checks the real sender identity against room.moderatorIds, so a
+  // non-moderator relaying one of these is rejected there, not trusted here.
+  if (a.type === "mute" || a.type === "unmute") {
+    const p = a.person as Record<string, unknown> | undefined;
+    return p && typeof p.id === "string" && typeof p.name === "string"
+      ? {
+          type: a.type,
+          roomId,
+          person: {
+            id: p.id,
+            name: p.name,
+            ...(typeof p.avatar === "string" ? { avatar: p.avatar } : {}),
+          },
+        }
+      : null;
+  }
+  if (
+    (a.type === "deleteMessage" || a.type === "pinMessage") &&
+    typeof a.messageId === "string" &&
+    a.messageId.length > 0 &&
+    a.messageId.length <= 100
+  )
+    return { type: a.type, roomId, messageId: a.messageId };
   if (
     [
       "request",
@@ -210,6 +264,8 @@ export function parseGuestAction(
       "leaveSeat",
       "react",
       "leave",
+      "unpinMessage",
+      "clearMessages",
     ].includes(String(a.type))
   )
     return { type: a.type, roomId } as LiveAction;
