@@ -229,7 +229,7 @@ export default function CreateLoveProfileScreen() {
     // "idle" — this screen would otherwise show "Checking your FindLove profile…" forever
     // with no way to recover.
     return (
-      <LoveScreenShell title="Create profile" onBack={back}>
+      <LoveScreenShell title="Create profile" onBack={leave}>
         <SectionState kind="error" message={sessionError ?? "We couldn't open FindLove. Please try again."} onRetry={() => void retrySession()} />
       </LoveScreenShell>
     );
