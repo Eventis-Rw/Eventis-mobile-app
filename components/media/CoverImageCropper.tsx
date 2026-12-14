@@ -199,25 +199,45 @@ export function CoverImageCropper({
       const originX = Math.max(0, Math.min(centerX - cropWidth / 2, effectiveWidth - cropWidth));
       const originY = Math.max(0, Math.min(centerY - cropHeight / 2, effectiveHeight - cropHeight));
 
-      context = ImageManipulator.manipulate(imageUri);
-      context.crop({
-        originX: Math.round(originX),
-        originY: Math.round(originY),
-        width: Math.max(1, Math.round(cropWidth)),
-        height: Math.max(1, Math.round(cropHeight)),
-      });
-      context.resize({ width: layout.outputWidth, height: layout.outputHeight });
-      const rendered = await context.renderAsync();
+      const safeOriginX = Math.max(0, Math.min(Math.floor(originX), Math.max(0, effectiveWidth - 2)));
+      const safeOriginY = Math.max(0, Math.min(Math.floor(originY), Math.max(0, effectiveHeight - 2)));
+      const safeCropW = Math.max(1, Math.min(Math.floor(cropWidth), Math.max(1, effectiveWidth - safeOriginX)));
+      const safeCropH = Math.max(1, Math.min(Math.floor(cropHeight), Math.max(1, effectiveHeight - safeOriginY)));
+
+      const runSave = async (withCrop: boolean) => {
+        const ctx = ImageManipulator.manipulate(imageUri);
+        context = ctx;
+        if (withCrop) {
+          ctx.crop({
+            originX: safeOriginX,
+            originY: safeOriginY,
+            width: safeCropW,
+            height: safeCropH,
+          });
+        }
+        ctx.resize({ width: layout.outputWidth });
+        const rendered = await ctx.renderAsync();
+        try {
+          return await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.88 });
+        } finally {
+          rendered.release?.();
+        }
+      };
+
+      let saved;
       try {
-        const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.92 });
-        onConfirm({
-          uri: saved.uri,
-          mimeType: "image/jpeg",
-          fileName: `${filePrefix}-${Date.now()}.jpg`,
-        });
-      } finally {
-        rendered.release?.();
+        saved = await runSave(true);
+      } catch {
+        context?.release?.();
+        context = undefined;
+        // Fallback for EXIF-rotated Android photos whose pixel bounds differ from reported dims
+        saved = await runSave(false);
       }
+      onConfirm({
+        uri: saved.uri,
+        mimeType: "image/jpeg",
+        fileName: `${filePrefix}-${Date.now()}.jpg`,
+      });
     } catch {
       setCropError("We couldn't crop that photo. Try repositioning it or choose another.");
     } finally {

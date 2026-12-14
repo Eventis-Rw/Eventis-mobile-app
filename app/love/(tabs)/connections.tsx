@@ -514,7 +514,7 @@ export default function LoveConnectionsScreen() {
                   {requestCount > 0 ? (
                     <View style={[styles.requestBadge, { backgroundColor: colors.primary }]}>
                       <Text style={styles.requestBadgeText}>
-                        {requestCount > 99 ? "99+" : requestCount}
+                        {requestCount > 9 ? "9+" : requestCount}
                       </Text>
                     </View>
                   ) : null}

@@ -404,9 +404,9 @@ function ManualMembershipCheckout({ onPaymentModeMaybeChanged }: { onPaymentMode
   const chooseFromGallery = async () => {
     setPhotoError(null);
     try {
-      if (Platform.OS !== "web") {
+      if (Platform.OS === "ios") {
         const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!permission.granted) {
+        if (!permission.granted && permission.accessPrivileges !== "limited") {
           setPhotoError("Allow photo library access to select your payment screenshot.");
           return;
         }

@@ -186,7 +186,7 @@ function TabIcon({
             ]}
           >
             <Text style={[styles.tabBadgeText, { color: colors.primaryForeground }]}>
-              {badgeCount > 99 ? "99+" : badgeCount}
+              {badgeCount > 9 ? "9+" : badgeCount}
             </Text>
           </View>
         )}

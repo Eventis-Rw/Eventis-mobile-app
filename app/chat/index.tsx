@@ -445,7 +445,9 @@ export default function ChatScreen() {
                 </Text>
                 {totalUnread > 0 ? (
                   <View style={[styles.unreadCountBadge, { backgroundColor: colors.primary }]}>
-                    <Text style={[styles.unreadCountBadgeText, { color: colors.primaryForeground }]}>{totalUnread}</Text>
+                    <Text style={[styles.unreadCountBadgeText, { color: colors.primaryForeground }]}>
+                      {totalUnread > 9 ? "9+" : totalUnread}
+                    </Text>
                   </View>
                 ) : null}
               </View>
@@ -539,7 +541,7 @@ export default function ChatScreen() {
             {(
               [
                 { key: "all", label: "All" },
-                { key: "unread", label: totalUnread > 0 ? `Unread (${totalUnread})` : "Unread" },
+                { key: "unread", label: totalUnread > 0 ? `Unread (${totalUnread > 9 ? "9+" : totalUnread})` : "Unread" },
                 { key: "groups", label: totalGroups > 0 ? `Groups (${totalGroups})` : "Groups" },
               ] as const
             ).map((tab) => {

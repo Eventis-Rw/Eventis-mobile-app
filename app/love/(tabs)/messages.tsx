@@ -186,7 +186,7 @@ function ConversationRow({
           </Text>
           {unread ? (
             <View style={[styles.unreadBadge, { backgroundColor: colors.primary }]}>
-              <Text style={styles.unreadText}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
+              <Text style={styles.unreadText}>{unreadCount > 9 ? "9+" : unreadCount}</Text>
             </View>
           ) : null}
         </View>

@@ -20,6 +20,8 @@ declare class NativeCallRingNativeModule extends NativeModule<NativeCallRingEven
   endCall(uuid?: string | null): Promise<void>;
   startSystemRingtone(): Promise<boolean>;
   stopSystemRingtone(): Promise<void>;
+  startOngoingCallService(peerName: string, isVideo: boolean): Promise<boolean>;
+  stopOngoingCallService(): Promise<void>;
 }
 
 const nativeModule: NativeCallRingNativeModule | null =
@@ -82,6 +84,32 @@ export async function stopSystemRingtone(): Promise<void> {
   if (!nativeModule || Platform.OS !== "android") return;
   try {
     await nativeModule.stopSystemRingtone();
+  } catch {
+    // Ignore native cleanup errors.
+  }
+}
+
+/**
+ * Android: starts the microphone foreground service so voice/video calls keep
+ * capturing audio cleanly while backgrounded or on the lock screen.
+ */
+export async function startOngoingCallService(
+  peerName: string,
+  isVideo: boolean,
+): Promise<boolean> {
+  if (!nativeModule || Platform.OS !== "android") return false;
+  try {
+    return await nativeModule.startOngoingCallService(peerName, isVideo);
+  } catch {
+    return false;
+  }
+}
+
+/** Android: stops the ongoing call foreground service and removes its status-bar notification. */
+export async function stopOngoingCallService(): Promise<void> {
+  if (!nativeModule || Platform.OS !== "android") return;
+  try {
+    await nativeModule.stopOngoingCallService();
   } catch {
     // Ignore native cleanup errors.
   }

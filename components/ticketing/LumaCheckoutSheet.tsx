@@ -21,6 +21,7 @@ import type { Event } from "@/constants/events";
 import { useAuth } from "@/context/AuthContext";
 import { useBookings, type Booking } from "@/context/BookingsContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
+import { downloadTicketPdf } from "@/services/ticketPdfService";
 import {
   remainingSpots,
   validateRwandaMomoPhone,
@@ -30,8 +31,11 @@ import {
 } from "@/services/ticketingService";
 import {
   availableSeatsForItem,
+  createTableHold,
   isVenueItemSoldOut,
   markVenueTableBooked,
+  releaseTableHold,
+  type TableHold,
   type VenueItem,
   type VenueLayout,
 } from "@/services/venueLayoutService";
@@ -42,8 +46,8 @@ import {
   hapticWarning,
 } from "@/utils/haptics";
 
-type SheetStep = "select" | "checkout" | "confirmed";
-type PaidMethod = Exclude<TicketPaymentMethod, "free">;
+type SheetStep = "select" | "checkout" | "awaiting_payment" | "confirmed";
+type PaidMethod = "mtn_momo" | "airtel_money";
 
 interface LumaCheckoutSheetProps {
   visible: boolean;
@@ -77,13 +81,6 @@ const PAID_METHODS: ReadonlyArray<{
     dot: "#EF4444",
     icon: "phone-portrait-outline",
   },
-  {
-    id: "card",
-    label: "Card",
-    sub: "Visa · Mastercard",
-    dot: "#38BDF8",
-    icon: "card-outline",
-  },
 ];
 
 export function LumaCheckoutSheet({
@@ -97,7 +94,7 @@ export function LumaCheckoutSheet({
 }: LumaCheckoutSheetProps) {
   const insets = useAppSafeAreaInsets();
   const { user } = useAuth();
-  const { addBookings } = useBookings();
+  const { addBookings, checkOrderStatus } = useBookings();
 
   const bookableTables = useMemo(
     () => (venueLayout ? venueLayout.items.filter((i) => i.bookable) : []),
@@ -116,16 +113,50 @@ export function LumaCheckoutSheet({
 
   const [paymentMethod, setPaymentMethod] = useState<PaidMethod>("mtn_momo");
   const [momoPhone, setMomoPhone] = useState("");
-  const [cardNumber, setCardNumber] = useState("");
-  const [cardExpiry, setCardExpiry] = useState("");
-  const [cardCvc, setCardCvc] = useState("");
+  const [activeHold, setActiveHold] = useState<TableHold | null>(null);
+  const [holdSecondsLeft, setHoldSecondsLeft] = useState(0);
+  const [holdingBusy, setHoldingBusy] = useState(false);
+
+  const [pendingOrder, setPendingOrder] = useState<{
+    orderId: string;
+    paymentRef?: string;
+    phone: string;
+    method: PaidMethod;
+    amount: number;
+    currency: string;
+    tableId?: string;
+    guestCount: number;
+  } | null>(null);
+  const [checkingPayment, setCheckingPayment] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [issuedBookings, setIssuedBookings] = useState<Booking[]>([]);
   const [activePassIndex, setActivePassIndex] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const wasVisibleRef = useRef(false);
+  const activeHoldRef = useRef<TableHold | null>(null);
+  activeHoldRef.current = activeHold;
+
+  // Release any unconsumed atomic table hold when closing the sheet
+  const releaseActiveHold = () => {
+    const hold = activeHoldRef.current;
+    if (hold) {
+      activeHoldRef.current = null;
+      setActiveHold(null);
+      setHoldSecondsLeft(0);
+      void releaseTableHold(hold.id);
+    }
+  };
+
+  const handleClose = () => {
+    if (busy) return;
+    if (step !== "confirmed" && step !== "awaiting_payment") {
+      releaseActiveHold();
+    }
+    onClose();
+  };
 
   // Reset state ONLY when the sheet transitions closed -> open so live config
   // refreshes after booking never wipe the confirmed QR pass step.
@@ -149,15 +180,82 @@ export function LumaCheckoutSheet({
     const cleanPhone = (user?.phone ?? "").replace(/^\+250/, "0");
     setAttendeePhone(cleanPhone);
     setMomoPhone(cleanPhone);
-    setCardNumber("");
-    setCardExpiry("");
-    setCardCvc("");
+    setActiveHold(null);
+    setHoldSecondsLeft(0);
+    setHoldingBusy(false);
+    setPendingOrder(null);
+    setCheckingPayment(false);
     setError(null);
     setBusy(false);
     setIssuedBookings([]);
     setActivePassIndex(0);
     setCopied(false);
   }, [visible, config.tiers, user?.username, user?.email, user?.phone]);
+
+  // Countdown timer for active 10-minute table hold
+  useEffect(() => {
+    if (!activeHold || step !== "checkout") return;
+    const tick = () => {
+      const secs = Math.max(0, Math.floor((Date.parse(activeHold.expiresAt) - Date.now()) / 1000));
+      setHoldSecondsLeft(secs);
+      if (secs <= 0) {
+        setActiveHold(null);
+        setError("Your 10-minute reservation hold expired. Please re-select your table.");
+        setStep("select");
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [activeHold, step]);
+
+  // Poll live order status every 3s while awaiting Mobile Money PIN confirmation
+  useEffect(() => {
+    if (!visible || step !== "awaiting_payment" || !pendingOrder) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await checkOrderStatus(pendingOrder.orderId, {
+          eventId: event.id,
+          eventTitle: event.title,
+          eventDate: event.date,
+          eventTime: event.time,
+          eventLocation: formatEventLocation(event),
+          eventImage: event.image,
+          currency: pendingOrder.currency,
+          isPaid: true,
+          paymentMethod: pendingOrder.method,
+        });
+        if (cancelled) return;
+        if (res.status === "confirmed" && res.bookings.length > 0) {
+          if (pendingOrder.tableId) {
+            await markVenueTableBooked(event.id, pendingOrder.tableId, pendingOrder.guestCount);
+          }
+          hapticRefreshDone();
+          setIssuedBookings(res.bookings);
+          setActivePassIndex(0);
+          setPendingOrder(null);
+          setStep("confirmed");
+          if (res.bookings[0]) onBooked?.(res.bookings[0]);
+        } else if (res.status === "cancelled") {
+          hapticWarning();
+          setError(
+            res.message ||
+              "Payment was declined or timed out. Check your Mobile Money balance and try again.",
+          );
+          setPendingOrder(null);
+          setStep("checkout");
+        }
+      } catch {
+        // Transient network hiccup — keep polling cleanly
+      }
+    };
+    const timer = setInterval(() => void poll(), 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [visible, step, pendingOrder, checkOrderStatus, event, onBooked]);
 
   // Keep guestNames array length synced with selected ticket quantity
   useEffect(() => {
@@ -263,7 +361,8 @@ export function LumaCheckoutSheet({
     }
   };
 
-  const goToCheckout = () => {
+  const goToCheckout = async () => {
+    if (holdingBusy) return;
     if (!selectedTier || maxQty <= 0) {
       hapticWarning();
       setError("This ticket tier is currently sold out.");
@@ -271,7 +370,86 @@ export function LumaCheckoutSheet({
     }
     hapticLight();
     setError(null);
+
+    // Acquire a real 10-minute atomic table hold before collecting details/payment
+    if (hasVenueMap && selectedTable) {
+      setHoldingBusy(true);
+      try {
+        const holdQty = selectedTable.bookMode === "table" ? 1 : quantity;
+        const hold = await createTableHold(event.id, {
+          tableId: selectedTable.id,
+          quantity: holdQty,
+        });
+        if (hold) {
+          setActiveHold(hold);
+          setHoldSecondsLeft(
+            Math.max(0, Math.floor((Date.parse(hold.expiresAt) - Date.now()) / 1000)),
+          );
+        }
+      } catch (err) {
+        hapticWarning();
+        setError(
+          err instanceof Error
+            ? err.message
+            : "This table was just reserved by someone else. Please pick another.",
+        );
+        setHoldingBusy(false);
+        return;
+      } finally {
+        setHoldingBusy(false);
+      }
+    }
+
     setStep("checkout");
+  };
+
+  const manualCheckPayment = async () => {
+    if (!pendingOrder || checkingPayment) return;
+    setCheckingPayment(true);
+    setError(null);
+    hapticTick();
+    try {
+      const res = await checkOrderStatus(pendingOrder.orderId, {
+        eventId: event.id,
+        eventTitle: event.title,
+        eventDate: event.date,
+        eventTime: event.time,
+        eventLocation: formatEventLocation(event),
+        eventImage: event.image,
+        currency: pendingOrder.currency,
+        isPaid: true,
+        paymentMethod: pendingOrder.method,
+      });
+      if (res.status === "confirmed" && res.bookings.length > 0) {
+        if (pendingOrder.tableId) {
+          await markVenueTableBooked(event.id, pendingOrder.tableId, pendingOrder.guestCount);
+        }
+        hapticRefreshDone();
+        setIssuedBookings(res.bookings);
+        setActivePassIndex(0);
+        setPendingOrder(null);
+        setStep("confirmed");
+        if (res.bookings[0]) onBooked?.(res.bookings[0]);
+      } else if (res.status === "cancelled") {
+        hapticWarning();
+        setError(
+          res.message ||
+            "Payment was declined or expired. You can try again below.",
+        );
+        setPendingOrder(null);
+        setStep("checkout");
+      } else {
+        setError("Still waiting for Mobile Money confirmation. Approve the prompt on your phone.");
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not check payment status right now. Retrying automatically...",
+      );
+    } finally {
+      setCheckingPayment(false);
+    }
   };
 
   const completeOrder = async () => {
@@ -297,32 +475,13 @@ export function LumaCheckoutSheet({
 
     let normalizedPaymentPhone: string | undefined;
     if (isPaidOrder) {
-      if (paymentMethod === "mtn_momo" || paymentMethod === "airtel_money") {
-        const check = validateRwandaMomoPhone(momoPhone, paymentMethod);
-        if (!check.valid) {
-          hapticWarning();
-          setError(check.error ?? "Enter a valid Rwanda mobile money number.");
-          return;
-        }
-        normalizedPaymentPhone = check.normalized;
-      } else {
-        const cardDigits = cardNumber.replace(/\D/g, "");
-        if (cardDigits.length < 13 || cardDigits.length > 19) {
-          hapticWarning();
-          setError("Enter a valid card number.");
-          return;
-        }
-        if (!/^\d{2}\s*\/\s*\d{2}$/.test(cardExpiry.trim())) {
-          hapticWarning();
-          setError("Enter expiry as MM/YY.");
-          return;
-        }
-        if (!/^\d{3,4}$/.test(cardCvc.trim())) {
-          hapticWarning();
-          setError("Enter a 3- or 4-digit CVC.");
-          return;
-        }
+      const check = validateRwandaMomoPhone(momoPhone, paymentMethod);
+      if (!check.valid) {
+        hapticWarning();
+        setError(check.error ?? "Enter a valid Rwanda mobile money number.");
+        return;
       }
+      normalizedPaymentPhone = check.normalized;
     }
 
     setBusy(true);
@@ -330,13 +489,9 @@ export function LumaCheckoutSheet({
     hapticLight();
 
     try {
-      // Brief natural processing beat for paid checkout feedback
-      if (isPaidOrder) {
-        await new Promise((r) => setTimeout(r, 420));
-      }
       const orderId = `ORD-${Date.now().toString(36).toUpperCase().slice(-6)}`;
       const paymentRef = isPaidOrder
-        ? `${paymentMethod === "mtn_momo" ? "MOMO" : paymentMethod === "airtel_money" ? "AIRTEL" : "CARD"}-${Date.now().toString(36).toUpperCase().slice(-6)}`
+        ? `${paymentMethod === "mtn_momo" ? "MOMO" : "AIRTEL"}-${Date.now().toString(36).toUpperCase().slice(-6)}`
         : undefined;
 
       // Issue one individual QR pass per guest (all sharing the same delivery email & orderId)
@@ -365,11 +520,33 @@ export function LumaCheckoutSheet({
           paymentMethod: isPaidOrder ? paymentMethod : "free",
           paymentRef,
           orderId,
+          holdId: activeHold?.id,
           tableId: hasVenueMap && selectedTable ? selectedTable.id : undefined,
           tableLabel: hasVenueMap && selectedTable ? selectedTable.label : undefined,
           initialStatus: "confirmed",
         })),
       );
+
+      // Hold is now consumed by the server order
+      activeHoldRef.current = null;
+      setActiveHold(null);
+
+      const firstIssued = bookingsList[0];
+      if (isPaidOrder && firstIssued?.status === "pending" && firstIssued.orderId) {
+        // Server initiated Mobile Money push — poll until settlement confirms & issues QR passes
+        setPendingOrder({
+          orderId: firstIssued.orderId,
+          paymentRef: firstIssued.paymentRef,
+          phone: normalizedPaymentPhone || momoPhone.trim(),
+          method: paymentMethod,
+          amount: totalPrice,
+          currency,
+          tableId: hasVenueMap && selectedTable ? selectedTable.id : undefined,
+          guestCount: cleanedNames.length,
+        });
+        setStep("awaiting_payment");
+        return;
+      }
 
       if (hasVenueMap && selectedTable) {
         await markVenueTableBooked(event.id, selectedTable.id, cleanedNames.length);
@@ -379,7 +556,7 @@ export function LumaCheckoutSheet({
       setIssuedBookings(bookingsList);
       setActivePassIndex(0);
       setStep("confirmed");
-      if (bookingsList[0]) onBooked?.(bookingsList[0]);
+      if (firstIssued) onBooked?.(firstIssued);
     } catch (err) {
       hapticWarning();
       setError(
@@ -400,15 +577,35 @@ export function LumaCheckoutSheet({
     setTimeout(() => setCopied(false), 1800);
   };
 
+  const handleDownloadIssuedPdf = async () => {
+    if (!issuedBooking || downloadingPdf) return;
+    setDownloadingPdf(true);
+    setError(null);
+    hapticLight();
+    try {
+      await downloadTicketPdf(issuedBooking.id, issuedBooking.ticketCode);
+      hapticRefreshDone();
+    } catch (err) {
+      hapticWarning();
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not download the PDF ticket right now.",
+      );
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
   return (
-    <BlurredSheetModal visible={visible} onRequestClose={onClose}>
+    <BlurredSheetModal visible={visible} onRequestClose={handleClose}>
       <KeyboardAvoidingView
         style={styles.overlay}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <Pressable
           style={StyleSheet.absoluteFill}
-          onPress={busy ? undefined : onClose}
+          onPress={busy ? undefined : handleClose}
           accessibilityLabel="Close ticket checkout"
         />
 
@@ -428,6 +625,7 @@ export function LumaCheckoutSheet({
                 onPress={() => {
                   hapticTick();
                   setError(null);
+                  releaseActiveHold();
                   setStep("select");
                 }}
                 hitSlop={10}
@@ -451,7 +649,9 @@ export function LumaCheckoutSheet({
                     ? isPaidOrder
                       ? "Checkout"
                       : "Your Details"
-                    : "You're In"}
+                    : step === "awaiting_payment"
+                      ? "Approve Payment"
+                      : "You're In"}
               </Text>
               <Text style={styles.headerSubtitle} numberOfLines={1}>
                 {event.title}
@@ -459,7 +659,7 @@ export function LumaCheckoutSheet({
             </View>
 
             <Pressable
-              onPress={onClose}
+              onPress={handleClose}
               disabled={busy}
               hitSlop={10}
               style={styles.headerIconBtn}
@@ -646,6 +846,18 @@ export function LumaCheckoutSheet({
             {/* STEP 2: ATTENDEE INFO & PAYMENT */}
             {step === "checkout" && selectedTier ? (
               <View style={styles.sectionStack}>
+                {/* Active 10-minute Atomic Table Hold Banner */}
+                {activeHold && holdSecondsLeft > 0 ? (
+                  <View style={styles.holdCountdownPill}>
+                    <Ionicons name="time-outline" size={14} color="#F5B82E" />
+                    <Text style={styles.holdCountdownText}>
+                      {activeSelectionName} held for you ·{" "}
+                      {String(Math.floor(holdSecondsLeft / 60)).padStart(2, "0")}:
+                      {String(holdSecondsLeft % 60).padStart(2, "0")}
+                    </Text>
+                  </View>
+                ) : null}
+
                 {/* Selected Order Summary Pill */}
                 <View style={styles.orderSummaryRow}>
                   <View style={styles.orderSummaryLeft}>
@@ -769,74 +981,33 @@ export function LumaCheckoutSheet({
                       })}
                     </View>
 
-                    {paymentMethod === "mtn_momo" || paymentMethod === "airtel_money" ? (
-                      <View style={styles.payDetailStack}>
-                        <View style={styles.inputRow}>
-                          <Ionicons
-                            name="call-outline"
-                            size={16}
-                            color="#F5B82E"
-                          />
-                          <TextInput
-                            value={momoPhone}
-                            onChangeText={setMomoPhone}
-                            placeholder={
-                              paymentMethod === "mtn_momo"
-                                ? "0788 123 456"
-                                : "0732 123 456"
-                            }
-                            placeholderTextColor="rgba(255,255,255,0.38)"
-                            style={styles.input}
-                            keyboardType="phone-pad"
-                            maxLength={14}
-                          />
-                        </View>
-                        <Text style={styles.payHint}>
-                          {paymentMethod === "mtn_momo"
-                            ? "You'll receive an MTN MoMo prompt to confirm payment."
-                            : "You'll receive an Airtel Money prompt to confirm payment."}
-                        </Text>
+                    <View style={styles.payDetailStack}>
+                      <View style={styles.inputRow}>
+                        <Ionicons
+                          name="call-outline"
+                          size={16}
+                          color="#F5B82E"
+                        />
+                        <TextInput
+                          value={momoPhone}
+                          onChangeText={setMomoPhone}
+                          placeholder={
+                            paymentMethod === "mtn_momo"
+                              ? "0788 123 456"
+                              : "0732 123 456"
+                          }
+                          placeholderTextColor="rgba(255,255,255,0.38)"
+                          style={styles.input}
+                          keyboardType="phone-pad"
+                          maxLength={14}
+                        />
                       </View>
-                    ) : (
-                      <View style={styles.payDetailStack}>
-                        <View style={styles.inputRow}>
-                          <Ionicons name="card-outline" size={16} color="#F5B82E" />
-                          <TextInput
-                            value={cardNumber}
-                            onChangeText={setCardNumber}
-                            placeholder="1234 5678 9012 3456"
-                            placeholderTextColor="rgba(255,255,255,0.38)"
-                            style={styles.input}
-                            keyboardType="number-pad"
-                            maxLength={19}
-                          />
-                        </View>
-                        <View style={styles.cardSplitRow}>
-                          <View style={[styles.inputRow, { flex: 1 }]}>
-                            <TextInput
-                              value={cardExpiry}
-                              onChangeText={setCardExpiry}
-                              placeholder="MM/YY"
-                              placeholderTextColor="rgba(255,255,255,0.38)"
-                              style={styles.input}
-                              maxLength={5}
-                            />
-                          </View>
-                          <View style={[styles.inputRow, { flex: 1 }]}>
-                            <TextInput
-                              value={cardCvc}
-                              onChangeText={setCardCvc}
-                              placeholder="CVC"
-                              placeholderTextColor="rgba(255,255,255,0.38)"
-                              style={styles.input}
-                              keyboardType="number-pad"
-                              maxLength={4}
-                              secureTextEntry
-                            />
-                          </View>
-                        </View>
-                      </View>
-                    )}
+                      <Text style={styles.payHint}>
+                        {paymentMethod === "mtn_momo"
+                          ? "You'll receive an MTN MoMo prompt on your phone to confirm payment."
+                          : "You'll receive an Airtel Money prompt on your phone to confirm payment."}
+                      </Text>
+                    </View>
 
                     {/* Clean Breakdown */}
                     <View style={styles.breakdown}>
@@ -863,6 +1034,48 @@ export function LumaCheckoutSheet({
                     </View>
                   </View>
                 ) : null}
+              </View>
+            ) : null}
+
+            {/* STEP 2.5: AWAITING MOBILE MONEY APPROVAL */}
+            {step === "awaiting_payment" && pendingOrder ? (
+              <View style={styles.awaitingWrap}>
+                <View style={styles.awaitingIconRing}>
+                  <ActivityIndicator size="small" color="#F5B82E" />
+                </View>
+
+                <Text style={styles.confirmedHeadline}>
+                  Check your phone
+                </Text>
+                <Text style={styles.confirmedSub}>
+                  Approve the{" "}
+                  {pendingOrder.method === "mtn_momo" ? "MTN MoMo" : "Airtel Money"}{" "}
+                  prompt sent to {pendingOrder.phone} for{" "}
+                  {pendingOrder.currency} {pendingOrder.amount.toLocaleString()}.
+                </Text>
+
+                <View style={styles.awaitingMetaCard}>
+                  <View style={styles.awaitingMetaRow}>
+                    <Text style={styles.breakdownLabel}>Amount</Text>
+                    <Text style={styles.breakdownTotalVal}>
+                      {pendingOrder.currency} {pendingOrder.amount.toLocaleString()}
+                    </Text>
+                  </View>
+                  <View style={styles.awaitingMetaRow}>
+                    <Text style={styles.breakdownLabel}>Number</Text>
+                    <Text style={styles.breakdownVal}>{pendingOrder.phone}</Text>
+                  </View>
+                  {pendingOrder.paymentRef ? (
+                    <View style={styles.awaitingMetaRow}>
+                      <Text style={styles.breakdownLabel}>Reference</Text>
+                      <Text style={styles.breakdownVal}>{pendingOrder.paymentRef}</Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                <Text style={styles.awaitingNote}>
+                  Your QR pass unlocks automatically the moment payment is confirmed.
+                </Text>
               </View>
             ) : null}
 
@@ -955,25 +1168,31 @@ export function LumaCheckoutSheet({
                   </Text>
                 </View>
                 <Pressable
-                  onPress={goToCheckout}
-                  disabled={!selectedTier || maxQty <= 0}
+                  onPress={() => void goToCheckout()}
+                  disabled={!selectedTier || maxQty <= 0 || holdingBusy}
                   style={({ pressed }) => [
                     styles.primaryBtn,
-                    (!selectedTier || maxQty <= 0) && styles.primaryBtnDisabled,
+                    (!selectedTier || maxQty <= 0 || holdingBusy) && styles.primaryBtnDisabled,
                     pressed && { opacity: 0.88, transform: [{ scale: 0.98 }] },
                   ]}
                   accessibilityRole="button"
                 >
-                  <Text style={styles.primaryBtnText}>
-                    {maxQty <= 0
-                      ? "Sold Out"
-                      : isPaidOrder
-                        ? "Continue"
-                        : "Continue · Free"}
-                  </Text>
-                  {maxQty > 0 ? (
-                    <Ionicons name="arrow-forward" size={16} color="#141108" />
-                  ) : null}
+                  {holdingBusy ? (
+                    <ActivityIndicator size="small" color="#141108" />
+                  ) : (
+                    <>
+                      <Text style={styles.primaryBtnText}>
+                        {maxQty <= 0
+                          ? "Sold Out"
+                          : isPaidOrder
+                            ? "Continue"
+                            : "Continue · Free"}
+                      </Text>
+                      {maxQty > 0 ? (
+                        <Ionicons name="arrow-forward" size={16} color="#141108" />
+                      ) : null}
+                    </>
+                  )}
                 </Pressable>
               </View>
             ) : step === "checkout" ? (
@@ -1004,12 +1223,45 @@ export function LumaCheckoutSheet({
                   </>
                 )}
               </Pressable>
+            ) : step === "awaiting_payment" ? (
+              <View style={styles.confirmedActions}>
+                <Pressable
+                  onPress={() => void manualCheckPayment()}
+                  disabled={checkingPayment}
+                  style={({ pressed }) => [
+                    styles.primaryBtnFull,
+                    checkingPayment && { opacity: 0.72 },
+                    pressed && !checkingPayment && { opacity: 0.88, transform: [{ scale: 0.985 }] },
+                  ]}
+                  accessibilityRole="button"
+                >
+                  {checkingPayment ? (
+                    <ActivityIndicator size="small" color="#141108" />
+                  ) : (
+                    <>
+                      <Ionicons name="refresh" size={16} color="#141108" />
+                      <Text style={styles.primaryBtnText}>I've Approved · Check Now</Text>
+                    </>
+                  )}
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setPendingOrder(null);
+                    setError(null);
+                    setStep("checkout");
+                  }}
+                  style={styles.secondaryGhostBtn}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.secondaryGhostText}>Change number or retry</Text>
+                </Pressable>
+              </View>
             ) : issuedBooking ? (
               <View style={styles.confirmedActions}>
                 <Pressable
                   onPress={() => {
                     hapticLight();
-                    onClose();
+                    handleClose();
                     onOpenTicket(issuedBooking.id);
                   }}
                   style={({ pressed }) => [
@@ -1022,11 +1274,18 @@ export function LumaCheckoutSheet({
                   <Text style={styles.primaryBtnText}>Open Digital Pass</Text>
                 </Pressable>
                 <Pressable
-                  onPress={onClose}
+                  onPress={() => void handleDownloadIssuedPdf()}
+                  disabled={downloadingPdf}
                   style={styles.secondaryGhostBtn}
                   accessibilityRole="button"
                 >
-                  <Text style={styles.secondaryGhostText}>Back to event</Text>
+                  {downloadingPdf ? (
+                    <ActivityIndicator size="small" color="#F5B82E" />
+                  ) : (
+                    <Text style={[styles.secondaryGhostText, { color: "#F5B82E" }]}>
+                      Download PDF Ticket
+                    </Text>
+                  )}
                 </Pressable>
               </View>
             ) : null}
@@ -1592,5 +1851,59 @@ const styles = StyleSheet.create({
     color: "rgba(255, 255, 255, 0.72)",
     fontSize: 13.5,
     fontFamily: "Inter_600SemiBold",
+  },
+  holdCountdownPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.32)",
+  },
+  holdCountdownText: {
+    color: "#F5B82E",
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  awaitingWrap: {
+    alignItems: "center",
+    paddingVertical: 14,
+    gap: 10,
+  },
+  awaitingIconRing: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.34)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  awaitingMetaCard: {
+    width: "100%",
+    marginTop: 6,
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.10)",
+    gap: 10,
+  },
+  awaitingMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  awaitingNote: {
+    marginTop: 4,
+    color: "rgba(255, 255, 255, 0.56)",
+    fontSize: 12,
+    textAlign: "center",
+    fontFamily: "Inter_400Regular",
   },
 });

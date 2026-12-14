@@ -35,6 +35,8 @@ import {
   endNativeCall,
   isNativeCallRingAvailable,
   reportCallConnected,
+  startOngoingCallService,
+  stopOngoingCallService,
 } from "@/modules/native-call-ring";
 import { liveDirectoryApi } from "@/services/liveDirectoryService";
 import {
@@ -509,6 +511,24 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     void configureNotificationEngine().catch(() => {});
   }, []);
 
+  // Android 11+: keep a microphone Foreground Service alive while a real call is active
+  // so backgrounding Eventis or locking the screen never mutes the mic, and stop it
+  // immediately when the call finishes so Android's green mic dot clears right away.
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const isLiveMediaCall =
+      Boolean(call) &&
+      !call!.isPreview &&
+      (call!.status === "ACCEPTED" ||
+        (call!.status === "RINGING" && call!.direction === "outgoing"));
+
+    if (isLiveMediaCall && call) {
+      void startOngoingCallService(call.peerName, call.type === "VIDEO");
+    } else {
+      void stopOngoingCallService();
+    }
+  }, [call?.id, call?.status, call?.direction, call?.peerName, call?.type, call?.isPreview]);
+
   const sendSignal = useCallback(
     async (callId: string, signal: Record<string, unknown>) => {
       const socket = socketRef.current;
@@ -609,6 +629,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     setGroupRevision(0);
     if (room) {
       try {
+        await room.localParticipant.setMicrophoneEnabled(false).catch(() => {});
+        await room.localParticipant.setCameraEnabled(false).catch(() => {});
         await room.disconnect();
       } catch {}
     }
@@ -628,6 +650,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     if (nativeUuid || Platform.OS === "android") {
       void endNativeCall(nativeUuid);
     }
+    if (Platform.OS === "android") {
+      void stopOngoingCallService();
+    }
     cleanupPeerOnly();
     await cleanupGroupRoom();
     setMuted(false);
@@ -642,6 +667,13 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     setInvitedNames([]);
     setInvitedContacts([]);
     await stopLiveMedia().catch(() => {});
+    if (Platform.OS !== "web") {
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+        shouldRouteThroughEarpiece: false,
+      }).catch(() => {});
+    }
   }, [cleanupGroupRoom, cleanupPeerOnly, clearPreviewTimers]);
 
   const connectLiveKitCall = useCallback(

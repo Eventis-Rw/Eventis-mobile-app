@@ -16,7 +16,19 @@ import {
   type TicketPaymentMethod,
 } from "@/services/ticketingService";
 import { releaseVenueTableBooking } from "@/services/venueLayoutService";
-import { api, getToken } from "@/utils/apiClient";
+import { api, ApiError, getToken } from "@/utils/apiClient";
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface TicketPalette {
+  bgDeep: string;
+  bgPanel: string;
+  accentPrimary: string;
+  accentSecondary: string;
+  textOnPrimary: string;
+  textOnSecondary: string;
+}
 
 export interface Booking {
   id: string;
@@ -26,6 +38,8 @@ export interface Booking {
   eventTime: string;
   eventLocation: string;
   eventImage: string;
+  /** Event banner-derived ticket branding palette synced from the backend. */
+  ticketPalette?: TicketPalette;
   userId: string;
   status: "confirmed" | "pending" | "cancelled";
   ticketCode: string;
@@ -59,13 +73,27 @@ export type AddBookingInput = Omit<
 > & {
   /** Override initial status (e.g. `"pending"` when host approval is required). */
   initialStatus?: "confirmed" | "pending";
+  /** Optional 10-minute atomic table/tier hold ID from `/events/:id/table-holds`. */
+  holdId?: string;
 };
+
+export interface OrderStatusResult {
+  orderId: string;
+  status: "confirmed" | "pending" | "cancelled";
+  bookings: Booking[];
+  paymentRef?: string;
+  message?: string;
+}
 
 interface BookingsContextType {
   bookings: Booking[];
   isLoading: boolean;
   addBooking: (booking: AddBookingInput) => Promise<Booking>;
   addBookings: (bookings: AddBookingInput[]) => Promise<Booking[]>;
+  checkOrderStatus: (
+    orderId: string,
+    fallback?: Partial<AddBookingInput>,
+  ) => Promise<OrderStatusResult>;
   cancelBooking: (bookingId: string) => Promise<void>;
   updateBookingStatus: (
     bookingId: string,
@@ -117,6 +145,15 @@ interface ApiTicketPassWire {
   created_at: string;
 }
 
+interface ApiTicketPaletteWire {
+  bg_deep: string;
+  bg_panel: string;
+  accent_primary: string;
+  accent_secondary: string;
+  text_on_primary: string;
+  text_on_secondary: string;
+}
+
 interface ApiTicketPassWithEventWire extends ApiTicketPassWire {
   order_code?: string;
   payment_method?: string;
@@ -127,6 +164,7 @@ interface ApiTicketPassWithEventWire extends ApiTicketPassWire {
     time: string;
     location: string;
     cover_image: string | null;
+    ticket_palette?: ApiTicketPaletteWire;
   };
 }
 
@@ -165,6 +203,18 @@ function mapApiPassToBooking(
             ? "mtn_momo"
             : "free";
 
+  const rawPalette = pass.event?.ticket_palette;
+  const ticketPalette: TicketPalette | undefined = rawPalette
+    ? {
+        bgDeep: rawPalette.bg_deep,
+        bgPanel: rawPalette.bg_panel,
+        accentPrimary: rawPalette.accent_primary,
+        accentSecondary: rawPalette.accent_secondary,
+        textOnPrimary: rawPalette.text_on_primary,
+        textOnSecondary: rawPalette.text_on_secondary,
+      }
+    : fallback?.ticketPalette;
+
   return {
     id: pass.id,
     orderId: pass.order_id,
@@ -174,6 +224,7 @@ function mapApiPassToBooking(
     eventTime: pass.event?.time ?? fallback?.eventTime ?? "",
     eventLocation: pass.event?.location ?? fallback?.eventLocation ?? "",
     eventImage: pass.event?.cover_image ?? fallback?.eventImage ?? "",
+    ticketPalette,
     userId: pass.user_id,
     status: mapApiPassStatus(pass.status),
     ticketCode: pass.ticket_code,
@@ -234,10 +285,16 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
       if (Array.isArray(res?.passes)) {
         const remote = res.passes.map((p) => mapApiPassToBooking(p));
         const remoteIds = new Set(remote.map((b) => b.id));
+        const remoteOrderIds = new Set(
+          remote.map((b) => b.orderId).filter((id): id is string => Boolean(id)),
+        );
         const storedRaw = await AsyncStorage.getItem(STORAGE_KEY).catch(() => null);
         const localMine = storedRaw
           ? (JSON.parse(storedRaw) as Booking[]).filter(
-              (b) => b.userId === userIdRef.current && !remoteIds.has(b.id),
+              (b) =>
+                b.userId === userIdRef.current &&
+                !remoteIds.has(b.id) &&
+                !(b.orderId && remoteOrderIds.has(b.orderId)),
             )
           : [];
         const merged = [...remote, ...localMine];
@@ -275,7 +332,7 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
       const baseTs = Date.now();
       const first = inputs[0];
 
-      if (token && first) {
+      if (token && first && UUID_PATTERN.test(first.eventId)) {
         try {
           const guestNames = inputs
             .map((item) => item.attendeeName?.trim() || "")
@@ -292,6 +349,7 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
             event_id: first.eventId,
             ...(first.tierId ? { tier_id: first.tierId } : {}),
             ...(first.tableId ? { table_id: first.tableId } : {}),
+            ...(first.holdId ? { hold_id: first.holdId } : {}),
             quantity: inputs.length > 1 ? inputs.length : Math.max(1, first.quantity || 1),
             ...(first.attendeeName?.trim() ? { attendee_name: first.attendeeName.trim() } : {}),
             ...(guestNames.length > 0 ? { guest_names: guestNames } : {}),
@@ -318,7 +376,7 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
           } else if (data?.order) {
             // Paid order awaiting Mobile Money approval on user's phone.
             for (let i = 0; i < inputs.length; i++) {
-              const { initialStatus: _ignored, ...bookingData } = inputs[i];
+              const { initialStatus: _ignored, holdId: _hold, ...bookingData } = inputs[i];
               const pendingBooking: Booking = {
                 ...bookingData,
                 id: inputs.length === 1 ? data.order.id : `${data.order.id}-${i + 1}`,
@@ -335,14 +393,25 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
               await recordGuestFromBooking(pendingBooking);
             }
           }
-        } catch {
-          // Fall back to local issuance when offline or booking a local-only demo event.
+        } catch (err) {
+          // Never swallow real server rejections (4xx/5xx) or fake a paid ticket offline.
+          if (err instanceof ApiError) {
+            throw err;
+          }
+          if (first.isPaid) {
+            throw new Error(
+              "Unable to reach the payment server. Check your internet connection and try again.",
+            );
+          }
+          // Free RSVP offline fallback only when unreachable.
         }
+      } else if (first?.isPaid && UUID_PATTERN.test(first.eventId)) {
+        throw new Error("Please sign in to purchase paid tickets.");
       }
 
       if (created.length === 0) {
         for (let i = 0; i < inputs.length; i++) {
-          const { initialStatus, ...bookingData } = inputs[i];
+          const { initialStatus, holdId: _hold, ...bookingData } = inputs[i];
           const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
           const ticketCode = `EVT-${(baseTs + i).toString(36).toUpperCase().slice(-5)}-${suffix}`;
           const issued: Booking = {
@@ -358,12 +427,79 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const updated = [...created, ...bookings];
-      setBookings(updated);
-      await saveLocal(updated);
+      setBookings((prev) => {
+        const createdIds = new Set(created.map((b) => b.id));
+        const next = [...created, ...prev.filter((b) => !createdIds.has(b.id))];
+        void saveLocal(next);
+        return next;
+      });
       return created;
     },
-    [bookings, saveLocal, user?.email],
+    [saveLocal, user?.email],
+  );
+
+  const checkOrderStatus = useCallback(
+    async (
+      orderId: string,
+      fallback?: Partial<AddBookingInput>,
+    ): Promise<OrderStatusResult> => {
+      const data = await api.get<ApiCheckoutResponse>(
+        `/api/v1/bookings/orders/${encodeURIComponent(orderId)}/status`,
+      );
+      const mappedStatus = mapApiPassStatus(data?.order?.status ?? "pending");
+      const paymentRef = data?.payment_intent?.reference ?? data?.order?.order_code;
+
+      if (Array.isArray(data?.passes) && data.passes.length > 0) {
+        const confirmed: Booking[] = [];
+        for (const pass of data.passes) {
+          const mapped = mapApiPassToBooking(
+            {
+              ...pass,
+              order_code: data.order?.order_code,
+              payment_method: data.order?.payment_method,
+            },
+            fallback,
+          );
+          confirmed.push(mapped);
+          await recordGuestFromBooking(mapped);
+        }
+        setBookings((prev) => {
+          const confirmedIds = new Set(confirmed.map((b) => b.id));
+          const withoutPlaceholders = prev.filter(
+            (b) => b.orderId !== orderId && !confirmedIds.has(b.id),
+          );
+          const next = [...confirmed, ...withoutPlaceholders];
+          void saveLocal(next);
+          return next;
+        });
+        return {
+          orderId,
+          status: "confirmed",
+          bookings: confirmed,
+          paymentRef,
+          message: data?.message,
+        };
+      }
+
+      if (mappedStatus === "cancelled") {
+        setBookings((prev) => {
+          const next = prev.map((b) =>
+            b.orderId === orderId ? { ...b, status: "cancelled" as const } : b,
+          );
+          void saveLocal(next);
+          return next;
+        });
+      }
+
+      return {
+        orderId,
+        status: mappedStatus,
+        bookings: [],
+        paymentRef,
+        message: data?.message,
+      };
+    },
+    [saveLocal],
   );
 
   const addBooking = useCallback(
@@ -426,6 +562,7 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         addBooking,
         addBookings,
+        checkOrderStatus,
         cancelBooking,
         updateBookingStatus,
         getBooking,
