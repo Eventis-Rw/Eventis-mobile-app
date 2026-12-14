@@ -77,10 +77,10 @@ export function OrganiserFlowHeader({
 }
 
 const styles = StyleSheet.create({
-  header: { paddingHorizontal: 18, paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, gap: 11 },
+  header: { paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: 0, gap: 11 },
   row: { flexDirection: "row", alignItems: "center", gap: 11 },
-  back: { width: 44, height: 44, borderRadius: 13, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  placeholder: { width: 44, height: 44 },
+  back: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  placeholder: { width: 40, height: 40 },
   copy: { flex: 1, minWidth: 0, gap: 2 },
   title: { fontSize: 18, fontFamily: "Inter_700Bold", letterSpacing: -0.25 },
   meta: { fontSize: 12, lineHeight: 18, fontFamily: "Inter_500Medium" },

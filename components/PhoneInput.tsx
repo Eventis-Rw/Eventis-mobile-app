@@ -51,6 +51,7 @@ export interface PhoneInputProps {
   onSelectCountry: (country: Country) => void;
   error?: string;
   placeholder?: string;
+  hideLimitText?: boolean;
 }
 
 export function PhoneInput({
@@ -60,6 +61,7 @@ export function PhoneInput({
   onSelectCountry,
   error,
   placeholder = "7XX XXX XXX",
+  hideLimitText = false,
 }: PhoneInputProps) {
   const colors = useColors();
   const insets = useAppSafeAreaInsets();
@@ -130,7 +132,9 @@ export function PhoneInput({
         />
       </View>
 
-      <Text style={[styles.limitText, { color: colors.mutedForeground }]}>Up to {maxDigits} digits after {selectedCountry.code}</Text>
+      {!hideLimitText ? (
+        <Text style={[styles.limitText, { color: colors.mutedForeground }]}>Up to {maxDigits} digits after {selectedCountry.code}</Text>
+      ) : null}
       {error ? (
         <Text style={[styles.errorText, { color: colors.destructive }]}>
           {error}

@@ -13,23 +13,26 @@ import {
   useFindLovePasscode,
 } from "@/context/FindLovePasscodeContext";
 import { ColorScopeContext, useColors } from "@/hooks/useColors";
+import { ThemeProvider } from "@/context/ThemeContext";
 import { FIND_LOVE_ENABLED } from "@/services/findLoveService";
 
 // Every /love/* screen goes through here, so links cannot open FindLove while it is switched off.
-// FindLove runs as its own section on top of Eventis: own tabs, pink accent, optional 6-digit passcode lock.
+// FindLove runs as its own section on top of Eventis: Midnight Obsidian + Vivid Rose, own tabs, optional 6-digit passcode lock.
 export default function LoveLayout() {
   if (!FIND_LOVE_ENABLED) return <Redirect href="/(tabs)" />;
 
   return (
-    <ColorScopeContext.Provider value="love">
-      <LoveExitProvider>
-        <FindLovePasscodeProvider>
-          <View style={{ flex: 1 }}>
-            <LoveStack />
-          </View>
-        </FindLovePasscodeProvider>
-      </LoveExitProvider>
-    </ColorScopeContext.Provider>
+    <ThemeProvider>
+      <ColorScopeContext.Provider value="love">
+        <LoveExitProvider>
+          <FindLovePasscodeProvider>
+            <View style={{ flex: 1, backgroundColor: "#07070B" }}>
+              <LoveStack />
+            </View>
+          </FindLovePasscodeProvider>
+        </LoveExitProvider>
+      </ColorScopeContext.Provider>
+    </ThemeProvider>
   );
 }
 

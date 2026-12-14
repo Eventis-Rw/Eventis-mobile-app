@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -236,7 +237,7 @@ function LoveProfileCardComponent({
           {
             scale: motionAnim.interpolate({
               inputRange: [0, 1],
-              outputRange: [1.1, 1],
+              outputRange: [1.04, 1],
             }),
           },
         ];
@@ -312,31 +313,10 @@ function LoveProfileCardComponent({
 
   const shownInterests = profile.interests.slice(0, MAX_CARD_INTERESTS);
   const moreInterests = profile.interests.length - shownInterests.length;
-
-  const status = isConnected
-    ? { icon: "person-remove-outline" as const, label: "Disconnect" }
-    : isPending
-      ? { icon: "time-outline" as const, label: "Pending" }
-      : isReceived
-        ? { icon: "heart" as const, label: "Accept" }
-        : { icon: "heart-outline" as const, label: "Connect" };
-  const statusStyle = isConnected
-    ? {
-        background: colors.secondary,
-        border: colors.border,
-        text: colors.mutedForeground,
-      }
-    : isPending
-      ? {
-          background: colors.secondary,
-          border: colors.border,
-          text: colors.mutedForeground,
-        }
-      : {
-          background: colors.primary,
-          border: colors.primary,
-          text: "#FFFFFF",
-        };
+  const topPillLabel =
+    profile.relationshipGoal?.trim() ||
+    (presence.label ? presence.label : null);
+  const isOnline = presence.kind === "online";
 
   return (
     <Pressable
@@ -346,14 +326,14 @@ function LoveProfileCardComponent({
       style={({ pressed }) => [
         styles.card,
         {
-          backgroundColor: colors.card,
-          borderColor: colors.border,
-          transform: [{ scale: pressed ? 0.975 : 1 }],
+          backgroundColor: "#111218",
+          borderColor: "rgba(255, 255, 255, 0.09)",
+          transform: [{ scale: pressed ? 0.985 : 1 }],
         },
       ]}
     >
-      {/* Auto-switching Cover Portrait with Story Progress Bars & Live Overlays */}
-      <View style={[styles.coverWrap, { height: coverHeight, backgroundColor: colors.secondary }]}>
+      {/* Full-Bleed Crisp Editorial Portrait matching Eventis Poster Card framing */}
+      <View style={[styles.coverWrap, { height: coverHeight, backgroundColor: "#0D0D12" }]}>
         {previousCoverUri ? (
           <Image
             source={{ uri: previousCoverUri }}
@@ -375,188 +355,188 @@ function LoveProfileCardComponent({
             ]}
             resizeMode="cover"
             onError={() => markUrlFailed(currentCoverUri)}
-            accessibilityLabel={`Background photo of ${profile.username}`}
+            accessibilityLabel={`Photo of ${profile.username}`}
+          />
+        ) : profile.imageUrl && !avatarFailed ? (
+          <Image
+            source={{ uri: profile.imageUrl }}
+            style={styles.coverImage}
+            resizeMode="cover"
+            onError={() => setAvatarFailed(true)}
+            accessibilityLabel={`Profile picture of ${profile.username}`}
           />
         ) : (
-          <View style={[styles.coverImage, styles.fallback, { backgroundColor: colors.secondary }]}>
-            <Ionicons name="images-outline" size={24} color={colors.mutedForeground} />
+          <View style={[styles.coverImage, styles.fallback, { backgroundColor: "#14151C" }]}>
+            <Text style={[styles.avatarInitials, { color: colors.primary }]}>
+              {profile.username.slice(0, 2).toUpperCase()}
+            </Text>
           </View>
         )}
 
-        {/* Rich editorial gradient scrim for top/bottom legibility */}
+        {/* Smooth dark obsidian legibility scrim matching Eventis EventCard */}
         <LinearGradient
-          colors={["rgba(0,0,0,0.34)", "rgba(0,0,0,0)", "rgba(0,0,0,0.52)"]}
-          locations={[0, 0.42, 1]}
+          colors={[
+            "rgba(7, 7, 11, 0.28)",
+            "rgba(7, 7, 11, 0)",
+            "rgba(7, 7, 11, 0.56)",
+            "rgba(10, 11, 16, 0.94)",
+          ]}
+          locations={[0, 0.30, 0.64, 1]}
           style={StyleSheet.absoluteFill}
           pointerEvents="none"
         />
 
-        {/* Top overlay row: live presence badge on left + membership icon on right */}
+        {/* Top overlay row: frosted glass presence/goal pill on left + membership icon on right */}
         <View style={styles.coverTopRow} pointerEvents="none">
-          {presence.label ? (
-            <View style={styles.presencePill}>
-              <View
-                style={[
-                  styles.presenceDot,
-                  {
-                    backgroundColor:
-                      presence.kind === "online" ? "#22C55E" : "#FBBF24",
-                  },
-                ]}
-              />
-              <Text style={styles.presenceText}>{presence.label}</Text>
+          {isOnline || presence.label || topPillLabel ? (
+            <View style={styles.glassGoalPill}>
+              {Platform.OS === "ios" ? (
+                <BlurView
+                  intensity={36}
+                  tint="systemUltraThinMaterialDark"
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : null}
+              {isOnline ? (
+                <View style={[styles.presenceDot, { backgroundColor: "#22C55E" }]} />
+              ) : presence.label ? (
+                <View style={[styles.presenceDot, { backgroundColor: "#FBBF24" }]} />
+              ) : (
+                <Ionicons name="sparkles" size={9.5} color="#FFFFFF" />
+              )}
+              <Text style={styles.glassGoalText} numberOfLines={1}>
+                {isOnline ? "Online" : presence.label ? presence.label : topPillLabel}
+              </Text>
             </View>
           ) : (
             <View />
           )}
-          <MembershipBadge type={profile.accountType} iconOnly />
-        </View>
-      </View>
 
-      {/* Card Body with Overlapping Circular Profile Picture */}
-      <View style={styles.body}>
-        <View style={styles.identityRow}>
-          <View
-            style={[
-              styles.avatarRing,
-              {
-                backgroundColor: colors.card,
-                borderColor:
-                  presence.kind === "online" || isConnected
-                    ? colors.primary
-                    : colors.card,
-              },
-            ]}
-          >
-            {profile.imageUrl && !avatarFailed ? (
-              <Image
-                source={{ uri: profile.imageUrl }}
-                style={[styles.avatarImg, { backgroundColor: colors.secondary }]}
-                resizeMode="cover"
-                onError={() => setAvatarFailed(true)}
-                accessibilityLabel={`Profile picture of ${profile.username}`}
-              />
-            ) : (
-              <View style={[styles.avatarImg, styles.fallback, { backgroundColor: colors.secondary }]}>
-                <Text style={[styles.avatarInitials, { color: colors.primary }]}>
-                  {profile.username.slice(0, 2).toUpperCase()}
-                </Text>
+          <MembershipBadge type={profile.accountType} size="sm" iconOnly />
+        </View>
+
+        {/* Bottom Editorial Identity Overlay (Location, Bold Name + Rose Verified, Glass Interest Pills) */}
+        <View style={styles.coverBottomOverlay} pointerEvents="none">
+          {locationText ? (
+            <View style={styles.locationRow}>
+              <Ionicons name="location-outline" size={11} color="rgba(255, 255, 255, 0.82)" />
+              <Text style={styles.location} numberOfLines={1}>
+                {locationText}
+              </Text>
+            </View>
+          ) : null}
+
+          <View style={styles.nameRow}>
+            <Text style={styles.name} numberOfLines={1}>
+              {profile.username}
+            </Text>
+            {profile.verified ? (
+              <View style={[styles.verifiedDot, { backgroundColor: colors.primary }]}>
+                <Ionicons name="checkmark" size={9.5} color="#FFFFFF" />
               </View>
-            )}
-            {presence.kind === "online" ? (
-              <View style={[styles.onlineDot, { borderColor: colors.card }]} />
             ) : null}
           </View>
 
-          <View style={styles.identityText}>
-            <View style={styles.nameRow}>
-              <Text style={[styles.name, { color: colors.foreground }]} numberOfLines={1}>
-                {profile.username}
-              </Text>
-              {profile.verified ? (
-                <Ionicons name="checkmark-circle" size={14} color="#3B82F6" />
-              ) : null}
-            </View>
-            <View style={styles.locationRow}>
-              {locationText ? (
-                <Ionicons
-                  name="location-outline"
-                  size={10.5}
-                  color={colors.mutedForeground}
-                />
-              ) : null}
-              <Text style={[styles.location, { color: colors.mutedForeground }]} numberOfLines={1}>
-                {locationText || "FindLove member"}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Rounded Rose-Tinted Interest Pills (fixed height so grid rows align) */}
-        <View
-          style={styles.interests}
-          accessibilityLabel={shownInterests.length ? `Interests: ${profile.interests.join(", ")}` : undefined}
-        >
-          {shownInterests.map((interest) => (
+          {shownInterests.length > 0 ? (
             <View
-              key={interest}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor: `${colors.primary}14`,
-                  borderColor: `${colors.primary}26`,
-                },
-              ]}
+              style={styles.interests}
+              accessibilityLabel={`Interests: ${profile.interests.join(", ")}`}
             >
-              <Text style={[styles.chipText, { color: colors.primary }]} numberOfLines={1}>
-                {interest}
-              </Text>
-            </View>
-          ))}
-          {moreInterests > 0 ? (
-            <View style={[styles.morePill, { backgroundColor: colors.secondary }]}>
-              <Text style={[styles.more, { color: colors.mutedForeground }]}>+{moreInterests}</Text>
+              {shownInterests.map((interest) => (
+                <View key={interest} style={styles.glassChip}>
+                  <Text style={styles.glassChipText} numberOfLines={1}>
+                    {interest}
+                  </Text>
+                </View>
+              ))}
+              {moreInterests > 0 ? (
+                <View style={styles.glassMorePill}>
+                  <Text style={styles.glassChipText}>+{moreInterests}</Text>
+                </View>
+              ) : null}
             </View>
           ) : null}
         </View>
+      </View>
 
-        {/* Balanced Action Row: Primary Pill + Complementary Message Circle */}
-        <View style={styles.actions}>
-          <Pressable
-            onPress={handleConnect}
-            disabled={(isPending && !onCancelPending) || (isConnected && !onUnconnect)}
-            hitSlop={4}
-            accessibilityRole="button"
-            accessibilityLabel={
-              isPending
-                ? `Cancel pending request to ${profile.username}`
-                : isConnected
-                  ? `Disconnect from ${profile.username}`
-                  : `${status.label} ${profile.username}`
-            }
-            accessibilityState={{
-              disabled: (isPending && !onCancelPending) || (isConnected && !onUnconnect),
-            }}
-            style={({ pressed }) => [
-              styles.statusButton,
-              {
-                borderColor: statusStyle.border,
-                backgroundColor: statusStyle.background,
-                opacity: pressed ? 0.82 : 1,
-              },
-            ]}
-          >
-            <Ionicons name={status.icon} size={13.5} color={statusStyle.text} />
-            <Text style={[styles.actionText, { color: statusStyle.text }]} numberOfLines={1}>
-              {status.label}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={handleMessage}
-            hitSlop={4}
-            accessibilityRole="button"
-            accessibilityLabel={`Message ${profile.username}`}
-            style={({ pressed }) => [
-              styles.messageButton,
-              isConnected
+      {/* Integrated Dark Dock Footer: Rose-Accented Icon-Only Glass Action Pills */}
+      <View style={styles.dockFooter}>
+        <Pressable
+          onPress={handleMessage}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel={`Message ${profile.username}`}
+          style={({ pressed }) => [
+            styles.actionIconPill,
+            isConnected
+              ? {
+                  backgroundColor: colors.primary,
+                  borderColor: colors.primary,
+                }
+              : {
+                  backgroundColor: "rgba(255, 31, 107, 0.12)",
+                  borderColor: "rgba(255, 31, 107, 0.28)",
+                },
+            {
+              opacity: pressed ? 0.82 : 1,
+              transform: [{ scale: pressed ? 0.95 : 1 }],
+            },
+          ]}
+        >
+          <Ionicons
+            name={isConnected ? "chatbubble-ellipses" : "chatbubble-ellipses-outline"}
+            size={17}
+            color={isConnected ? "#FFFFFF" : colors.primary}
+          />
+        </Pressable>
+
+        <Pressable
+          onPress={handleConnect}
+          disabled={(isPending && !onCancelPending) || (isConnected && !onUnconnect)}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel={
+            isPending
+              ? `Cancel pending request to ${profile.username}`
+              : isConnected
+                ? `Disconnect from ${profile.username}`
+                : isReceived
+                  ? `Accept ${profile.username}`
+                  : `Connect with ${profile.username}`
+          }
+          accessibilityState={{
+            disabled: (isPending && !onCancelPending) || (isConnected && !onUnconnect),
+          }}
+          style={({ pressed }) => [
+            styles.actionIconPill,
+            isConnected
+              ? {
+                  backgroundColor: "rgba(255, 31, 107, 0.12)",
+                  borderColor: "rgba(255, 31, 107, 0.28)",
+                }
+              : isPending
                 ? {
-                    backgroundColor: colors.primary,
-                    borderColor: colors.primary,
+                    backgroundColor: "rgba(255, 255, 255, 0.06)",
+                    borderColor: "rgba(255, 31, 107, 0.24)",
                   }
                 : {
-                    backgroundColor: `${colors.primary}16`,
-                    borderColor: `${colors.primary}38`,
+                    backgroundColor: colors.primary,
+                    borderColor: colors.primary,
                   },
-              { opacity: pressed ? 0.8 : 1 },
-            ]}
-          >
-            <Ionicons
-              name={isConnected ? "chatbubble-ellipses" : "chatbubble-ellipses-outline"}
-              size={15}
-              color={isConnected ? "#FFFFFF" : colors.primary}
-            />
-          </Pressable>
-        </View>
+            {
+              opacity: pressed ? 0.82 : 1,
+              transform: [{ scale: pressed ? 0.95 : 1 }],
+            },
+          ]}
+        >
+          {isPending ? (
+            <Ionicons name="time-outline" size={17} color={colors.accent} />
+          ) : isConnected ? (
+            <Ionicons name="person-remove-outline" size={16} color={colors.accent} />
+          ) : (
+            <Ionicons name="person-add" size={17} color="#FFFFFF" />
+          )}
+        </Pressable>
       </View>
     </Pressable>
   );
@@ -569,15 +549,15 @@ export const LoveProfileCard = memo(LoveProfileCardComponent);
 const styles = StyleSheet.create({
   card: {
     flex: 1,
-    borderRadius: 20,
+    borderRadius: 22,
     borderWidth: 1,
     overflow: "hidden",
-    marginBottom: 11,
+    marginBottom: 10,
     shadowColor: "#000000",
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
+    shadowOpacity: 0.3,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 5,
   },
   coverWrap: {
     width: "100%",
@@ -585,7 +565,11 @@ const styles = StyleSheet.create({
     position: "relative",
   },
   coverImage: {
-    ...StyleSheet.absoluteFill,
+    width: "100%",
+    height: "100%",
+    position: "absolute",
+    top: 0,
+    left: 0,
   },
   coverTopRow: {
     position: "absolute",
@@ -595,121 +579,117 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 6,
   },
-  presencePill: {
+  glassGoalPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    backgroundColor: "rgba(0, 0, 0, 0.44)",
-    paddingHorizontal: 7,
-    paddingVertical: 3,
+    gap: 4.5,
+    backgroundColor: "rgba(15, 16, 22, 0.42)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.28)",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
     borderRadius: 999,
+    overflow: "hidden",
+    maxWidth: "76%",
+  },
+  glassGoalText: {
+    color: "#FFFFFF",
+    fontSize: 10,
+    fontFamily: "Inter_600SemiBold",
   },
   presenceDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
   },
-  presenceText: {
+  fallback: { alignItems: "center", justifyContent: "center" },
+  avatarInitials: {
+    fontSize: 24,
+    fontFamily: "Inter_700Bold",
+  },
+  coverBottomOverlay: {
+    position: "absolute",
+    left: 10,
+    right: 10,
+    bottom: 9,
+    gap: 3,
+  },
+  locationRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+  },
+  location: {
+    flexShrink: 1,
+    color: "rgba(255, 255, 255, 0.84)",
+    fontSize: 10.5,
+    fontFamily: "Inter_500Medium",
+  },
+  nameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  name: {
+    flexShrink: 1,
+    color: "#FFFFFF",
+    fontSize: 16,
+    lineHeight: 20,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.3,
+  },
+  verifiedDot: {
+    width: 15,
+    height: 15,
+    borderRadius: 7.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  interests: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 2,
+    overflow: "hidden",
+  },
+  glassChip: {
+    flexShrink: 1,
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    borderColor: "rgba(255, 255, 255, 0.24)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 999,
+    paddingHorizontal: 7.5,
+    paddingVertical: 3,
+    overflow: "hidden",
+  },
+  glassMorePill: {
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    borderColor: "rgba(255, 255, 255, 0.18)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+  },
+  glassChipText: {
     color: "#FFFFFF",
     fontSize: 9.5,
     fontFamily: "Inter_600SemiBold",
   },
-  fallback: { alignItems: "center", justifyContent: "center" },
-  body: {
-    paddingHorizontal: 10,
-    paddingTop: 6,
-    paddingBottom: 10,
-  },
-  identityRow: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    gap: 8,
-    minHeight: 34,
-  },
-  avatarRing: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    borderWidth: 2.5,
-    marginTop: -26,
-    position: "relative",
-    shadowColor: "#000",
-    shadowOpacity: 0.2,
-    shadowRadius: 5,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 4,
-  },
-  avatarImg: {
-    width: "100%",
-    height: "100%",
-    borderRadius: 23,
-  },
-  avatarInitials: {
-    fontSize: 15,
-    fontFamily: "Inter_700Bold",
-  },
-  onlineDot: {
-    position: "absolute",
-    right: -1,
-    bottom: -1,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: "#22C55E",
-    borderWidth: 2,
-  },
-  identityText: {
-    flex: 1,
-    minWidth: 0,
-    paddingBottom: 1,
-  },
-  nameRow: { flexDirection: "row", alignItems: "center", gap: 3 },
-  name: { flexShrink: 1, fontSize: 13.5, fontFamily: "Inter_700Bold", letterSpacing: -0.2 },
-  locationRow: { flexDirection: "row", alignItems: "center", gap: 2, marginTop: 1.5 },
-  location: { flexShrink: 1, fontSize: 10.5, fontFamily: "Inter_500Medium" },
-  interests: {
-    height: 22,
+  dockFooter: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    marginTop: 7,
-    overflow: "hidden",
-  },
-  chip: {
-    flexShrink: 1,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
+    gap: 7,
     paddingHorizontal: 7,
-    paddingVertical: 2.5,
+    paddingVertical: 7,
   },
-  chipText: { fontSize: 9.5, fontFamily: "Inter_600SemiBold" },
-  morePill: {
-    borderRadius: 999,
-    paddingHorizontal: 6,
-    paddingVertical: 2.5,
-  },
-  more: { fontSize: 9.5, fontFamily: "Inter_600SemiBold" },
-  actions: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8 },
-  statusButton: {
+  actionIconPill: {
     flex: 1,
-    minWidth: 0,
-    height: 34,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
+    height: 36,
     borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 8,
-  },
-  messageButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  actionText: { flexShrink: 1, fontSize: 11.5, fontFamily: "Inter_700Bold" },
 });

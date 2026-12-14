@@ -186,3 +186,7 @@ export function useStories() {
   return value;
 }
 
+export function useStoriesOptional() {
+  return useContext(StoriesContext);
+}
+

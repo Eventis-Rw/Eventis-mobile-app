@@ -211,7 +211,7 @@ export default function DiscoveryPreferencesScreen() {
           accessibilityRole="button"
           accessibilityState={{ busy: saving, disabled: !!locationError }}
         >
-          {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.saveText}>Save preferences</Text>}
+          {saving ? <ActivityIndicator color={colors.primaryForeground} /> : <Text style={styles.saveText}>Save preferences</Text>}
         </Pressable>
       </>
     );
@@ -276,6 +276,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   locateText: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  saveBtn: { minHeight: 52, borderRadius: 14, alignItems: "center", justifyContent: "center" },
-  saveText: { color: "#FFFFFF", fontSize: 16, fontFamily: "Inter_600SemiBold" },
+  saveBtn: { minHeight: 52, borderRadius: 999, alignItems: "center", justifyContent: "center" },
+  saveText: { color: "#141108", fontSize: 15, fontFamily: "Inter_700Bold" },
 });

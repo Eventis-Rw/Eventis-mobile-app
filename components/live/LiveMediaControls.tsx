@@ -35,7 +35,7 @@ export function LiveMediaControls({
         <BootstrapIcon
           name={microphone ? "mic-fill" : "mic-mute"}
           size={18}
-          color={microphone ? "#38BDF8" : "#FF9AA5"}
+          color={microphone ? "#F5B82E" : "#FF9AA5"}
         />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.label}>Microphone</Text>
@@ -63,7 +63,7 @@ export function LiveMediaControls({
             <BootstrapIcon
               name={camera ? "camera-video-fill" : "camera-video-off"}
               size={18}
-              color={camera ? "#38BDF8" : "#FF9AA5"}
+              color={camera ? "#F5B82E" : "#FF9AA5"}
             />
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.label}>Camera</Text>

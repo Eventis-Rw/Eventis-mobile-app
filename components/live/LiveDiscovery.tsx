@@ -15,7 +15,7 @@ import {
   View,
 } from "react-native";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
-import { useTheme } from "@/context/ThemeContext";
+import { hapticRefreshDone, hapticRefreshStart } from "@/utils/haptics";
 import { mainTabBarHeight } from "@/constants/tabLayout";
 import { CoinIcon } from "./LiveCoins";
 import { BootstrapIcon } from "@/components/icons/BootstrapIcons";
@@ -85,8 +85,6 @@ function PulsingBeacon() {
 
 /** Featured Hero Live Card */
 function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
-  const { scheme } = useTheme();
-  const isDark = scheme === "dark";
   const [failed, setFailed] = useState(false);
 
   return (
@@ -96,12 +94,6 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
       onPress={card.onPress}
       style={({ pressed }) => [
         styles.heroCard,
-        !isDark && {
-          borderColor: "rgba(0, 0, 0, 0.08)",
-          shadowColor: "#FF1358",
-          shadowOpacity: 0.16,
-          shadowRadius: 14,
-        },
         { opacity: pressed ? 0.94 : 1, transform: [{ scale: pressed ? 0.99 : 1 }] },
       ]}
     >
@@ -114,7 +106,7 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
         />
       ) : (
         <LinearGradient
-          colors={["#2B0B24", "#151226", "#09090D"]}
+          colors={["#261D0C", "#151519", "#08080A"]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={StyleSheet.absoluteFill}
@@ -122,10 +114,10 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
       )}
       <LinearGradient
         colors={[
-          "rgba(0, 0, 0, 0.45)",
-          "rgba(0, 0, 0, 0.15)",
-          "rgba(0, 0, 0, 0.92)",
-          "#000000",
+          "rgba(8, 8, 10, 0.45)",
+          "rgba(8, 8, 10, 0.14)",
+          "rgba(8, 8, 10, 0.92)",
+          "#08080A",
         ]}
         locations={[0, 0.35, 0.78, 1]}
         style={StyleSheet.absoluteFill}
@@ -143,7 +135,7 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
 
         <View style={styles.heroRightBadges}>
           <View style={styles.heroEventPill}>
-            <BootstrapIcon name="broadcast" size={12} color="#FFD700" />
+            <BootstrapIcon name="broadcast" size={12} color="#F5B82E" />
             <Text numberOfLines={1} style={styles.heroEventText}>
               Streaming
             </Text>
@@ -174,7 +166,7 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
               <Text numberOfLines={1} style={styles.heroHostName}>
                 {card.host.name}
               </Text>
-              <BootstrapIcon name="check-circle-fill" size={14} color="#38BDF8" />
+              <BootstrapIcon name="check-circle-fill" size={14} color="#F5B82E" />
             </View>
             <Text style={styles.heroHostTag}>
               {card.eventName ?? "Live Broadcast"}
@@ -191,19 +183,19 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
         <View style={styles.heroActionRow}>
           <View style={styles.heroWatchBtn}>
             <LinearGradient
-              colors={["#FF1358", "#FF5722"]}
+              colors={["#FDE047", "#F5B82E"]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
               style={styles.heroWatchBtnGradient}
             >
-              <BootstrapIcon name="play-fill" size={15} color="#FFF" />
+              <BootstrapIcon name="play-fill" size={15} color="#141108" />
               <Text style={styles.heroWatchBtnText}>Watch Live</Text>
             </LinearGradient>
           </View>
 
           {card.likes ? (
             <View style={styles.heroLikesPill}>
-              <BootstrapIcon name="heart-fill" size={13} color="#FF2D55" />
+              <BootstrapIcon name="heart-fill" size={13} color="#F5B82E" />
               <Text style={styles.heroLikesText}>{card.likes} likes</Text>
             </View>
           ) : null}
@@ -215,8 +207,6 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
 
 /** Grid Item for 2-Column Live Streams */
 function LiveGridCard({ card }: { card: LiveStreamCardData }) {
-  const { scheme } = useTheme();
-  const isDark = scheme === "dark";
   const [failed, setFailed] = useState(false);
 
   return (
@@ -226,15 +216,6 @@ function LiveGridCard({ card }: { card: LiveStreamCardData }) {
       onPress={card.onPress}
       style={({ pressed }) => [
         styles.gridCard,
-        !isDark && {
-          backgroundColor: "#FFFFFF",
-          borderColor: "rgba(0, 0, 0, 0.08)",
-          shadowColor: "#000",
-          shadowOffset: { width: 0, height: 4 },
-          shadowOpacity: 0.08,
-          shadowRadius: 10,
-          elevation: 3,
-        },
         { opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] },
       ]}
     >
@@ -247,7 +228,7 @@ function LiveGridCard({ card }: { card: LiveStreamCardData }) {
         />
       ) : (
         <LinearGradient
-          colors={["#2B0B24", "#151226", "#09090D"]}
+          colors={["#261D0C", "#151519", "#08080A"]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={StyleSheet.absoluteFill}
@@ -255,10 +236,10 @@ function LiveGridCard({ card }: { card: LiveStreamCardData }) {
       )}
       <LinearGradient
         colors={[
-          "rgba(0, 0, 0, 0.4)",
-          "rgba(0, 0, 0, 0.1)",
-          "rgba(0, 0, 0, 0.88)",
-          "#000000",
+          "rgba(8, 8, 10, 0.42)",
+          "rgba(8, 8, 10, 0.10)",
+          "rgba(8, 8, 10, 0.88)",
+          "#08080A",
         ]}
         locations={[0, 0.3, 0.75, 1]}
         style={StyleSheet.absoluteFill}
@@ -293,7 +274,7 @@ function LiveGridCard({ card }: { card: LiveStreamCardData }) {
           <Text numberOfLines={1} style={styles.gridHostName}>
             {card.host.name}
           </Text>
-          <BootstrapIcon name="check-circle-fill" size={12} color="#38BDF8" />
+          <BootstrapIcon name="check-circle-fill" size={12} color="#F5B82E" />
         </View>
 
         <Text numberOfLines={2} style={styles.gridTitle}>
@@ -306,7 +287,7 @@ function LiveGridCard({ card }: { card: LiveStreamCardData }) {
           </Text>
           {card.likes ? (
             <View style={styles.gridLikes}>
-              <BootstrapIcon name="heart-fill" size={11} color="#FF3B5C" />
+              <BootstrapIcon name="heart-fill" size={11} color="#F5B82E" />
               <Text style={styles.gridLikesText}>{card.likes}</Text>
             </View>
           ) : null}
@@ -348,8 +329,6 @@ export function LiveDiscovery({
   const insets = useAppSafeAreaInsets();
   const focused = useIsFocused();
   const tabHeight = mainTabBarHeight(insets.bottom);
-  const { scheme } = useTheme();
-  const isDark = scheme === "dark";
 
   // Show only real live broadcasts returned by the backend directory.
   const liveStreams: LiveStreamCardData[] = liveRooms.map((room) => ({
@@ -368,20 +347,16 @@ export function LiveDiscovery({
   const gridCards = liveStreams.slice(1);
 
   return (
-    <View style={[styles.root, { backgroundColor: isDark ? "#000000" : "#F8FAFC" }]}>
-      {focused ? <StatusBar style={isDark ? "light" : "dark"} /> : null}
+    <View style={styles.root}>
+      {focused ? <StatusBar style="light" /> : null}
 
-      {/* Atmospheric ambient background */}
+      {/* Unified Eventis Obsidian ambient backdrop */}
       <LinearGradient
         pointerEvents="none"
-        colors={
-          isDark
-            ? ["#0A0A0A", "#000000", "#000000", "#0A0A0A"]
-            : ["#F1F5F9", "#EDE9FE", "#FFF1F2", "#F8FAFC"]
-        }
-        locations={[0, 0.28, 0.72, 1]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
+        colors={["#0D0B07", "#08080A", "#08080A", "#0B0A08"]}
+        locations={[0, 0.24, 0.78, 1]}
+        start={{ x: 0.2, y: 0 }}
+        end={{ x: 0.8, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
 
@@ -391,9 +366,16 @@ export function LiveDiscovery({
           onRefresh ? (
             <RefreshControl
               refreshing={liveLoading}
-              onRefresh={onRefresh}
-              tintColor="#FF2D55"
-              colors={["#FF2D55"]}
+              onRefresh={async () => {
+                hapticRefreshStart();
+                try {
+                  await onRefresh();
+                  hapticRefreshDone();
+                } catch {}
+              }}
+              tintColor="#F5B82E"
+              colors={["#F5B82E"]}
+              progressBackgroundColor="#151519"
             />
           ) : undefined
         }
@@ -408,26 +390,13 @@ export function LiveDiscovery({
         {/* Top Header Bar */}
         <View style={styles.header}>
           <View style={styles.headerTitleGroup}>
-            <Text accessibilityRole="header" style={[styles.headerTitle, { color: isDark ? "#FFFFFF" : "#0F172A" }]}>
+            <Text accessibilityRole="header" style={styles.headerTitle}>
               Live
             </Text>
             {liveStreams.length > 0 ? (
-              <View
-                style={[
-                  styles.liveNowPill,
-                  !isDark && {
-                    backgroundColor: "rgba(255, 45, 85, 0.1)",
-                    borderColor: "rgba(255, 45, 85, 0.25)",
-                  },
-                ]}
-              >
+              <View style={styles.liveNowPill}>
                 <PulsingBeacon />
-                <Text
-                  style={[
-                    styles.liveNowText,
-                    !isDark && { color: "#E11D48" },
-                  ]}
-                >
+                <Text style={styles.liveNowText}>
                   {liveStreams.length} LIVE NOW
                 </Text>
               </View>
@@ -442,24 +411,15 @@ export function LiveDiscovery({
               onPress={onWallet}
               style={({ pressed }) => [
                 styles.walletPill,
-                !isDark && {
-                  backgroundColor: "#FEF3C7",
-                  borderColor: "#FDE68A",
-                },
                 { opacity: pressed ? 0.75 : 1 },
               ]}
             >
               <CoinIcon size={16} />
-              <Text
-                style={[
-                  styles.walletBalanceText,
-                  !isDark && { color: "#92400E" },
-                ]}
-              >
+              <Text style={styles.walletBalanceText}>
                 {coinBalance.toLocaleString("en-US")}
               </Text>
               <View style={styles.walletAddCircle}>
-                <Text style={{ color: "#1A1300", fontSize: 13, fontWeight: "800", lineHeight: 15 }}>+</Text>
+                <Text style={{ color: "#141108", fontSize: 13, fontWeight: "800", lineHeight: 15 }}>+</Text>
               </View>
             </Pressable>
 
@@ -471,17 +431,13 @@ export function LiveDiscovery({
                 onPress={onRefresh}
                 style={({ pressed }) => [
                   styles.iconButton,
-                  !isDark && {
-                    backgroundColor: "#FFFFFF",
-                    borderColor: "#E2E8F0",
-                  },
                   { opacity: pressed ? 0.7 : 1 },
                 ]}
               >
                 <BootstrapIcon
                   name="arrow-repeat"
                   size={17}
-                  color={isDark ? "#D2D0DF" : "#334155"}
+                  color="#E4E4E7"
                 />
               </Pressable>
             ) : null}
@@ -491,8 +447,8 @@ export function LiveDiscovery({
         {/* Loading state indicator */}
         {liveLoading && !featuredCard ? (
           <View style={styles.loadingBox}>
-            <ActivityIndicator color="#FF2D55" size="large" />
-            <Text style={[styles.loadingText, { color: isDark ? "#AAA6C0" : "#64748B" }]}>
+            <ActivityIndicator color="#F5B82E" size="large" />
+            <Text style={styles.loadingText}>
               Connecting to live broadcasts…
             </Text>
           </View>
@@ -500,45 +456,14 @@ export function LiveDiscovery({
 
         {/* Empty state when no real broadcasts are live */}
         {!liveLoading && !liveError && liveStreams.length === 0 ? (
-          <View
-            style={[
-              styles.emptyCard,
-              {
-                backgroundColor: isDark
-                  ? "rgba(255, 255, 255, 0.04)"
-                  : "rgba(255, 255, 255, 0.85)",
-                borderColor: isDark
-                  ? "rgba(255, 255, 255, 0.09)"
-                  : "rgba(15, 23, 42, 0.08)",
-              },
-            ]}
-          >
-            <View
-              style={[
-                styles.emptyIconCircle,
-                {
-                  backgroundColor: isDark
-                    ? "rgba(255, 45, 85, 0.14)"
-                    : "rgba(255, 45, 85, 0.10)",
-                },
-              ]}
-            >
-              <BootstrapIcon name="broadcast" size={28} color="#FF2D55" />
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIconCircle}>
+              <BootstrapIcon name="broadcast" size={28} color="#F5B82E" />
             </View>
-            <Text
-              style={[
-                styles.emptyTitle,
-                { color: isDark ? "#FFFFFF" : "#0F172A" },
-              ]}
-            >
+            <Text style={styles.emptyTitle}>
               No one is live right now
             </Text>
-            <Text
-              style={[
-                styles.emptySubtitle,
-                { color: isDark ? "#9E9AB0" : "#64748B" },
-              ]}
-            >
+            <Text style={styles.emptySubtitle}>
               When creators or event organisers go live, their broadcasts will appear here in real time.
             </Text>
             {onRefresh ? (
@@ -548,25 +473,15 @@ export function LiveDiscovery({
                 accessibilityLabel="Refresh live broadcasts"
                 style={({ pressed }) => [
                   styles.emptyRefreshBtn,
-                  {
-                    backgroundColor: isDark
-                      ? "rgba(255, 255, 255, 0.08)"
-                      : "rgba(15, 23, 42, 0.06)",
-                    opacity: pressed ? 0.75 : 1,
-                  },
+                  { opacity: pressed ? 0.75 : 1 },
                 ]}
               >
                 <BootstrapIcon
                   name="arrow-repeat"
                   size={14}
-                  color={isDark ? "#FFFFFF" : "#0F172A"}
+                  color="#F5B82E"
                 />
-                <Text
-                  style={[
-                    styles.emptyRefreshText,
-                    { color: isDark ? "#FFFFFF" : "#0F172A" },
-                  ]}
-                >
+                <Text style={styles.emptyRefreshText}>
                   Refresh
                 </Text>
               </Pressable>
@@ -597,7 +512,7 @@ export function LiveDiscovery({
         {/* Error notification if API failed */}
         {liveError ? (
           <View style={styles.errorBox}>
-            <BootstrapIcon name="info-circle" size={18} color="#FF6B8B" />
+            <BootstrapIcon name="info-circle" size={18} color="#FF5D6C" />
             <Text style={styles.errorText}>{liveError}</Text>
             {onRefresh ? (
               <Pressable onPress={onRefresh} style={styles.retryBtn}>
@@ -608,7 +523,7 @@ export function LiveDiscovery({
         ) : null}
       </ScrollView>
 
-      {/* Floating Modern "Go Live" Button */}
+      {/* Floating Eventis Gold "Go Live" Button */}
       <View
         pointerEvents="box-none"
         style={[styles.floatingDock, { bottom: tabHeight + 14 }]}
@@ -626,12 +541,12 @@ export function LiveDiscovery({
           ]}
         >
           <LinearGradient
-            colors={["#FF1358", "#FF5722"]}
+            colors={["#FDE047", "#F5B82E"]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
             style={styles.floatingGoLiveGradient}
           >
-            <BootstrapIcon name="broadcast" size={20} color="#FFF" />
+            <BootstrapIcon name="broadcast" size={19} color="#141108" />
             <Text style={styles.floatingGoLiveText}>Go Live</Text>
           </LinearGradient>
         </Pressable>
@@ -643,7 +558,7 @@ export function LiveDiscovery({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: "#0B0A14",
+    backgroundColor: "#08080A",
   },
   content: {
     width: "100%",
@@ -674,15 +589,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "rgba(255, 45, 85, 0.16)",
-    borderColor: "rgba(255, 45, 85, 0.35)",
+    backgroundColor: "rgba(239, 68, 68, 0.14)",
+    borderColor: "rgba(239, 68, 68, 0.34)",
     borderWidth: 1,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 16,
   },
   liveNowText: {
-    color: "#FF3B5C",
+    color: "#FCA5A5",
     fontSize: 11,
     letterSpacing: 0.6,
     fontFamily: "Inter_700Bold",
@@ -696,8 +611,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "rgba(245, 183, 0, 0.14)",
-    borderColor: "rgba(245, 183, 0, 0.3)",
+    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    borderColor: "rgba(245, 184, 46, 0.28)",
     borderWidth: 1,
     paddingLeft: 10,
     paddingRight: 6,
@@ -705,7 +620,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
   },
   walletBalanceText: {
-    color: "#FFD84D",
+    color: "#FDE047",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
@@ -713,7 +628,7 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: 10,
-    backgroundColor: "#F5B700",
+    backgroundColor: "#F5B82E",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -722,8 +637,8 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: 18,
     backgroundColor: "rgba(255, 255, 255, 0.08)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.1)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.12)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -740,13 +655,13 @@ const styles = StyleSheet.create({
     width: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: "#FF2D55",
+    backgroundColor: "#EF4444",
   },
   beaconDot: {
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: "#FF2D55",
+    backgroundColor: "#EF4444",
   },
 
   // Hero Featured
@@ -761,10 +676,10 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     padding: 16,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.12)",
-    shadowColor: "#FF1358",
+    borderColor: "rgba(245, 184, 46, 0.22)",
+    shadowColor: "#000000",
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.22,
+    shadowOpacity: 0.36,
     shadowRadius: 18,
     elevation: 8,
   },
@@ -777,15 +692,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "rgba(0, 0, 0, 0.65)",
+    backgroundColor: "rgba(8, 8, 10, 0.72)",
     paddingHorizontal: 11,
     paddingVertical: 5,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.18)",
+    borderColor: "rgba(255, 255, 255, 0.14)",
   },
   heroLiveText: {
-    color: "#FF3B5C",
+    color: "#EF4444",
     fontSize: 11,
     fontFamily: "Inter_800ExtraBold",
     letterSpacing: 0.6,
@@ -793,7 +708,7 @@ const styles = StyleSheet.create({
   heroPillDivider: {
     width: 1,
     height: 10,
-    backgroundColor: "rgba(255, 255, 255, 0.25)",
+    backgroundColor: "rgba(255, 255, 255, 0.22)",
   },
   heroViewerText: {
     color: "#FFFFFF",
@@ -809,15 +724,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: "rgba(255, 45, 85, 0.2)",
+    backgroundColor: "rgba(245, 184, 46, 0.16)",
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "rgba(255, 45, 85, 0.4)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.36)",
   },
   heroEventText: {
-    color: "#FF506C",
+    color: "#FDE047",
     fontSize: 11,
     fontFamily: "Inter_700Bold",
   },
@@ -832,7 +747,7 @@ const styles = StyleSheet.create({
   heroHostAvatarBorder: {
     padding: 2,
     borderRadius: 22,
-    backgroundColor: "rgba(255, 255, 255, 0.25)",
+    backgroundColor: "rgba(245, 184, 46, 0.32)",
   },
   heroHostAvatar: {
     width: 36,
@@ -853,7 +768,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   heroHostTag: {
-    color: "#D0CEE0",
+    color: "#9CA3AF",
     fontSize: 11,
     fontFamily: "Inter_400Regular",
   },
@@ -871,7 +786,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   heroWatchBtn: {
-    borderRadius: 22,
+    borderRadius: 999,
     overflow: "hidden",
   },
   heroWatchBtnGradient: {
@@ -882,7 +797,7 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   heroWatchBtnText: {
-    color: "#FFF",
+    color: "#141108",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
@@ -890,13 +805,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: "rgba(0, 0, 0, 0.5)",
+    backgroundColor: "rgba(8, 8, 10, 0.62)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.14)",
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 16,
   },
   heroLikesText: {
-    color: "#FF6B8B",
+    color: "#E4E4E7",
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
   },
@@ -919,8 +836,8 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     padding: 10,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.08)",
-    backgroundColor: "#161624",
+    borderColor: "rgba(255, 255, 255, 0.09)",
+    backgroundColor: "#151519",
   },
   gridTopRow: {
     flexDirection: "row",
@@ -928,7 +845,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   gridLiveBadge: {
-    backgroundColor: "#FF1358",
+    backgroundColor: "#EF4444",
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 5,
@@ -943,7 +860,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    backgroundColor: "rgba(0, 0, 0, 0.6)",
+    backgroundColor: "rgba(8, 8, 10, 0.68)",
     paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: 12,
@@ -967,7 +884,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   gridHostName: {
-    color: "#EDEDF5",
+    color: "#F4F4F5",
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
     flexShrink: 1,
@@ -985,7 +902,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   gridTag: {
-    color: "#9F9BAB",
+    color: "#9CA3AF",
     fontSize: 10,
     fontFamily: "Inter_500Medium",
     flexShrink: 1,
@@ -996,7 +913,7 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   gridLikesText: {
-    color: "#FF5E7E",
+    color: "#E4E4E7",
     fontSize: 10,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1009,7 +926,7 @@ const styles = StyleSheet.create({
     paddingVertical: 36,
   },
   loadingText: {
-    color: "#AAA6C0",
+    color: "#9CA3AF",
     fontSize: 13,
     fontFamily: "Inter_500Medium",
   },
@@ -1019,25 +936,25 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 14,
     borderRadius: 16,
-    backgroundColor: "rgba(255, 45, 85, 0.12)",
+    backgroundColor: "rgba(255, 93, 108, 0.10)",
     borderWidth: 1,
-    borderColor: "rgba(255, 45, 85, 0.3)",
+    borderColor: "rgba(255, 93, 108, 0.28)",
   },
   errorText: {
     flex: 1,
-    color: "#FFA0B4",
+    color: "#FCA5A5",
     fontSize: 12,
     fontFamily: "Inter_400Regular",
   },
   retryBtn: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
     paddingVertical: 6,
-    borderRadius: 12,
-    backgroundColor: "#FF2D55",
+    borderRadius: 999,
+    backgroundColor: "#F5B82E",
   },
   retryBtnText: {
-    color: "#FFF",
-    fontSize: 11,
+    color: "#141108",
+    fontSize: 11.5,
     fontFamily: "Inter_700Bold",
   },
 
@@ -1049,11 +966,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   floatingGoLive: {
-    borderRadius: 30,
+    borderRadius: 999,
     overflow: "hidden",
-    shadowColor: "#FF1358",
+    shadowColor: "#F5B82E",
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.5,
+    shadowOpacity: 0.34,
     shadowRadius: 18,
     elevation: 10,
   },
@@ -1066,23 +983,23 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   floatingGoLiveText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: -0.2,
+    color: "#141108",
+    fontSize: 15.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.1,
   },
   avatarInitials: {
-    backgroundColor: "#FF2D55",
+    backgroundColor: "#F5B82E",
     alignItems: "center",
     justifyContent: "center",
   },
   avatarInitialsText: {
-    color: "#FFFFFF",
+    color: "#141108",
     fontSize: 14,
     fontFamily: "Inter_700Bold",
   },
   gridAvatarInitialsText: {
-    color: "#FFFFFF",
+    color: "#141108",
     fontSize: 10,
     fontFamily: "Inter_700Bold",
   },
@@ -1091,7 +1008,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingVertical: 36,
     borderRadius: 24,
+    backgroundColor: "#151519",
     borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.09)",
     alignItems: "center",
     gap: 12,
   },
@@ -1099,17 +1018,22 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
+    backgroundColor: "rgba(245, 184, 46, 0.13)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.28)",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 4,
   },
   emptyTitle: {
+    color: "#FFFFFF",
     fontSize: 18,
     fontFamily: "Inter_700Bold",
     textAlign: "center",
     letterSpacing: -0.3,
   },
   emptySubtitle: {
+    color: "#9CA3AF",
     fontSize: 13.5,
     lineHeight: 20,
     fontFamily: "Inter_400Regular",
@@ -1125,8 +1049,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     height: 38,
     borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.12)",
   },
   emptyRefreshText: {
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_600SemiBold",
   },

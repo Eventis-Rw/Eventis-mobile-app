@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { GlassSurface } from "@/components/GlassSurface";
@@ -37,7 +37,12 @@ export function AccountSummary({ user, accountType }: { user: User; accountType:
   const router = useRouter();
   const isBusiness = accountType === "business" && !!user.organisation;
   const name = isBusiness ? user.organisation!.name : user.username;
-  const image = isBusiness ? user.organisation!.logoUrl : user.avatarUrl;
+  const image = isBusiness ? user.organisation!.logoUrl || user.avatarUrl : user.avatarUrl;
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [image]);
 
   return (
     <Pressable
@@ -48,10 +53,17 @@ export function AccountSummary({ user, accountType }: { user: User; accountType:
     >
       <GlassSurface style={styles.summary}>
         <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
-          {image ? (
-            <Image source={{ uri: image }} style={styles.avatarImg} />
+          {image && !imgFailed ? (
+            <Image
+              source={{ uri: image }}
+              style={styles.avatarImg}
+              resizeMode="cover"
+              onError={() => setImgFailed(true)}
+            />
           ) : (
-            <Text style={styles.avatarLetter}>{name.charAt(0).toUpperCase()}</Text>
+            <Text style={[styles.avatarLetter, { color: colors.primaryForeground }]}>
+              {(name.trim().charAt(0) || "E").toUpperCase()}
+            </Text>
           )}
         </View>
         <View style={styles.summaryCopy}>
@@ -138,9 +150,9 @@ export function AccountSettings({ capabilities }: { capabilities: AccountCapabil
 
 const styles = StyleSheet.create({
   summary: { flexDirection: "row", alignItems: "center", gap: 14, padding: 14, borderRadius: 20 },
-  avatar: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", overflow: "hidden" },
-  avatarImg: { width: "100%", height: "100%", borderRadius: 26 },
-  avatarLetter: { color: "#FFFFFF", fontSize: 22, fontFamily: "Inter_700Bold" },
+  avatar: { width: 52, height: 52, borderRadius: 26, flexShrink: 0, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  avatarImg: { width: 52, height: 52, borderRadius: 26 },
+  avatarLetter: { color: "#141108", fontSize: 22, fontFamily: "Inter_700Bold" },
   summaryCopy: { flex: 1, minWidth: 0, gap: 2 },
   name: { fontSize: 17, fontFamily: "Inter_700Bold" },
   meta: { fontSize: 13, fontFamily: "Inter_400Regular" },

@@ -53,10 +53,10 @@ export function LiveSpeakingBars({ speaking }: { speaking: boolean }) {
 
 const styles = StyleSheet.create({
   avatar: { alignItems: "center", justifyContent: "center" },
-  glow: { position: "absolute", top: 0, bottom: 0, left: 0, right: 0, borderRadius: 999, backgroundColor: "#38BDF859" },
+  glow: { position: "absolute", top: 0, bottom: 0, left: 0, right: 0, borderRadius: 999, backgroundColor: "#F5B82E59" },
   halo: { position: "absolute", top: 0, bottom: 0, left: 0, right: 0, borderRadius: 999, borderWidth: 3, borderColor: c.blue },
-  ring: { borderRadius: 999, borderColor: "#FFFFFF26", backgroundColor: "#101D30" },
-  activeRing: { borderColor: c.blue, backgroundColor: "#0B2A40" },
+  ring: { borderRadius: 999, borderColor: "#FFFFFF26", backgroundColor: "#1E1A10" },
+  activeRing: { borderColor: c.blue, backgroundColor: "#2B220B" },
   bars: { width: 15, height: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2 },
   bar: { width: 3, height: 12, borderRadius: 2, backgroundColor: c.blue },
 });

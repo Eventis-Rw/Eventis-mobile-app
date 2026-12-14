@@ -16,6 +16,7 @@ import {
   Animated,
   BackHandler,
   Modal,
+  PanResponder,
   Platform,
   StyleSheet,
   View,
@@ -26,6 +27,10 @@ import {
 } from "react-native";
 
 import { useTheme } from "@/context/ThemeContext";
+import { hapticLight, hapticTick } from "@/utils/haptics";
+
+const USE_NATIVE_DRIVER = Platform.OS !== "web";
+const SHEET_DISMISS_THRESHOLD = 84;
 
 export type BlurTargetRef = RefObject<ComponentRef<typeof View> | null>;
 
@@ -41,6 +46,14 @@ type BlurPortalContextValue = {
 };
 
 const BlurPortalContext = createContext<BlurPortalContextValue | null>(null);
+
+type SheetDismissContextValue = {
+  dismiss: () => void;
+  visible: boolean;
+  haptics: boolean;
+};
+
+const SheetDismissContext = createContext<SheetDismissContextValue | null>(null);
 
 /**
  * Wraps the root navigation tree in a `<BlurTargetView>` on Android and mounts a
@@ -126,6 +139,13 @@ export function useAppBlurTarget(): BlurTargetRef | null {
  * - On Android: portals into the root `<AppBlurTargetProvider>` sibling host with smooth
  *   slide-up animation and hardware Back button support, unlocking real live Android Gaussian blur!
  */
+export type BlurredSheetModalProps = ModalProps & {
+  /** Subtle tactile landing tap when the sheet opens (default true). */
+  haptics?: boolean;
+  /** Allow pulling the sheet downward to dismiss with spring + haptic detent (default true). */
+  swipeToDismiss?: boolean;
+};
+
 export function BlurredSheetModal({
   visible,
   onRequestClose,
@@ -133,10 +153,33 @@ export function BlurredSheetModal({
   animationType = "slide",
   transparent = true,
   statusBarTranslucent = true,
+  haptics = true,
+  swipeToDismiss = true,
   ...rest
-}: ModalProps) {
+}: BlurredSheetModalProps) {
   const portal = useContext(BlurPortalContext);
   const id = useId();
+  const wasVisibleRef = useRef(false);
+  const onRequestCloseRef = useRef(onRequestClose);
+  onRequestCloseRef.current = onRequestClose;
+
+  const dismissValue = useMemo<SheetDismissContextValue | null>(() => {
+    if (!swipeToDismiss || !onRequestClose) return null;
+    return {
+      dismiss: () => onRequestCloseRef.current?.({} as any),
+      visible: Boolean(visible),
+      haptics,
+    };
+  }, [swipeToDismiss, Boolean(onRequestClose), visible, haptics]);
+
+  // Crisp, restrained light haptic only when the sheet transitions closed -> open.
+  useEffect(() => {
+    const isVisible = Boolean(visible);
+    if (isVisible && !wasVisibleRef.current && haptics) {
+      hapticLight();
+    }
+    wasVisibleRef.current = isVisible;
+  }, [visible, haptics]);
 
   // Android hardware Back button dismissal when portaled
   useEffect(() => {
@@ -167,29 +210,31 @@ export function BlurredSheetModal({
     if (visible) {
       portal.upsert(
         id,
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              opacity: anim,
-              transform: [
-                {
-                  translateY: anim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [26, 0],
-                  }),
-                },
-              ],
-            },
-          ]}
-        >
-          {children}
-        </Animated.View>,
+        <SheetDismissContext.Provider value={dismissValue}>
+          <Animated.View
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                opacity: anim,
+                transform: [
+                  {
+                    translateY: anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [26, 0],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            {children}
+          </Animated.View>
+        </SheetDismissContext.Provider>,
       );
     } else {
       portal.remove(id);
     }
-  }, [visible, children, portal, id, anim]);
+  }, [visible, children, portal, id, anim, dismissValue]);
 
   useEffect(() => {
     if (Platform.OS !== "android" || !portal) return;
@@ -209,7 +254,9 @@ export function BlurredSheetModal({
       onRequestClose={onRequestClose}
       {...rest}
     >
-      {children}
+      <SheetDismissContext.Provider value={dismissValue}>
+        {children}
+      </SheetDismissContext.Provider>
     </Modal>
   );
 }
@@ -263,14 +310,14 @@ export function BlurredSheetBackdrop({
         />
       )}
 
-      {/* Translucent frosted glass tint veil (adapts cleanly to Light & Dark mode) */}
+      {/* Translucent frosted glass tint veil (tuned for Celebrofy obsidian glass & light glass) */}
       <View
         style={[
           StyleSheet.absoluteFill,
           {
             backgroundColor: isDark
-              ? "rgba(18, 20, 26, 0.48)"
-              : "rgba(255, 255, 255, 0.58)",
+              ? "rgba(18, 18, 22, 0.42)"
+              : "rgba(255, 255, 255, 0.54)",
           },
         ]}
       />
@@ -299,14 +346,98 @@ export function BlurredSheetSurface({
   children,
   style,
   intensity,
+  swipeToDismiss = true,
   ...rest
-}: ViewProps & { intensity?: number }) {
+}: ViewProps & { intensity?: number; swipeToDismiss?: boolean }) {
   const { scheme } = useTheme();
   const isDark = scheme === "dark";
+  const dismissCtx = useContext(SheetDismissContext);
+  const canSwipe = Boolean(swipeToDismiss && dismissCtx && Platform.OS !== "web");
+
+  const dragY = useRef(new Animated.Value(0)).current;
+  const detentFiredRef = useRef(false);
+  const dismissingRef = useRef(false);
+  const dismissCtxRef = useRef(dismissCtx);
+  dismissCtxRef.current = dismissCtx;
+
+  useEffect(() => {
+    if (dismissCtx?.visible) {
+      dismissingRef.current = false;
+      detentFiredRef.current = false;
+      dragY.setValue(0);
+    }
+  }, [dismissCtx?.visible, dragY]);
+
+  const finishDrag = useCallback(
+    (dy: number, vy: number) => {
+      if (dismissingRef.current) return;
+      const shouldDismiss =
+        dy > SHEET_DISMISS_THRESHOLD || (dy > 32 && vy > 0.75);
+      if (shouldDismiss && dismissCtxRef.current) {
+        dismissingRef.current = true;
+        Animated.timing(dragY, {
+          toValue: 420,
+          duration: 155,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }).start(() => {
+          dismissCtxRef.current?.dismiss();
+          dragY.setValue(0);
+          dismissingRef.current = false;
+          detentFiredRef.current = false;
+        });
+      } else {
+        detentFiredRef.current = false;
+        Animated.spring(dragY, {
+          toValue: 0,
+          tension: 210,
+          friction: 22,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }).start();
+      }
+    },
+    [dragY],
+  );
+
+  const handleDragMove = useCallback(
+    (dy: number) => {
+      if (dismissingRef.current) return;
+      const next = dy >= 0 ? dy : dy * 0.12;
+      dragY.setValue(next);
+      if (dy >= SHEET_DISMISS_THRESHOLD && !detentFiredRef.current) {
+        detentFiredRef.current = true;
+        if (dismissCtxRef.current?.haptics !== false) {
+          hapticTick();
+        }
+      } else if (dy < SHEET_DISMISS_THRESHOLD - 18 && detentFiredRef.current) {
+        detentFiredRef.current = false;
+      }
+    },
+    [dragY],
+  );
+
+  // Surface-level responder: lets child ScrollViews/FlatLists scroll normally
+  // and passes all taps through untouched, while smoothly dragging the sheet
+  // down from its handle, header, or any non-scrollable region.
+  const surfacePan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, g) =>
+          canSwipe && g.dy > 8 && Math.abs(g.dy) > Math.abs(g.dx) * 1.35,
+        onPanResponderGrant: () => {
+          detentFiredRef.current = false;
+        },
+        onPanResponderMove: (_, g) => handleDragMove(g.dy),
+        onPanResponderRelease: (_, g) => finishDrag(g.dy, g.vy),
+        onPanResponderTerminate: (_, g) => finishDrag(g.dy, g.vy),
+      }),
+    [canSwipe, handleDragMove, finishDrag],
+  );
 
   return (
-    <View
+    <Animated.View
       {...rest}
+      {...(canSwipe ? surfacePan.panHandlers : undefined)}
       style={[
         styles.surface,
         {
@@ -318,11 +449,12 @@ export function BlurredSheetSurface({
             : "rgba(255, 255, 255, 0.96)",
         },
         style,
+        canSwipe ? { transform: [{ translateY: dragY }] } : undefined,
       ]}
     >
       <BlurredSheetBackdrop intensity={intensity} />
       {children}
-    </View>
+    </Animated.View>
   );
 }
 

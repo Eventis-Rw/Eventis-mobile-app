@@ -1,10 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
-import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   BackHandler,
   Image,
@@ -41,6 +40,7 @@ import { loveOnboardingRoute, hasSubmittedAgeVerification } from "@/utils/findLo
 const SHOW_DEMO_CONTROLS = __DEV__ && !USE_FINDLOVE_API;
 /** The backend can't read IDs yet, so with the real API the member types the date of birth from their ID. */
 const ASK_DATE_OF_BIRTH = USE_FINDLOVE_API;
+const VIVID_ROSE = "#FF1F6B";
 
 function dateOfBirthError(value: string): string | undefined {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value))) {
@@ -54,10 +54,11 @@ function dateOfBirthError(value: string): string | undefined {
 
 /**
  * ID age check, the first step of FindLove:
- * Compact, modern, non-confusing interface that fits cleanly on screen.
+ * Clean Midnight Obsidian + Vivid Rose interface with spacious capture slots and zero box clutter.
  */
 export default function VerifyAgeScreen() {
   const colors = useColors();
+  const rose = colors.primary ?? VIVID_ROSE;
   const router = useRouter();
   const { from } = useLocalSearchParams<{ from?: string }>();
   const { user } = useAuth();
@@ -116,11 +117,14 @@ export default function VerifyAgeScreen() {
       router.replace("/love/passcode?mode=setup" as any);
       return;
     }
-    if (from === "interaction" && onboardingStep === "complete") { leave(); return; }
+    if (from === "interaction" && onboardingStep === "complete") {
+      leave();
+      return;
+    }
     router.replace(loveOnboardingRoute(onboardingStep) as any);
   };
 
-  const stepLabel = from === "create" ? "Step 1 of 2" : undefined;
+  const stepLabel = undefined;
 
   // FindLove's own terms live in the app (the website only has the general Eventis ones).
   const openPolicy = (doc: "terms" | "guidelines" | "privacy") => {
@@ -129,12 +133,12 @@ export default function VerifyAgeScreen() {
 
   if (!user) {
     return (
-      <LoveScreenShell title="Verify your age" onBack={leave}>
+      <LoveScreenShell title="Verify age" onBack={leave}>
         <SectionState
           kind="empty"
           icon="person-outline"
-          title="Sign in to use FindLove"
-          message="The age check is linked to your Eventis account."
+          title="Sign in to continue"
+          message="Age verification is linked to your Eventis account."
           actionLabel="Sign in"
           onAction={() => router.replace("/auth/login" as any)}
         />
@@ -143,19 +147,18 @@ export default function VerifyAgeScreen() {
   }
 
   if (status !== "ready") {
-    return (
-      <LoveScreenShell title="Verify your age" onBack={leave}>
-        {status === "error" ? (
+    if (status === "error") {
+      return (
+        <LoveScreenShell title="Verify age" onBack={leave}>
           <SectionState
             kind="error"
-            message={loadError ?? "We couldn't load your age check."}
+            message={loadError ?? "Couldn't load verification status."}
             onRetry={() => void reload()}
           />
-        ) : (
-          <SectionState kind="loading" message="Loading…" />
-        )}
-      </LoveScreenShell>
-    );
+        </LoveScreenShell>
+      );
+    }
+    return <View style={{ flex: 1, backgroundColor: colors.background }} />;
   }
 
   const send = async () => {
@@ -168,7 +171,9 @@ export default function VerifyAgeScreen() {
       return;
     }
     if (!confirmed) {
-      setError(`Please confirm you are ${MIN_LOVE_AGE}+ and agree to the FindLove Terms, Community Guidelines and Privacy Notice.`);
+      setError(
+        `Please confirm you are ${MIN_LOVE_AGE}+ and agree to the FindLove Terms, Community Guidelines and Privacy Notice.`
+      );
       return;
     }
     setError(null);
@@ -184,12 +189,16 @@ export default function VerifyAgeScreen() {
         void Haptics.notificationAsync(
           result.status === "verified"
             ? Haptics.NotificationFeedbackType.Success
-            : Haptics.NotificationFeedbackType.Warning,
+            : Haptics.NotificationFeedbackType.Warning
         );
       }
       setPhotos({});
       setCapturing(false);
-      if (hasSubmittedAgeVerification(result)) router.replace((myProfile ? "/love" : "/love/create") as any);
+      if (isAgeVerified(result) && !hasPasscode && !hasSeenSetupPrompt) {
+        router.replace("/love/passcode?mode=setup" as any);
+      } else if (hasSubmittedAgeVerification(result)) {
+        router.replace((myProfile ? "/love" : "/love/create") as any);
+      }
     } catch (err) {
       setError(describeError(err, "We couldn't send your ID. Check your connection and try again."));
     } finally {
@@ -208,71 +217,100 @@ export default function VerifyAgeScreen() {
     }
   };
 
-  if (sending) {
-    return (
-      <LoveScreenShell title="Verify your age" onBack={() => undefined} stepLabel={stepLabel}>
-        <Stack.Screen options={{ gestureEnabled: false }} />
-        <View style={styles.status}>
-          <ActivityIndicator size="large" color="#FF2D55" />
-          <Text style={[styles.statusTitle, { color: colors.foreground }]}>Checking your ID</Text>
-          <Text style={[styles.statusText, { color: colors.mutedForeground }]}>
-            This takes a moment. Keep this screen open.
-          </Text>
-        </View>
-      </LoveScreenShell>
-    );
-  }
-
   const showForm = capturing || verification.status === "not_started";
 
   if (!showForm) {
-    const pendingInteraction = from === "interaction" && (verification.status === "processing" || verification.status === "manual_review");
+    const pendingInteraction =
+      from === "interaction" &&
+      (verification.status === "processing" || verification.status === "manual_review");
     const copy = pendingInteraction
-      ? { title: "Waiting for age verification", message: "Your ID is waiting for review. You can keep browsing profiles. Connecting and messaging unlock after approval." }
+      ? {
+          title: "Waiting for age verification",
+          message:
+            "Your ID is waiting for review. You can keep browsing profiles. Connecting and messaging unlock after approval.",
+        }
       : describeAgeVerification(verification);
     const icon =
       verification.status === "verified"
-        ? { name: "shield-checkmark" as const, color: colors.success }
+        ? {
+            name: "shield-checkmark" as const,
+            color: colors.success ?? "#22C55E",
+            halo: "rgba(34, 197, 94, 0.10)",
+            inner: "rgba(34, 197, 94, 0.18)",
+          }
         : verification.status === "rejected"
-          ? { name: "hand-left-outline" as const, color: colors.destructive }
+          ? {
+              name: "hand-left-outline" as const,
+              color: colors.destructive ?? "#FF5D6C",
+              halo: "rgba(255, 93, 108, 0.10)",
+              inner: "rgba(255, 93, 108, 0.18)",
+            }
           : verification.status === "failed"
-            ? { name: "alert-circle-outline" as const, color: colors.warning }
-            : { name: "time-outline" as const, color: "#FF2D55" };
+            ? {
+                name: "alert-circle-outline" as const,
+                color: colors.warning ?? "#F59E0B",
+                halo: "rgba(245, 158, 11, 0.10)",
+                inner: "rgba(245, 158, 11, 0.18)",
+              }
+            : {
+                name: "time-outline" as const,
+                color: rose,
+                halo: "rgba(255, 31, 107, 0.10)",
+                inner: "rgba(255, 31, 107, 0.18)",
+              };
+
     return (
-      <LoveScreenShell title="Verify your age" onBack={leave} stepLabel={stepLabel}>
+      <LoveScreenShell title="Verify age" onBack={leave} stepLabel={stepLabel}>
         <View style={styles.status}>
-          <View style={[styles.statusIcon, { backgroundColor: "rgba(255, 45, 85, 0.12)" }]}>
-            <Ionicons name={icon.name} size={32} color={icon.color} />
+          <View style={[styles.statusHalo, { backgroundColor: icon.halo }]}>
+            <View style={[styles.statusIconCircle, { backgroundColor: icon.inner }]}>
+              <Ionicons name={icon.name} size={32} color={icon.color} />
+            </View>
           </View>
+
           <Text style={[styles.statusTitle, { color: colors.foreground }]} accessibilityRole="header">
             {copy.title}
           </Text>
           <Text style={[styles.statusText, { color: colors.mutedForeground }]}>{copy.message}</Text>
           {error ? <InlineError message={error} /> : null}
 
-          {verification.status === "verified" ? (
-            <PrimaryButton
-              label={myProfile ? "Continue to FindLove" : "Continue to profile setup"}
-              onPress={continueAfterVerified}
-            />
-          ) : verification.status === "failed" ? (
-            <PrimaryButton label="Try again" onPress={() => setCapturing(true)} />
-          ) : verification.status === "processing" || verification.status === "manual_review" ? (
-            <>
+          <View style={styles.statusActions}>
+            {verification.status === "verified" ? (
               <PrimaryButton
-                label={checking ? "Checking…" : "Check again"}
-                onPress={() => void checkAgain()}
-                busy={checking}
+                label={myProfile ? "Continue to FindLove" : "Continue to profile setup"}
+                onPress={continueAfterVerified}
               />
-              <TextButton label={onboardingStep === "complete" ? from === "interaction" ? "Back to browsing" : "Explore people while you wait" : "Continue onboarding"} onPress={continueAfterVerified} />
-            </>
-          ) : (
-            <PrimaryButton label="Back to events" onPress={() => router.replace("/(tabs)" as any)} />
-          )}
+            ) : verification.status === "failed" ? (
+              <PrimaryButton label="Try again" onPress={() => setCapturing(true)} />
+            ) : verification.status === "processing" || verification.status === "manual_review" ? (
+              <>
+                <PrimaryButton
+                  label={checking ? "Checking…" : "Check again"}
+                  onPress={() => void checkAgain()}
+                  busy={checking}
+                />
+                <TextButton
+                  label={
+                    onboardingStep === "complete"
+                      ? from === "interaction"
+                        ? "Back to browsing"
+                        : "Explore people while you wait"
+                      : "Continue onboarding"
+                  }
+                  onPress={continueAfterVerified}
+                />
+              </>
+            ) : (
+              <PrimaryButton label="Back to events" onPress={() => router.replace("/(tabs)" as any)} />
+            )}
 
-          {SHOW_DEMO_CONTROLS ? (
-            <TextButton label="Demo: start the ID check again" onPress={() => void resetDemoVerification()} />
-          ) : null}
+            {SHOW_DEMO_CONTROLS ? (
+              <TextButton
+                label="Demo: start the ID check again"
+                onPress={() => void resetDemoVerification()}
+              />
+            ) : null}
+          </View>
         </View>
       </LoveScreenShell>
     );
@@ -280,24 +318,28 @@ export default function VerifyAgeScreen() {
 
   const sides = ID_DOCUMENTS[documentType].sides;
   const ready = missingSides(documentType, photos).length === 0;
+  const canSubmit =
+    ready &&
+    confirmed &&
+    (!ASK_DATE_OF_BIRTH || (!!dateOfBirth && !dateOfBirthError(dateOfBirth)));
 
   return (
     <LoveScreenShell
-      title="Verify your age"
+      title="Verify age"
       onBack={verification.status === "failed" ? () => setCapturing(false) : leave}
       stepLabel={stepLabel}
     >
-      {/* Concise Header */}
+      {/* Clean Minimal Editorial Intro */}
       <View style={styles.headerBlock}>
-        <Text style={[styles.heading, { color: colors.foreground }]}>Confirm you're 18+</Text>
+        <Text style={[styles.heading, { color: colors.foreground }]}>Confirm your age</Text>
         <Text style={[styles.subheading, { color: colors.mutedForeground }]}>
-          Your ID is used solely to verify age and is strictly private.
+          Private and used only to verify you&apos;re {MIN_LOVE_AGE}+.
         </Text>
       </View>
 
       {/* Warning banner if previous attempt failed */}
       {verification.status === "failed" && verification.reason ? (
-        <View style={[styles.alertBanner, { backgroundColor: "rgba(245, 158, 11, 0.12)", borderColor: "rgba(245, 158, 11, 0.3)" }]}>
+        <View style={styles.alertBanner}>
           <Ionicons name="alert-circle" size={18} color="#F59E0B" />
           <Text style={[styles.alertText, { color: colors.foreground }]}>
             {verification.reason} ({verification.attemptsLeft} attempts left)
@@ -305,10 +347,10 @@ export default function VerifyAgeScreen() {
         </View>
       ) : null}
 
-      {/* 1. Document Type Segmented Selector */}
-      <View style={styles.sectionCompact}>
-        <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>DOCUMENT TYPE</Text>
-        <View style={[styles.segmentedContainer, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      {/* 1. Sleek Full-Pill Document Type Selector */}
+      <View style={styles.sectionBlock}>
+        <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>ID TYPE</Text>
+        <View style={styles.segmentedPill}>
           {(Object.keys(ID_DOCUMENTS) as IdDocumentType[]).map((type) => {
             const isSelected = documentType === type;
             const doc = ID_DOCUMENTS[type];
@@ -316,13 +358,15 @@ export default function VerifyAgeScreen() {
               <Pressable
                 key={type}
                 onPress={() => {
+                  if (Platform.OS !== "web") void Haptics.selectionAsync();
                   setDocumentType(type);
                   setPhotos({});
                   setError(null);
                 }}
-                style={[
+                style={({ pressed }) => [
                   styles.segmentItem,
-                  isSelected && styles.segmentItemActive,
+                  isSelected && [styles.segmentItemActive, { backgroundColor: rose }],
+                  { opacity: pressed ? 0.85 : 1 },
                 ]}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: isSelected }}
@@ -330,12 +374,12 @@ export default function VerifyAgeScreen() {
                 <Ionicons
                   name={type === "national_id" ? "card-outline" : "airplane-outline"}
                   size={16}
-                  color={isSelected ? "#FFFFFF" : colors.mutedForeground}
+                  color={isSelected ? "#FFFFFF" : "rgba(255, 255, 255, 0.56)"}
                 />
                 <Text
                   style={[
                     styles.segmentText,
-                    { color: isSelected ? "#FFFFFF" : colors.mutedForeground },
+                    { color: isSelected ? "#FFFFFF" : "rgba(255, 255, 255, 0.62)" },
                   ]}
                 >
                   {doc.label}
@@ -346,17 +390,18 @@ export default function VerifyAgeScreen() {
         </View>
       </View>
 
-      {/* 2. Photo Upload Slots (Side-by-side for 2 sides, centered for 1) */}
-      <View style={styles.sectionCompact}>
+      {/* 2. Spacious, Uncluttered ID Photo Capture Frames */}
+      <View style={styles.sectionBlock}>
         <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
-          {documentType === "national_id" ? "ID PHOTOS (FRONT & BACK)" : "PASSPORT PHOTO PAGE"}
+          {documentType === "national_id" ? "PHOTOS" : "PASSPORT PHOTO"}
         </Text>
         <View style={styles.photoRow}>
           {sides.map((side) => (
-            <CompactPhotoSlot
+            <IdPhotoSlot
               key={`${documentType}-${side}`}
               label={sideLabel(documentType, side)}
               uri={photos[side]}
+              single={sides.length === 1}
               onPicked={(uri) => {
                 setError(null);
                 setPhotos((p) => ({ ...p, [side]: uri }));
@@ -367,61 +412,63 @@ export default function VerifyAgeScreen() {
         </View>
       </View>
 
-      {/* 3. Date of Birth Picker (Only when required) */}
+      {/* 3. Date of Birth Picker */}
       {ASK_DATE_OF_BIRTH ? (
-        <View style={styles.sectionCompact}>
-          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>DATE OF BIRTH</Text>
-          <DateOfBirthPicker
-            value={dateOfBirth}
-            onChange={(selectedDate) => {
-              setError(null);
-              setDateOfBirth(selectedDate);
-            }}
-            error={dateOfBirth ? dateOfBirthError(dateOfBirth) : undefined}
-          />
-        </View>
+        <DateOfBirthPicker
+          value={dateOfBirth}
+          onChange={(selectedDate) => {
+            setError(null);
+            setDateOfBirth(selectedDate);
+          }}
+          error={dateOfBirth ? dateOfBirthError(dateOfBirth) : undefined}
+        />
       ) : null}
 
-      {/* Terms & Privacy Confirmation Row */}
-      <View
-        style={[
-          styles.confirmRow,
-          {
-            backgroundColor: colors.card,
-            borderColor: confirmed ? "#FF2D55" : colors.border,
-          },
-        ]}
-      >
+      {/* Clean Frameless Privacy & Terms Confirmation Row */}
+      <View style={styles.confirmRow}>
         <Pressable
           onPress={() => {
+            if (Platform.OS !== "web") void Haptics.selectionAsync();
             setError(null);
             setConfirmed((c) => !c);
           }}
-          hitSlop={8}
-          style={styles.checkboxTouch}
+          hitSlop={10}
+          style={[
+            styles.checkboxBox,
+            confirmed
+              ? { backgroundColor: rose, borderColor: rose }
+              : { backgroundColor: "rgba(255, 255, 255, 0.05)", borderColor: "rgba(255, 255, 255, 0.24)" },
+          ]}
           accessibilityRole="checkbox"
           accessibilityState={{ checked: confirmed }}
           accessibilityLabel="I confirm I am 18 or older and agree to the FindLove Terms, Community Guidelines and Privacy Notice"
         >
-          <Ionicons
-            name={confirmed ? "checkbox" : "square-outline"}
-            size={22}
-            color={confirmed ? "#FF2D55" : colors.mutedForeground}
-          />
+          {confirmed ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
         </Pressable>
 
-        <Text style={[styles.confirmText, { color: colors.foreground }]}>
-          I confirm I am {MIN_LOVE_AGE}+ and agree to the{" "}
-          FindLove{" "}
-          <Text style={styles.termsLink} onPress={() => openPolicy("terms")} accessibilityRole="link">
+        <Text style={styles.confirmText}>
+          I&apos;m {MIN_LOVE_AGE}+ and agree to the{" "}
+          <Text
+            style={[styles.termsLink, { color: rose }]}
+            onPress={() => openPolicy("terms")}
+            accessibilityRole="link"
+          >
             Terms
           </Text>
           ,{" "}
-          <Text style={styles.termsLink} onPress={() => openPolicy("guidelines")} accessibilityRole="link">
-            Community Guidelines
+          <Text
+            style={[styles.termsLink, { color: rose }]}
+            onPress={() => openPolicy("guidelines")}
+            accessibilityRole="link"
+          >
+            Guidelines
           </Text>
-          {" "}and{" "}
-          <Text style={styles.termsLink} onPress={() => openPolicy("privacy")} accessibilityRole="link">
+          , and{" "}
+          <Text
+            style={[styles.termsLink, { color: rose }]}
+            onPress={() => openPolicy("privacy")}
+            accessibilityRole="link"
+          >
             Privacy Notice
           </Text>
           .
@@ -430,33 +477,33 @@ export default function VerifyAgeScreen() {
 
       {error ? <InlineError message={error} /> : null}
 
-      {/* Primary Action Button */}
+      {/* Primary Action Pill */}
       <PrimaryButton
-        label={from === "create" ? "Continue to Profile Setup" : "Verify & Continue"}
+        label="Continue"
         onPress={() => void send()}
-        disabled={
-          !ready ||
-          !confirmed ||
-          (ASK_DATE_OF_BIRTH && (!dateOfBirth || !!dateOfBirthError(dateOfBirth)))
-        }
+        busy={sending}
+        disabled={!canSubmit}
       />
     </LoveScreenShell>
   );
 }
 
-/** Compact Photo Upload Card */
-function CompactPhotoSlot({
+/** Spacious, clean ID photo capture frame without cramped dual mini-buttons. */
+function IdPhotoSlot({
   label,
   uri,
+  single,
   onPicked,
   onError,
 }: {
   label: string;
   uri?: string;
+  single: boolean;
   onPicked: (uri: string) => void;
   onError: (message: string) => void;
 }) {
   const colors = useColors();
+  const rose = colors.primary ?? VIVID_ROSE;
   const [cropSource, setCropSource] = useState<{ uri: string; width: number; height: number } | null>(null);
 
   const takePhoto = async () => {
@@ -494,84 +541,65 @@ function CompactPhotoSlot({
     }
   };
 
-  const handleCardPress = () => {
+  const handlePress = () => {
     if (Platform.OS === "web") {
       void pickGallery();
       return;
     }
-    Alert.alert(label, "Select photo source:", [
-      { text: "Take Photo", onPress: () => void takePhoto() },
-      { text: "Choose from Gallery", onPress: () => void pickGallery() },
+    Alert.alert(label, "Add your photo", [
+      { text: "Take photo", onPress: () => void takePhoto() },
+      { text: "Choose from library", onPress: () => void pickGallery() },
       { text: "Cancel", style: "cancel" },
     ]);
   };
 
   return (
-    <View
-      style={[
-        styles.slotCard,
-        {
-          backgroundColor: colors.card,
-          borderColor: uri ? "#10B981" : colors.border,
-        },
-      ]}
-    >
-      {/* Slot Header */}
-      <View style={styles.slotTopRow}>
-        <Text style={[styles.slotTitle, { color: colors.foreground }]} numberOfLines={1}>
-          {label}
-        </Text>
-        {uri ? (
-          <View style={styles.verifiedBadge}>
-            <Ionicons name="checkmark-circle" size={14} color="#10B981" />
-            <Text style={styles.verifiedText}>Added</Text>
-          </View>
-        ) : null}
-      </View>
-
-      {/* Card Body / Preview */}
+    <View style={styles.slotWrap}>
       <Pressable
-        onPress={handleCardPress}
-        style={styles.previewBox}
+        onPress={handlePress}
         accessibilityRole="button"
         accessibilityLabel={`Upload ${label}`}
+        style={({ pressed }) => [
+          styles.slotFrame,
+          single ? styles.slotFrameSingle : styles.slotFramePair,
+          uri ? styles.slotFrameFilled : styles.slotFrameEmpty,
+          { opacity: pressed ? 0.86 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] },
+        ]}
       >
         {uri ? (
-          <Image source={{ uri }} style={styles.slotImage} resizeMode="cover" />
+          <>
+            <Image source={{ uri }} style={styles.slotImage} resizeMode="cover" />
+            <View style={styles.slotOverlayTop}>
+              <View style={styles.slotAddedPill}>
+                <Ionicons name="checkmark-circle" size={13} color="#22C55E" />
+                <Text style={styles.slotAddedText}>Added</Text>
+              </View>
+            </View>
+            <View style={styles.slotOverlayBottom}>
+              <Text style={styles.slotFilledLabel} numberOfLines={1}>
+                {label}
+              </Text>
+              <View style={styles.slotChangePill}>
+                <Ionicons name="camera-outline" size={12} color="#FFFFFF" />
+                <Text style={styles.slotChangeText}>Replace</Text>
+              </View>
+            </View>
+          </>
         ) : (
-          <View style={[styles.emptyPreview, { backgroundColor: colors.secondary }]}>
-            <Ionicons name="camera" size={24} color={colors.mutedForeground} />
-            <Text style={[styles.tapHint, { color: colors.mutedForeground }]}>Tap to add</Text>
+          <View style={styles.slotEmptyBody}>
+            <View style={styles.slotCameraCircle}>
+              <Ionicons name="camera-outline" size={22} color={rose} />
+            </View>
+            <Text style={styles.slotEmptyTitle} numberOfLines={1}>
+              {label}
+            </Text>
+            <Text style={styles.slotEmptyHint} numberOfLines={1}>
+              Tap to upload
+            </Text>
           </View>
         )}
       </Pressable>
 
-      {/* Quick Action Buttons */}
-      <View style={styles.actionRow}>
-        <Pressable
-          onPress={() => void takePhoto()}
-          style={({ pressed }) => [
-            styles.miniBtn,
-            { backgroundColor: "#FF2D55", opacity: pressed ? 0.85 : 1 },
-          ]}
-          hitSlop={4}
-        >
-          <Ionicons name="camera-outline" size={13} color="#FFFFFF" />
-          <Text style={styles.miniBtnText}>{uri ? "Retake" : "Camera"}</Text>
-        </Pressable>
-
-        <Pressable
-          onPress={() => void pickGallery()}
-          style={({ pressed }) => [
-            styles.miniBtn,
-            { backgroundColor: colors.secondary, opacity: pressed ? 0.85 : 1 },
-          ]}
-          hitSlop={4}
-        >
-          <Ionicons name="images-outline" size={13} color={colors.foreground} />
-          <Text style={[styles.miniBtnText, { color: colors.foreground }]}>Gallery</Text>
-        </Pressable>
-      </View>
       <CoverImageCropper
         visible={!!cropSource}
         imageUri={cropSource?.uri ?? null}
@@ -579,7 +607,7 @@ function CompactPhotoSlot({
         imageHeight={cropSource?.height ?? 0}
         aspect={[4, 3]}
         title={`Crop ${label}`}
-        accentColor={colors.primary}
+        accentColor={rose}
         filePrefix="id-doc"
         onCancel={() => setCropSource(null)}
         onConfirm={(cropped) => {
@@ -603,6 +631,7 @@ function PrimaryButton({
   disabled?: boolean;
 }) {
   const colors = useColors();
+  const rose = colors.primary ?? VIVID_ROSE;
   const off = busy || disabled;
   return (
     <Pressable
@@ -610,69 +639,122 @@ function PrimaryButton({
       disabled={off}
       style={({ pressed }) => [
         styles.primary,
+        disabled
+          ? styles.primaryDisabled
+          : {
+              backgroundColor: rose,
+              shadowColor: rose,
+              shadowOpacity: 0.38,
+              shadowRadius: 16,
+              shadowOffset: { width: 0, height: 6 },
+              elevation: 8,
+            },
         {
-          backgroundColor: disabled ? colors.disabled : "#FF2D55",
-          opacity: busy || pressed ? 0.88 : 1,
+          opacity: busy || pressed ? 0.86 : 1,
+          transform: [{ scale: pressed && !off ? 0.985 : 1 }],
         },
       ]}
       accessibilityRole="button"
       accessibilityState={{ busy, disabled }}
     >
-      <Text style={styles.primaryText}>{label}</Text>
+      <Text
+        style={[
+          styles.primaryText,
+          disabled && { color: "rgba(255, 255, 255, 0.36)" },
+        ]}
+      >
+        {label}
+      </Text>
     </Pressable>
   );
 }
 
 function TextButton({ label, onPress }: { label: string; onPress: () => void }) {
-  const colors = useColors();
   return (
-    <Pressable onPress={onPress} style={styles.textBtn} accessibilityRole="button">
-      <Text style={[styles.textBtnText, { color: colors.mutedForeground }]}>{label}</Text>
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.textBtn, { opacity: pressed ? 0.72 : 1 }]}
+      accessibilityRole="button"
+    >
+      <Text style={styles.textBtnText}>{label}</Text>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   headerBlock: {
-    gap: 4,
+    gap: 8,
+    marginBottom: 2,
+  },
+  trustPill: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 31, 107, 0.12)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 31, 107, 0.28)",
+  },
+  trustPillText: {
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+    letterSpacing: 0.2,
   },
   heading: {
-    fontSize: 22,
-    letterSpacing: -0.5,
+    fontSize: 26,
+    letterSpacing: -0.6,
     fontFamily: "Inter_700Bold",
   },
   subheading: {
-    fontSize: 13.5,
-    lineHeight: 19,
+    fontSize: 14,
+    lineHeight: 20,
     fontFamily: "Inter_400Regular",
   },
   alertBanner: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    borderRadius: 12,
+    gap: 9,
+    borderRadius: 16,
     borderWidth: 1,
-    padding: 10,
+    backgroundColor: "rgba(245, 158, 11, 0.12)",
+    borderColor: "rgba(245, 158, 11, 0.30)",
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
   alertText: {
     flex: 1,
     fontSize: 12.5,
-    lineHeight: 17,
+    lineHeight: 18,
     fontFamily: "Inter_500Medium",
   },
-  sectionCompact: {
-    gap: 6,
+  sectionBlock: {
+    gap: 9,
+  },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
   sectionLabel: {
     fontSize: 11,
-    letterSpacing: 0.8,
+    letterSpacing: 1.1,
     fontFamily: "Inter_700Bold",
   },
-  segmentedContainer: {
+  sectionHint: {
+    color: "rgba(255, 255, 255, 0.44)",
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+  },
+  segmentedPill: {
     flexDirection: "row",
-    borderRadius: 12,
+    borderRadius: 999,
     borderWidth: 1,
-    padding: 3,
+    borderColor: "rgba(255, 255, 255, 0.10)",
+    backgroundColor: "rgba(255, 255, 255, 0.045)",
+    padding: 4,
     gap: 4,
   },
   segmentItem: {
@@ -680,114 +762,175 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
-    paddingVertical: 9,
-    borderRadius: 9,
+    gap: 7,
+    minHeight: 42,
+    borderRadius: 999,
   },
   segmentItemActive: {
-    backgroundColor: "#FF2D55",
+    shadowColor: VIVID_ROSE,
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
   },
   segmentText: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontFamily: "Inter_600SemiBold",
   },
   photoRow: {
     flexDirection: "row",
-    gap: 10,
+    gap: 12,
   },
-  slotCard: {
+  slotWrap: {
     flex: 1,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    padding: 10,
-    gap: 8,
   },
-  slotTopRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  slotTitle: {
-    fontSize: 12.5,
-    fontFamily: "Inter_600SemiBold",
-  },
-  verifiedBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-  },
-  verifiedText: {
-    color: "#10B981",
-    fontSize: 11,
-    fontFamily: "Inter_600SemiBold",
-  },
-  previewBox: {
+  slotFrame: {
     width: "100%",
-    aspectRatio: 1.5,
-    borderRadius: 9,
+    borderRadius: 20,
     overflow: "hidden",
+    position: "relative",
+  },
+  slotFrameSingle: {
+    aspectRatio: 1.58,
+  },
+  slotFramePair: {
+    aspectRatio: 1.08,
+  },
+  slotFrameEmpty: {
+    borderWidth: 1.25,
+    borderStyle: "dashed",
+    borderColor: "rgba(255, 255, 255, 0.18)",
+    backgroundColor: "rgba(255, 255, 255, 0.035)",
+  },
+  slotFrameFilled: {
+    borderWidth: 1.5,
+    borderColor: "rgba(34, 197, 94, 0.55)",
+    backgroundColor: "#14151E",
   },
   slotImage: {
     width: "100%",
     height: "100%",
   },
-  emptyPreview: {
+  slotEmptyBody: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    gap: 4,
-  },
-  tapHint: {
-    fontSize: 11,
-    fontFamily: "Inter_500Medium",
-  },
-  actionRow: {
-    flexDirection: "row",
+    paddingHorizontal: 10,
     gap: 6,
   },
-  miniBtn: {
-    flex: 1,
-    flexDirection: "row",
+  slotCameraCircle: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: "rgba(255, 31, 107, 0.13)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 31, 107, 0.28)",
     alignItems: "center",
     justifyContent: "center",
-    gap: 4,
-    paddingVertical: 6,
-    borderRadius: 7,
+    marginBottom: 2,
   },
-  miniBtnText: {
+  slotEmptyTitle: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+    textAlign: "center",
+  },
+  slotEmptyHint: {
+    color: "rgba(255, 255, 255, 0.46)",
+    fontSize: 11.5,
+    fontFamily: "Inter_500Medium",
+    textAlign: "center",
+  },
+  slotOverlayTop: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+  },
+  slotAddedPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(10, 12, 18, 0.78)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(34, 197, 94, 0.45)",
+  },
+  slotAddedText: {
+    color: "#D9FBE6",
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+  },
+  slotOverlayBottom: {
+    position: "absolute",
+    left: 8,
+    right: 8,
+    bottom: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+    backgroundColor: "rgba(10, 11, 18, 0.76)",
+    borderRadius: 12,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  slotFilledLabel: {
+    flex: 1,
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  slotChangePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  slotChangeText: {
     color: "#FFFFFF",
     fontSize: 11,
     fontFamily: "Inter_600SemiBold",
   },
   confirmRow: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 12,
+    alignItems: "flex-start",
+    gap: 12,
+    paddingVertical: 4,
   },
-  checkboxTouch: {
-    padding: 2,
+  checkboxBox: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 1,
   },
   confirmText: {
     flex: 1,
+    color: "rgba(255, 255, 255, 0.78)",
     fontSize: 13,
-    lineHeight: 19,
-    fontFamily: "Inter_500Medium",
+    lineHeight: 20,
+    fontFamily: "Inter_400Regular",
   },
   termsLink: {
-    color: "#FF2D55",
     fontFamily: "Inter_600SemiBold",
     textDecorationLine: "underline",
   },
   primary: {
-    minHeight: 50,
-    borderRadius: 25,
+    width: "100%",
+    minHeight: 54,
+    borderRadius: 999,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 20,
+    paddingHorizontal: 22,
     marginTop: 4,
+  },
+  primaryDisabled: {
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.10)",
   },
   primaryText: {
     color: "#FFFFFF",
@@ -795,36 +938,53 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   textBtn: {
-    minHeight: 40,
+    minHeight: 42,
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 14,
   },
   textBtnText: {
+    color: "rgba(255, 255, 255, 0.68)",
     fontSize: 14,
     fontFamily: "Inter_600SemiBold",
   },
   status: {
     alignItems: "center",
-    paddingVertical: 32,
+    paddingVertical: 40,
     gap: 14,
   },
-  statusIcon: {
-    width: 68,
-    height: 68,
-    borderRadius: 22,
+  statusHalo: {
+    width: 92,
+    height: 92,
+    borderRadius: 46,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+  statusIconCircle: {
+    width: 66,
+    height: 66,
+    borderRadius: 33,
     alignItems: "center",
     justifyContent: "center",
   },
   statusTitle: {
-    fontSize: 20,
+    fontSize: 23,
     fontFamily: "Inter_700Bold",
+    letterSpacing: -0.4,
     textAlign: "center",
   },
   statusText: {
-    fontSize: 13.5,
-    lineHeight: 20,
+    fontSize: 14,
+    lineHeight: 21,
     fontFamily: "Inter_400Regular",
     textAlign: "center",
-    maxWidth: 380,
+    maxWidth: 360,
+  },
+  statusActions: {
+    width: "100%",
+    marginTop: 12,
+    gap: 8,
+    alignItems: "center",
   },
 });

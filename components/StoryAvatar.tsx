@@ -6,14 +6,14 @@ import { Image, StyleSheet, Text, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
 
 /**
- * Eventis Signature Blue Story Ring Gradient:
- * Bright Sky Cyan (#38BDF8) -> Eventis Primary Blue (#0284C7) -> Vivid Electric (#2563EB) -> Royal Cobalt (#1D4ED8)
+ * Eventis Luxury Amber-Gold Story Ring Gradient:
+ * Soft Champagne (#FDE68A) -> Celebrofy Amber Gold (#F5B82E) -> Rich Gold (#D97706) -> Deep Bronze (#B45309)
  */
 export const EVENTIS_STORY_GRADIENT = [
-  "#38BDF8",
-  "#0284C7",
-  "#2563EB",
-  "#1D4ED8",
+  "#FDE68A",
+  "#F5B82E",
+  "#D97706",
+  "#B45309",
 ] as const;
 
 export const INSTAGRAM_STORY_GRADIENT = EVENTIS_STORY_GRADIENT;
@@ -85,6 +85,7 @@ export function StoryAvatar({
             <Image
               source={{ uri }}
               onError={() => setFailedUri(uri)}
+              resizeMode="cover"
               style={{ width: size, height: size, borderRadius: size / 2 }}
             />
           ) : (
@@ -126,7 +127,7 @@ export function StoryAvatar({
             },
           ]}
         >
-          <Ionicons name="add" size={plusSize * 0.72} color="#FFFFFF" />
+          <Ionicons name="add" size={plusSize * 0.72} color="#141108" />
         </View>
       ) : null}
     </View>
@@ -150,7 +151,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     bottom: 0,
     right: 0,
-    backgroundColor: "#0284C7", // Eventis brand primary blue
+    backgroundColor: "#F5B82E", // Eventis luxury amber-gold
     borderWidth: 2.5,
     alignItems: "center",
     justifyContent: "center",

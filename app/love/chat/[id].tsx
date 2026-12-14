@@ -10,6 +10,7 @@ import { MessageReactions, ReactionPicker } from "@/components/MessageReactions"
 import { VoiceNoteBubble } from "@/components/VoiceNoteBubble";
 import { WhatsAppAttachmentDrawer } from "@/components/WhatsAppAttachmentDrawer";
 import { useConnectionActions } from "@/components/love/ConnectionRequests";
+import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import { useLoveConnect } from "@/components/love/UpgradePrompt";
 import { useAuth } from "@/context/AuthContext";
@@ -158,7 +159,10 @@ function LoveMessageBubble({
   const ownOnDark = item.own && !plain && colors.outgoingIsDark;
 
   const openActions = () => {
-    if (!item.id.startsWith("local-")) onLongPress(item);
+    if (!item.id.startsWith("local-")) {
+      if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      onLongPress(item);
+    }
   };
 
   return (
@@ -1137,21 +1141,29 @@ export default function LoveChatScreen() {
       onLayout={measureViewport}
       style={[styles.root, { backgroundColor: colors.wallpaper }]}
     >
+      <LoveAtmosphere variant="chat" />
       <View onLayout={(event) => setAboveKeyboardHeight(event.nativeEvent.layout.height)}>
-      {/* Header */}
+      {/* Header (Behance Image 3: transparent atmospheric top bar + circular glass back & call buttons) */}
       <View
         style={[
           styles.header,
-          { paddingTop: insets.top + 9, backgroundColor: colors.card, borderBottomColor: colors.border },
+          {
+            paddingTop: insets.top + 9,
+            backgroundColor: "transparent",
+            borderBottomColor: "rgba(255, 255, 255, 0.06)",
+          },
         ]}
       >
         <Pressable
           onPress={() => router.back()}
-          style={styles.headerButton}
+          style={({ pressed }) => [
+            styles.headerCircleBtn,
+            { opacity: pressed ? 0.72 : 1 },
+          ]}
           accessibilityRole="button"
           accessibilityLabel="Go back"
         >
-          <Ionicons name="chevron-back" size={24} color={colors.foreground} />
+          <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
         </Pressable>
 
         <Pressable
@@ -1167,6 +1179,7 @@ export default function LoveChatScreen() {
           <Image
             source={{ uri: profile.imageUrl }}
             style={styles.avatar}
+            resizeMode="cover"
             accessibilityLabel={`Profile photo of ${profile.username}`}
           />
           <View style={styles.headerCopy}>
@@ -1196,53 +1209,43 @@ export default function LoveChatScreen() {
                 </Text>
               </View>
             ) : (
-              <Text style={[styles.subtitle, { color: colors.mutedForeground }]} numberOfLines={1}>
-                {subtitle}
-              </Text>
+              <View style={styles.headerActivityRow}>
+                {subtitle.toLowerCase().includes("online") ? (
+                  <View style={styles.headerOnlineDot} />
+                ) : null}
+                <Text style={[styles.subtitle, { color: colors.mutedForeground, marginTop: 0 }]} numberOfLines={1}>
+                  {subtitle}
+                </Text>
+              </View>
             )}
           </View>
         </Pressable>
 
         {connected ? (
-          <View
-            style={[
-              styles.callPillBar,
-              {
-                backgroundColor: colors.glass,
-                borderColor: colors.border,
-                opacity: calling ? 0.5 : 1,
-              },
-            ]}
-          >
-            <Pressable
-              onPress={() => void startCall("VIDEO")}
-              disabled={calling}
-              style={({ pressed }) => [
-                styles.callPillBtn,
-                pressed && { opacity: 0.65 },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={`Video call ${profile.username}`}
-            >
-              <Ionicons name="videocam-outline" size={20} color={colors.primary} />
-            </Pressable>
-            <View
-              style={[
-                styles.callPillDivider,
-                { backgroundColor: colors.border },
-              ]}
-            />
+          <View style={[styles.headerCallRow, { opacity: calling ? 0.5 : 1 }]}>
             <Pressable
               onPress={() => void startCall("VOICE")}
               disabled={calling}
               style={({ pressed }) => [
-                styles.callPillBtn,
-                pressed && { opacity: 0.65 },
+                styles.headerCircleBtn,
+                pressed && { opacity: 0.72 },
               ]}
               accessibilityRole="button"
               accessibilityLabel={`Audio call ${profile.username}`}
             >
-              <Ionicons name="call-outline" size={18} color={colors.primary} />
+              <Ionicons name="call-outline" size={18} color="#FFFFFF" />
+            </Pressable>
+            <Pressable
+              onPress={() => void startCall("VIDEO")}
+              disabled={calling}
+              style={({ pressed }) => [
+                styles.headerCircleBtn,
+                pressed && { opacity: 0.72 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Video call ${profile.username}`}
+            >
+              <Ionicons name="videocam-outline" size={19} color="#FFFFFF" />
             </Pressable>
           </View>
         ) : null}
@@ -1624,8 +1627,8 @@ export default function LoveChatScreen() {
             style={[
               styles.composer,
               {
-                borderTopColor: colors.border,
-                backgroundColor: colors.surface,
+                borderTopColor: "rgba(255, 255, 255, 0.06)",
+                backgroundColor: "#07070B",
                 paddingBottom: attachOpen || emojiOpen || quickReplyOpen ? 8 : bottomInset + 8,
               },
             ]}
@@ -1689,7 +1692,7 @@ export default function LoveChatScreen() {
                     ? "Edit message"
                     : pendingMedia
                       ? "Add a caption…"
-                      : `Message ${profile.username}`
+                      : "Type your message..."
                 }
                 placeholderTextColor={colors.mutedForeground}
                 style={[styles.pillInput, { color: colors.foreground }]}
@@ -1733,17 +1736,24 @@ export default function LoveChatScreen() {
                 {sending ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Ionicons name={editing ? "checkmark" : "arrow-up"} size={21} color="#FFFFFF" />
+                  <Ionicons name={editing ? "checkmark" : "send"} size={18} color="#FFFFFF" />
                 )}
               </Pressable>
             ) : (
               <Pressable
                 onPress={() => void startRecording()}
-                style={[styles.sendButton, { backgroundColor: colors.primary }]}
+                style={[
+                  styles.sendButton,
+                  {
+                    backgroundColor: "rgba(255, 255, 255, 0.08)",
+                    borderWidth: 1,
+                    borderColor: "rgba(255, 255, 255, 0.12)",
+                  },
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel="Record a voice note"
               >
-                <Ionicons name="mic-outline" size={21} color="#FFFFFF" />
+                <Ionicons name="mic-outline" size={20} color="#FFFFFF" />
               </Pressable>
             )}
           </View>
@@ -2040,10 +2050,31 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingBottom: 10,
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  headerCircleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.10)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerCallRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  headerOnlineDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: "#22C55E",
   },
   headerButton: { width: 38, height: 38, alignItems: "center", justifyContent: "center" },
   headerProfile: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, minWidth: 0 },

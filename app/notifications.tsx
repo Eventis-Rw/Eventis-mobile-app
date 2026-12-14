@@ -8,17 +8,18 @@ import {
   Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
 
-import { notificationPalette } from "@/constants/colors";
+import { EventisHeader, EventisIconButton } from "@/components/EventisHeader";
 import { useChatOptional } from "@/context/ChatContext";
-import { useTheme } from "@/context/ThemeContext";
 import { useNotificationsOptional } from "@/context/NotificationsContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
+import { resolveAvatarUrl } from "@/services/apiChatService";
 import { USE_NOTIFICATIONS_API } from "@/services/notificationService";
 
 export type NotificationCategory = "all" | "events" | "activity" | "organizers";
@@ -47,8 +48,8 @@ const DEMO_NOTIFICATIONS: AppNotification[] = [
     timeAgo: "25m ago",
     isRead: false,
     iconName: "calendar",
-    iconColor: "#38BDF8",
-    iconBg: "rgba(56, 189, 248, 0.16)",
+    iconColor: "#F5B82E",
+    iconBg: "rgba(245, 184, 46, 0.16)",
     eventId: "evt_1",
   },
   {
@@ -59,8 +60,8 @@ const DEMO_NOTIFICATIONS: AppNotification[] = [
     timeAgo: "1h ago",
     isRead: false,
     iconName: "ticket",
-    iconColor: "#10B981",
-    iconBg: "rgba(16, 185, 129, 0.16)",
+    iconColor: "#F5B82E",
+    iconBg: "rgba(245, 184, 46, 0.14)",
     eventId: "evt_2",
   },
   {
@@ -71,8 +72,8 @@ const DEMO_NOTIFICATIONS: AppNotification[] = [
     timeAgo: "2h ago",
     isRead: false,
     iconName: "heart",
-    iconColor: "#EC4899",
-    iconBg: "rgba(236, 72, 153, 0.16)",
+    iconColor: "#F5B82E",
+    iconBg: "rgba(245, 184, 46, 0.16)",
     actorAvatarUrl: "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=200",
   },
   {
@@ -83,8 +84,8 @@ const DEMO_NOTIFICATIONS: AppNotification[] = [
     timeAgo: "4h ago",
     isRead: true,
     iconName: "megaphone",
-    iconColor: "#F59E0B",
-    iconBg: "rgba(245, 158, 11, 0.16)",
+    iconColor: "#F5B82E",
+    iconBg: "rgba(245, 184, 46, 0.14)",
     actorAvatarUrl: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=200",
   },
   {
@@ -95,8 +96,8 @@ const DEMO_NOTIFICATIONS: AppNotification[] = [
     timeAgo: "1d ago",
     isRead: true,
     iconName: "chatbubble",
-    iconColor: "#8B5CF6",
-    iconBg: "rgba(139, 92, 246, 0.16)",
+    iconColor: "#F5B82E",
+    iconBg: "rgba(245, 184, 46, 0.14)",
     actorAvatarUrl: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200",
   },
 ];
@@ -130,19 +131,18 @@ function mapBackendCategory(cat: string): "events" | "activity" | "organizers" {
 
 function iconFor(cat: "events" | "activity" | "organizers", type?: string): { name: React.ComponentProps<typeof Ionicons>["name"]; color: string; bg: string } {
   const t = String(type || "").toUpperCase();
-  if (t.includes("LIKE")) return { name: "heart", color: "#E04467", bg: "rgba(224,68,103,0.16)" };
-  if (t.includes("COMMENT")) return { name: "chatbubble", color: "#8B5CF6", bg: "rgba(139,92,246,0.16)" };
-  if (cat === "events" || t.includes("TICKET") || t.includes("BOOKING")) return { name: "ticket", color: "#10B981", bg: "rgba(16,185,129,0.16)" };
-  if (cat === "organizers") return { name: "megaphone", color: "#F59E0B", bg: "rgba(245,158,11,0.16)" };
-  if (t.includes("REMINDER")) return { name: "calendar", color: "#6E96FF", bg: "rgba(110,150,255,0.16)" };
-  if (t.includes("CONTACT_JOINED")) return { name: "person-add", color: "#22C55E", bg: "rgba(34,197,94,0.16)" };
-  return { name: "notifications", color: "#8B5CF6", bg: "rgba(139,92,246,0.16)" };
+  const brand = { color: "#F5B82E", bg: "rgba(245, 184, 46, 0.14)" };
+  if (t.includes("LIKE")) return { name: "heart", ...brand };
+  if (t.includes("COMMENT")) return { name: "chatbubble", ...brand };
+  if (cat === "events" || t.includes("TICKET") || t.includes("BOOKING")) return { name: "ticket", ...brand };
+  if (cat === "organizers") return { name: "megaphone", ...brand };
+  if (t.includes("REMINDER")) return { name: "calendar", ...brand };
+  if (t.includes("CONTACT_JOINED")) return { name: "person-add", ...brand };
+  return { name: "notifications", ...brand };
 }
 
 export default function NotificationsScreen() {
-  const { scheme } = useTheme();
-  const palette = notificationPalette[scheme];
-  const colors = { ...useColors(), card: palette.surface, border: palette.border };
+  const colors = useColors();
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const ctx = useNotificationsOptional();
@@ -153,6 +153,8 @@ export default function NotificationsScreen() {
   const [selectedCategory, setSelectedCategory] = useState<NotificationCategory>("all");
   const [refreshing, setRefreshing] = useState(false);
   const [demoNotifications, setDemoNotifications] = useState<AppNotification[]>(DEMO_NOTIFICATIONS);
+  const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
+  const [headerHeight, setHeaderHeight] = useState(insets.top + 110);
 
   useFocusEffect(useCallback(() => {
     if (apiMode) void refreshNotifications?.();
@@ -164,8 +166,23 @@ export default function NotificationsScreen() {
       const category = mapBackendCategory(n.category);
       const icon = iconFor(category, n.type);
       const eventId = typeof n.data?.eventId === "string" ? n.data.eventId : typeof n.data?.event_id === "string" ? n.data.event_id : undefined;
-      const actorAvatarUrl = typeof n.data?.actorAvatarUrl === "string" ? n.data.actorAvatarUrl : undefined;
-      const contactId = typeof n.data?.contactId === "string" ? n.data.contactId : undefined;
+      const contactId =
+        typeof n.data?.contactId === "string"
+          ? n.data.contactId
+          : typeof n.data?.actorId === "string"
+            ? n.data.actorId
+            : typeof n.data?.actor_id === "string"
+              ? n.data.actor_id
+              : typeof n.data?.senderId === "string"
+                ? n.data.senderId
+                : undefined;
+      const rawActorAvatar =
+        (typeof n.data?.actorAvatarUrl === "string" && n.data.actorAvatarUrl) ||
+        (typeof n.data?.actor_avatar_url === "string" && n.data.actor_avatar_url) ||
+        (typeof n.data?.avatarUrl === "string" && n.data.avatarUrl) ||
+        (typeof n.data?.avatar_url === "string" && n.data.avatar_url) ||
+        (contactId ? chat?.getContact(contactId)?.avatarUrl : undefined);
+      const actorAvatarUrl = resolveAvatarUrl(rawActorAvatar) || undefined;
       return {
         id: n.id,
         category,
@@ -181,7 +198,7 @@ export default function NotificationsScreen() {
         contactId,
       };
     });
-  }, [apiMode, ctx]);
+  }, [apiMode, chat, ctx]);
 
   const notifications = apiMode && apiNotifications.length > 0 ? apiNotifications : demoNotifications;
 
@@ -245,131 +262,175 @@ export default function NotificationsScreen() {
     } finally {
       setRefreshing(false);
     }
-  }, [apiMode, ctx]);
+  }, [apiMode, chat, ctx]);
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      {/* Header bar */}
-      <View
-        style={[
-          styles.header,
-          {
-            paddingTop: insets.top + 8,
-            backgroundColor: palette.surface,
-            borderColor: colors.border,
-          },
-        ]}
-      >
-        <View style={styles.headerRow}>
-          <Pressable
-            onPress={() => router.back()}
-            style={[styles.backBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
+      <EventisHeader
+        title="Notifications"
+        align="center"
+        translucent
+        onLayout={(e) => {
+          const next = Math.round(e.nativeEvent.layout.height);
+          if (next > 0 && Math.abs(next - headerHeight) > 1) {
+            setHeaderHeight(next);
+          }
+        }}
+        onBack={() => router.back()}
+        right={
+          unreadCount > 0 ? (
+            <EventisIconButton
+              icon="checkmark-done"
+              onPress={handleMarkAllRead}
+              accessibilityLabel="Mark all as read"
+              active
+            />
+          ) : (
+            <View style={styles.headerSpacer} />
+          )
+        }
+        bottom={
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.categoryScroll}
+            contentContainerStyle={styles.categoryRow}
           >
-            <Ionicons name="chevron-back" size={20} color={colors.foreground} />
-          </Pressable>
+            {CATEGORY_TABS.map((tab) => {
+              const isSelected = selectedCategory === tab.value;
+              const count =
+                tab.value === "all"
+                  ? notifications.length
+                  : notifications.filter((n) => n.category === tab.value).length;
+              return (
+                <Pressable
+                  key={tab.value}
+                  onPress={() => {
+                    if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    setSelectedCategory(tab.value);
+                  }}
+                  style={[
+                    styles.categoryPill,
+                    isSelected
+                      ? { backgroundColor: colors.primary, borderColor: colors.primary }
+                      : { backgroundColor: "#151519", borderColor: "rgba(255, 255, 255, 0.09)" },
+                  ]}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: isSelected }}
+                >
+                  <Text
+                    style={[
+                      styles.categoryPillText,
+                      {
+                        color: isSelected ? colors.primaryForeground : "rgba(255, 255, 255, 0.82)",
+                        fontFamily: isSelected ? "Inter_700Bold" : "Inter_500Medium",
+                      },
+                    ]}
+                  >
+                    {tab.label}
+                  </Text>
+                  {count > 0 ? (
+                    <View
+                      style={[
+                        styles.categoryCountBadge,
+                        {
+                          backgroundColor: isSelected
+                            ? "rgba(20, 17, 8, 0.18)"
+                            : "rgba(255, 255, 255, 0.09)",
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.categoryCountText,
+                          {
+                            color: isSelected
+                              ? colors.primaryForeground
+                              : colors.mutedForeground,
+                          },
+                        ]}
+                      >
+                        {count}
+                      </Text>
+                    </View>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        }
+      />
 
-          <View style={styles.titleWrap}>
-            <Text style={[styles.headerTitle, { color: colors.foreground }]}>Notifications</Text>
-            {unreadCount > 0 && (
-              <View style={[styles.unreadBadge, { backgroundColor: colors.primary }]}>
-                <Text style={styles.unreadBadgeText}>{unreadCount} new</Text>
-              </View>
-            )}
-          </View>
-
-          <View style={styles.headerRightActions}>
-            {unreadCount > 0 ? (
-              <Pressable
-                onPress={handleMarkAllRead}
-                style={({ pressed }) => [
-                  styles.markReadBtn,
-                  {
-                    backgroundColor: pressed ? `${colors.primary}24` : `${colors.primary}14`,
-                    borderColor: `${colors.primary}35`,
-                    opacity: pressed ? 0.8 : 1,
-                  },
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel="Mark all as read"
-              >
-                <Ionicons name="checkmark-done" size={15} color={colors.primary} />
-                <Text style={[styles.markReadText, { color: colors.primary }]}>Mark all read</Text>
-              </Pressable>
-            ) : (
-              <View style={styles.allReadIndicator}>
-                <Ionicons name="checkmark-circle-outline" size={15} color={colors.mutedForeground} style={{ opacity: 0.65 }} />
-                <Text style={[styles.allReadText, { color: colors.mutedForeground }]}>All read</Text>
-              </View>
-            )}
-          </View>
-        </View>
-
-        {/* Filter categories */}
-        <View style={styles.categoryRow}>
-          {CATEGORY_TABS.map((tab) => {
-            const isSelected = selectedCategory === tab.value;
-            const count = tab.value === "all" ? notifications.length : notifications.filter((n) => n.category === tab.value).length;
-            return (
-              <Pressable
-                key={tab.value}
-                onPress={() => {
-                  if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  setSelectedCategory(tab.value);
-                }}
-                style={[
-                  styles.categoryPill,
-                  isSelected
-                    ? { backgroundColor: colors.primary, borderColor: colors.primary }
-                    : { backgroundColor: colors.secondary, borderColor: "transparent" },
-                ]}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: isSelected }}
-              >
-                <Text style={[styles.categoryPillText, { color: isSelected ? "#FFFFFF" : colors.mutedForeground }]}>{tab.label}</Text>
-                {count > 0 && (
-                  <View style={[styles.categoryCountBadge, { backgroundColor: isSelected ? "rgba(255,255,255,0.25)" : `${colors.mutedForeground}20` }]}>
-                    <Text style={[styles.categoryCountText, { color: isSelected ? "#FFFFFF" : colors.mutedForeground }]}>{count}</Text>
-                  </View>
-                )}
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-
-      {/* Notifications List */}
+      {/* Notifications Card List */}
       <FlatList
         data={filteredNotifications}
         keyExtractor={(item) => item.id}
         contentContainerStyle={[
           styles.listContent,
-          { paddingTop: insets.top + 112, paddingBottom: insets.bottom + 24 },
+          {
+            paddingTop: headerHeight + 10,
+            paddingBottom: Math.max(insets.bottom, 16) + 24,
+          },
         ]}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
-        ItemSeparatorComponent={() => (
-          <View style={[styles.separator, { backgroundColor: colors.border }]} />
-        )}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            progressViewOffset={headerHeight}
+            tintColor={colors.primary}
+          />
+        }
         renderItem={({ item }) => (
           <Pressable
             onPress={() => handlePressNotification(item)}
             style={({ pressed }) => [
-              styles.notifRow,
+              styles.notifCard,
               {
-                backgroundColor: item.isRead ? "transparent" : palette.unread,
-                opacity: pressed ? 0.75 : 1,
+                backgroundColor: item.isRead ? "#131317" : "#181714",
+                borderColor: item.isRead
+                  ? "rgba(255, 255, 255, 0.08)"
+                  : "rgba(245, 184, 46, 0.34)",
+                opacity: pressed ? 0.84 : 1,
+                transform: [{ scale: pressed ? 0.99 : 1 }],
               },
             ]}
           >
-            {/* Left Avatar / Icon */}
+            {/* Left Avatar / Icon with Micro Category Badge */}
             <View style={styles.notifLeftWrap}>
-              {item.actorAvatarUrl ? (
-                <Image source={{ uri: item.actorAvatarUrl }} style={styles.notifActorAvatar} />
+              {item.actorAvatarUrl && !failedAvatars[item.id] ? (
+                <View style={styles.avatarContainer}>
+                  <Image
+                    source={{ uri: item.actorAvatarUrl }}
+                    style={styles.notifActorAvatar}
+                    resizeMode="cover"
+                    onError={() =>
+                      setFailedAvatars((prev) =>
+                        prev[item.id] ? prev : { ...prev, [item.id]: true },
+                      )
+                    }
+                  />
+                  <View
+                    style={[
+                      styles.avatarMicroBadge,
+                      { backgroundColor: "#151519", borderColor: "#08080A" },
+                    ]}
+                  >
+                    <Ionicons name={item.iconName} size={10} color={item.iconColor} />
+                  </View>
+                </View>
               ) : (
-                <View style={[styles.notifIconWrap, { backgroundColor: item.iconBg }]}>
-                  <Ionicons name={item.iconName} size={22} color={item.iconColor} />
+                <View
+                  style={[
+                    styles.notifIconWrap,
+                    {
+                      backgroundColor: item.iconBg,
+                      borderColor: `${item.iconColor}33`,
+                      borderWidth: 1,
+                    },
+                  ]}
+                >
+                  <Ionicons name={item.iconName} size={21} color={item.iconColor} />
                 </View>
               )}
             </View>
@@ -389,61 +450,79 @@ export default function NotificationsScreen() {
                 >
                   {item.title}
                 </Text>
-                <Text style={[styles.notifTime, { color: colors.mutedForeground }]}>
-                  {item.timeAgo}
-                </Text>
+                <View style={styles.metaRight}>
+                  <Text style={[styles.notifTime, { color: colors.mutedForeground }]}>
+                    {item.timeAgo}
+                  </Text>
+                  <Pressable
+                    onPress={(e) => handleToggleRead(e, item)}
+                    hitSlop={12}
+                    style={styles.unreadDotTouch}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.isRead ? "Mark as unread" : "Mark as read"}
+                  >
+                    {!item.isRead ? (
+                      <View style={[styles.unreadDot, { backgroundColor: colors.primary }]} />
+                    ) : (
+                      <View style={styles.readDotSpacer} />
+                    )}
+                  </Pressable>
+                </View>
               </View>
 
               <Text
                 style={[
                   styles.notifMessage,
-                  { color: item.isRead ? colors.mutedForeground : colors.foreground },
+                  { color: item.isRead ? colors.mutedForeground : "rgba(255, 255, 255, 0.88)" },
                 ]}
                 numberOfLines={2}
               >
                 {item.message}
               </Text>
 
-              {item.eventId && (
+              {item.eventId ? (
                 <View style={styles.viewEventRow}>
                   <Text style={[styles.viewEventLink, { color: colors.primary }]}>
                     View event details
                   </Text>
-                  <Ionicons name="arrow-forward" size={11} color={colors.primary} />
+                  <Ionicons name="arrow-forward" size={12} color={colors.primary} />
                 </View>
-              )}
+              ) : null}
             </View>
-
-            {/* Read / Unread interactive dot */}
-            <Pressable
-              onPress={(e) => handleToggleRead(e, item)}
-              hitSlop={14}
-              style={styles.unreadDotTouch}
-              accessibilityRole="button"
-              accessibilityLabel={item.isRead ? "Mark as unread" : "Mark as read"}
-            >
-              {!item.isRead ? (
-                <View style={[styles.unreadDot, { backgroundColor: colors.primary }]} />
-              ) : (
-                <View style={styles.readDotSpacer} />
-              )}
-            </Pressable>
           </Pressable>
         )}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
-            <View style={[styles.emptyIconCircle, { backgroundColor: `${colors.primary}18` }]}>
+            <View
+              style={[
+                styles.emptyIconCircle,
+                {
+                  backgroundColor: "#151519",
+                  borderColor: "rgba(245, 184, 46, 0.28)",
+                  borderWidth: 1,
+                },
+              ]}
+            >
               <Ionicons name="notifications-off-outline" size={38} color={colors.primary} />
             </View>
             <Text style={[styles.emptyTitle, { color: colors.foreground }]}>No notifications yet</Text>
             <Text style={[styles.emptySubtitle, { color: colors.mutedForeground }]}>
               {apiMode
-                ? "You're all caught up. New updates will appear here and as a pop-up when they arrive."
+                ? "You're all caught up. Event reminders, tickets, and activity updates will appear here."
                 : "Notifications will appear here when they are available."}
             </Text>
-            <Pressable style={[styles.emptyCtaBtn, { backgroundColor: colors.primary }]} onPress={() => router.push("/(tabs)" as any)}>
-              <Ionicons name="compass" size={16} color="#FFFFFF" />
-              <Text style={styles.emptyCtaBtnText}>Browse Events</Text>
+            <Pressable
+              style={({ pressed }) => [
+                styles.emptyCtaBtn,
+                { backgroundColor: colors.primary },
+                pressed && { opacity: 0.88, transform: [{ scale: 0.98 }] },
+              ]}
+              onPress={() => router.push("/(tabs)" as any)}
+            >
+              <Ionicons name="compass" size={17} color={colors.primaryForeground} />
+              <Text style={[styles.emptyCtaBtnText, { color: colors.primaryForeground }]}>
+                EXPLORE EVENTS
+              </Text>
             </Pressable>
           </View>
         }
@@ -454,127 +533,78 @@ export default function NotificationsScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  header: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 20,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 16,
-    paddingBottom: 10,
+  headerSpacer: {
+    width: 40,
+    height: 40,
   },
-  headerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 10,
-  },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-  },
-  titleWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  headerTitle: {
-    fontSize: 20,
-    fontFamily: "Inter_700Bold",
-  },
-  unreadBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 12,
-  },
-  unreadBadgeText: {
-    color: "#FFFFFF",
-    fontSize: 11,
-    fontFamily: "Inter_700Bold",
-  },
-  headerRightActions: {
-    minWidth: 95,
-    alignItems: "flex-end",
-    justifyContent: "center",
-  },
-  markReadBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  markReadText: {
-    fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
-    letterSpacing: -0.1,
-  },
-  allReadIndicator: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-  },
-  allReadText: {
-    fontSize: 12,
-    fontFamily: "Inter_500Medium",
+  categoryScroll: {
+    marginHorizontal: -16,
   },
   categoryRow: {
     flexDirection: "row",
+    paddingHorizontal: 16,
     gap: 8,
   },
   categoryPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
+    paddingHorizontal: 14,
+    height: 36,
+    borderRadius: 999,
     borderWidth: 1,
   },
   categoryPillText: {
-    fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
+    fontSize: 13,
   },
   categoryCountBadge: {
+    minWidth: 18,
+    height: 18,
     paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 8,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
   },
   categoryCountText: {
     fontSize: 10,
     fontFamily: "Inter_700Bold",
   },
   listContent: {
-    paddingTop: 0,
-  },
-  separator: {
-    height: StyleSheet.hairlineWidth,
-    marginLeft: 74,
-    opacity: 0.6,
-  },
-  notifRow: {
-    flexDirection: "row",
-    alignItems: "center",
     paddingHorizontal: 16,
-    paddingVertical: 13,
+    paddingTop: 8,
+    gap: 10,
+  },
+  notifCard: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    padding: 14,
+    borderRadius: 20,
+    borderWidth: 1,
+    gap: 12,
   },
   notifLeftWrap: {
     justifyContent: "center",
     alignItems: "center",
+    paddingTop: 2,
+  },
+  avatarContainer: {
+    position: "relative",
+  },
+  avatarMicroBadge: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
   },
   notifIconWrap: {
     width: 46,
     height: 46,
-    borderRadius: 23,
+    borderRadius: 16,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -585,9 +615,8 @@ const styles = StyleSheet.create({
   },
   notifCenterCol: {
     flex: 1,
-    marginLeft: 13,
-    marginRight: 8,
-    gap: 2,
+    minWidth: 0,
+    gap: 4,
   },
   notifTopRow: {
     flexDirection: "row",
@@ -596,34 +625,38 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   notifTitle: {
-    fontSize: 14.5,
+    fontSize: 15,
     flex: 1,
+    letterSpacing: -0.2,
+  },
+  metaRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
   notifTime: {
     fontSize: 11.5,
-    fontFamily: "Inter_400Regular",
+    fontFamily: "Inter_500Medium",
   },
   notifMessage: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontFamily: "Inter_400Regular",
-    lineHeight: 18,
+    lineHeight: 19,
   },
   viewEventRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    marginTop: 3,
+    marginTop: 4,
   },
   viewEventLink: {
-    fontSize: 11.5,
-    fontFamily: "Inter_600SemiBold",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
   },
   unreadDotTouch: {
-    padding: 6,
+    padding: 2,
     alignItems: "center",
     justifyContent: "center",
-    minWidth: 22,
-    minHeight: 22,
   },
   unreadDot: {
     width: 8,
@@ -631,46 +664,49 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   readDotSpacer: {
-    width: 8,
-    height: 8,
+    width: 0,
+    height: 0,
   },
   emptyContainer: {
     alignItems: "center",
-    paddingTop: 80,
-    paddingHorizontal: 24,
+    paddingTop: 72,
+    paddingHorizontal: 16,
     gap: 12,
   },
   emptyIconCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+    width: 88,
+    height: 88,
+    borderRadius: 28,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 8,
+    marginBottom: 6,
   },
   emptyTitle: {
-    fontSize: 18,
+    fontSize: 20,
     fontFamily: "Inter_700Bold",
+    letterSpacing: -0.3,
   },
   emptySubtitle: {
-    fontSize: 13,
+    fontSize: 14,
     fontFamily: "Inter_400Regular",
     textAlign: "center",
-    lineHeight: 19,
-    maxWidth: 300,
+    lineHeight: 20,
+    maxWidth: 310,
   },
   emptyCtaBtn: {
+    width: "100%",
+    height: 52,
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 20,
-    paddingVertical: 11,
+    justifyContent: "center",
+    gap: 8,
     borderRadius: 999,
-    marginTop: 10,
+    marginTop: 14,
   },
   emptyCtaBtnText: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
+    color: "#141108",
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.5,
   },
 });

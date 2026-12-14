@@ -18,6 +18,7 @@ import { getEventTiming } from "@/constants/eventPresentation";
 import { useBookings } from "@/context/BookingsContext";
 import { useListedEvent } from "@/context/EventsContext";
 import { useColors } from "@/hooks/useColors";
+import { EventisHeader } from "@/components/EventisHeader";
 import { GlassSurface } from "@/components/GlassSurface";
 
 const EVENT_IMAGES: Record<string, number> = {
@@ -107,8 +108,8 @@ export default function BookingScreen() {
                 style={({ pressed }) => [styles.confirmBtn, { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 }]}
                 accessibilityRole="button"
               >
-                <Ionicons name="qr-code-outline" size={20} color="#fff" />
-                <Text style={styles.confirmBtnText}>View Ticket</Text>
+                <Ionicons name="qr-code-outline" size={20} color={colors.primaryForeground} />
+                <Text style={[styles.confirmBtnText, { color: colors.primaryForeground }]}>View Ticket</Text>
               </Pressable>
             </View>
           ) : (
@@ -128,24 +129,7 @@ export default function BookingScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <GlassSurface
-        style={[
-          styles.header,
-          {
-            paddingTop: insets.top + 8,
-            borderWidth: 0,
-            borderBottomWidth: StyleSheet.hairlineWidth,
-            borderBottomColor: colors.border,
-            borderRadius: 0,
-          },
-        ]}
-      >
-        <Pressable onPress={() => router.back()}>
-          <Ionicons name="chevron-back" size={24} color={colors.foreground} />
-        </Pressable>
-        <Text style={[styles.headerTitle, { color: colors.foreground }]}>Booking</Text>
-        <View style={{ width: 24 }} />
-      </GlassSurface>
+      <EventisHeader title="Booking" align="center" onBack={() => router.back()} />
 
       <ScrollView
         style={styles.scroll}
@@ -338,7 +322,8 @@ export default function BookingScreen() {
           style={[
             styles.confirmBtn,
             {
-              backgroundColor: colors.success,
+              backgroundColor: colors.primary,
+              borderRadius: 999,
             },
           ]}
           onPress={openTicket}
@@ -347,9 +332,9 @@ export default function BookingScreen() {
           <Ionicons
             name="qr-code-outline"
             size={20}
-            color="#fff"
+            color={colors.primaryForeground}
           />
-          <Text style={styles.confirmBtnText}>
+          <Text style={[styles.confirmBtnText, { color: colors.primaryForeground }]}>
             View Ticket
           </Text>
         </Pressable>

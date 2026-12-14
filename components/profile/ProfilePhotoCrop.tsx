@@ -149,7 +149,7 @@ export function ProfilePhotoCrop({
             style={styles.save}
           >
             {busy ? (
-              <ActivityIndicator color="white" size="small" />
+              <ActivityIndicator color="#141108" size="small" />
             ) : (
               <Text style={styles.saveText}>Save</Text>
             )}
@@ -217,7 +217,7 @@ export function ProfilePhotoCrop({
   );
 }
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#10141B" },
+  screen: { flex: 1, backgroundColor: "#08080A" },
   bar: {
     flexDirection: "row",
     alignItems: "center",
@@ -225,25 +225,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingBottom: 12,
   },
-  title: { color: "white", fontSize: 18, fontWeight: "600" },
+  title: { color: "white", fontSize: 18, fontFamily: "Inter_700Bold" },
   save: {
-    minWidth: 64,
+    minWidth: 70,
     height: 40,
+    paddingHorizontal: 16,
     borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#3763AD",
+    backgroundColor: "#F5B82E",
   },
-  saveText: { color: "white", fontWeight: "700" },
+  saveText: { color: "#141108", fontSize: 14, fontFamily: "Inter_700Bold" },
   stage: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    backgroundColor: "#090B10",
+    backgroundColor: "#040406",
   },
   hint: {
     color: "#E3E8EF",
     textAlign: "center",
+    fontFamily: "Inter_500Medium",
     marginHorizontal: 12,
     marginTop: 20,
   },
@@ -254,7 +256,9 @@ const styles = StyleSheet.create({
     paddingTop: 14,
   },
   control: {
-    backgroundColor: "#29323F",
+    backgroundColor: "#151519",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
     width: 44,
     height: 44,
     borderRadius: 22,

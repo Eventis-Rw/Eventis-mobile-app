@@ -1,7 +1,7 @@
 import { useRouter } from "expo-router";
 import React from "react";
 
-import { AppearanceRow, SettingsGroup, SettingsRow } from "@/components/settings/SettingsPrimitives";
+import { SettingsGroup, SettingsRow } from "@/components/settings/SettingsPrimitives";
 import { useDiscoveryPreferences } from "@/hooks/useDiscoveryPreferences";
 import type { AccountCapabilities } from "@/utils/accountCapabilities";
 
@@ -18,14 +18,15 @@ function summarise(categories: string[], location?: string) {
 }
 
 /**
- * Group 3: what the app shows you and how it looks. Language is listed only
- * when `PROFILE_FEATURES.languagePreference` is on: the app ships English only
- * today, so a picker would change nothing.
+ * Group 3: discovery preferences. Appearance stays unified under Eventis's
+ * signature Obsidian theme across every device (no manual light/dark switching).
  */
 export function PreferenceSettings({ capabilities }: { capabilities?: AccountCapabilities }) {
   const router = useRouter();
   const discovery = useDiscoveryPreferences();
   const showDiscovery = !!capabilities?.settings.discoveryPreferences && discovery.enabled;
+
+  if (!showDiscovery) return null;
 
   const sublabel = discovery.isLoading
     ? "Loading…"
@@ -35,15 +36,12 @@ export function PreferenceSettings({ capabilities }: { capabilities?: AccountCap
 
   return (
     <SettingsGroup title="Preferences">
-      {showDiscovery ? (
-        <SettingsRow
-          icon="compass-outline"
-          label="Categories & location"
-          sublabel={sublabel}
-          onPress={discovery.error ? () => void discovery.reload() : () => router.push("/preferences" as any)}
-        />
-      ) : null}
-      <AppearanceRow />
+      <SettingsRow
+        icon="compass-outline"
+        label="Categories & location"
+        sublabel={sublabel}
+        onPress={discovery.error ? () => void discovery.reload() : () => router.push("/preferences" as any)}
+      />
     </SettingsGroup>
   );
 }

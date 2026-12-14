@@ -9,7 +9,11 @@ import {
   View,
 } from "react-native";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
-import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
+import {
+  BlurredSheetBackdrop,
+  BlurredSheetModal,
+  BlurredSheetSurface,
+} from "@/components/BlurredSheet";
 import { useChatColors } from "@/hooks/useChatColors";
 
 export interface ChatAction {
@@ -19,6 +23,8 @@ export interface ChatAction {
   iconColor?: string;
   iconBg?: string;
   destructive?: boolean;
+  /** Keeps the modal open when transitioning to a nested view inside the same modal (avoids iOS dual-Modal collisions). */
+  keepOpen?: boolean;
   onPress: () => void;
 }
 
@@ -28,7 +34,11 @@ export function ChatActionSheet({
   subtitle,
   actions,
   header,
+  preview,
+  customContent,
+  hideMenu = false,
   layout = "grid",
+  presentation = "sheet",
   inline = false,
   onClose,
 }: {
@@ -37,7 +47,15 @@ export function ChatActionSheet({
   subtitle?: string;
   actions: ChatAction[];
   header?: React.ReactNode;
+  /** Optional focused message preview rendered above the centered context menu. */
+  preview?: React.ReactNode;
+  /** Replaces header, preview, and action menu inside the same centered glass modal (e.g. Delete confirmation). */
+  customContent?: React.ReactNode;
+  /** Hides the action list & preview when the header expands into a full picker (e.g. All Emojis). */
+  hideMenu?: boolean;
   layout?: "grid" | "list";
+  /** "sheet" slides up from the bottom; "centered" renders a WhatsApp-style centered frosted modal. */
+  presentation?: "sheet" | "centered";
   /** Docked in the chat layout (like the emoji panel) instead of a full-screen modal — keeps the composer visible above it, WhatsApp-style. */
   inline?: boolean;
   onClose: () => void;
@@ -47,6 +65,121 @@ export function ChatActionSheet({
   const isGrid = layout === "grid";
 
   if (inline && !visible) return null;
+
+  if (presentation === "centered") {
+    return (
+      <BlurredSheetModal
+        visible={visible}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={onClose}
+      >
+        <View style={styles.centeredOverlay}>
+          <BlurredSheetBackdrop intensity={36} />
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, styles.centeredScrim]}
+          />
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={onClose}
+            accessibilityLabel="Dismiss actions"
+          />
+
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.centeredStack,
+              {
+                paddingTop: Math.max(insets.top, 20) + 12,
+                paddingBottom: Math.max(insets.bottom, 20) + 12,
+              },
+            ]}
+          >
+            {customContent ? (
+              customContent
+            ) : (
+              <>
+                {header ? <View style={styles.centeredHeader}>{header}</View> : null}
+
+                {!hideMenu && preview ? (
+                  <View style={styles.centeredPreviewWrap}>{preview}</View>
+                ) : null}
+
+                {!hideMenu ? (
+                  <View
+                    accessibilityViewIsModal
+                    style={styles.centeredMenuCard}
+                  >
+                    <BlurredSheetBackdrop
+                      intensity={88}
+                      borderRadiusStyle={styles.centeredMenuRadius}
+                    />
+                    <View style={styles.centeredMenuVeil} pointerEvents="none" />
+                    <ScrollView
+                      showsVerticalScrollIndicator={false}
+                      bounces={false}
+                    >
+                      {actions.map((action, index) => (
+                        <Pressable
+                          key={`${action.label}-${index}`}
+                          onPress={() => {
+                            if (!action.keepOpen) onClose();
+                            action.onPress();
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={action.label}
+                          style={({ pressed }) => [
+                            styles.centeredRow,
+                            index > 0 && styles.centeredRowDivider,
+                            pressed && styles.centeredRowPressed,
+                          ]}
+                        >
+                          <View style={styles.centeredRowCopy}>
+                            <Text
+                              style={[
+                                styles.centeredRowLabel,
+                                {
+                                  color: action.destructive
+                                    ? "#EF4444"
+                                    : "#F8FAFC",
+                                },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {action.label}
+                            </Text>
+                            {action.subtitle ? (
+                              <Text
+                                style={styles.centeredRowSub}
+                                numberOfLines={1}
+                              >
+                                {action.subtitle}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <Ionicons
+                            name={action.icon}
+                            size={20}
+                            color={
+                              action.destructive
+                                ? "#EF4444"
+                                : action.iconColor ?? "rgba(248, 250, 252, 0.88)"
+                            }
+                          />
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                  </View>
+                ) : null}
+              </>
+            )}
+          </View>
+        </View>
+      </BlurredSheetModal>
+    );
+  }
 
   const body = (
     <>
@@ -397,5 +530,86 @@ const styles = StyleSheet.create({
   cancelLabel: {
     fontFamily: "Inter_600SemiBold",
     fontSize: 15,
+  },
+  /* WhatsApp-style Centered Focused Modal */
+  centeredOverlay: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  centeredScrim: {
+    backgroundColor: "rgba(5, 6, 10, 0.34)",
+  },
+  centeredStack: {
+    width: "86%",
+    maxWidth: 332,
+    maxHeight: "84%",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  centeredHeader: {
+    width: "100%",
+    alignItems: "center",
+  },
+  centeredPreviewWrap: {
+    width: "100%",
+  },
+  centeredMenuRadius: {
+    borderRadius: 22,
+  },
+  centeredMenuCard: {
+    width: "100%",
+    maxWidth: 276,
+    maxHeight: 350,
+    borderRadius: 22,
+    overflow: "hidden",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.24)",
+    borderTopColor: "rgba(255, 255, 255, 0.36)",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.42,
+    shadowRadius: 24,
+    elevation: 18,
+  },
+  centeredMenuVeil: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: "rgba(16, 18, 24, 0.28)",
+  },
+  centeredRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 14,
+    paddingHorizontal: 18,
+    minHeight: 48,
+    paddingVertical: 11,
+  },
+  centeredRowDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255, 255, 255, 0.12)",
+  },
+  centeredRowPressed: {
+    backgroundColor: "rgba(255, 255, 255, 0.12)",
+  },
+  centeredRowCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  centeredRowLabel: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 15.5,
+  },
+  centeredRowSub: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 12,
+    color: "rgba(226, 232, 240, 0.56)",
   },
 });

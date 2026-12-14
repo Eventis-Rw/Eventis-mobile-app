@@ -112,7 +112,7 @@ export default function OrganisationSetupScreen() {
               </View>
             </View>
             <View style={styles.successPill}>
-              <Ionicons name="briefcase-outline" size={13} color="#38BDF8" />
+              <Ionicons name="briefcase-outline" size={13} color="#F5B82E" />
               <Text style={styles.successPillText}>WORKSPACE READY</Text>
             </View>
             <Text style={[styles.doneTitle, { color: palette.text }]}>Your workspace is ready</Text>
@@ -286,9 +286,9 @@ const styles = StyleSheet.create({
   doneHalo: {
     padding: 12,
     borderRadius: 60,
-    backgroundColor: "rgba(56,189,248,0.10)",
+    backgroundColor: "rgba(245,184,46,0.10)",
     borderWidth: 1,
-    borderColor: "rgba(56,189,248,0.22)",
+    borderColor: "rgba(245,184,46,0.22)",
   },
   doneLogo: {
     width: 96,
@@ -316,11 +316,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: "rgba(56,189,248,0.12)",
+    backgroundColor: "rgba(245,184,46,0.12)",
     borderWidth: 1,
-    borderColor: "rgba(56,189,248,0.25)",
+    borderColor: "rgba(245,184,46,0.25)",
   },
-  successPillText: { color: "#38BDF8", fontSize: 10, fontFamily: "Inter_700Bold", letterSpacing: 1 },
+  successPillText: { color: "#F5B82E", fontSize: 10, fontFamily: "Inter_700Bold", letterSpacing: 1 },
   doneTitle: { fontSize: 24, fontFamily: "Inter_700Bold", textAlign: "center" },
   doneText: { fontSize: 15, fontFamily: "Inter_400Regular", lineHeight: 22, textAlign: "center" },
   doneActions: { alignSelf: "stretch", gap: 10, marginTop: 12 },

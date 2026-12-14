@@ -195,7 +195,7 @@ export default function RegisterScreen() {
                   borderColor: errors.username
                     ? colors.destructive
                     : focusedField === "username"
-                    ? "#00A3FF"
+                    ? "#F5B82E"
                     : isDark
                     ? "#262626"
                     : colors.border,
@@ -205,7 +205,7 @@ export default function RegisterScreen() {
               <Ionicons
                 name="person-outline"
                 size={18}
-                color={focusedField === "username" ? "#00A3FF" : colors.mutedForeground}
+                color={focusedField === "username" ? "#F5B82E" : colors.mutedForeground}
                 style={styles.inputIcon}
               />
               <TextInput
@@ -250,7 +250,7 @@ export default function RegisterScreen() {
                   borderColor: errors.email
                     ? colors.destructive
                     : focusedField === "email"
-                    ? "#00A3FF"
+                    ? "#F5B82E"
                     : isDark
                     ? "#262626"
                     : colors.border,
@@ -260,7 +260,7 @@ export default function RegisterScreen() {
               <Ionicons
                 name="mail-outline"
                 size={18}
-                color={focusedField === "email" ? "#00A3FF" : colors.mutedForeground}
+                color={focusedField === "email" ? "#F5B82E" : colors.mutedForeground}
                 style={styles.inputIcon}
               />
               <TextInput
@@ -319,11 +319,11 @@ export default function RegisterScreen() {
                 style={[
                   styles.checkbox,
                   {
-                    backgroundColor: agreedToTerms ? "#00A3FF" : isDark ? "#161616" : colors.input,
+                    backgroundColor: agreedToTerms ? "#F5B82E" : isDark ? "#161616" : colors.input,
                     borderColor: errors.terms
                       ? colors.destructive
                       : agreedToTerms
-                      ? "#00A3FF"
+                      ? "#F5B82E"
                       : isDark
                       ? "#2E2E2E"
                       : colors.border,
@@ -339,7 +339,7 @@ export default function RegisterScreen() {
               <Text style={[styles.termsText, { color: colors.mutedForeground }]}>
                 I agree to the{" "}
                 <Text
-                  style={[styles.termsLink, { color: "#00A3FF" }]}
+                  style={[styles.termsLink, { color: "#F5B82E" }]}
                   onPress={() => void handleOpenLegalUrl(TERMS_URL)}
                   accessibilityRole="link"
                 >
@@ -347,7 +347,7 @@ export default function RegisterScreen() {
                 </Text>
                 {" "}and{" "}
                 <Text
-                  style={[styles.termsLink, { color: "#00A3FF" }]}
+                  style={[styles.termsLink, { color: "#F5B82E" }]}
                   onPress={() => void handleOpenLegalUrl(PRIVACY_POLICY_URL)}
                   accessibilityRole="link"
                 >
@@ -377,7 +377,7 @@ export default function RegisterScreen() {
               accessibilityLabel="Continue"
             >
               <LinearGradient
-                colors={["#00A3FF", "#0284C7"]}
+                colors={["#F5B82E", "#D97706"]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
                 style={styles.primaryGradient}
@@ -637,7 +637,7 @@ const styles = StyleSheet.create({
   footerLink: {
     fontSize: 14,
     fontFamily: "Inter_700Bold",
-    color: "#00A3FF",
+    color: "#F5B82E",
   },
   termsWrapper: {
     paddingVertical: 2,

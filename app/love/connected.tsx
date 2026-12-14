@@ -17,6 +17,7 @@ import {
 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { FilterChoiceSheet, type FilterOption } from "@/components/love/DiscoveryFilters";
+import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import type { LoveProfile } from "@/constants/loveProfiles";
 import { useFindLoveDemo } from "@/context/FindLoveDemoContext";
@@ -24,6 +25,7 @@ import { useLoveProfilesState } from "@/context/LoveProfilesContext";
 import { useTheme } from "@/context/ThemeContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
+import { hapticRefreshDone, hapticRefreshStart } from "@/utils/haptics";
 import { presenceOf } from "@/utils/findLoveDiscovery";
 import { countryName } from "@/utils/findLoveProfile";
 
@@ -84,11 +86,15 @@ export default function ConnectedDirectoryScreen() {
   }, [refreshProfiles]);
 
   const onRefresh = useCallback(async () => {
+    hapticRefreshStart();
     setRefreshing(true);
+    let succeeded = false;
     try {
       await refreshProfiles();
+      succeeded = true;
     } finally {
       setRefreshing(false);
+      if (succeeded) hapticRefreshDone();
     }
   }, [refreshProfiles]);
 
@@ -201,13 +207,14 @@ export default function ConnectedDirectoryScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <LoveAtmosphere />
       {/* Sticky Top Header */}
       <View
         style={[
           styles.header,
           {
             paddingTop: insets.top + 8,
-            backgroundColor: colors.background,
+            backgroundColor: "transparent",
             borderBottomColor: colors.border,
           },
         ]}
@@ -343,7 +350,7 @@ export default function ConnectedDirectoryScreen() {
           {interestOptions.length > 0 ? (
             <FilterChip
               label={selectedInterest ?? "Interests"}
-              icon="sparkles-outline"
+              icon="pricetag-outline"
               active={!!selectedInterest}
               hasMenu
               onPress={() => setActiveSheet("interest")}
@@ -372,6 +379,7 @@ export default function ConnectedDirectoryScreen() {
             onRefresh={() => void onRefresh()}
             tintColor={colors.primary}
             colors={[colors.primary]}
+            progressBackgroundColor="#121218"
           />
         }
         contentContainerStyle={[
@@ -629,7 +637,7 @@ function ConnectedRowCard({
               {profile.username}
             </Text>
             {profile.verified ? (
-              <Ionicons name="checkmark-circle" size={15} color="#3B82F6" />
+              <Ionicons name="checkmark-circle" size={15} color={colors.primary} />
             ) : null}
             <MembershipBadge type={profile.accountType} size="sm" iconOnly />
           </View>
@@ -696,13 +704,13 @@ function ConnectedRowCard({
             style={({ pressed }) => [
               styles.disconnectCircle,
               {
-                backgroundColor: colors.secondary,
-                borderColor: colors.border,
+                backgroundColor: "rgba(255, 31, 107, 0.12)",
+                borderColor: "rgba(255, 31, 107, 0.28)",
                 opacity: pressed ? 0.8 : 1,
               },
             ]}
           >
-            <Ionicons name="person-remove-outline" size={16} color={colors.mutedForeground} />
+            <Ionicons name="person-remove-outline" size={16} color={colors.accent} />
           </Pressable>
         </View>
       </View>

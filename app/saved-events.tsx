@@ -33,7 +33,7 @@ export default function SavedEventsScreen() {
         ) : saved.length || unavailable > 0 ? (
           <>
             {saved.map((event) => (
-              <EventCard key={event.id} event={event} variant="compact" inset={0} />
+              <EventCard key={event.id} event={event} variant="feed" />
             ))}
             {unavailable > 0 ? (
               <SectionState
@@ -61,5 +61,5 @@ export default function SavedEventsScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  content: { padding: 16, gap: 10 },
+  content: { paddingTop: 12 },
 });

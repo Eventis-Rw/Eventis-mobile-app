@@ -399,7 +399,7 @@ export function NotificationPopupHost() {
                     styles.miniTypeDot,
                     {
                       backgroundColor: message
-                        ? "#0284C7"
+                        ? colors.primary
                         : joined
                           ? "#16A34A"
                           : colors.primary,

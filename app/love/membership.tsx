@@ -4,12 +4,11 @@ import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, BackHandler, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, BackHandler, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 
-import { OrganiserAtmosphere } from "@/components/OrganiserAtmosphere";
+import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
 import { OrganiserFlowHeader } from "@/components/OrganiserFlowHeader";
-import { CoverImageCropper } from "@/components/media/CoverImageCropper";
 import { LoveScreenShell } from "@/components/love/LoveScreenShell";
 import { MembershipBadge } from "@/components/love/MembershipBadge";
 import { Section } from "@/components/love/LoveProfileForm";
@@ -222,17 +221,19 @@ function ManualMembershipCheckout() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [duplicatePayment, setDuplicatePayment] = useState(false);
   const [submission, setSubmission] = useState<ManualPaymentSubmission | null>(null);
-  const [receiptCropSource, setReceiptCropSource] = useState<{
-    uri: string;
-    width: number;
-    height: number;
-  } | null>(null);
 
   useEffect(() => {
-    if (!submitting) return;
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => true);
+    if (!submitting && !confirmModalVisible) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (submitting) return true;
+      if (confirmModalVisible) {
+        setConfirmModalVisible(false);
+        return true;
+      }
+      return false;
+    });
     return () => sub.remove();
-  }, [submitting]);
+  }, [submitting, confirmModalVisible]);
 
   const leave = () => {
     if (from === "create" || !router.canGoBack()) router.replace("/love" as any);
@@ -334,12 +335,24 @@ function ManualMembershipCheckout() {
   };
 
   const chooseFromGallery = async () => {
+    setPhotoError(null);
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.85 });
-      if (!result.canceled && result.assets[0]) {
-        setPhotoError(null);
-        const asset = result.assets[0];
-        setReceiptCropSource({ uri: asset.uri, width: asset.width ?? 0, height: asset.height ?? 0 });
+      if (Platform.OS !== "web") {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted) {
+          setPhotoError("Allow photo library access to select your payment screenshot.");
+          return;
+        }
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 0.85,
+      });
+      if (!result.canceled && result.assets[0]?.uri) {
+        setReceiptUri(result.assets[0].uri);
+        if (Platform.OS !== "web") {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        }
       }
     } catch {
       setPhotoError("We couldn't open your photos. Check photo permissions and try again.");
@@ -347,20 +360,25 @@ function ManualMembershipCheckout() {
   };
 
   const takeCameraPhoto = async () => {
+    setPhotoError(null);
     try {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) {
-        setPhotoError("Allow camera access to photograph your payment screenshot, or choose one from your photos.");
+        setPhotoError("Allow camera access to photograph your payment confirmation, or upload a screenshot instead.");
         return;
       }
-      const result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.85 });
-      if (!result.canceled && result.assets[0]) {
-        setPhotoError(null);
-        const asset = result.assets[0];
-        setReceiptCropSource({ uri: asset.uri, width: asset.width ?? 0, height: asset.height ?? 0 });
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ["images"],
+        quality: 0.85,
+      });
+      if (!result.canceled && result.assets[0]?.uri) {
+        setReceiptUri(result.assets[0].uri);
+        if (Platform.OS !== "web") {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        }
       }
     } catch {
-      setPhotoError("We couldn't open the camera. Try choosing a photo instead.");
+      setPhotoError("We couldn't open the camera. Try uploading a screenshot instead.");
     }
   };
 
@@ -408,7 +426,7 @@ function ManualMembershipCheckout() {
 
     return (
       <View style={[styles.orgRoot, { backgroundColor: palette.canvas }]}>
-        <OrganiserAtmosphere />
+        <LoveAtmosphere variant="hero" />
         <ScrollView
           contentContainerStyle={[
             styles.orgStatusWrap,
@@ -456,7 +474,7 @@ function ManualMembershipCheckout() {
                 <View style={[styles.timelineLine, { backgroundColor: palette.accent }]} />
                 <View style={styles.timelineItem}>
                   <View style={[styles.timelineIconPending, { backgroundColor: palette.accent }]}>
-                    <Ionicons name="time" size={12} color="#000000" />
+                    <Ionicons name="time" size={12} color="#FFFFFF" />
                   </View>
                   <Text style={[styles.timelineTextPending, { color: palette.accent }]}>Reviewing</Text>
                 </View>
@@ -500,7 +518,7 @@ function ManualMembershipCheckout() {
   if (submitError && duplicatePayment) {
     return (
       <View style={[styles.orgRoot, { backgroundColor: palette.canvas }]}>
-        <OrganiserAtmosphere />
+        <LoveAtmosphere variant="hero" />
         <OrganiserFlowHeader title="Membership" step={2} canGoBack={true} onBack={() => router.replace("/love/(tabs)" as any)} />
         <ScrollView contentContainerStyle={[styles.orgStatusWrap, { paddingBottom: insets.bottom + 24 }]}>
           <Animated.View entering={Platform.OS !== "web" ? FadeIn : undefined} style={styles.orgStatus}>
@@ -536,7 +554,7 @@ function ManualMembershipCheckout() {
 
     return (
       <View style={[styles.orgRoot, { backgroundColor: palette.canvas }]}>
-        <OrganiserAtmosphere />
+        <LoveAtmosphere variant="hero" />
         <Stack.Screen options={{ gestureEnabled: !submitting }} />
         <OrganiserFlowHeader title="Pay and continue" step={2} canGoBack={!submitting} onBack={() => setStep("plan")} />
         <ScrollView
@@ -708,23 +726,21 @@ function ManualMembershipCheckout() {
                 marginTop: 10,
               },
             ]}
-            onPress={() => setConfirmModalVisible(true)}
+            onPress={() => {
+              setPhotoError(null);
+              setSubmitError(null);
+              setConfirmModalVisible(true);
+            }}
             accessibilityRole="button"
           >
             <Ionicons name="checkmark-circle-outline" size={20} color="#FFFFFF" />
             <Text style={styles.orgPrimaryBtnText}>I have paid</Text>
           </Pressable>
+        </ScrollView>
 
-          {/* Confirm Payment Modal (brought up by I have paid) */}
-          <Modal
-            visible={confirmModalVisible}
-            transparent
-            animationType="slide"
-            statusBarTranslucent
-            onRequestClose={() => {
-              if (!submitting) setConfirmModalVisible(false);
-            }}
-          >
+        {/* Confirm Payment In-Tree Bottom Sheet (avoids native Modal vs ImagePicker / Camera deadlock on iOS & Android) */}
+        {confirmModalVisible ? (
+          <View style={styles.sheetHost}>
             <Pressable
               style={styles.modalOverlay}
               onPress={() => {
@@ -747,29 +763,35 @@ function ManualMembershipCheckout() {
                 {!receiptUri ? (
                   <>
                     <View style={styles.modalHeader}>
-                      <View style={[styles.modalIconWrap, { backgroundColor: palette.accent + "18" }]}>
-                        <Ionicons name="receipt-outline" size={24} color={palette.accent} />
-                      </View>
+                      <Ionicons name="receipt-outline" size={26} color={palette.accent} />
                       <Text style={[styles.modalTitle, { color: palette.text }]}>Confirm payment</Text>
                       <Text style={[styles.modalSubtitle, { color: palette.muted }]}>
-                        Upload a screenshot or take a photo of your payment confirmation to confirm.
+                        Upload a screenshot or take a photo of your payment confirmation.
                       </Text>
                     </View>
 
                     <View style={styles.modalActionButtons}>
                       <Pressable
-                        style={[styles.modalActionBtn, { backgroundColor: palette.accent }]}
+                        style={({ pressed }) => [
+                          styles.modalActionBtn,
+                          { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 },
+                        ]}
                         onPress={() => void chooseFromGallery()}
                         accessibilityRole="button"
                       >
-                        <Ionicons name="images-outline" size={20} color="#000000" />
+                        <Ionicons name="images-outline" size={20} color="#FFFFFF" />
                         <Text style={styles.modalActionBtnTextDark}>Upload screenshot</Text>
                       </Pressable>
 
                       <Pressable
-                        style={[
+                        style={({ pressed }) => [
                           styles.modalActionBtn,
-                          { backgroundColor: palette.surfaceRaised, borderColor: palette.line, borderWidth: 1 },
+                          {
+                            backgroundColor: palette.surfaceRaised,
+                            borderColor: palette.line,
+                            borderWidth: 1,
+                            opacity: pressed ? 0.82 : 1,
+                          },
                         ]}
                         onPress={() => void takeCameraPhoto()}
                         accessibilityRole="button"
@@ -784,12 +806,12 @@ function ManualMembershipCheckout() {
                     <View style={styles.modalHeader}>
                       <Text style={[styles.modalTitle, { color: palette.text }]}>Confirm payment</Text>
                       <Text style={[styles.modalSubtitle, { color: palette.muted }]}>
-                        Payment screenshot attached. Confirm to submit for verification.
+                        Receipt ready — submit for verification.
                       </Text>
                     </View>
 
                     <View style={styles.modalPreviewWrap}>
-                      <Image source={{ uri: receiptUri }} style={styles.modalPreviewImage} resizeMode="cover" />
+                      <Image source={{ uri: receiptUri }} style={styles.modalPreviewImage} resizeMode="contain" />
                       <Pressable
                         onPress={() => setReceiptUri(undefined)}
                         style={styles.modalRemoveBtn}
@@ -803,11 +825,11 @@ function ManualMembershipCheckout() {
                     <View style={styles.modalConfirmActions}>
                       <Pressable
                         disabled={submitting}
-                        style={[
+                        style={({ pressed }) => [
                           styles.orgPrimaryBtn,
                           {
                             backgroundColor: colors.primary,
-                            opacity: submitting ? 0.6 : 1,
+                            opacity: submitting || pressed ? 0.72 : 1,
                           },
                         ]}
                         onPress={() => void submit()}
@@ -823,14 +845,25 @@ function ManualMembershipCheckout() {
                         )}
                       </Pressable>
 
-                      <Pressable
-                        disabled={submitting}
-                        onPress={() => void chooseFromGallery()}
-                        style={styles.modalRetakeBtn}
-                        accessibilityRole="button"
-                      >
-                        <Text style={[styles.modalRetakeText, { color: palette.accent }]}>Change photo</Text>
-                      </Pressable>
+                      <View style={styles.modalSwapRow}>
+                        <Pressable
+                          disabled={submitting}
+                          onPress={() => void chooseFromGallery()}
+                          style={styles.modalRetakeBtn}
+                          accessibilityRole="button"
+                        >
+                          <Text style={[styles.modalRetakeText, { color: palette.accent }]}>Choose photo</Text>
+                        </Pressable>
+                        <Text style={{ color: palette.muted }}>·</Text>
+                        <Pressable
+                          disabled={submitting}
+                          onPress={() => void takeCameraPhoto()}
+                          style={styles.modalRetakeBtn}
+                          accessibilityRole="button"
+                        >
+                          <Text style={[styles.modalRetakeText, { color: palette.accent }]}>Take photo</Text>
+                        </Pressable>
+                      </View>
                     </View>
                   </>
                 )}
@@ -849,23 +882,8 @@ function ManualMembershipCheckout() {
                 ) : null}
               </Pressable>
             </Pressable>
-          </Modal>
-          <CoverImageCropper
-            visible={!!receiptCropSource}
-            imageUri={receiptCropSource?.uri ?? null}
-            imageWidth={receiptCropSource?.width ?? 0}
-            imageHeight={receiptCropSource?.height ?? 0}
-            aspect={[3, 4]}
-            title="Crop receipt"
-            accentColor={colors.primary}
-            filePrefix="receipt"
-            onCancel={() => setReceiptCropSource(null)}
-            onConfirm={(cropped) => {
-              setReceiptUri(cropped.uri);
-              setReceiptCropSource(null);
-            }}
-          />
-        </ScrollView>
+          </View>
+        ) : null}
       </View>
     );
   }
@@ -873,7 +891,7 @@ function ManualMembershipCheckout() {
   // Step 1: Choose packages (matching organiser Choose access screen)
   return (
     <View style={[styles.orgRoot, { backgroundColor: palette.canvas }]}>
-      <OrganiserAtmosphere />
+      <LoveAtmosphere variant="hero" />
       <OrganiserFlowHeader title="Choose packages" step={1} canGoBack={true} onBack={leave} />
       <ScrollView
         contentContainerStyle={[styles.orgContent, { paddingBottom: insets.bottom + 40 }]}
@@ -1178,8 +1196,8 @@ function DemoMembershipCheckout() {
             </>
           ) : done ? (
             <>
-              <View style={[styles.statusIcon, isPrivate ? styles.goldIcon : { backgroundColor: colors.secondary }]}>
-                <Ionicons name={isPrivate ? "diamond" : "people"} size={30} color={isPrivate ? "#D4A017" : colors.primary} />
+              <View style={[styles.statusIcon, { backgroundColor: "rgba(255, 31, 107, 0.16)" }]}>
+                <Ionicons name={isPrivate ? "diamond" : "people"} size={30} color={colors.primary} />
               </View>
               <Text style={[styles.statusTitle, { color: colors.foreground }]}>Welcome to {TYPE_LABEL[type]}</Text>
               <MembershipBadge type={accountType} />
@@ -1276,7 +1294,7 @@ function DemoMembershipCheckout() {
         </View>
       </Section>
 
-      <View style={[styles.plan, { backgroundColor: colors.card, borderColor: type === "private" ? "#D4A017" : colors.border }]}>
+      <View style={[styles.plan, { backgroundColor: colors.card, borderColor: type === "private" ? colors.primary : colors.border }]}>
         <MembershipBadge type={type} />
         <Text style={[styles.price, { color: colors.foreground }]}>
           {price}
@@ -1450,8 +1468,8 @@ const styles = StyleSheet.create({
   gridPriceNumber: { fontSize: 22, fontFamily: "Inter_700Bold", letterSpacing: -0.5 },
   gridPricePeriod: { fontSize: 11.5, fontFamily: "Inter_400Regular" },
 
-  heroBadgePill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, alignItems: "center", justifyContent: "center" },
-  heroBadgeText: { fontSize: 9.5, fontFamily: "Inter_800ExtraBold", color: "#000000", letterSpacing: 0.4, textTransform: "uppercase" },
+  heroBadgePill: { paddingHorizontal: 9, paddingVertical: 3.5, borderRadius: 999, alignItems: "center", justifyContent: "center" },
+  heroBadgeText: { fontSize: 9.5, fontFamily: "Inter_800ExtraBold", color: "#FFFFFF", letterSpacing: 0.5, textTransform: "uppercase" },
   subBadgePill: { paddingHorizontal: 7, paddingVertical: 2.5, borderRadius: 5, borderWidth: 1 },
   subBadgeText: { fontSize: 9.5, fontFamily: "Inter_600SemiBold", letterSpacing: 0.3 },
   premiumRadio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, alignItems: "center", justifyContent: "center" },
@@ -1489,8 +1507,8 @@ const styles = StyleSheet.create({
   copiedAlertPill: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, borderWidth: 1, marginTop: -4 },
   copiedAlertText: { fontSize: 12.5, fontFamily: "Inter_600SemiBold", flex: 1 },
 
-  dialPayBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", minHeight: 52, paddingHorizontal: 20, borderRadius: 26, gap: 10, marginTop: 2 },
-  dialPayBtnText: { fontSize: 15, fontFamily: "Inter_700Bold", color: "#000000" },
+  dialPayBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", minHeight: 54, paddingHorizontal: 20, borderRadius: 999, gap: 10, marginTop: 2 },
+  dialPayBtnText: { fontSize: 15, fontFamily: "Inter_700Bold", color: "#FFFFFF" },
 
   nbNoticeCard: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 6, marginTop: 2 },
   nbHeaderRow: { flexDirection: "row", alignItems: "center", gap: 6 },
@@ -1500,8 +1518,9 @@ const styles = StyleSheet.create({
   orgPrimaryBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", minHeight: 52, paddingHorizontal: 20, borderRadius: 26, gap: 10, overflow: "hidden" },
   orgPrimaryBtnText: { flexShrink: 1, textAlign: "center", fontSize: 15, fontFamily: "Inter_700Bold", color: "#FFFFFF" },
 
-  modalOverlay: { flex: 1, backgroundColor: "rgba(0, 0, 0, 0.6)", justifyContent: "flex-end" },
-  confirmModalCard: { borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, paddingHorizontal: 20, paddingTop: 12, gap: 14 },
+  sheetHost: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 50 },
+  modalOverlay: { flex: 1, backgroundColor: "rgba(0, 0, 0, 0.68)", justifyContent: "flex-end" },
+  confirmModalCard: { borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderBottomWidth: 0, paddingHorizontal: 20, paddingTop: 12, gap: 14 },
   modalHandle: { width: 36, height: 4, borderRadius: 2, backgroundColor: "rgba(150,150,150,0.35)", alignSelf: "center", marginBottom: 6 },
   modalHeader: { alignItems: "center", gap: 6, paddingVertical: 6 },
   modalIconWrap: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", marginBottom: 4 },
@@ -1509,12 +1528,13 @@ const styles = StyleSheet.create({
   modalSubtitle: { fontSize: 13, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 18, paddingHorizontal: 16 },
   modalActionButtons: { gap: 10, marginTop: 4 },
   modalActionBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", minHeight: 52, borderRadius: 26, gap: 10 },
-  modalActionBtnTextDark: { fontSize: 15, fontFamily: "Inter_700Bold", color: "#000000" },
+  modalActionBtnTextDark: { fontSize: 15, fontFamily: "Inter_700Bold", color: "#FFFFFF" },
   modalActionBtnText: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
-  modalPreviewWrap: { width: "100%", height: 180, borderRadius: 14, overflow: "hidden", position: "relative", marginVertical: 4 },
+  modalPreviewWrap: { width: "100%", height: 220, borderRadius: 16, overflow: "hidden", position: "relative", marginVertical: 4, backgroundColor: "#0B0C12", borderWidth: 1, borderColor: "rgba(255,255,255,0.10)" },
   modalPreviewImage: { width: "100%", height: "100%" },
   modalRemoveBtn: { position: "absolute", top: 8, right: 8, backgroundColor: "#FFFFFF", borderRadius: 13 },
   modalConfirmActions: { gap: 10 },
+  modalSwapRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 14 },
   modalRetakeBtn: { alignItems: "center", paddingVertical: 8 },
   modalRetakeText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
   modalCancelBtn: { alignItems: "center", paddingVertical: 8 },

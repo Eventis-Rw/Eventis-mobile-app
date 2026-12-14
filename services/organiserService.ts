@@ -1,5 +1,5 @@
 import { appendLocalFile } from "@/utils/formDataFile";
-import { api, ApiError } from "@/utils/apiClient";
+import { API_BASE, api, ApiError } from "@/utils/apiClient";
 
 /**
  * Organiser onboarding: subscription + organisation setup.
@@ -88,12 +88,57 @@ export interface Organisation {
   verificationStatus?: "verified" | "pending" | "rejected";
 }
 
-function normalizeOrganisation(value: Organisation & { logoKey?: string; verificationStatus?: string }): Organisation {
+function resolveOrganisationLogoUrl(raw?: string | null): string | undefined {
+  if (!raw || typeof raw !== "string") return undefined;
+  const value = raw.trim();
+  if (!value) return undefined;
+  if (/^(https?:|file:|content:|data:|blob:)/i.test(value)) return value;
+  if (value.startsWith("//")) return `https:${value}`;
+  const base = typeof API_BASE === "string" ? API_BASE.replace(/\/$/, "") : "";
+  if (value.startsWith("/")) return base ? `${base}${value}` : value;
+  if (base && (value.includes("/") || /\.(jpe?g|png|webp|gif|avif|heic|bmp)(\?|$)/i.test(value))) {
+    return `${base}/${value.replace(/^\/+/, "")}`;
+  }
+  return undefined;
+}
+
+type RawOrganisation = Organisation & {
+  logoKey?: string | null;
+  logo_key?: string | null;
+  logo_url?: string | null;
+  avatarUrl?: string | null;
+  avatar_url?: string | null;
+  imageUrl?: string | null;
+  image_url?: string | null;
+  logo?: { url?: string | null } | null;
+  verificationStatus?: string;
+};
+
+function normalizeOrganisation(value: RawOrganisation): Organisation {
   if (!value?.id) throw new Error("The organisation response is incomplete. Please reload your organisations.");
   const verificationStatus = value.verificationStatus?.toLowerCase();
+  const candidates = [
+    value.logoUrl,
+    value.logo_url,
+    value.logo?.url,
+    value.logoKey,
+    value.logo_key,
+    value.avatarUrl,
+    value.avatar_url,
+    value.imageUrl,
+    value.image_url,
+  ];
+  let logoUrl: string | undefined;
+  for (const candidate of candidates) {
+    const resolved = resolveOrganisationLogoUrl(candidate);
+    if (resolved) {
+      logoUrl = resolved;
+      break;
+    }
+  }
   return {
     ...value,
-    logoUrl: value.logoUrl ?? (value.logoKey?.startsWith("http") ? value.logoKey : undefined),
+    logoUrl,
     verificationStatus: verificationStatus === "verified" || verificationStatus === "pending" || verificationStatus === "rejected"
       ? verificationStatus : undefined,
   };
@@ -319,9 +364,10 @@ async function organisationBody(input: OrganisationInput, current?: Organisation
   const form = new FormData();
   form.append("purpose", "ORG_LOGO");
   await appendLocalFile(form, "file", logoUri, "logo.jpg", "image/jpeg");
-  const upload = await api.postForm<{ url: string | null }>("/api/v1/uploads", form);
-  if (!upload.url) throw new Error("Your logo could not be uploaded. Please try again.");
-  return { ...fields, logoKey: upload.url };
+  const upload = await api.postForm<{ url?: string | null; publicUrl?: string | null; key?: string | null }>("/api/v1/uploads", form);
+  const uploadedUrl = resolveOrganisationLogoUrl(upload?.url ?? upload?.publicUrl ?? upload?.key);
+  if (!uploadedUrl) throw new Error("Your logo could not be uploaded. Please try again.");
+  return { ...fields, logoKey: uploadedUrl };
 }
 
 export async function createOrganisation(

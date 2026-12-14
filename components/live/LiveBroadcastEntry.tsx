@@ -402,7 +402,7 @@ export function LiveBroadcastEntry({
                 />
               ) : (
                 <LinearGradient
-                  colors={["#1E1138", "#0A0914", "#15102A"]}
+                  colors={["#211A0C", "#0F0F13", "#08080A"]}
                   style={entry.voiceCanvas}
                 >
                   <View style={entry.voiceHaloOuter}>
@@ -412,7 +412,7 @@ export function LiveBroadcastEntry({
                   </View>
                   <Text style={entry.voiceName}>{person.name}</Text>
                   <View style={entry.voiceWaveRow}>
-                    <BootstrapIcon name="soundwave" size={32} color="#FF3B5C" />
+                    <BootstrapIcon name="soundwave" size={32} color="#F5B82E" />
                   </View>
                   <Text style={entry.voiceHint}>
                     Voice Stage · Camera is off. Voice is live when you start.
@@ -545,7 +545,7 @@ export function LiveBroadcastEntry({
               }}
             >
               <View style={{ alignItems: "center", gap: 12 }}>
-                <BootstrapIcon name="broadcast" size={44} color="#FF2D55" />
+                <BootstrapIcon name="broadcast" size={44} color="#F5B82E" />
                 <Text style={s.title}>
                   {queue.ready ? "Your stage is ready!" : `Position #${queue.position} in line`}
                 </Text>
@@ -636,7 +636,7 @@ export function LiveBroadcastEntry({
                       <BootstrapIcon
                         name={chatEnabled ? "chat-dots-fill" : "chat-dots"}
                         size={15}
-                        color={chatEnabled ? "#38BDF8" : "#A5A2B8"}
+                        color={chatEnabled ? "#F5B82E" : "#A5A2B8"}
                       />
                       <Text
                         style={[
@@ -663,7 +663,7 @@ export function LiveBroadcastEntry({
                         <BootstrapIcon
                           name="magic"
                           size={15}
-                          color={beautyActive ? "#FF007A" : "#FFFFFF"}
+                          color={beautyActive ? "#F5B82E" : "#FFFFFF"}
                         />
                         <Text
                           style={[
@@ -752,15 +752,15 @@ export function LiveBroadcastEntry({
                     ]}
                   >
                     <LinearGradient
-                      colors={["#FF1358", "#FF5722"]}
+                      colors={["#FDE047", "#F5B82E"]}
                       start={{ x: 0, y: 0 }}
                       end={{ x: 1, y: 0 }}
                       style={entry.goLiveGradient}
                     >
                       {busy ? (
-                        <ActivityIndicator color="#FFF" />
+                        <ActivityIndicator color="#141108" />
                       ) : (
-                        <BootstrapIcon name="broadcast" size={24} color="#FFF" />
+                        <BootstrapIcon name="broadcast" size={22} color="#141108" />
                       )}
                       <Text style={entry.goLiveText}>
                         {busy ? "Connecting…" : "Go LIVE"}
@@ -781,11 +781,11 @@ export function LiveBroadcastEntry({
               style={entry.countdownOverlay}
             >
               <LinearGradient
-                colors={["rgba(10, 8, 20, 0.8)", "rgba(10, 8, 20, 0.95)"]}
+                colors={["rgba(8, 8, 10, 0.84)", "rgba(8, 8, 10, 0.96)"]}
                 style={StyleSheet.absoluteFill}
               />
               <View style={entry.countdownPill}>
-                <BootstrapIcon name="broadcast" size={30} color="#FF1358" />
+                <BootstrapIcon name="broadcast" size={30} color="#F5B82E" />
                 <Text style={entry.countdownNumber}>{countdown || ""}</Text>
                 <Text style={entry.countdownSub}>Going Live · Tap anywhere to cancel</Text>
               </View>
@@ -827,7 +827,7 @@ export function LiveBroadcastEntry({
                     <BootstrapIcon
                       name="calendar-event"
                       size={20}
-                      color={eventId === e.id ? "#38BDF8" : "#9B97AD"}
+                      color={eventId === e.id ? "#F5B82E" : "#9B97AD"}
                     />
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text numberOfLines={1} style={entry.eventTitle}>
@@ -838,7 +838,7 @@ export function LiveBroadcastEntry({
                       </Text>
                     </View>
                     {eventId === e.id ? (
-                      <BootstrapIcon name="check-circle-fill" size={20} color="#38BDF8" />
+                      <BootstrapIcon name="check-circle-fill" size={20} color="#F5B82E" />
                     ) : null}
                   </Pressable>
                 ))
@@ -914,7 +914,7 @@ export function LiveBroadcastEntry({
                 </View>
 
                 <View style={entry.guidelineRow}>
-                  <BootstrapIcon name="people-fill" size={20} color="#38BDF8" />
+                  <BootstrapIcon name="people-fill" size={20} color="#F5B82E" />
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text style={entry.guidelineTitle}>Co-Hosting with Guests</Text>
                     <Text style={entry.guidelineBody}>
@@ -1159,7 +1159,7 @@ function ConnectedBroadcast({
 const entry = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#080712",
+    backgroundColor: "#08080A",
   },
   topShade: {
     position: "absolute",
@@ -1178,18 +1178,18 @@ const entry = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 21,
-    backgroundColor: "rgba(16, 16, 28, 0.65)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.16)",
+    backgroundColor: "rgba(21, 21, 25, 0.72)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
   headerModeSwitch: {
     flexDirection: "row",
-    backgroundColor: "rgba(16, 16, 28, 0.7)",
+    backgroundColor: "rgba(21, 21, 25, 0.76)",
     borderRadius: 22,
     padding: 3,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: "rgba(255, 255, 255, 0.14)",
   },
   headerModeTab: {
@@ -1253,14 +1253,14 @@ const entry = StyleSheet.create({
   voiceHaloOuter: {
     padding: 16,
     borderRadius: 120,
-    backgroundColor: "rgba(255, 45, 85, 0.08)",
+    backgroundColor: "rgba(245, 184, 46, 0.08)",
     borderWidth: 1,
-    borderColor: "rgba(255, 45, 85, 0.2)",
+    borderColor: "rgba(245, 184, 46, 0.24)",
   },
   voiceHaloInner: {
     padding: 8,
     borderRadius: 100,
-    backgroundColor: "rgba(255, 45, 85, 0.15)",
+    backgroundColor: "rgba(245, 184, 46, 0.14)",
   },
   voiceName: {
     color: "#FFFFFF",
@@ -1300,16 +1300,16 @@ const entry = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 9,
     borderRadius: 20,
-    backgroundColor: "rgba(16, 16, 28, 0.65)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.16)",
+    backgroundColor: "rgba(21, 21, 25, 0.72)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.14)",
   },
   pillToolActive: {
-    backgroundColor: "rgba(255, 255, 255, 0.22)",
-    borderColor: "rgba(255, 255, 255, 0.35)",
+    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    borderColor: "rgba(245, 184, 46, 0.36)",
   },
   pillToolText: {
-    color: "#C4C1D4",
+    color: "#D4D4D8",
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1320,25 +1320,25 @@ const entry = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: "rgba(255, 45, 85, 0.15)",
+    backgroundColor: "rgba(255, 93, 108, 0.14)",
     padding: 10,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "rgba(255, 45, 85, 0.3)",
+    borderColor: "rgba(255, 93, 108, 0.28)",
   },
   errorBannerText: {
-    color: "#FFA0B4",
+    color: "#FCA5A5",
     fontSize: 12,
     fontFamily: "Inter_500Medium",
     flex: 1,
   },
   goLiveBtn: {
-    borderRadius: 32,
+    borderRadius: 999,
     overflow: "hidden",
-    shadowColor: "#FF1358",
+    shadowColor: "#F5B82E",
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.5,
-    shadowRadius: 20,
+    shadowOpacity: 0.34,
+    shadowRadius: 18,
     elevation: 8,
   },
   goLiveGradient: {
@@ -1349,10 +1349,10 @@ const entry = StyleSheet.create({
     paddingVertical: 16,
   },
   goLiveText: {
-    color: "#FFFFFF",
-    fontSize: 17,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: 0.4,
+    color: "#141108",
+    fontSize: 16.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.2,
   },
   countdownOverlay: {
     position: "absolute",
@@ -1390,8 +1390,8 @@ const entry = StyleSheet.create({
     backgroundColor: "rgba(255, 255, 255, 0.06)",
   },
   eventCardActive: {
-    borderColor: "#38BDF8",
-    backgroundColor: "rgba(56, 189, 248, 0.12)",
+    borderColor: "#F5B82E",
+    backgroundColor: "rgba(245, 184, 46, 0.12)",
   },
   eventTitle: {
     color: "#FFFFFF",
@@ -1449,13 +1449,11 @@ const entry = StyleSheet.create({
     alignSelf: "flex-start",
     paddingHorizontal: 16,
     paddingVertical: 9,
-    borderRadius: 20,
-    backgroundColor: "rgba(255, 255, 255, 0.16)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.25)",
+    borderRadius: 999,
+    backgroundColor: "#F5B82E",
   },
   accessBtnText: {
-    color: "#FFFFFF",
+    color: "#141108",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },

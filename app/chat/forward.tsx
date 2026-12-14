@@ -455,7 +455,7 @@ export default function ForwardMessageScreen() {
                           },
                         ]}
                       >
-                        <Ionicons name="checkmark" size={11} color="#FFFFFF" />
+                        <Ionicons name="checkmark" size={11} color={colors.primaryForeground} />
                       </View>
                     ) : null}
                   </View>
@@ -556,13 +556,13 @@ export default function ForwardMessageScreen() {
               ]}
             >
               {sending ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color={colors.primaryForeground} />
               ) : (
                 <>
-                  <Text style={styles.sendBtnText}>
+                  <Text style={[styles.sendBtnText, { color: colors.primaryForeground }]}>
                     Send ({selectedKeys.length})
                   </Text>
-                  <Ionicons name="send" size={15} color="#FFFFFF" />
+                  <Ionicons name="send" size={15} color={colors.primaryForeground} />
                 </>
               )}
             </Pressable>

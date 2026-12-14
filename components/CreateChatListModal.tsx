@@ -1,5 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
+import { LinearGradient } from "expo-linear-gradient";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -16,7 +18,11 @@ import {
   View,
 } from "react-native";
 
-import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
+import {
+  BlurredSheetModal,
+  BlurredSheetSurface,
+  useAppBlurTarget,
+} from "@/components/BlurredSheet";
 import { ChatDatePicker } from "@/components/ChatDatePicker";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -101,21 +107,21 @@ const CATEGORIES: Array<{
   {
     id: "contribution",
     label: "Contribution",
-    hint: "Collect funds",
+    hint: "Collect one-time funds from members",
     accent: "#16A34A",
     icon: "cash-outline",
   },
   {
     id: "ikibina",
     label: "Group Savings",
-    hint: "Recurring pool",
+    hint: "Recurring group savings pool (Ikibina)",
     accent: "#2563EB",
     icon: "repeat-outline",
   },
   {
     id: "attendance",
     label: "Attendance",
-    hint: "Who attends",
+    hint: "Track who is attending your event",
     accent: "#0D9488",
     icon: "people-outline",
   },
@@ -137,6 +143,59 @@ export interface CreateChatListModalProps {
   ) => Promise<void>;
 }
 
+function MemberChipAvatar({
+  uri,
+  initials,
+  active,
+  primaryColor,
+  primaryInk,
+  secondaryColor,
+  foregroundColor,
+}: {
+  uri?: string;
+  initials: string;
+  active: boolean;
+  primaryColor: string;
+  primaryInk: string;
+  secondaryColor: string;
+  foregroundColor: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [uri]);
+
+  if (uri && !failed) {
+    return (
+      <Image
+        source={{ uri }}
+        resizeMode="cover"
+        onError={() => setFailed(true)}
+        style={styles.memberAvatar}
+      />
+    );
+  }
+
+  return (
+    <View
+      style={[
+        styles.memberAvatarFallback,
+        { backgroundColor: active ? primaryColor : secondaryColor },
+      ]}
+    >
+      <Text
+        style={[
+          styles.memberInitials,
+          { color: active ? primaryInk : foregroundColor },
+        ]}
+      >
+        {initials}
+      </Text>
+    </View>
+  );
+}
+
 /**
  * Polished bottom sheet for creating or editing Contribution, Group Savings,
  * and Attendance collaborative lists right inside the chat.
@@ -155,12 +214,27 @@ export function CreateChatListModal({
 }: CreateChatListModalProps) {
   const colors = useChatColors();
   const insets = useAppSafeAreaInsets();
+  const blurTarget = useAppBlurTarget();
   const isEditing = Boolean(editingList);
-  const placeholderColor = colors.isDark
-    ? "rgba(161, 161, 170, 0.42)"
+  const isDark = colors.isDark;
+  const primaryInk = colors.primaryForeground;
+  const positiveInk = isDark ? "#4ADE80" : "#15803D";
+  const positiveSoftBg = isDark
+    ? "rgba(34, 197, 94, 0.18)"
+    : "rgba(22, 163, 74, 0.14)";
+  const negativeInk = isDark ? "#FCA5A5" : "#DC2626";
+  const negativeSoftBg = isDark
+    ? "rgba(248, 113, 113, 0.18)"
+    : "rgba(220, 38, 38, 0.12)";
+  const warningInk = isDark ? "#FCD34D" : "#B45309";
+  const warningSoftBg = isDark
+    ? "rgba(245, 184, 46, 0.18)"
+    : "rgba(245, 158, 11, 0.16)";
+  const placeholderColor = isDark
+    ? "rgba(161, 161, 170, 0.46)"
     : "rgba(100, 116, 139, 0.44)";
 
-  const [category, setCategory] = useState<ModalCategory>("contribution");
+  const [category, setCategory] = useState<ModalCategory | null>(null);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [currency, setCurrency] = useState<string>("RWF");
@@ -378,7 +452,7 @@ export function CreateChatListModal({
       return;
     }
 
-    setCategory("contribution");
+    setCategory(null);
     setTitle("");
     setDescription("");
     setEventDate(addDaysIsoDate(1));
@@ -416,8 +490,9 @@ export function CreateChatListModal({
   const isContribution = category === "contribution";
   const isSavings = category === "ikibina";
   const isAttendance = category === "attendance";
-  const activeMeta =
-    CATEGORIES.find((c) => c.id === category) ?? CATEGORIES[0];
+  const activeMeta = category
+    ? CATEGORIES.find((c) => c.id === category) ?? null
+    : null;
 
   const parsedSavingsAmount = amountPerMember.trim()
     ? Math.round(Number(amountPerMember.replace(/[^\d]/g, "")))
@@ -444,6 +519,7 @@ export function CreateChatListModal({
   ]);
 
   const canSubmit =
+    Boolean(category) &&
     title.trim().length >= 2 &&
     (!isSavings ||
       (Number.isFinite(parsedSavingsAmount) && parsedSavingsAmount > 0)) &&
@@ -488,7 +564,7 @@ export function CreateChatListModal({
   };
 
   const handleSubmit = async () => {
-    if (!canSubmit) return;
+    if (!canSubmit || !category) return;
     setError("");
     if (isSavings && !parseIsoDate(startDate)) {
       setError("Enter a valid start date (YYYY-MM-DD).");
@@ -690,13 +766,7 @@ export function CreateChatListModal({
     }
   };
 
-  const submitLabel = isEditing
-    ? "Save changes"
-    : isContribution
-      ? "Post Contribution list"
-      : isSavings
-        ? "Create Group Savings"
-        : "Create Attendance list";
+  const submitLabel = isEditing ? "Save Changes" : "Publish List";
 
   return (
     <BlurredSheetModal
@@ -710,8 +780,27 @@ export function CreateChatListModal({
         behavior="padding"
         automaticOffset={Platform.OS !== "web"}
       >
+        {/* Frosted dark backdrop so underlying chat composer blurs cleanly away */}
+        {Platform.OS === "ios" ? (
+          <BlurView
+            intensity={28}
+            tint="dark"
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
+        ) : Platform.OS === "android" && blurTarget ? (
+          <BlurView
+            intensity={26}
+            blurTarget={blurTarget}
+            blurMethod="dimezisBlurView"
+            blurReductionFactor={3}
+            tint="dark"
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
+        ) : null}
         <Pressable
-          style={StyleSheet.absoluteFill}
+          style={[StyleSheet.absoluteFill, styles.backdropScrim]}
           onPress={onClose}
           accessibilityLabel="Close"
         />
@@ -721,7 +810,9 @@ export function CreateChatListModal({
           {/* Clean Header (No icon, no subheading) */}
           <View style={styles.header}>
             <Text style={[styles.title, { color: colors.foreground }]}>
-              {isEditing ? `${activeMeta.label} settings` : "New list"}
+              {isEditing
+                ? `${activeMeta?.label ?? "List"} settings`
+                : "New list"}
             </Text>
             <Pressable
               onPress={onClose}
@@ -744,13 +835,44 @@ export function CreateChatListModal({
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.body}
           >
-            {/* Enhanced 3-Category Selector */}
+            {/* 1-Tap Segmented Option Bar for List Type (unselected by default) */}
             {!isEditing ? (
               <View style={styles.fieldGroup}>
-                <Text style={[styles.label, { color: colors.mutedForeground }]}>
-                  List type
-                </Text>
-                <View style={styles.categoryGrid}>
+                <View style={styles.typeLabelRow}>
+                  <Text style={[styles.label, { color: colors.mutedForeground }]}>
+                    List type
+                  </Text>
+                  {!category ? (
+                    <View
+                      style={[
+                        styles.selectRequiredPill,
+                        { backgroundColor: `${colors.primary}20` },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.selectRequiredText,
+                          { color: colors.primary },
+                        ]}
+                      >
+                        Select one
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+                <View
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel="List type"
+                  style={[
+                    styles.typeSegmentTrack,
+                    {
+                      backgroundColor: colors.background,
+                      borderColor: !category
+                        ? "rgba(245, 184, 46, 0.42)"
+                        : colors.border,
+                    },
+                  ]}
+                >
                   {CATEGORIES.map((cat) => {
                     const active = category === cat.id;
                     return (
@@ -771,72 +893,96 @@ export function CreateChatListModal({
                           }
                         }}
                         style={({ pressed }) => [
-                          styles.catTile,
-                          {
-                            backgroundColor: active
-                              ? `${cat.accent}12`
-                              : colors.background,
-                            borderColor: active ? cat.accent : colors.border,
-                            borderWidth: active ? 1.75 : 1,
-                            transform: [{ scale: pressed ? 0.97 : 1 }],
+                          styles.typeSegmentPill,
+                          active && {
+                            backgroundColor: colors.primary,
                           },
-                          active && styles.catTileActive,
+                          pressed && !active && { opacity: 0.72 },
                         ]}
                       >
-                        {active ? (
-                          <View style={styles.catCheckWrap}>
-                            <Ionicons
-                              name="checkmark-circle"
-                              size={16}
-                              color={cat.accent}
-                            />
-                          </View>
-                        ) : null}
-                        <View
-                          style={[
-                            styles.catIconCircle,
-                            {
-                              backgroundColor: active
-                                ? cat.accent
-                                : `${cat.accent}16`,
-                            },
-                          ]}
-                        >
-                          <Ionicons
-                            name={cat.icon}
-                            size={18}
-                            color={active ? "#FFFFFF" : cat.accent}
-                          />
-                        </View>
                         <Text
-                          style={[
-                            styles.catLabel,
-                            {
-                              color: active ? cat.accent : colors.foreground,
-                            },
-                          ]}
                           numberOfLines={1}
                           adjustsFontSizeToFit
-                          minimumFontScale={0.86}
+                          minimumFontScale={0.85}
+                          style={[
+                            styles.typeSegmentText,
+                            {
+                              color: active
+                                ? colors.primaryForeground
+                                : !category
+                                  ? colors.foreground
+                                  : colors.mutedForeground,
+                              fontFamily: active
+                                ? "Inter_700Bold"
+                                : "Inter_600SemiBold",
+                            },
+                          ]}
                         >
                           {cat.label}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.catHint,
-                            { color: colors.mutedForeground },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {cat.hint}
                         </Text>
                       </Pressable>
                     );
                   })}
                 </View>
+                {activeMeta ? (
+                  <View style={styles.typeHintRow}>
+                    <Ionicons
+                      name={activeMeta.icon}
+                      size={13}
+                      color={colors.primary}
+                    />
+                    <Text
+                      style={[
+                        styles.typeHintText,
+                        { color: colors.mutedForeground },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {activeMeta.hint}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
             ) : null}
 
+            {!category ? (
+              <View
+                style={[
+                  styles.chooseTypeCard,
+                  {
+                    backgroundColor: "rgba(245, 184, 46, 0.06)",
+                    borderColor: "rgba(245, 184, 46, 0.22)",
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.chooseTypeIconWrap,
+                    { backgroundColor: "rgba(245, 184, 46, 0.14)" },
+                  ]}
+                >
+                  <Ionicons
+                    name="options-outline"
+                    size={20}
+                    color={colors.primary}
+                  />
+                </View>
+                <Text
+                  style={[styles.chooseTypeTitle, { color: colors.foreground }]}
+                >
+                  Choose a list type above
+                </Text>
+                <Text
+                  style={[
+                    styles.chooseTypeBody,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  Select Contribution, Group Savings, or Attendance to set up your list.
+                </Text>
+              </View>
+            ) : (
+              <>
             {/* Title Field */}
             <View style={styles.fieldGroup}>
               <Text style={[styles.label, { color: colors.mutedForeground }]}>
@@ -966,7 +1112,7 @@ export function CreateChatListModal({
                                   styles.weekdayChipText,
                                   {
                                     color: active
-                                      ? "#FFFFFF"
+                                      ? primaryInk
                                       : colors.foreground,
                                   },
                                 ]}
@@ -1015,7 +1161,7 @@ export function CreateChatListModal({
                                   styles.weekdayChipText,
                                   {
                                     color: active
-                                      ? "#FFFFFF"
+                                      ? primaryInk
                                       : colors.foreground,
                                   },
                                 ]}
@@ -1050,7 +1196,7 @@ export function CreateChatListModal({
                                   styles.weekdayChipText,
                                   {
                                     color: active
-                                      ? "#FFFFFF"
+                                      ? primaryInk
                                       : colors.foreground,
                                   },
                                 ]}
@@ -1504,7 +1650,7 @@ export function CreateChatListModal({
                               { backgroundColor: colors.primary },
                             ]}
                           >
-                            <Ionicons name="add" size={15} color="#FFFFFF" />
+                            <Ionicons name="add" size={15} color={primaryInk} />
                           </Pressable>
                         </View>
                       </View>
@@ -1547,8 +1693,8 @@ export function CreateChatListModal({
                             {
                               backgroundColor:
                                 myStatus === "paid"
-                                  ? "rgba(22, 163, 74, 0.16)"
-                                  : "rgba(245, 158, 11, 0.16)",
+                                  ? positiveSoftBg
+                                  : warningSoftBg,
                             },
                           ]}
                         >
@@ -1560,7 +1706,7 @@ export function CreateChatListModal({
                             }
                             size={15}
                             color={
-                              myStatus === "paid" ? "#15803D" : "#B45309"
+                              myStatus === "paid" ? positiveInk : warningInk
                             }
                           />
                           <Text
@@ -1568,7 +1714,9 @@ export function CreateChatListModal({
                               styles.statusToggleText,
                               {
                                 color:
-                                  myStatus === "paid" ? "#15803D" : "#B45309",
+                                  myStatus === "paid"
+                                    ? positiveInk
+                                    : warningInk,
                               },
                             ]}
                           >
@@ -1586,13 +1734,15 @@ export function CreateChatListModal({
                               id: "paid" as const,
                               label: "Present",
                               icon: "checkmark-circle" as const,
-                              color: "#15803D",
+                              color: positiveInk,
+                              bg: positiveSoftBg,
                             },
                             {
                               id: "declined" as const,
                               label: "Absent",
                               icon: "close-circle" as const,
-                              color: "#DC2626",
+                              color: negativeInk,
+                              bg: negativeSoftBg,
                             },
                           ]
                         ).map((opt) => {
@@ -1605,7 +1755,7 @@ export function CreateChatListModal({
                                 styles.attendancePill,
                                 {
                                   backgroundColor: active
-                                    ? `${opt.color}18`
+                                    ? opt.bg
                                     : colors.card,
                                   borderColor: active
                                     ? opt.color
@@ -1692,8 +1842,12 @@ export function CreateChatListModal({
                         },
                       ]}
                     >
-                      <Ionicons name="add" size={16} color="#FFFFFF" />
-                      <Text style={styles.manualAddBtnText}>Add</Text>
+                      <Ionicons name="add" size={16} color={primaryInk} />
+                      <Text
+                        style={[styles.manualAddBtnText, { color: primaryInk }]}
+                      >
+                        Add
+                      </Text>
                     </Pressable>
                   </View>
 
@@ -1736,36 +1890,15 @@ export function CreateChatListModal({
                               },
                             ]}
                           >
-                            {member.avatarUrl ? (
-                              <Image
-                                source={{ uri: member.avatarUrl }}
-                                style={styles.memberAvatar}
-                              />
-                            ) : (
-                              <View
-                                style={[
-                                  styles.memberAvatarFallback,
-                                  {
-                                    backgroundColor: active
-                                      ? colors.primary
-                                      : colors.secondary,
-                                  },
-                                ]}
-                              >
-                                <Text
-                                  style={[
-                                    styles.memberInitials,
-                                    {
-                                      color: active
-                                        ? "#FFFFFF"
-                                        : colors.foreground,
-                                    },
-                                  ]}
-                                >
-                                  {initials}
-                                </Text>
-                              </View>
-                            )}
+                            <MemberChipAvatar
+                              uri={member.avatarUrl}
+                              initials={initials}
+                              active={active}
+                              primaryColor={colors.primary}
+                              primaryInk={primaryInk}
+                              secondaryColor={colors.secondary}
+                              foregroundColor={colors.foreground}
+                            />
                             <Text
                               style={[
                                 styles.memberChipName,
@@ -1885,7 +2018,7 @@ export function CreateChatListModal({
                                     <Ionicons
                                       name="add"
                                       size={14}
-                                      color="#FFFFFF"
+                                      color={primaryInk}
                                     />
                                   </Pressable>
                                 </View>
@@ -2007,7 +2140,7 @@ export function CreateChatListModal({
                                   <Ionicons
                                     name="add"
                                     size={14}
-                                    color="#FFFFFF"
+                                    color={primaryInk}
                                   />
                                 </Pressable>
                               </View>
@@ -2104,7 +2237,7 @@ export function CreateChatListModal({
                     backgroundColor: colors.secondary,
                     borderColor:
                       !paymentValidation.valid && accountNumber.trim().length > 0
-                        ? "#DC2626"
+                        ? negativeInk
                         : colors.border,
                   },
                 ]}
@@ -2140,8 +2273,8 @@ export function CreateChatListModal({
                           styles.requiredBadge,
                           {
                             backgroundColor: paymentValidation.valid
-                              ? "rgba(22, 163, 74, 0.14)"
-                              : "rgba(220, 38, 38, 0.12)",
+                              ? positiveSoftBg
+                              : negativeSoftBg,
                           },
                         ]}
                       >
@@ -2150,8 +2283,8 @@ export function CreateChatListModal({
                             styles.requiredBadgeText,
                             {
                               color: paymentValidation.valid
-                                ? "#15803D"
-                                : "#DC2626",
+                                ? positiveInk
+                                : negativeInk,
                             },
                           ]}
                         >
@@ -2209,7 +2342,7 @@ export function CreateChatListModal({
                                 styles.segmentPillText,
                                 {
                                   color: active
-                                    ? "#FFFFFF"
+                                    ? primaryInk
                                     : colors.mutedForeground,
                                 },
                               ]}
@@ -2467,14 +2600,16 @@ export function CreateChatListModal({
                           borderColor:
                             accountNumber.trim().length > 0 &&
                             !paymentValidation.valid
-                              ? "#DC2626"
+                              ? negativeInk
                               : colors.border,
                         },
                       ]}
                     />
                     {accountNumber.trim().length > 0 &&
                     !paymentValidation.valid ? (
-                      <Text style={styles.fieldErrorHint}>
+                      <Text
+                        style={[styles.fieldErrorHint, { color: negativeInk }]}
+                      >
                         {paymentValidation.error}
                       </Text>
                     ) : null}
@@ -2514,59 +2649,88 @@ export function CreateChatListModal({
                 ) : null}
               </View>
             ) : null}
+              </>
+            )}
 
             {error ? (
               <View
                 style={[
                   styles.errorBanner,
-                  { backgroundColor: "rgba(239, 68, 68, 0.1)" },
+                  { backgroundColor: negativeSoftBg },
                 ]}
               >
-                <Ionicons name="alert-circle" size={16} color="#DC2626" />
-                <Text style={styles.errorText}>{error}</Text>
+                <Ionicons name="alert-circle" size={16} color={negativeInk} />
+                <Text style={[styles.errorText, { color: negativeInk }]}>
+                  {error}
+                </Text>
               </View>
             ) : null}
           </ScrollView>
+          {/* Soft bottom edge fade inside the rounded glass card */}
+          <LinearGradient
+            pointerEvents="none"
+            colors={
+              isDark
+                ? ["rgba(16, 16, 20, 0)", "rgba(16, 16, 20, 0.85)"]
+                : ["rgba(248, 250, 252, 0)", "rgba(248, 250, 252, 0.88)"]
+            }
+            style={styles.sheetBottomFade}
+          />
+        </BlurredSheetSurface>
 
-          {/* Pinned Bottom Action Bar */}
-          <View
-            style={[
-              styles.footer,
+        {/* Separate Floating Centered Publish Pill (100% opaque — never bleeds through) */}
+        <View
+          style={[
+            styles.floatingFooter,
+            {
+              paddingBottom: Math.max(insets.bottom, 14) + 6,
+            },
+          ]}
+        >
+          <Pressable
+            disabled={!canSubmit}
+            onPress={() => void handleSubmit()}
+            accessibilityRole="button"
+            accessibilityLabel={submitLabel}
+            style={({ pressed }) => [
+              styles.submitBtn,
+              canSubmit
+                ? {
+                    backgroundColor: colors.primary,
+                    borderColor: "rgba(255, 232, 170, 0.35)",
+                  }
+                : {
+                    backgroundColor: isDark ? "#26231C" : "#E5E7EB",
+                    borderColor: isDark
+                      ? "rgba(245, 184, 46, 0.22)"
+                      : "rgba(15, 23, 42, 0.10)",
+                  },
               {
-                borderTopColor: colors.border,
-                paddingBottom: Math.max(insets.bottom, 14) + 6,
+                opacity: pressed && canSubmit ? 0.9 : 1,
+                transform: [{ scale: pressed && canSubmit ? 0.98 : 1 }],
               },
             ]}
           >
-            <Pressable
-              disabled={!canSubmit}
-              onPress={() => void handleSubmit()}
-              accessibilityRole="button"
-              accessibilityLabel={submitLabel}
-              style={({ pressed }) => [
-                styles.submitBtn,
-                {
-                  backgroundColor: colors.primary,
-                  opacity: !canSubmit ? 0.42 : pressed ? 0.88 : 1,
-                  transform: [{ scale: pressed && canSubmit ? 0.99 : 1 }],
-                },
-              ]}
-            >
-              {busy ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <>
-                  <Ionicons
-                    name="checkmark-circle-outline"
-                    size={19}
-                    color="#FFFFFF"
-                  />
-                  <Text style={styles.submitText}>{submitLabel}</Text>
-                </>
-              )}
-            </Pressable>
-          </View>
-        </BlurredSheetSurface>
+            {busy ? (
+              <ActivityIndicator size="small" color={primaryInk} />
+            ) : (
+              <Text
+                style={[
+                  styles.submitText,
+                  {
+                    color: canSubmit
+                      ? primaryInk
+                      : isDark
+                        ? "#9C9278"
+                        : "#64748B",
+                  },
+                ]}
+              >
+                {submitLabel}
+              </Text>
+            )}
+          </Pressable>
+        </View>
       </KeyboardAvoidingView>
     </BlurredSheetModal>
   );
@@ -2576,16 +2740,26 @@ const styles = StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: "flex-end",
-    backgroundColor: "rgba(0, 0, 0, 0.30)",
+  },
+  backdropScrim: {
+    backgroundColor: "rgba(6, 6, 10, 0.72)",
   },
   sheet: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    borderRadius: 26,
+    marginHorizontal: 12,
     borderWidth: 1,
-    borderBottomWidth: 0,
+    borderColor: "rgba(255, 255, 255, 0.14)",
     paddingTop: 10,
-    maxHeight: "90%",
+    paddingBottom: 14,
+    maxHeight: "76%",
     overflow: "hidden",
+  },
+  sheetBottomFade: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 22,
   },
   handle: {
     width: 40,
@@ -2616,51 +2790,85 @@ const styles = StyleSheet.create({
   },
   body: {
     paddingHorizontal: 18,
-    paddingBottom: 16,
+    paddingBottom: 24,
     gap: 14,
   },
-  categoryGrid: {
+  typeLabelRow: {
     flexDirection: "row",
-    gap: 9,
-  },
-  catTile: {
-    flex: 1,
-    position: "relative",
-    borderRadius: 16,
-    paddingVertical: 12,
-    paddingHorizontal: 6,
     alignItems: "center",
-    gap: 5,
+    justifyContent: "space-between",
+    gap: 8,
   },
-  catTileActive: {
-    shadowColor: "#000",
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 2,
-  },
-  catCheckWrap: {
-    position: "absolute",
-    top: 7,
-    right: 7,
-  },
-  catIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+  selectRequiredPill: {
+    paddingHorizontal: 8,
+    height: 20,
+    borderRadius: 999,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 2,
   },
-  catLabel: {
+  selectRequiredText: {
+    fontSize: 10.5,
+    fontFamily: "Inter_700Bold",
+  },
+  typeSegmentTrack: {
+    flexDirection: "row",
+    alignItems: "center",
+    height: 44,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 3.5,
+    gap: 3,
+  },
+  typeSegmentPill: {
+    flex: 1,
+    height: "100%",
+    borderRadius: 10.5,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 6,
+  },
+  typeSegmentText: {
     fontSize: 12.5,
+    textAlign: "center",
+  },
+  typeHintRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingLeft: 2,
+    paddingTop: 1,
+  },
+  typeHintText: {
+    fontSize: 11.5,
+    fontFamily: "Inter_400Regular",
+    flexShrink: 1,
+  },
+  chooseTypeCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingVertical: 22,
+    paddingHorizontal: 18,
+    alignItems: "center",
+    gap: 8,
+    marginTop: 2,
+  },
+  chooseTypeIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chooseTypeTitle: {
+    fontSize: 14.5,
     fontFamily: "Inter_700Bold",
     textAlign: "center",
   },
-  catHint: {
-    fontSize: 10.5,
-    fontFamily: "Inter_500Medium",
+  chooseTypeBody: {
+    fontSize: 12.5,
+    fontFamily: "Inter_400Regular",
     textAlign: "center",
+    lineHeight: 18,
   },
   fieldGroup: {
     gap: 6,
@@ -2794,7 +3002,6 @@ const styles = StyleSheet.create({
     borderRadius: 11,
   },
   manualAddBtnText: {
-    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
@@ -3104,22 +3311,33 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontFamily: "Inter_500Medium",
   },
-  footer: {
-    borderTopWidth: StyleSheet.hairlineWidth,
+  floatingFooter: {
     paddingHorizontal: 18,
-    paddingTop: 12,
+    paddingTop: 14,
+    alignItems: "center",
+    justifyContent: "center",
   },
   submitBtn: {
+    minWidth: 220,
     height: 50,
-    borderRadius: 15,
+    paddingHorizontal: 34,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
+    shadowColor: "#000000",
+    shadowOpacity: 0.42,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 10,
   },
   submitText: {
-    color: "#FFFFFF",
+    color: "#141108",
     fontSize: 15,
     fontFamily: "Inter_700Bold",
+    textAlign: "center",
   },
 });

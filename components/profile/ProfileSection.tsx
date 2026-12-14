@@ -2,7 +2,10 @@ import { Ionicons } from "@expo/vector-icons";
 import React from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 
-import { GlassSurface } from "@/components/GlassSurface";
+import {
+  EventisSaveIcon,
+  EventisShareIcon,
+} from "@/components/icons/EventisActionIcons";
 import { useColors } from "@/hooks/useColors";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
@@ -16,14 +19,19 @@ interface ProfileSectionProps {
 
 /** Titled block on the profile screen with an optional "See all" style link. */
 export function ProfileSection({ title, actionLabel, onAction, children }: ProfileSectionProps) {
-  const colors = useColors();
   return (
     <View style={styles.section}>
       <View style={styles.sectionHeader}>
-        <Text style={[styles.sectionTitle, { color: colors.mutedForeground }]}>{title.toUpperCase()}</Text>
+        <Text style={styles.sectionTitle}>{title.toUpperCase()}</Text>
         {actionLabel && onAction ? (
-          <Pressable onPress={onAction} hitSlop={8} accessibilityRole="button" accessibilityLabel={`${actionLabel}: ${title}`}>
-            <Text style={[styles.sectionAction, { color: colors.primary }]}>{actionLabel}</Text>
+          <Pressable
+            onPress={onAction}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`${actionLabel}: ${title}`}
+            style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+          >
+            <Text style={styles.sectionAction}>{actionLabel}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -40,7 +48,6 @@ export interface ProfileStat {
 }
 
 export function ProfileStatGrid({ stats }: { stats: ProfileStat[] }) {
-  const colors = useColors();
   return (
     <View style={styles.statGrid}>
       {stats.map((stat) => (
@@ -48,17 +55,19 @@ export function ProfileStatGrid({ stats }: { stats: ProfileStat[] }) {
           key={stat.label}
           onPress={stat.onPress}
           disabled={!stat.onPress}
-          style={({ pressed }) => [styles.statCell, { opacity: pressed ? 0.8 : 1 }]}
+          style={({ pressed }) => [styles.statCell, { opacity: pressed && stat.onPress ? 0.8 : 1 }]}
           accessibilityRole={stat.onPress ? "button" : "text"}
           accessibilityLabel={`${stat.value} ${stat.label}`}
         >
-          <GlassSurface style={styles.statCard}>
-            <Ionicons name={stat.icon} size={18} color={colors.primary} />
-            <Text style={[styles.statValue, { color: colors.foreground }]}>{stat.value}</Text>
-            <Text style={[styles.statLabel, { color: colors.mutedForeground }]} numberOfLines={1}>
+          <View style={styles.statCard}>
+            <View style={styles.statIconBadge}>
+              <Ionicons name={stat.icon} size={16} color="#F5B82E" />
+            </View>
+            <Text style={styles.statValue}>{stat.value}</Text>
+            <Text style={styles.statLabel} numberOfLines={1}>
               {stat.label}
             </Text>
-          </GlassSurface>
+          </View>
         </Pressable>
       ))}
     </View>
@@ -73,43 +82,47 @@ interface ProfileNavRowProps {
 }
 
 export function ProfileNavRow({ icon, label, sublabel, onPress }: ProfileNavRowProps) {
-  const colors = useColors();
   return (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => [styles.navRow, { opacity: pressed ? 0.7 : 1 }]}
+      style={({ pressed }) => [styles.navRow, { opacity: pressed ? 0.72 : 1 }]}
       accessibilityRole="button"
       accessibilityLabel={label}
     >
-      <View style={[styles.navIcon, { backgroundColor: `${colors.primary}1A` }]}>
-        <Ionicons name={icon} size={18} color={colors.primary} />
+      <View style={styles.navIcon}>
+        {icon === "bookmark" || icon === "bookmark-outline" ? (
+          <EventisSaveIcon saved={icon === "bookmark"} size={18} color="#F5B82E" />
+        ) : icon === "share-social" || icon === "share-social-outline" ? (
+          <EventisShareIcon size={18} color="#F5B82E" />
+        ) : (
+          <Ionicons name={icon} size={18} color="#F5B82E" />
+        )}
       </View>
       <View style={styles.navCopy}>
-        <Text style={[styles.navLabel, { color: colors.foreground }]}>{label}</Text>
+        <Text style={styles.navLabel}>{label}</Text>
         {sublabel ? (
-          <Text style={[styles.navSublabel, { color: colors.mutedForeground }]} numberOfLines={1}>
+          <Text style={styles.navSublabel} numberOfLines={1}>
             {sublabel}
           </Text>
         ) : null}
       </View>
-      <Ionicons name="chevron-forward" size={16} color={colors.mutedForeground} />
+      <Ionicons name="chevron-forward" size={16} color="rgba(255, 255, 255, 0.36)" />
     </Pressable>
   );
 }
 
-/** Groups rows into one card with hairline dividers between them. */
+/** Groups rows into one sleek Eventis obsidian card with subtle dividers. */
 export function ProfileCard({ children }: { children: React.ReactNode }) {
-  const colors = useColors();
   const rows = React.Children.toArray(children).filter(Boolean);
   return (
-    <GlassSurface style={styles.card}>
+    <View style={styles.card}>
       {rows.map((row, i) => (
         <React.Fragment key={i}>
-          {i > 0 ? <View style={[styles.divider, { backgroundColor: colors.border }]} /> : null}
+          {i > 0 ? <View style={styles.divider} /> : null}
           {row}
         </React.Fragment>
       ))}
-    </GlassSurface>
+    </View>
   );
 }
 
@@ -124,10 +137,10 @@ export function SectionState(props: SectionStateProps) {
 
   if (props.kind === "loading") {
     return (
-      <GlassSurface style={styles.state}>
-        <ActivityIndicator color={colors.primary} />
-        <Text style={[styles.stateText, { color: colors.mutedForeground }]}>{props.message}</Text>
-      </GlassSurface>
+      <View style={styles.state}>
+        <ActivityIndicator color="#F5B82E" />
+        <Text style={styles.stateText}>{props.message}</Text>
+      </View>
     );
   }
 
@@ -136,26 +149,37 @@ export function SectionState(props: SectionStateProps) {
   const onAction = isError ? props.onRetry : props.onAction;
 
   return (
-    <GlassSurface style={styles.state}>
-      <Ionicons
-        name={isError ? "cloud-offline-outline" : props.icon}
-        size={28}
-        color={isError ? colors.destructive : colors.mutedForeground}
-      />
-      <Text style={[styles.stateTitle, { color: colors.foreground }]}>
+    <View style={styles.state}>
+      <View
+        style={[
+          styles.stateIconRing,
+          isError ? styles.stateIconRingError : styles.stateIconRingGold,
+        ]}
+      >
+        {!isError && (props.icon === "bookmark" || props.icon === "bookmark-outline") ? (
+          <EventisSaveIcon saved={props.icon === "bookmark"} size={24} color="#F5B82E" />
+        ) : (
+          <Ionicons
+            name={isError ? "cloud-offline-outline" : props.icon}
+            size={24}
+            color={isError ? colors.destructive : "#F5B82E"}
+          />
+        )}
+      </View>
+      <Text style={styles.stateTitle}>
         {isError ? "Couldn't load this section" : props.title}
       </Text>
-      <Text style={[styles.stateText, { color: colors.mutedForeground }]}>{props.message}</Text>
+      <Text style={styles.stateText}>{props.message}</Text>
       {actionLabel && onAction ? (
         <Pressable
           onPress={onAction}
-          style={({ pressed }) => [styles.stateBtn, { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 }]}
+          style={({ pressed }) => [styles.stateBtn, { opacity: pressed ? 0.85 : 1 }]}
           accessibilityRole="button"
         >
           <Text style={styles.stateBtnText}>{actionLabel}</Text>
         </Pressable>
       ) : null}
-    </GlassSurface>
+    </View>
   );
 }
 
@@ -169,7 +193,6 @@ export function FilterChips<K extends string>({
   active: K;
   onChange: (key: K) => void;
 }) {
-  const colors = useColors();
   return (
     <View style={styles.chips} accessibilityRole="tablist">
       {options.map((option) => {
@@ -178,18 +201,17 @@ export function FilterChips<K extends string>({
           <Pressable
             key={option.key}
             onPress={() => onChange(option.key)}
-            style={[
+            style={({ pressed }) => [
               styles.chip,
-              {
-                backgroundColor: selected ? colors.primary : colors.secondary,
-                borderColor: selected ? colors.primary : colors.border,
-              },
+              selected ? styles.chipActive : styles.chipInactive,
+              { opacity: pressed ? 0.82 : 1 },
             ]}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
           >
-            <Text style={[styles.chipText, { color: selected ? "#FFFFFF" : colors.foreground }]}>
-              {option.label} {option.count ? `(${option.count})` : ""}
+            <Text style={[styles.chipText, selected ? styles.chipTextActive : styles.chipTextInactive]}>
+              {option.label}
+              {option.count ? ` · ${option.count}` : ""}
             </Text>
           </Pressable>
         );
@@ -209,30 +231,174 @@ export function InlineError({ message }: { message: string }) {
 }
 
 const styles = StyleSheet.create({
-  section: { gap: 10 },
-  sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 4 },
-  sectionTitle: { fontSize: 12, letterSpacing: 0.8, fontFamily: "Inter_600SemiBold" },
-  sectionAction: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  section: { gap: 11 },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 2,
+  },
+  sectionTitle: {
+    color: "rgba(255, 255, 255, 0.48)",
+    fontSize: 11.5,
+    letterSpacing: 1,
+    fontFamily: "Inter_600SemiBold",
+  },
+  sectionAction: {
+    color: "#F5B82E",
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+  },
   statGrid: { flexDirection: "row", gap: 10 },
   statCell: { flex: 1 },
-  statCard: { alignItems: "center", paddingVertical: 14, paddingHorizontal: 6, gap: 4, borderRadius: 18 },
-  statValue: { fontSize: 20, fontFamily: "Inter_700Bold" },
-  statLabel: { fontSize: 12, fontFamily: "Inter_400Regular" },
-  card: { paddingHorizontal: 14, paddingVertical: 4, borderRadius: 20 },
-  divider: { height: StyleSheet.hairlineWidth },
-  navRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12 },
-  navIcon: { width: 36, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  statCard: {
+    alignItems: "center",
+    paddingVertical: 14,
+    paddingHorizontal: 8,
+    gap: 5,
+    borderRadius: 20,
+    backgroundColor: "#151519",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+  },
+  statIconBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 11,
+    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 2,
+  },
+  statValue: {
+    color: "#FFFFFF",
+    fontSize: 19,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.3,
+  },
+  statLabel: {
+    color: "rgba(255, 255, 255, 0.56)",
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+  },
+  card: {
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    borderRadius: 22,
+    backgroundColor: "#151519",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+  },
+  navRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 13,
+  },
+  navIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 13,
+    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.2)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   navCopy: { flex: 1, minWidth: 0 },
-  navLabel: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  navSublabel: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 1 },
-  state: { alignItems: "center", paddingVertical: 24, paddingHorizontal: 20, gap: 8, borderRadius: 20 },
-  stateTitle: { fontSize: 15, fontFamily: "Inter_600SemiBold", textAlign: "center" },
-  stateText: { fontSize: 13, lineHeight: 18, fontFamily: "Inter_400Regular", textAlign: "center" },
-  stateBtn: { marginTop: 6, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 12 },
-  stateBtnText: { color: "#FFFFFF", fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  navLabel: {
+    color: "#FFFFFF",
+    fontSize: 14.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  navSublabel: {
+    color: "rgba(255, 255, 255, 0.52)",
+    fontSize: 12.5,
+    fontFamily: "Inter_400Regular",
+    marginTop: 1.5,
+  },
+  state: {
+    alignItems: "center",
+    paddingVertical: 30,
+    paddingHorizontal: 22,
+    gap: 8,
+    borderRadius: 22,
+    backgroundColor: "#151519",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+  },
+  stateIconRing: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+  stateIconRingGold: {
+    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.24)",
+  },
+  stateIconRingError: {
+    backgroundColor: "rgba(239, 68, 68, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(239, 68, 68, 0.24)",
+  },
+  stateTitle: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontFamily: "Inter_700Bold",
+    textAlign: "center",
+  },
+  stateText: {
+    color: "rgba(255, 255, 255, 0.58)",
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontFamily: "Inter_400Regular",
+    textAlign: "center",
+  },
+  stateBtn: {
+    marginTop: 10,
+    paddingHorizontal: 22,
+    paddingVertical: 11,
+    borderRadius: 999,
+    backgroundColor: "#F5B82E",
+  },
+  stateBtnText: {
+    color: "#141108",
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+  },
   chips: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
-  chip: { paddingHorizontal: 14, minHeight: 36, justifyContent: "center", borderRadius: 999, borderWidth: 1 },
-  chipText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  chip: {
+    paddingHorizontal: 14,
+    minHeight: 36,
+    justifyContent: "center",
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  chipActive: {
+    backgroundColor: "#F5B82E",
+    borderColor: "#F5B82E",
+  },
+  chipInactive: {
+    backgroundColor: "#151519",
+    borderColor: "rgba(255, 255, 255, 0.09)",
+  },
+  chipText: { fontSize: 13 },
+  chipTextActive: {
+    color: "#141108",
+    fontFamily: "Inter_700Bold",
+  },
+  chipTextInactive: {
+    color: "rgba(255, 255, 255, 0.78)",
+    fontFamily: "Inter_500Medium",
+  },
   inlineError: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4 },
   inlineErrorText: { flex: 1, fontSize: 13, fontFamily: "Inter_500Medium" },
 });

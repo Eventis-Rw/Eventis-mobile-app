@@ -382,8 +382,18 @@ async function request<T>(
   }
 
   if (!response.ok) throw await toApiError(response);
-  // Some endpoints (e.g. DELETE) answer 200 with an empty body; parsing that as JSON would throw.
+  // Some endpoints (e.g. DELETE) answer 200/204 with an empty body (or chunked empty body);
+  // parsing that blindly as JSON would throw even though the request succeeded.
   if (response.status === 204 || response.headers?.get?.("content-length") === "0") return undefined as T;
+  if (typeof response.text === "function") {
+    const raw = await response.text();
+    if (!raw || !raw.trim()) return undefined as T;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return undefined as T;
+    }
+  }
   return response.json() as Promise<T>;
 }
 

@@ -234,11 +234,12 @@ export function chatMessagePreview(
   if (message.poll) return `📊 ${message.poll.question}`;
   if (message.list) return `📋 ${message.list.title}`;
   if (message.text) {
+    if (message.text.includes("[[eventis_view_once]]")) return "① Photo";
     const callInvite = /\[eventis-call:(VOICE|VIDEO):[a-zA-Z0-9_-]{6,96}\]/.exec(message.text);
     if (callInvite) {
       return callInvite[1] === "VIDEO" ? "🎥 Group video call" : "📞 Group voice call";
     }
-    return stripChatListTags(message.text);
+    return stripChatListTags(message.text).replace("[[eventis_view_once]]", "").trim();
   }
   if (message.audioUri) return "Voice message";
   if (message.videoUri) return "Video";

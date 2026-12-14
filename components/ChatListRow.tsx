@@ -1,11 +1,12 @@
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
-import { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { useChatColors } from "@/hooks/useChatColors";
 import type { ChatContact, ChatMessage } from "@/services/chatService";
+import type { ChatActivityKind } from "@/utils/chatActivity";
 import { formatChatListDate } from "@/utils/chatDates";
 
-export function ChatListRow({
+export const ChatListRow = React.memo(function ChatListRow({
   contact,
   subtitle,
   activityHint,
@@ -21,7 +22,7 @@ export function ChatListRow({
 }: {
   contact: ChatContact;
   subtitle: string;
-  activityHint?: { label: string; kind: "typing" | "recording" } | null;
+  activityHint?: { label: string; kind: ChatActivityKind } | null;
   lastMessageStatus?: ChatMessage["status"];
   time?: string;
   unreadCount?: number;
@@ -39,7 +40,13 @@ export function ChatListRow({
       : contact.name;
   const label = formatChatListDate(time);
   const isUnread = unreadCount > 0;
+  const isGroup = Boolean(contact.isGroup || contact.id.startsWith("group:"));
   const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [contact.avatarUrl]);
+
   const showActivity = Boolean(activityHint && !contact.blocked);
   const isMissedCall = !showActivity && !contact.blocked && subtitle.toLowerCase().includes("missed");
   const isVideoMissed = isMissedCall && subtitle.toLowerCase().includes("video");
@@ -57,25 +64,41 @@ export function ChatListRow({
         }
         style={({ pressed }) => [
           styles.main,
-          pressed && { backgroundColor: colors.secondary },
+          pressed && { backgroundColor: "rgba(255, 255, 255, 0.04)" },
         ]}
       >
         <View style={styles.avatarWrap}>
           {contact.avatarUrl && !avatarFailed ? (
-            <Image
-              source={{ uri: contact.avatarUrl }}
-              style={[styles.avatar, { backgroundColor: colors.secondary }]}
-              onError={() => setAvatarFailed(true)}
-            />
+            <View style={[styles.avatar, { backgroundColor: colors.secondary, overflow: "hidden" }]}>
+              <Image
+                source={{ uri: contact.avatarUrl }}
+                style={styles.avatarImg}
+                resizeMode="cover"
+                onError={() => setAvatarFailed(true)}
+              />
+            </View>
           ) : (
-            <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: colors.secondary }]}>
+            <View
+              style={[
+                styles.avatar,
+                styles.avatarFallback,
+                {
+                  backgroundColor: isGroup ? "rgba(245, 184, 46, 0.14)" : colors.secondary,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: isGroup ? "rgba(245, 184, 46, 0.32)" : colors.border,
+                },
+              ]}
+            >
               <Ionicons
-                name={contact.isGroup || contact.id.startsWith("group:") ? "people" : "person"}
+                name={isGroup ? "people" : "person"}
                 size={22}
-                color={colors.mutedForeground}
+                color={isGroup ? colors.primary : colors.mutedForeground}
               />
             </View>
           )}
+          {contact.isOnline && !isGroup && !contact.blocked ? (
+            <View style={[styles.onlineDot, { borderColor: colors.background }]} />
+          ) : null}
         </View>
 
         <View style={[styles.copy, { borderBottomColor: colors.border }]}>
@@ -107,9 +130,15 @@ export function ChatListRow({
             ) : null}
           </View>
           <View style={styles.line}>
-            {showActivity && activityHint?.kind === "recording" ? (
+            {showActivity ? (
               <Ionicons
-                name="mic"
+                name={
+                  activityHint?.kind === "recording_video"
+                    ? "videocam"
+                    : activityHint?.kind === "recording"
+                      ? "mic"
+                      : "ellipsis-horizontal"
+                }
                 size={14}
                 color={colors.primary}
                 style={styles.statusIcon}
@@ -171,7 +200,7 @@ export function ChatListRow({
             ) : null}
             {isUnread ? (
               <View style={[styles.badge, { backgroundColor: colors.primary }]}>
-                <Text style={styles.count}>
+                <Text style={[styles.count, { color: colors.primaryForeground }]}>
                   {unreadCount > 99 ? "99+" : unreadCount}
                 </Text>
               </View>
@@ -207,7 +236,7 @@ export function ChatListRow({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: {
@@ -229,7 +258,18 @@ const styles = StyleSheet.create({
     position: "relative",
   },
   avatar: { width: 54, height: 54, borderRadius: 27 },
+  avatarImg: { width: "100%", height: "100%", borderRadius: 27 },
   avatarFallback: { alignItems: "center", justifyContent: "center" },
+  onlineDot: {
+    position: "absolute",
+    right: 1,
+    bottom: 1,
+    width: 13,
+    height: 13,
+    borderRadius: 6.5,
+    backgroundColor: "#22C55E",
+    borderWidth: 2,
+  },
   copy: {
     flex: 1,
     minWidth: 0,
@@ -254,7 +294,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginLeft: 6,
   },
-  count: { color: "#FFFFFF", fontSize: 11, fontFamily: "Inter_700Bold" },
+  count: { color: "#141108", fontSize: 11, fontFamily: "Inter_700Bold" },
   action: {
     minWidth: 68,
     minHeight: 34,

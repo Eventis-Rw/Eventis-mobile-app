@@ -15,6 +15,7 @@ export default function ChatLayout() {
       >
         <Stack.Screen name="index" dangerouslySingular />
         <Stack.Screen name="[id]" dangerouslySingular />
+        <Stack.Screen name="settings" />
         <Stack.Screen name="search" options={{ animation: "none" }} />
       </Stack>
     </View>

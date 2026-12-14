@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   BackHandler,
   Image,
@@ -12,11 +12,18 @@ import {
   Text,
   View,
 } from "react-native";
-import Animated, { FadeInDown } from "react-native-reanimated";
+import Animated, {
+  Easing,
+  FadeInDown,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from "react-native-reanimated";
 
 import { useExitFindLove } from "@/components/love/LoveHeader";
 import { useAuth } from "@/context/AuthContext";
-import { useTheme } from "@/context/ThemeContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import { loveOnboardingRoute } from "@/utils/findLoveOnboarding";
@@ -26,16 +33,32 @@ import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 
 export const FINDLOVE_ONBOARDING_KEY = "@findlove_onboarding_seen_v1";
 
-// Transparent white line-art PNG (tinted dynamically on native) + light fallback for web
+// Transparent white line-art PNG
 const heroArtTransparent = require("@/assets/images/findlove-onboarding-dark.png");
-const heroArtLightWeb = require("@/assets/images/findlove-onboarding.jpg");
 
 export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => void } = {}) {
   const router = useRouter();
   const exit = useExitFindLove();
   const colors = useColors();
-  const { scheme } = useTheme();
-  const isDark = scheme === "dark";
+  const artFloat = useSharedValue(0);
+
+  useEffect(() => {
+    artFloat.value = withRepeat(
+      withSequence(
+        withTiming(1, { duration: 3600, easing: Easing.inOut(Easing.sin) }),
+        withTiming(0, { duration: 3600, easing: Easing.inOut(Easing.sin) })
+      ),
+      -1,
+      false
+    );
+  }, [artFloat]);
+
+  const artMotionStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateY: -8 * artFloat.value },
+      { scale: 1 + 0.032 * artFloat.value },
+    ],
+  }));
   useFocusEffect(useCallback(() => {
     if (Platform.OS === "web") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => { exit(); return true; });
@@ -48,7 +71,7 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
 
   const { user } = useAuth();
   const returning = !!user && sessionStatus === "signed_out";
-  const actionLabel = returning ? "Log in to FindLove" : sessionStatus === "error" ? "Try again" : myProfile ? "Continue to FindLove" : "Get started";
+  const actionLabel = returning ? "Continue" : sessionStatus === "error" ? "Try again" : myProfile ? "Continue" : "Get started";
   const handleFinish = async () => {
     if (opening) return;
     if (!user) { router.push("/auth/login" as any); return; }
@@ -79,99 +102,85 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
   };
 
   const handleExitToEventis = exit;
-  const useLightWebArt = !isDark && Platform.OS === "web";
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      {/* Subtle ambient tint matched to the active light/dark phone theme */}
+      {/* Balanced Vivid Rose to Midnight Obsidian Top-to-Bottom Fade */}
       <LinearGradient
-        colors={
-          isDark
-            ? [
-                "rgba(0, 163, 255, 0.08)",
-                "rgba(255, 45, 85, 0.12)",
-                "rgba(0, 0, 0, 0.6)",
-                colors.background,
-              ]
-            : [
-                "rgba(219, 39, 119, 0.09)",
-                "rgba(2, 132, 199, 0.04)",
-                colors.background,
-                colors.background,
-              ]
-        }
-        locations={[0, 0.35, 0.7, 1]}
+        pointerEvents="none"
+        colors={[
+          "#B8144E",
+          "#6E0E32",
+          "#260916",
+          "#0D080E",
+          "#07070B",
+        ]}
+        locations={[0, 0.16, 0.36, 0.54, 0.68]}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
 
-      {/* Hero Line Art Illustration */}
-      <View style={[styles.illustrationWrapper, { paddingTop: Math.max(insets.top, 16) + 40 }]}>
+      {/* Subtle Upper Crown Rose Highlight (balanced, not wide) */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={[
+          "rgba(255, 45, 118, 0.22)",
+          "rgba(255, 31, 107, 0.06)",
+          "rgba(7, 7, 11, 0)",
+        ]}
+        locations={[0, 0.45, 1]}
+        start={{ x: 0.25, y: 0 }}
+        end={{ x: 0.75, y: 0.42 }}
+        style={StyleSheet.absoluteFill}
+      />
+
+      {/* Hero Line Art Illustration with Gentle Breathing Float */}
+      <View style={[styles.illustrationWrapper, { paddingTop: Math.max(insets.top, 16) + 36 }]}>
         <Animated.View
-          entering={Platform.OS !== "web" ? FadeInDown.duration(600) : undefined}
+          entering={Platform.OS !== "web" ? FadeInDown.duration(650) : undefined}
           style={styles.artFrame}
         >
-          <Image
-            source={useLightWebArt ? heroArtLightWeb : heroArtTransparent}
-            style={[
-              styles.artImage,
-              !isDark && Platform.OS !== "web" && { tintColor: colors.foreground },
-              useLightWebArt && ({ mixBlendMode: "multiply" } as any),
-            ]}
-            resizeMode="contain"
-            accessibilityLabel="Two lovers line art illustration"
-          />
+          <Animated.View style={[styles.artImage, artMotionStyle]}>
+            <Image
+              source={heroArtTransparent}
+              style={styles.artImage}
+              resizeMode="contain"
+              accessibilityLabel="Two lovers line art illustration"
+            />
+          </Animated.View>
         </Animated.View>
       </View>
 
-      {/* Top Header: Left Back to Eventis Button */}
+      {/* Top Header: Clean Large Back Chevron */}
       <View style={[styles.topRow, { paddingTop: Math.max(insets.top, 16) + 8 }]}>
         <Pressable
           onPress={handleExitToEventis}
           hitSlop={12}
-          style={[
+          style={({ pressed }) => [
             styles.backEventisBtn,
-            {
-              backgroundColor: isDark
-                ? "rgba(0, 0, 0, 0.55)"
-                : colors.surface,
-              borderColor: isDark
-                ? "rgba(255, 255, 255, 0.2)"
-                : "rgba(10, 16, 34, 0.12)",
-            },
+            { opacity: pressed ? 0.6 : 1 },
           ]}
           accessibilityRole="button"
           accessibilityLabel="Back to Eventis"
         >
-          <Ionicons name="chevron-back" size={17} color={colors.foreground} />
-          <Text style={[styles.backEventisText, { color: colors.foreground }]}>Eventis</Text>
+          <Ionicons name="chevron-back" size={30} color="#FFFFFF" />
         </Pressable>
       </View>
 
-      {/* Main Bottom Content: Heading, Summarized Subheading & Action Buttons */}
+      {/* Main Bottom Content: Editorial Behance Headline & Vivid Rose Pill CTA */}
       <View
         style={[
           styles.contentWrapper,
-          { paddingBottom: Math.max(insets.bottom, 16) + 20 },
+          { paddingBottom: Math.max(insets.bottom, 16) + 22 },
         ]}
       >
         <Animated.View
           entering={Platform.OS !== "web" ? FadeInDown.delay(100).duration(450) : undefined}
           style={styles.textBlock}
         >
-          <Text style={[styles.title, { color: colors.foreground }]}>
-            {returning ? "Welcome back to FindLove." : "Find love where moments happen."}
-          </Text>
-          <Text
-            style={[
-              styles.subtitle,
-              {
-                color: isDark
-                  ? "rgba(255, 255, 255, 0.82)"
-                  : colors.mutedForeground,
-              },
-            ]}
-          >
-            {returning ? "Log in with your Eventis account to return to your FindLove profile." : "Connect with people who share your vibe at concerts, festivals, and nights out."}
+          <Text style={styles.title}>
+            {returning ? "Welcome back\nto FindLove" : "Find someone\nworth meeting"}
           </Text>
         </Animated.View>
 
@@ -180,7 +189,6 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
           style={styles.actionSection}
         >
           {openError || sessionError ? <InlineError message={openError ?? sessionError!} /> : null}
-          {/* The same welcome illustration is used for first-time setup and login. */}
           <Pressable
             onPress={() => void handleFinish()}
             disabled={opening || (!!user && sessionStatus !== "signed_out" && sessionStatus !== "error" && status !== "ready")}
@@ -189,17 +197,17 @@ export default function FindLoveOnboardingScreen({ onDone }: { onDone?: () => vo
               {
                 backgroundColor: colors.primary,
                 opacity: pressed ? 0.88 : 1,
+                transform: [{ scale: pressed ? 0.985 : 1 }],
               },
             ]}
             accessibilityRole="button"
             accessibilityLabel={actionLabel}
             accessibilityState={{ busy: opening }}
           >
-            <Text style={[styles.primaryBtnText, { color: colors.primaryForeground }]}>
-              {opening ? "Logging in…" : actionLabel}
+            <Text style={styles.primaryBtnText}>
+              {opening ? "Opening…" : actionLabel}
             </Text>
           </Pressable>
-
         </Animated.View>
       </View>
     </View>
@@ -222,17 +230,10 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   backEventisBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingVertical: 7,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-    borderWidth: 1,
-  },
-  backEventisText: {
-    fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
+    width: 44,
+    height: 44,
+    alignItems: "flex-start",
+    justifyContent: "center",
   },
   illustrationWrapper: {
     flex: 1,
@@ -253,33 +254,43 @@ const styles = StyleSheet.create({
   },
   contentWrapper: {
     paddingHorizontal: 24,
-    gap: 26,
+    gap: 24,
     zIndex: 5,
   },
   textBlock: {
-    gap: 12,
+    gap: 10,
   },
   title: {
-    fontSize: 34,
-    lineHeight: 40,
+    color: "#FFFFFF",
+    fontSize: 33,
+    lineHeight: 39,
     fontFamily: "Inter_700Bold",
-    letterSpacing: -0.8,
+    letterSpacing: -0.9,
   },
   subtitle: {
-    fontSize: 15,
-    lineHeight: 22,
+    color: "#9CA3B2",
+    fontSize: 14.5,
+    lineHeight: 21,
     fontFamily: "Inter_400Regular",
   },
   actionSection: {
     gap: 14,
   },
   primaryBtn: {
-    height: 52,
-    borderRadius: 26,
+    height: 56,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
     alignItems: "center",
     justifyContent: "center",
+    shadowColor: "#FF1F6B",
+    shadowOpacity: 0.42,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
   },
   primaryBtnText: {
+    color: "#FFFFFF",
     fontSize: 16,
     fontFamily: "Inter_700Bold",
   },

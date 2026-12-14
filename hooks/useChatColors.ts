@@ -1,10 +1,9 @@
 import { useColors } from "@/hooks/useColors";
 import { useTheme } from "@/context/ThemeContext";
+import { EVENTIS_CHAT_THEME } from "@/utils/chatThemes";
 
 /**
- * Eventis-branded chat palette with crisp WhatsApp-style contrast across Light & Dark themes:
- * - Light: Eventis cool canvas (#F0F4FA), crisp white incoming bubbles, Eventis brand blue (#0284C7) outgoing bubbles
- * - Dark: Eventis pure OLED black (#000000), neutral charcoal incoming bubbles (#18181B), deep Eventis blue (#0369A1) outgoing bubbles
+ * Single unified Eventis blurred-glass chat palette applied across all Eventis chats.
  */
 export function useChatColors() {
   const base = useColors();
@@ -13,54 +12,57 @@ export function useChatColors() {
   return {
     ...base,
     isDark,
-    wallpaper: base.background,
-    outgoing: isDark ? "#0369A1" : base.primary,
-    outgoingText: "#FFFFFF",
-    outgoingMeta: isDark ? "rgba(255,255,255,0.74)" : "rgba(255,255,255,0.82)",
-    outgoingReceipt: isDark ? "#7DD3FC" : "#E0F2FE",
-    incoming: isDark ? "#18181B" : "#FFFFFF",
-    incomingText: base.foreground,
-    incomingMeta: base.mutedForeground,
-    receipt: base.primary,
-    datePillBg: isDark ? "rgba(24, 24, 27, 0.94)" : "rgba(255, 255, 255, 0.94)",
-    datePillText: base.mutedForeground,
-    encryptionBg: isDark ? "rgba(0, 163, 255, 0.10)" : "#E0F2FE",
-    encryptionText: isDark ? "#D4D4D8" : "#0C4A6E",
-    encryptionIcon: base.primary,
-    highlight: isDark ? "#27272A" : "#DBEAFE",
+    wallpaper: EVENTIS_CHAT_THEME.wallpaperBase,
+    outgoing: EVENTIS_CHAT_THEME.outgoingGradient[0],
+    outgoingBorder: EVENTIS_CHAT_THEME.outgoingBorder,
+    outgoingText: EVENTIS_CHAT_THEME.outgoingText,
+    outgoingMeta: EVENTIS_CHAT_THEME.outgoingMeta,
+    outgoingReceipt: EVENTIS_CHAT_THEME.outgoingReceipt,
+    incoming: EVENTIS_CHAT_THEME.incomingGradient[0],
+    incomingBorder: EVENTIS_CHAT_THEME.incomingBorder,
+    incomingText: EVENTIS_CHAT_THEME.incomingText,
+    incomingMeta: EVENTIS_CHAT_THEME.incomingMeta,
+    receipt: EVENTIS_CHAT_THEME.outgoingReceipt,
+    datePillBg: EVENTIS_CHAT_THEME.datePillBg,
+    datePillText: EVENTIS_CHAT_THEME.datePillText,
+    encryptionBg: "rgba(22, 24, 30, 0.62)",
+    encryptionText: "rgba(229, 217, 182, 0.88)",
+    encryptionIcon: EVENTIS_CHAT_THEME.accent,
+    highlight: "rgba(92, 70, 24, 0.86)",
   };
 }
 
 /**
- * Clean FindLove-branded chat palette matching constants/colors.ts `lovePalette`
- * (#DB2777 light / #F0599A dark) without loud or oversaturated surfaces:
- * - Light: Clean neutral canvas (#F8F7F9), crisp white incoming bubbles, soft pastel pink (#FCE7F3) outgoing bubbles with dark ink
- * - Dark: Pure OLED black (#000000), charcoal incoming bubbles (#18181B), muted deep plum-pink (#4A1D38) outgoing bubbles with white text
+ * Midnight Obsidian + Vivid Rose chat palette for FindLove matching the locked
+ * /love design system:
+ * - Deep obsidian canvas (#07070B) with subtle atmospheric top wash
+ * - Matte charcoal-slate outgoing bubbles (#1B1D26) and darker incoming bubbles (#121319)
+ * - Vivid Rose (#FF1F6B) send button, read receipts, and active accents
  */
 export function useFindLoveChatColors() {
   const base = useColors();
-  const { scheme } = useTheme();
-  const isDark = scheme === "dark";
-  const primary = isDark ? "#F0599A" : "#DB2777";
+  const primary = "#FF1F6B";
   return {
     ...base,
     primary,
-    isDark,
-    outgoingIsDark: isDark,
-    wallpaper: isDark ? "#000000" : "#F8F7F9",
-    outgoing: isDark ? "#4A1D38" : "#FCE7F3",
-    outgoingText: isDark ? "#FFFFFF" : "#18181B",
-    outgoingMeta: isDark ? "rgba(255,255,255,0.68)" : "#71717A",
-    outgoingReceipt: isDark ? "#F472B6" : "#DB2777",
-    incoming: isDark ? "#18181B" : "#FFFFFF",
-    incomingText: base.foreground,
-    incomingMeta: base.mutedForeground,
-    receipt: primary,
-    datePillBg: isDark ? "rgba(24, 24, 27, 0.94)" : "rgba(255, 255, 255, 0.96)",
-    datePillText: base.mutedForeground,
-    encryptionBg: isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(255, 255, 255, 0.92)",
-    encryptionText: base.mutedForeground,
+    isDark: true,
+    outgoingIsDark: true,
+    wallpaper: "#07070B",
+    outgoing: "#1B1D26",
+    outgoingBorder: "rgba(255, 255, 255, 0.11)",
+    outgoingText: "#FFFFFF",
+    outgoingMeta: "rgba(255, 255, 255, 0.56)",
+    outgoingReceipt: "#FF4D88",
+    incoming: "#121319",
+    incomingBorder: "rgba(255, 255, 255, 0.07)",
+    incomingText: "#F3F4F6",
+    incomingMeta: "#8C93A3",
+    receipt: "#FF4D88",
+    datePillBg: "rgba(22, 23, 30, 0.90)",
+    datePillText: "#9CA3B2",
+    encryptionBg: "rgba(255, 255, 255, 0.05)",
+    encryptionText: "#9CA3B2",
     encryptionIcon: primary,
-    highlight: isDark ? "#27272A" : "#FBCFE8",
+    highlight: "rgba(255, 31, 107, 0.26)",
   };
 }

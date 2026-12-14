@@ -217,8 +217,9 @@ export function validateBusinessVerification(input: BusinessVerificationInput): 
   if (!input.registrationNumber.trim()) return "Enter your business registration number.";
   if (!/^\d{9}$/.test(input.taxId.replace(/\s/g, ""))) return "Enter your 9-digit TIN.";
   if (input.representativeName.trim().length < 2) return "Enter the name of the authorised representative.";
-  if (!/^https?:\/\/([\w-]+\.)+[a-z]{2,}(\/\S*)?$/i.test(input.paymentWebsite.trim())) {
-    return "Enter the website where customers pay, starting with https://";
+  const website = input.paymentWebsite.trim();
+  if (website && !/^https?:\/\/([\w-]+\.)+[a-z]{2,}(\/\S*)?$/i.test(website)) {
+    return "Enter a valid business website, starting with https://";
   }
   if (!input.registrationDocumentUri) return "Add a photo or scan of your registration certificate.";
   return null;
@@ -295,19 +296,13 @@ function baseRequirements(phoneVerified: boolean): VerificationRequirement[] {
     {
       id: "tax_id",
       label: "Tax identification (TIN)",
-      description: "Required before you can sell paid tickets.",
+      description: "Your 9-digit tax number to confirm business registration.",
       completed: false,
     },
     {
       id: "representative_id",
       label: "Authorised representative",
       description: "The person allowed to act for the business.",
-      completed: false,
-    },
-    {
-      id: "payment_website",
-      label: "Payment website",
-      description: "Where customers pay; Eventis doesn't take ticket payments.",
       completed: false,
     },
   ];
@@ -609,9 +604,11 @@ export async function fetchBusinessVerification(
   if (!USE_PROFILE_API) {
     await wait(DEMO_LATENCY_MS);
     const stored = await readLocal<BusinessVerification | null>(userId, `verification:${organisationId}`, null);
-    const requirements = (stored?.requirements ?? baseRequirements(phoneVerified)).map((r) =>
-      r.id === "phone" ? { ...r, completed: phoneVerified } : r,
-    );
+    const storedCompleted = new Map((stored?.requirements ?? []).map((r) => [r.id, r.completed]));
+    const requirements = baseRequirements(phoneVerified).map((r) => ({
+      ...r,
+      completed: r.id === "phone" ? phoneVerified : (storedCompleted.get(r.id) ?? r.completed),
+    }));
     return { status: "unverified", ...stored, requirements };
   }
   const value = await api.get<ApiBusinessVerification | null>(`/api/v1/organisations/${encodeURIComponent(organisationId)}/business-verification`);
@@ -642,10 +639,16 @@ export async function submitBusinessVerification(
   form.append("purpose", "VERIFICATION_DOC");
   await appendLocalFile(form, "file", input.registrationDocumentUri, "registration.jpg", "image/jpeg");
   const upload = await api.postForm<{ key: string }>("/api/v1/uploads", form);
-  const { registrationDocumentUri: _localDocument, ...body } = input;
+  const { registrationDocumentUri: _localDocument, paymentWebsite, ...body } = input;
+  const trimmedWebsite = paymentWebsite.trim();
   const value = await api.post<ApiBusinessVerification>(
     `/api/v1/organisations/${encodeURIComponent(organisationId)}/business-verification`,
-    { ...body, taxId: body.taxId.replace(/\s/g, ""), documentKey: upload.key },
+    {
+      ...body,
+      ...(trimmedWebsite ? { paymentWebsite: trimmedWebsite } : {}),
+      taxId: body.taxId.replace(/\s/g, ""),
+      documentKey: upload.key,
+    },
   );
   return mapBusinessVerification(value, true);
 }

@@ -15,6 +15,7 @@ import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { useTheme } from "@/context/ThemeContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
+import { hapticTick } from "@/utils/haptics";
 import { loveOnboardingRoute } from "@/utils/findLoveOnboarding";
 
 type IconName = keyof typeof Ionicons.glyphMap;
@@ -212,13 +213,9 @@ function FloatingLoveTabBar({
           {
             backgroundColor: isIOS
               ? "transparent"
-              : isDark
-                ? "rgba(20, 20, 24, 0.95)"
-                : "rgba(255, 255, 255, 0.95)",
-            borderColor: isDark
-              ? "rgba(255, 255, 255, 0.16)"
-              : "rgba(0, 0, 0, 0.08)",
-            shadowOpacity: isDark ? 0.45 : 0.14,
+              : "rgba(15, 16, 22, 0.94)",
+            borderColor: "rgba(255, 255, 255, 0.12)",
+            shadowOpacity: 0.5,
           },
         ]}
       >
@@ -226,16 +223,14 @@ function FloatingLoveTabBar({
           <View pointerEvents="none" style={styles.pillBlurClip}>
             <BlurView
               intensity={88}
-              tint={isDark ? "dark" : "light"}
+              tint="dark"
               style={StyleSheet.absoluteFill}
             />
             <View
               style={[
                 StyleSheet.absoluteFill,
                 {
-                  backgroundColor: isDark
-                    ? "rgba(18, 18, 22, 0.46)"
-                    : "rgba(255, 255, 255, 0.62)",
+                  backgroundColor: "rgba(12, 13, 19, 0.56)",
                 },
               ]}
             />
@@ -246,9 +241,7 @@ function FloatingLoveTabBar({
             style={[
               styles.pillBlurClip,
               {
-                backgroundColor: isDark
-                  ? "rgba(22, 22, 26, 0.84)"
-                  : "rgba(255, 255, 255, 0.88)",
+                backgroundColor: "rgba(15, 16, 22, 0.88)",
                 backdropFilter: "blur(20px)",
                 WebkitBackdropFilter: "blur(20px)",
               } as any,
@@ -269,6 +262,7 @@ function FloatingLoveTabBar({
               (typeof options.title === "string" ? options.title : tab.title);
 
             const handlePress = () => {
+              hapticTick();
               const event = emitter.emit({
                 type: "tabPress",
                 target: route.key,

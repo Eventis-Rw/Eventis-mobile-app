@@ -335,7 +335,7 @@ const styles = StyleSheet.create({
   },
   equalizerBar: {
     width: 3,
-    backgroundColor: "#00A3FF",
+    backgroundColor: "#F5B82E",
     borderRadius: 1.5,
   },
   locationBadgePill: {

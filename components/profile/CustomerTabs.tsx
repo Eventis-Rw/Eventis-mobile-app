@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { GlassSurface } from "@/components/GlassSurface";
+import { EventisSaveIcon } from "@/components/icons/EventisActionIcons";
 import { BookingRow } from "@/components/profile/ProfileActivity";
 import { FilterChips, InlineError, ProfileCard, ProfileSection, SectionState } from "@/components/profile/ProfileSection";
 import { ReviewSheet, StarRating } from "@/components/profile/ReviewSheet";
@@ -217,7 +218,12 @@ export function SavedOrganisersTab({ saved, events }: { saved: SavedOrganisersSt
                 {saved.isPending(organiser.id) ? (
                   <ActivityIndicator size="small" color={colors.primary} />
                 ) : (
-                  <Ionicons name="bookmark" size={20} color={colors.primary} />
+                  <EventisSaveIcon
+                    saved
+                    size={20}
+                    color={colors.primary}
+                    checkColor={colors.primaryForeground}
+                  />
                 )}
               </Pressable>
             </View>

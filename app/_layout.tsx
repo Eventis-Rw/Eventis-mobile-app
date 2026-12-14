@@ -1,14 +1,6 @@
 import { AccountPromptProvider, useRequireAccount } from "@/context/AccountPromptContext";
 import { isGuestRoute } from "@/utils/guestAccess";
-import {
-  Inter_400Regular,
-  Inter_500Medium,
-  Inter_600SemiBold,
-  Inter_700Bold,
-  Inter_800ExtraBold,
-  Inter_900Black,
-  useFonts,
-} from "@expo-google-fonts/inter";
+import { useFonts } from "expo-font";
 import { Feather, Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Stack, useRouter, useSegments } from "expo-router";
@@ -130,16 +122,31 @@ function RootLayoutNav() {
 }
 
 export default function RootLayout() {
+  // Force SF-Pro-Rounded-style Nunito across iPhone, Android & Web.
+  // Aliasing the existing Inter_* family keys updates every screen cleanly in one place.
+  const nunito400 = require("../assets/fonts/Nunito_400Regular.ttf");
+  const nunito500 = require("../assets/fonts/Nunito_500Medium.ttf");
+  const nunito600 = require("../assets/fonts/Nunito_600SemiBold.ttf");
+  const nunito700 = require("../assets/fonts/Nunito_700Bold.ttf");
+  const nunito800 = require("../assets/fonts/Nunito_800ExtraBold.ttf");
+  const nunito900 = require("../assets/fonts/Nunito_900Black.ttf");
+
   const [fontsLoaded, fontError] = useFonts({
     ...Ionicons.font,
     ...Feather.font,
     ...MaterialCommunityIcons.font,
-    Inter_400Regular,
-    Inter_500Medium,
-    Inter_600SemiBold,
-    Inter_700Bold,
-    Inter_800ExtraBold,
-    Inter_900Black,
+    Inter_400Regular: nunito400,
+    Inter_500Medium: nunito500,
+    Inter_600SemiBold: nunito600,
+    Inter_700Bold: nunito700,
+    Inter_800ExtraBold: nunito800,
+    Inter_900Black: nunito900,
+    Nunito_400Regular: nunito400,
+    Nunito_500Medium: nunito500,
+    Nunito_600SemiBold: nunito600,
+    Nunito_700Bold: nunito700,
+    Nunito_800ExtraBold: nunito800,
+    Nunito_900Black: nunito900,
   });
 
   useEffect(() => {

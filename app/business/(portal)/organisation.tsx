@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -21,6 +21,56 @@ import { useAuth } from "@/context/AuthContext";
 import { useOrganiserPalette } from "@/hooks/useOrganiserPalette";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
+
+function SafeAvatar({
+  uri,
+  name,
+  size,
+  backgroundColor,
+  textColor,
+  fontSize,
+}: {
+  uri?: string | null;
+  name: string;
+  size: number;
+  backgroundColor: string;
+  textColor: string;
+  fontSize: number;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [uri]);
+
+  const showImage = Boolean(uri && !failed);
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor,
+        alignItems: "center",
+        justifyContent: "center",
+        overflow: "hidden",
+      }}
+    >
+      {showImage ? (
+        <Image
+          source={{ uri: uri! }}
+          style={{ width: size, height: size, borderRadius: size / 2 }}
+          resizeMode="cover"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <Text style={{ color: textColor, fontSize, fontFamily: "Inter_700Bold" }}>
+          {(name.trim().charAt(0) || "E").toUpperCase()}
+        </Text>
+      )}
+    </View>
+  );
+}
 
 export default function PortalOrganisationScreen() {
   const palette = useOrganiserPalette();
@@ -157,15 +207,29 @@ export default function PortalOrganisationScreen() {
             ]}
           >
             <View style={styles.profileTop}>
-              <View style={[styles.heroLogo, { backgroundColor: palette.blue }]}>
-                {org.logoUrl ? (
-                  <Image source={{ uri: org.logoUrl }} style={styles.logoImg} />
-                ) : (
-                  <Text style={styles.heroLetter}>
-                    {org.name.charAt(0).toUpperCase()}
-                  </Text>
-                )}
-              </View>
+              <Pressable
+                onPress={() => router.push("/business/edit-organisation" as any)}
+                accessibilityRole="button"
+                accessibilityLabel={org.logoUrl ? "Change organisation logo" : "Add organisation logo"}
+                style={({ pressed }) => [styles.heroLogoWrap, { opacity: pressed ? 0.85 : 1 }]}
+              >
+                <SafeAvatar
+                  uri={org.logoUrl}
+                  name={org.name}
+                  size={62}
+                  backgroundColor={palette.blue}
+                  textColor={palette.onBlue}
+                  fontSize={23}
+                />
+                <View
+                  style={[
+                    styles.heroLogoCamera,
+                    { backgroundColor: palette.blue, borderColor: palette.surface },
+                  ]}
+                >
+                  <Ionicons name="camera" size={11} color={palette.onBlue} />
+                </View>
+              </Pressable>
 
               <View style={styles.flex}>
                 <Text numberOfLines={1} style={[styles.orgName, { color: palette.text }]}>
@@ -303,6 +367,62 @@ export default function PortalOrganisationScreen() {
           </View>
         )}
 
+        {/* Account Owner / Personal Profile Card */}
+        {user ? (
+          <View
+            style={[
+              styles.ownerCard,
+              { backgroundColor: palette.surface, borderColor: palette.line },
+            ]}
+          >
+            <Pressable
+              onPress={() => router.push("/profile/edit" as any)}
+              accessibilityRole="button"
+              accessibilityLabel="Edit your personal profile photo"
+              style={({ pressed }) => [styles.ownerRow, { opacity: pressed ? 0.85 : 1 }]}
+            >
+              <View style={styles.ownerAvatarWrap}>
+                <SafeAvatar
+                  uri={user.avatarUrl}
+                  name={user.username || "You"}
+                  size={46}
+                  backgroundColor={palette.surfaceRaised}
+                  textColor={palette.text}
+                  fontSize={17}
+                />
+                <View
+                  style={[
+                    styles.ownerCameraDot,
+                    { backgroundColor: palette.blue, borderColor: palette.surface },
+                  ]}
+                >
+                  <Ionicons name="camera" size={9} color={palette.onBlue} />
+                </View>
+              </View>
+
+              <View style={styles.flex}>
+                <Text numberOfLines={1} style={[styles.rowTitle, { color: palette.text }]}>
+                  {user.username || "Account owner"}
+                </Text>
+                <Text numberOfLines={1} style={[styles.rowSub, { color: palette.muted }]}>
+                  {user.avatarUrl ? "Organisation owner · Personal photo" : "Organisation owner · Add your photo"}
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.switchPill,
+                  { backgroundColor: palette.blueSoft },
+                ]}
+              >
+                <Text style={[styles.switchPillText, { color: palette.blue }]}>
+                  {user.avatarUrl ? "Edit" : "Add photo"}
+                </Text>
+              </View>
+            </Pressable>
+          </View>
+        ) : null}
+
         {/* Switch Organisation Section (when user has multiple orgs) */}
         {organisations.length > 1 ? (
           <View style={styles.sectionBlock}>
@@ -340,28 +460,14 @@ export default function PortalOrganisationScreen() {
                       pressed && !active && { backgroundColor: palette.surfaceRaised },
                     ]}
                   >
-                    <View
-                      style={[
-                        styles.rowLogo,
-                        { backgroundColor: active ? palette.blue : palette.surfaceRaised },
-                      ]}
-                    >
-                      {organisation.logoUrl ? (
-                        <Image
-                          source={{ uri: organisation.logoUrl }}
-                          style={styles.logoImg}
-                        />
-                      ) : (
-                        <Text
-                          style={[
-                            styles.rowLetter,
-                            { color: active ? palette.onBlue : palette.text },
-                          ]}
-                        >
-                          {organisation.name.charAt(0).toUpperCase()}
-                        </Text>
-                      )}
-                    </View>
+                    <SafeAvatar
+                      uri={organisation.logoUrl}
+                      name={organisation.name}
+                      size={42}
+                      backgroundColor={active ? palette.blue : palette.surfaceRaised}
+                      textColor={active ? palette.onBlue : palette.text}
+                      fontSize={16}
+                    />
 
                     <View style={styles.flex}>
                       <Text
@@ -530,6 +636,46 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 13,
   },
+  heroLogoWrap: {
+    position: "relative",
+  },
+  heroLogoCamera: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  ownerCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    overflow: "hidden",
+  },
+  ownerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 15,
+    paddingVertical: 13,
+  },
+  ownerAvatarWrap: {
+    position: "relative",
+  },
+  ownerCameraDot: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   heroLogo: {
     width: 60,
     height: 60,
@@ -544,7 +690,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   heroLetter: {
-    color: "#FFFFFF",
+    color: "#141108",
     fontSize: 23,
     fontFamily: "Inter_700Bold",
   },

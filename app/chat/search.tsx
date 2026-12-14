@@ -244,7 +244,10 @@ export default function ChatSearchScreen() {
             ]}
           >
             <Pressable
-              style={styles.searchBack}
+              style={({ pressed }) => [
+                styles.searchBack,
+                { opacity: pressed ? 0.72 : 1 },
+              ]}
               accessibilityRole="button"
               accessibilityLabel="Back to chats"
               onPress={() =>
@@ -252,8 +255,8 @@ export default function ChatSearchScreen() {
               }
             >
               <Ionicons
-                name="arrow-back"
-                size={25}
+                name="chevron-back"
+                size={22}
                 color={colors.foreground}
               />
             </Pressable>
@@ -332,7 +335,7 @@ export default function ChatSearchScreen() {
         <FlatList
           data={rows}
           keyExtractor={(item) => item.id}
-          keyboardShouldPersistTaps="handled"
+          keyboardShouldPersistTaps="always"
           keyboardDismissMode="on-drag"
           contentContainerStyle={{
             flexGrow: 1,

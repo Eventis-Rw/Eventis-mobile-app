@@ -77,7 +77,7 @@ export default function LoveWalletScreen() {
                 style={[styles.packageCard, { backgroundColor: selected ? colors.glass : colors.card, borderColor: selected ? colors.primary : colors.border }]}
               >
                 {item.popular ? <View style={[styles.popularBadge, { backgroundColor: colors.primary }]}><Text style={styles.popularText}>POPULAR</Text></View> : null}
-                <Ionicons name="sparkles" size={19} color={colors.primary} />
+                <Ionicons name="diamond-outline" size={19} color={colors.primary} />
                 <Text style={[styles.packageAmount, { color: colors.foreground }]}>{item.amount}</Text>
                 <Text style={[styles.packageTokens, { color: colors.mutedForeground }]}>tokens</Text>
                 <Text style={[styles.packagePrice, { color: colors.primary }]}>{item.price}</Text>

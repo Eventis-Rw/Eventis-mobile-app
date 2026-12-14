@@ -699,7 +699,7 @@ export default function CreateStoryScreen() {
         <PortalScreenHeader title="Story published" />
         <View style={styles.doneWrap}>
           <View style={styles.doneIconRing}>
-            <Ionicons name="checkmark-sharp" size={42} color="#00A3FF" />
+            <Ionicons name="checkmark-sharp" size={42} color="#F5B82E" />
           </View>
           <Text style={[styles.doneHeading, { color: "#FFFFFF" }]}>Your story is published!</Text>
           <Text style={[styles.doneText, { color: "rgba(255,255,255,0.7)" }]}>
@@ -710,7 +710,7 @@ export default function CreateStoryScreen() {
               if (user) openStories(user.organisation?.id ?? user.id, true);
             }}
             accessibilityRole="button"
-            style={[styles.primaryButton, { backgroundColor: "#00A3FF" }]}
+            style={[styles.primaryButton, { backgroundColor: "#F5B82E" }]}
           >
             <Text style={styles.primaryText}>View your stories</Text>
             <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
@@ -842,7 +842,7 @@ export default function CreateStoryScreen() {
               accessibilityRole="button"
               accessibilityLabel="Templates"
             >
-              <Ionicons name="sparkles-outline" size={22} color="#FFFFFF" />
+              <Ionicons name="grid-outline" size={22} color="#FFFFFF" />
             </Pressable>
           </View>
         </View>
@@ -940,7 +940,7 @@ export default function CreateStoryScreen() {
           >
             <View style={styles.igShutterInner}>
               {picking ? (
-                <ActivityIndicator color="#00A3FF" size="small" />
+                <ActivityIndicator color="#F5B82E" size="small" />
               ) : (
                 <View style={styles.igShutterDot} />
               )}
@@ -1231,7 +1231,7 @@ export default function CreateStoryScreen() {
                     style={[
                       styles.thumb,
                       {
-                        borderColor: active ? "#00A3FF" : "transparent",
+                        borderColor: active ? "#F5B82E" : "transparent",
                         backgroundColor: STORY_BACKGROUNDS[draft.backgroundIndex].color,
                       },
                     ]}
@@ -1851,7 +1851,7 @@ function createStyles(INK: Ink) {
       width: 58,
       height: 58,
       borderRadius: 29,
-      backgroundColor: "#00A3FF",
+      backgroundColor: "#F5B82E",
     },
     flipBtn: {
       alignItems: "center",
@@ -2073,7 +2073,7 @@ function createStyles(INK: Ink) {
       height: 20,
       borderRadius: 10,
       paddingHorizontal: 5,
-      backgroundColor: "#00A3FF",
+      backgroundColor: "#F5B82E",
       alignItems: "center",
       justifyContent: "center",
     },
@@ -2305,7 +2305,7 @@ function createStyles(INK: Ink) {
       backgroundColor: "rgba(0,0,0,0.55)",
     },
     sheet: {
-      backgroundColor: "#121827",
+      backgroundColor: "#151519",
       borderTopLeftRadius: 26,
       borderTopRightRadius: 26,
       paddingHorizontal: 18,
@@ -2352,8 +2352,8 @@ function createStyles(INK: Ink) {
       borderColor: "transparent",
     },
     stickerFilterPillActive: {
-      backgroundColor: "#00A3FF",
-      borderColor: "#00A3FF",
+      backgroundColor: "#F5B82E",
+      borderColor: "#F5B82E",
     },
     stickerFilterPillText: {
       color: "rgba(255,255,255,0.7)",
@@ -2471,7 +2471,7 @@ function createStyles(INK: Ink) {
       justifyContent: "center",
     },
     dialogButtonText: {
-      color: "#00A3FF",
+      color: "#F5B82E",
       fontSize: 15,
       fontFamily: "Inter_600SemiBold",
     },
@@ -2490,7 +2490,7 @@ function createStyles(INK: Ink) {
       borderRadius: 38,
       backgroundColor: "rgba(0, 163, 255, 0.15)",
       borderWidth: 2,
-      borderColor: "#00A3FF",
+      borderColor: "#F5B82E",
       alignItems: "center",
       justifyContent: "center",
     },

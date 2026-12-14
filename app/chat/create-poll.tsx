@@ -192,9 +192,11 @@ export default function CreatePollScreen() {
             ]}
           >
             {busy ? (
-              <ActivityIndicator color="#FFFFFF" />
+              <ActivityIndicator color={canSubmit ? colors.primaryForeground : colors.mutedForeground} />
             ) : (
-              <Text style={styles.submitText}>Create Poll</Text>
+              <Text style={[styles.submitText, { color: canSubmit ? colors.primaryForeground : colors.mutedForeground }]}>
+                Create Poll
+              </Text>
             )}
           </Pressable>
         </View>

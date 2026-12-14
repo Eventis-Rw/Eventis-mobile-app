@@ -31,7 +31,7 @@ import { loveOnboardingStep, type LoveOnboardingStep } from "@/utils/findLoveOnb
 
 import { isFindLoveSignedOut, setFindLoveSignedOut } from "@/services/findLoveSession";
 
-import { confirmFindLovePhonePreview, readFindLovePhoneConfirmation, type FindLovePhoneConfirmation } from "@/services/findLovePhoneVerification";
+import { confirmFindLovePhonePreview, FINDLOVE_PHONE_VERIFICATION_ENABLED, readFindLovePhoneConfirmation, type FindLovePhoneConfirmation } from "@/services/findLovePhoneVerification";
 
 type SessionStatus = "loading" | "active" | "signed_out" | "error";
 type Status = "idle" | "loading" | "ready" | "error";
@@ -198,7 +198,7 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
   const save = useCallback(
     async (input: MyLoveProfileInput) => {
       if (!userId || sessionStatus !== "active") throw new Error("Sign in to create your FindLove profile.");
-      if (!myProfile && !phoneConfirmation) throw new LoveProfileInputError("phone", "Confirm your phone number to continue.");
+      if (FINDLOVE_PHONE_VERIFICATION_ENABLED && !myProfile && !phoneConfirmation) throw new LoveProfileInputError("phone", "Confirm your phone number to continue.");
       const saved = await saveMyLoveProfile(userId, input, myProfile === null);
       const step = USE_FINDLOVE_API ? await apiFetchLoveOnboarding() : loveOnboardingStep(saved, verification, demoPaymentSubmitted.current);
       if (currentUser.current !== userId) return saved;
@@ -239,10 +239,17 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
     async (input: AgeVerificationInput, demoOutcome?: LoveDemoVerificationOutcome) => {
       if (!userId) throw new Error("Sign in to use FindLove.");
       const next = await submitAgeVerification(userId, input, demoOutcome);
-      const step = USE_FINDLOVE_API ? await apiFetchLoveOnboarding() : loveOnboardingStep(myProfile, next, demoPaymentSubmitted.current);
+      const localStep = loveOnboardingStep(myProfile, next, demoPaymentSubmitted.current);
       if (currentUser.current === userId) {
         setVerification(next);
-        setOnboardingStep(step);
+        setOnboardingStep(localStep);
+      }
+      if (USE_FINDLOVE_API) {
+        void apiFetchLoveOnboarding()
+          .then((serverStep) => {
+            if (currentUser.current === userId) setOnboardingStep(serverStep);
+          })
+          .catch(() => {});
       }
       return next;
     },

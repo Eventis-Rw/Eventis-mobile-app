@@ -288,7 +288,7 @@ export default function ReportProblemScreen() {
           accessibilityRole="button"
           accessibilityState={{ busy: submitting }}
         >
-          {submitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryText}>Send report</Text>}
+          {submitting ? <ActivityIndicator color={colors.primaryForeground} /> : <Text style={styles.primaryText}>Send report</Text>}
         </Pressable>
       </ScrollView>
 
@@ -335,8 +335,8 @@ const styles = StyleSheet.create({
   shot: { width: 72, height: 72, borderRadius: 10 },
   link: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
   diagnostics: { flexDirection: "row", alignItems: "center", gap: 12, borderWidth: 1, borderRadius: 14, padding: 12 },
-  primaryBtn: { minHeight: 52, borderRadius: 14, alignItems: "center", justifyContent: "center", alignSelf: "stretch" },
-  primaryText: { color: "#FFFFFF", fontSize: 16, fontFamily: "Inter_600SemiBold" },
+  primaryBtn: { minHeight: 52, borderRadius: 999, alignItems: "center", justifyContent: "center", alignSelf: "stretch" },
+  primaryText: { color: "#141108", fontSize: 15, fontFamily: "Inter_700Bold" },
   done: { flex: 1, alignItems: "center", justifyContent: "center", gap: 14, padding: 24 },
   doneIcon: { width: 84, height: 84, borderRadius: 42, alignItems: "center", justifyContent: "center" },
   doneTitle: { fontSize: 22, fontFamily: "Inter_700Bold" },

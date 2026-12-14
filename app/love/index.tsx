@@ -46,7 +46,5 @@ export default function LoveIndex() {
   if (intro?.userId === accountId && intro?.show && !intro.done) {
     return <View style={{ flex: 1, backgroundColor: colors.background }}><FindLoveSplash onDone={() => setIntro(current => current ? { ...current, done: true } : current)} /></View>;
   }
-  return <LoveScreenShell title="FindLove" onBack={() => router.replace("/(tabs)")}>
-    <SectionState kind="loading" message="Opening FindLove…" />
-  </LoveScreenShell>;
+  return <View style={{ flex: 1, backgroundColor: colors.background }} />;
 }

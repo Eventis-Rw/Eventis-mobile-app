@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   FlatList,
@@ -9,70 +10,66 @@ import {
   NativeScrollEvent,
   NativeSyntheticEvent,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
-import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
 import { ONBOARDING_COMPLETE_KEY } from "@/constants/onboarding";
-import { useColors } from "@/hooks/useColors";
+import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
 interface SlideData {
   id: string;
-  kicker: string;
   title: string;
   description: string;
   image: any;
-  primaryActionLabel: string;
+  primaryLabel: string;
+  isFinal?: boolean;
 }
 
 const SLIDES: SlideData[] = [
   {
     id: "slide-1",
-    kicker: "The night, curated",
-    title: "Find the room\nbefore it fills up.",
+    title: "Events at Your\nFingertips",
     description:
-      "Concerts, rooftop sets, and the plans people are already making near you.",
-    image: require("../assets/images/onboarding-nights.jpg"),
-    primaryActionLabel: "Continue",
+      "Discover concerts, nightlife, and standout experiences happening in your city.",
+    image: require("../assets/images/onboarding-slide-1.jpg"),
+    primaryLabel: "Next",
   },
   {
     id: "slide-2",
-    kicker: "Go with someone",
-    title: "Meet the people\ngoing too.",
+    title: "Chat & Plan\nTogether",
     description:
-      "See who's in the crowd, start a chat, and turn a ticket into a night out.",
-    image: require("../assets/images/onboarding-people.jpg"),
-    primaryActionLabel: "Continue",
+      "Message friends directly, share events, and coordinate your plans in real time.",
+    image: require("../assets/images/onboarding-slide-2.jpg"),
+    primaryLabel: "Next",
   },
   {
     id: "slide-3",
-    kicker: "Your city, tonight",
-    title: "Kigali doesn't\nsleep quietly.",
+    title: "Connect with Like-\nminded People",
     description:
-      "From a cooking class tomorrow morning to the match under the lights.",
-    image: require("../assets/images/onboarding-city.jpg"),
-    primaryActionLabel: "Get started",
+      "Meet new friends, watch live stories, and share every experience together.",
+    image: require("../assets/images/onboarding-slide-3.jpg"),
+    primaryLabel: "Get Started",
+    isFinal: true,
   },
 ];
 
 export default function OnboardingScreen() {
   const router = useRouter();
-  const colors = useColors();
   const insets = useAppSafeAreaInsets();
   const [{ width, height }, setViewport] = useState({ width: 0, height: 0 });
+  const [activeIndex, setActiveIndex] = useState(0);
   const pageIndex = useRef(0);
-  const flatListRef = useRef<FlatList>(null);
+  const flatListRef = useRef<FlatList<SlideData>>(null);
   const finishing = useRef(false);
 
   const measureViewport = useCallback((event: LayoutChangeEvent) => {
-    const { width, height } = event.nativeEvent.layout;
+    const { width: w, height: h } = event.nativeEvent.layout;
     setViewport((previous) =>
-      previous.width === width && previous.height === height
+      previous.width === w && previous.height === h
         ? previous
-        : { width, height },
+        : { width: w, height: h },
     );
   }, []);
 
@@ -85,42 +82,49 @@ export default function OnboardingScreen() {
     }
   }, [width]);
 
-  const finish = useCallback(async () => {
+  const completeAndGo = useCallback(async () => {
     if (finishing.current) return;
     finishing.current = true;
     try {
       await AsyncStorage.setItem(ONBOARDING_COMPLETE_KEY, "true");
-      router.replace("/auth/login" as any);
+      router.replace("/(tabs)" as any);
     } catch {
       finishing.current = false;
     }
   }, [router]);
 
-  const handlePrimaryPress = (index: number) => {
-    if (index < SLIDES.length - 1) {
-      flatListRef.current?.scrollToIndex({
-        index: index + 1,
-        animated: true,
-      });
-      pageIndex.current = index + 1;
-    } else {
-      void finish();
-    }
-  };
+  const handlePrimaryPress = useCallback(
+    (index: number) => {
+      if (index < SLIDES.length - 1) {
+        const nextIndex = index + 1;
+        flatListRef.current?.scrollToIndex({
+          index: nextIndex,
+          animated: true,
+        });
+        pageIndex.current = nextIndex;
+        setActiveIndex(nextIndex);
+      } else {
+        void completeAndGo();
+      }
+    },
+    [completeAndGo],
+  );
 
-  const onScroll = useCallback(
+  const onMomentumScrollEnd = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (width <= 0) return;
       const slideIndex = Math.round(event.nativeEvent.contentOffset.x / width);
       if (slideIndex >= 0 && slideIndex < SLIDES.length) {
         pageIndex.current = slideIndex;
+        setActiveIndex(slideIndex);
       }
     },
-    [width]
+    [width],
   );
 
   return (
     <View style={styles.root} onLayout={measureViewport}>
-      {/* Full-bleed Horizontal Pager */}
+      <StatusBar style="light" />
       {width > 0 && height > 0 ? (
         <FlatList
           ref={flatListRef}
@@ -130,7 +134,7 @@ export default function OnboardingScreen() {
           pagingEnabled
           showsHorizontalScrollIndicator={false}
           bounces={false}
-          onMomentumScrollEnd={onScroll}
+          onMomentumScrollEnd={onMomentumScrollEnd}
           getItemLayout={(_, index) => ({
             length: width,
             offset: width * index,
@@ -138,94 +142,93 @@ export default function OnboardingScreen() {
           })}
           renderItem={({ item, index }) => (
             <View style={[styles.slide, { width, height }]}>
-              {/* 100% Full-bleed Background Image */}
+              {/* Full-bleed Editorial Photography */}
               <Image
                 source={item.image}
                 style={{ position: "absolute", width, height }}
                 resizeMode="cover"
               />
 
-              {/* Cinematic Gradient Overlays */}
+              {/* Smooth Velvet Obsidian Scrim matching Eventis #08080A */}
               <LinearGradient
                 colors={[
-                  "rgba(0,0,0,0.6)",
-                  "rgba(0,0,0,0.15)",
-                  "rgba(12,12,26,0.65)",
-                  "rgba(12,12,26,0.95)",
+                  "rgba(8, 8, 10, 0.24)",
+                  "rgba(8, 8, 10, 0.04)",
+                  "rgba(8, 8, 10, 0.72)",
+                  "#08080A",
+                  "#08080A",
                 ]}
-                locations={[0, 0.3, 0.6, 0.95]}
+                locations={[0, 0.34, 0.56, 0.68, 1]}
                 style={StyleSheet.absoluteFill}
+                pointerEvents="none"
               />
 
-              {/* Slide Content */}
-              <ScrollView
-                style={styles.slideScroll}
-                contentContainerStyle={[
-                  styles.container,
-                  {
-                    paddingTop: insets.top + 16,
-                    paddingBottom: insets.bottom + 16,
-                  },
+              {/* Top-right Skip button on slides 1 & 2 */}
+              {!item.isFinal ? (
+                <Pressable
+                  onPress={() => void completeAndGo()}
+                  accessibilityRole="button"
+                  accessibilityLabel="Skip onboarding"
+                  hitSlop={12}
+                  style={({ pressed }) => [
+                    styles.skipBtn,
+                    {
+                      top: insets.top + 12,
+                      opacity: pressed ? 0.72 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={styles.skipBtnText}>Skip</Text>
+                </Pressable>
+              ) : null}
+
+              {/* Bottom Editorial Typography, Dots & Single Primary Pill CTA */}
+              <View
+                style={[
+                  styles.bottomDock,
+                  { paddingBottom: Math.max(insets.bottom, 16) + 18 },
                 ]}
-                showsVerticalScrollIndicator={false}
-                contentInsetAdjustmentBehavior="never"
               >
-                {/* Top Row with Skip CTA */}
-                <View style={styles.topRow}>
-                  <Pressable
-                    onPress={() => void finish()}
-                    accessibilityRole="button"
-                    accessibilityLabel="Skip onboarding"
-                    hitSlop={16}
-                    style={styles.skipBtn}
-                  >
-                    <Text style={styles.skipBtnText}>Skip</Text>
-                  </Pressable>
-                </View>
-
-                {/* Bottom Block: Typography & Action Controls */}
-                <View style={styles.bottomBlock}>
-                <View style={styles.copySection}>
-                  <Text style={styles.kicker}>{item.kicker}</Text>
+                <View style={styles.copyBlock}>
                   <Text style={styles.heading}>{item.title}</Text>
-                    {item.description ? (
-                      <Text style={styles.description}>{item.description}</Text>
-                  ) : null}
+                  <Text style={styles.description}>{item.description}</Text>
                 </View>
 
-                {/* Bottom Actions */}
-                <View style={styles.bottomSection}>
-                  {/* Pagination Dots */}
-                  <View style={styles.dotsRow}>
-                    {SLIDES.map((_, i) => (
+                <View style={styles.dotsRow}>
+                  {SLIDES.map((slide, dotIdx) => {
+                    const isCurrent = dotIdx === activeIndex;
+                    return (
                       <View
-                        key={i}
+                        key={slide.id}
                         style={[
                           styles.dot,
-                          i === index
-                            ? [styles.activeDot, { backgroundColor: colors.primary }]
-                            : styles.inactiveDot,
+                          isCurrent ? styles.activeDot : styles.inactiveDot,
                         ]}
                       />
-                    ))}
-                  </View>
-
-                  {/* Primary CTA */}
-                  <Pressable
-                    style={[styles.primaryPill, { backgroundColor: colors.primary }]}
-                    onPress={() => handlePrimaryPress(index)}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.primaryPillText}>
-                      {item.primaryActionLabel}
-                    </Text>
-                  </Pressable>
+                    );
+                  })}
                 </View>
+
+                <Pressable
+                  onPress={() => handlePrimaryPress(index)}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.primaryLabel}
+                  style={({ pressed }) => [
+                    styles.primaryPill,
+                    {
+                      opacity: pressed ? 0.88 : 1,
+                      transform: [{ scale: pressed ? 0.985 : 1 }],
+                    },
+                  ]}
+                >
+                  <Text style={styles.primaryPillText}>
+                    {item.primaryLabel}
+                  </Text>
+                </Pressable>
               </View>
-            </ScrollView>
-          </View>
-        )}
-      />
+            </View>
+          )}
+        />
       ) : null}
     </View>
   );
@@ -234,114 +237,87 @@ export default function OnboardingScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: "#0c0c1a",
+    backgroundColor: "#08080A",
   },
   slide: {
     overflow: "hidden",
-  },
-  slideScroll: { flex: 1 },
-  container: {
-    flexGrow: 1,
-    justifyContent: "space-between",
-    paddingHorizontal: 28,
-    gap: 24,
-  },
-  topRow: {
-    flexDirection: "row",
-    alignItems: "center",
     justifyContent: "flex-end",
-    paddingTop: 8,
   },
-  skipBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 999,
-    backgroundColor: "rgba(255,255,255,0.16)",
-  },
-  skipBtnText: {
-    fontSize: 14,
-    fontFamily: "Inter_600SemiBold",
-    color: "#FFFFFF",
-  },
-  bottomBlock: {
+  bottomDock: {
+    paddingHorizontal: 24,
     gap: 20,
     width: "100%",
   },
-  copySection: {
-    gap: 10,
-  },
-  kicker: {
-    color: "#FFD36A",
-    fontFamily: "Inter_700Bold",
-    fontSize: 13,
-    letterSpacing: 1.2,
-    textTransform: "uppercase",
+  copyBlock: {
+    gap: 8,
   },
   heading: {
-    fontSize: 40,
-    lineHeight: 44,
+    fontSize: 31,
+    lineHeight: 37,
     fontFamily: "Inter_700Bold",
-    letterSpacing: -1.1,
-    color: "#FFFFFF",
+    letterSpacing: -0.65,
+    color: "#F5C754",
   },
   description: {
-    fontSize: 15,
-    lineHeight: 23,
+    fontSize: 13.5,
+    lineHeight: 20,
     fontFamily: "Inter_400Regular",
-    color: "rgba(255, 255, 255, 0.82)",
-    maxWidth: 340,
-  },
-  bottomSection: {
-    gap: 14,
-    alignItems: "center",
-    width: "100%",
+    color: "rgba(255, 255, 255, 0.76)",
+    maxWidth: 320,
   },
   dotsRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    marginBottom: 4,
+    gap: 7,
+    marginTop: 2,
+    marginBottom: 2,
   },
   dot: {
+    width: 7,
     height: 7,
     borderRadius: 3.5,
   },
   activeDot: {
-    width: 22,
+    backgroundColor: "#FFFFFF",
   },
   inactiveDot: {
-    width: 7,
-    backgroundColor: "rgba(255, 255, 255, 0.3)",
+    backgroundColor: "rgba(255, 255, 255, 0.28)",
+  },
+  skipBtn: {
+    position: "absolute",
+    right: 20,
+    zIndex: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 15,
+    borderRadius: 999,
+    backgroundColor: "rgba(8, 8, 10, 0.48)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+  },
+  skipBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+    letterSpacing: 0.1,
   },
   primaryPill: {
     width: "100%",
     height: 54,
-    borderRadius: 27,
+    borderRadius: 999,
+    backgroundColor: "#F5B82E",
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
+    shadowColor: "#F5B82E",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.22,
+    shadowRadius: 14,
     elevation: 5,
   },
   primaryPillText: {
-    color: "#FFFFFF",
-    fontSize: 15,
+    color: "#141108",
+    fontSize: 15.5,
     fontFamily: "Inter_700Bold",
-    letterSpacing: 0.2,
-  },
-  signInLink: {
-    paddingVertical: 6,
-    alignItems: "center",
-  },
-  signInLinkText: {
-    fontSize: 13,
-    fontFamily: "Inter_500Medium",
-    color: "rgba(255, 255, 255, 0.75)",
-  },
-  signInHighlight: {
-    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.1,
   },
 });
