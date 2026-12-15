@@ -117,6 +117,7 @@ function RootLayoutNav() {
       <Stack.Screen name="organiser-profile/[id]" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="business" />
       <Stack.Screen name="organiser" options={{ animation: "slide_from_right" }} />
+      <Stack.Screen name="scanner" options={{ animation: "slide_from_bottom" }} />
     </Stack>
   );
 }

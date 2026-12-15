@@ -9,6 +9,7 @@ export default function OrganiserLayout() {
       <Stack.Screen name="subscribe" />
       <Stack.Screen name="setup" />
       <Stack.Screen name="payments" />
+      <Stack.Screen name="scanner-staff" />
     </Stack>
   );
 }

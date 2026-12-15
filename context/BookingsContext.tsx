@@ -65,6 +65,8 @@ export interface Booking {
   /** Optional assigned table / booth / zone from the 2D/3D venue map. */
   tableId?: string;
   tableLabel?: string;
+  /** Optional assigned venue entrance/gate range (e.g. "VIP Entrance (Gates 1-5)"). */
+  assignedGateLabel?: string;
 }
 
 export type AddBookingInput = Omit<
@@ -157,6 +159,7 @@ interface ApiTicketPaletteWire {
 interface ApiTicketPassWithEventWire extends ApiTicketPassWire {
   order_code?: string;
   payment_method?: string;
+  assigned_gate_label?: string | null;
   event?: {
     event_id: string;
     title: string;
@@ -237,6 +240,7 @@ function mapApiPassToBooking(
     isPaid: unitPrice > 0 || Boolean(fallback?.isPaid),
     tierId: pass.tier_id ?? fallback?.tierId,
     tierName: pass.tier_name || fallback?.tierName,
+    assignedGateLabel: pass.assigned_gate_label ?? fallback?.assignedGateLabel ?? undefined,
     attendeeName: pass.attendee_name || fallback?.attendeeName,
     attendeeEmail: pass.attendee_email ?? fallback?.attendeeEmail,
     attendeePhone: fallback?.attendeePhone,

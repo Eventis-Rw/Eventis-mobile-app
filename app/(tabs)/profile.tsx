@@ -251,6 +251,14 @@ export default function ProfileScreen() {
           >
             <Text style={styles.primaryBtnText}>Sign In / Register</Text>
           </Pressable>
+          <Pressable
+            onPress={() => router.push("/scanner" as any)}
+            style={({ pressed }) => [styles.scannerGuestBtn, { opacity: pressed ? 0.85 : 1 }]}
+            accessibilityRole="button"
+          >
+            <Ionicons name="scan-outline" size={17} color="#F5B82E" />
+            <Text style={styles.scannerGuestBtnText}>Join as Door Scanner</Text>
+          </Pressable>
         </View>
       </View>
     );
@@ -372,6 +380,16 @@ export default function ProfileScreen() {
 
         <View style={styles.tabBody}>
           {renderTab()}
+          <ProfileSection title="Event Operations">
+            <ProfileCard>
+              <ProfileNavRow
+                icon="scan-outline"
+                label="Door Scanner Mode"
+                sublabel="Join an event gate with a staff invite code or QR"
+                onPress={() => router.push("/scanner" as any)}
+              />
+            </ProfileCard>
+          </ProfileSection>
           <ProfileLogout />
         </View>
       </ScrollView>
@@ -422,4 +440,18 @@ const styles = StyleSheet.create({
     backgroundColor: "#F5B82E",
   },
   primaryBtnText: { color: "#141108", fontSize: 15, fontFamily: "Inter_700Bold" },
+  scannerGuestBtn: {
+    marginTop: 4,
+    paddingHorizontal: 22,
+    minHeight: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderRadius: 999,
+    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.34)",
+  },
+  scannerGuestBtnText: { color: "#F5B82E", fontSize: 14, fontFamily: "Inter_700Bold" },
 });

@@ -365,6 +365,31 @@ export function EventTicketStubCard({
               </Text>
             </View>
           </View>
+
+          {booking.assignedGateLabel ? (
+            <View
+              style={[
+                styles.gateBannerRow,
+                {
+                  backgroundColor: hexToRgba(palette.accentPrimary, 0.14),
+                  borderColor: hexToRgba(palette.accentPrimary, 0.35),
+                },
+              ]}
+            >
+              <Ionicons
+                name="enter-outline"
+                size={14}
+                color={palette.accentPrimary}
+              />
+              <Text style={styles.gateBannerLabel}>ENTRANCE</Text>
+              <Text
+                style={[styles.gateBannerValue, { color: palette.accentPrimary }]}
+                numberOfLines={1}
+              >
+                {booking.assignedGateLabel}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         {/* 3. Authentic Semicircular Ticket Tear Divider */}
@@ -679,6 +704,28 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     backgroundColor: "#0A090D",
     marginLeft: -11,
+  },
+  gateBannerRow: {
+    marginTop: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  gateBannerLabel: {
+    color: "rgba(255, 255, 255, 0.7)",
+    fontSize: 10,
+    letterSpacing: 0.9,
+    fontFamily: "Inter_700Bold",
+  },
+  gateBannerValue: {
+    flex: 1,
+    textAlign: "right",
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
   },
   tearNotchRight: {
     width: 22,
