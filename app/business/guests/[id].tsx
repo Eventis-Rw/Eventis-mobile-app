@@ -16,9 +16,23 @@ import {
 } from "react-native";
 
 import { EventisHeader } from "@/components/EventisHeader";
+import { CheckInActivityPanel } from "@/components/ticketing/CheckInActivityPanel";
+import { EventGatesControlPanel } from "@/components/ticketing/EventGatesControlPanel";
 import { useAuth } from "@/context/AuthContext";
 import { useListedEvent } from "@/context/EventsContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
+import {
+  listEventGates,
+  organiserScanAtGate,
+  type EventGateRecord,
+} from "@/services/gateCheckInService";
+import {
+  getOrganiserCheckInDashboard,
+  listOrganiserScannerStaff,
+  type CheckInDashboardAttendee,
+  type OrganiserCheckInDashboardData,
+  type OrganiserManagedEventOption,
+} from "@/services/scannerStaffService";
 import {
   listEventGuests,
   scanTicketAtDoor,
@@ -34,7 +48,19 @@ import {
   hapticWarning,
 } from "@/utils/haptics";
 
-type GuestFilter = "all" | "checked_in" | "remaining";
+type GuestFilter = "all" | "checked_in" | "remaining" | "cancelled";
+
+function formatShortDateTime(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 function formatShortTime(iso?: string): string {
   if (!iso) return "";
@@ -48,17 +74,28 @@ function formatShortTime(iso?: string): string {
  */
 export default function OrganiserGuestsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const eventId = id ?? "";
+  const [selectedEventId, setSelectedEventId] = useState(id ?? "");
+  useEffect(() => {
+    if (id) setSelectedEventId(id);
+  }, [id]);
+  const eventId = selectedEventId || (id ?? "");
   const router = useRouter();
   const insets = useAppSafeAreaInsets();
   const { user } = useAuth();
   const { event } = useListedEvent(eventId);
 
   const [guests, setGuests] = useState<EventGuestRecord[]>([]);
+  const [dashboard, setDashboard] = useState<OrganiserCheckInDashboardData | null>(null);
+  const [managedEvents, setManagedEvents] = useState<OrganiserManagedEventOption[]>([]);
+  const [eventPickerOpen, setEventPickerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<GuestFilter>("all");
+  const [sectionTab, setSectionTab] = useState<"guests" | "activity" | "doors">("guests");
+  const [gates, setGates] = useState<EventGateRecord[]>([]);
+  const [activeGateId, setActiveGateId] = useState<string | null>(null);
+  const [gateNotice, setGateNotice] = useState<string | null>(null);
 
   // Live Camera QR Scanner Modal state
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -70,8 +107,18 @@ export default function OrganiserGuestsScreen() {
 
   const loadGuests = useCallback(async () => {
     if (!eventId) return;
-    const rows = await listEventGuests(eventId);
+    const [rows, gateRows, dash, staffEvents] = await Promise.all([
+      listEventGuests(eventId),
+      listEventGates(eventId).catch(() => []),
+      getOrganiserCheckInDashboard(eventId).catch(() => null),
+      listOrganiserScannerStaff()
+        .then((r) => r.events)
+        .catch(() => [] as OrganiserManagedEventOption[]),
+    ]);
     setGuests(rows);
+    setGates(gateRows);
+    if (dash) setDashboard(dash);
+    if (staffEvents.length > 0) setManagedEvents(staffEvents);
   }, [eventId]);
 
   useEffect(() => {
@@ -96,13 +143,40 @@ export default function OrganiserGuestsScreen() {
     }
   }, [loadGuests]);
 
+  const attendeeMetaByPassId = useMemo(() => {
+    const map = new Map<string, CheckInDashboardAttendee>();
+    for (const a of dashboard?.attendees ?? []) {
+      map.set(a.passId, a);
+    }
+    return map;
+  }, [dashboard?.attendees]);
+
   const stats = useMemo(() => {
+    if (dashboard) {
+      return {
+        soldTickets: dashboard.stats.totalValidSold,
+        checkedInTickets: dashboard.stats.totalCheckedIn,
+        notCheckedInTickets: dashboard.stats.totalNotCheckedIn,
+        cancelledOrRefunded:
+          dashboard.stats.totalCancelled + dashboard.stats.totalRefunded,
+        checkInPct: dashboard.stats.checkInPercentage,
+        revenue: guests.reduce(
+          (sum, g) => (g.status === "confirmed" ? sum + g.totalPrice : sum),
+          0,
+        ),
+        pendingCount: 0,
+      };
+    }
     let soldTickets = 0;
     let checkedInTickets = 0;
+    let cancelledOrRefunded = 0;
     let revenue = 0;
     let pendingCount = 0;
     for (const g of guests) {
-      if (g.status === "cancelled") continue;
+      if (g.status === "cancelled") {
+        cancelledOrRefunded += g.quantity;
+        continue;
+      }
       if (g.status === "pending") {
         pendingCount++;
         continue;
@@ -111,26 +185,47 @@ export default function OrganiserGuestsScreen() {
       revenue += g.totalPrice;
       if (g.checkedInAt) checkedInTickets += g.quantity;
     }
-    return { soldTickets, checkedInTickets, revenue, pendingCount };
-  }, [guests]);
+    const notCheckedInTickets = Math.max(0, soldTickets - checkedInTickets);
+    const checkInPct =
+      soldTickets > 0 ? Math.round((checkedInTickets / soldTickets) * 1000) / 10 : 0;
+    return {
+      soldTickets,
+      checkedInTickets,
+      notCheckedInTickets,
+      cancelledOrRefunded,
+      checkInPct,
+      revenue,
+      pendingCount,
+    };
+  }, [guests, dashboard]);
 
   const visibleGuests = useMemo(() => {
     const q = query.trim().toLowerCase();
     return guests.filter((g) => {
-      if (g.status === "cancelled") return false;
-      if (filter === "checked_in" && !g.checkedInAt) return false;
-      if (filter === "remaining" && Boolean(g.checkedInAt)) {
-        return false;
+      const meta = attendeeMetaByPassId.get(g.bookingId);
+      const isCancelledOrRefunded =
+        g.status === "cancelled" ||
+        meta?.ticketStatus === "cancelled" ||
+        meta?.ticketStatus === "refunded";
+
+      if (filter === "cancelled") {
+        if (!isCancelledOrRefunded) return false;
+      } else {
+        if (isCancelledOrRefunded) return false;
+        if (filter === "checked_in" && !g.checkedInAt) return false;
+        if (filter === "remaining" && Boolean(g.checkedInAt)) return false;
       }
       if (!q) return true;
       return (
         g.attendeeName.toLowerCase().includes(q) ||
         g.ticketCode.toLowerCase().includes(q) ||
         g.tierName.toLowerCase().includes(q) ||
-        (g.attendeeEmail?.toLowerCase().includes(q) ?? false)
+        (g.attendeeEmail?.toLowerCase().includes(q) ?? false) ||
+        (meta?.paymentStatus?.toLowerCase().includes(q) ?? false) ||
+        (meta?.ticketStatus?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [guests, filter, query]);
+  }, [guests, filter, query, attendeeMetaByPassId]);
 
   const handleToggleCheckIn = async (guest: EventGuestRecord) => {
     if (guest.status !== "confirmed") return;
@@ -166,6 +261,89 @@ export default function OrganiserGuestsScreen() {
         return;
       }
       lastScanRef.current = { code: cleaned, at: now };
+      setGateNotice(null);
+
+      // When organiser selects a specific gate, route through multi-gate check-in
+      if (activeGateId) {
+        try {
+          const res = await organiserScanAtGate(eventId, {
+            rawQrOrCode: cleaned,
+            gateId: activeGateId,
+            mode: "check_in",
+          });
+          if (res.outcome === "wrong_gate") {
+            hapticWarning();
+            const suggested = res.suggestedGates.map((g) => g.name).join(", ");
+            setGateNotice(
+              suggested
+                ? `Wrong gate! Redirect ${res.pass?.attendeeName ?? "guest"} to ${suggested}.`
+                : "Wrong gate for this ticket tier.",
+            );
+            setScanOutcome(null);
+            return;
+          }
+          if (res.outcome === "gate_paused") {
+            hapticWarning();
+            setGateNotice("This gate is currently PAUSED. Open it in Doors & Staff to scan.");
+            setScanOutcome(null);
+            return;
+          }
+          if (res.outcome === "already_checked_in" && res.previousGateName) {
+            setGateNotice(`Already scanned at ${res.previousGateName}.`);
+          }
+          if (res.pass) {
+            const guest: EventGuestRecord = {
+              bookingId: res.pass.id,
+              eventId: res.pass.eventId,
+              ticketCode: res.pass.ticketCode,
+              qrPayload: cleaned,
+              tierId: res.pass.tierId ?? "general",
+              tierName: res.pass.tierName,
+              quantity: 1,
+              unitPrice: 0,
+              totalPrice: 0,
+              currency: event?.currency || "RWF",
+              attendeeName: res.pass.attendeeName,
+              attendeeEmail: res.pass.attendeeEmail,
+              paymentMethod: "mtn_momo",
+              status: res.pass.status === "cancelled" ? "cancelled" : "confirmed",
+              purchasedAt: new Date().toISOString(),
+              checkedInAt: res.pass.checkedInAt,
+              tableLabel: res.pass.tableLabel,
+            };
+            if (res.outcome === "checked_in") {
+              setScanOutcome({ kind: "checked_in", guest });
+              hapticRefreshDone();
+              await loadGuests();
+              return;
+            }
+            if (res.outcome === "already_checked_in") {
+              setScanOutcome({ kind: "already_checked_in", guest });
+              hapticWarning();
+              return;
+            }
+            if (res.outcome === "cancelled") {
+              setScanOutcome({ kind: "cancelled", guest });
+              hapticWarning();
+              return;
+            }
+          }
+          if (res.outcome === "wrong_event") {
+            setScanOutcome({
+              kind: "wrong_event",
+              scannedEventId: res.scannedEventId ?? "",
+              ticketCode: res.ticketCode ?? cleaned,
+            });
+            hapticWarning();
+            return;
+          }
+          setScanOutcome({ kind: "not_found", raw: cleaned });
+          hapticWarning();
+          return;
+        } catch {
+          // Fall back to standard scan if offline
+        }
+      }
 
       const outcome = await scanTicketAtDoor(eventId, cleaned, user?.username);
       setScanOutcome(outcome);
@@ -176,13 +354,14 @@ export default function OrganiserGuestsScreen() {
         hapticWarning();
       }
     },
-    [eventId, user?.username, loadGuests],
+    [eventId, user?.username, loadGuests, activeGateId, event?.currency],
   );
 
   const filterTabs: { key: GuestFilter; label: string; count?: number }[] = [
-    { key: "all", label: "All", count: guests.filter((g) => g.status !== "cancelled").length },
-    { key: "checked_in", label: "Checked in" },
-    { key: "remaining", label: "Not arrived" },
+    { key: "all", label: "Valid", count: stats.soldTickets },
+    { key: "checked_in", label: "Checked in", count: stats.checkedInTickets },
+    { key: "remaining", label: "Remaining", count: stats.notCheckedInTickets },
+    { key: "cancelled", label: "Cancelled", count: stats.cancelledOrRefunded },
   ];
 
   const currency = event?.currency || "RWF";
@@ -190,7 +369,7 @@ export default function OrganiserGuestsScreen() {
   return (
     <View style={styles.root}>
       <EventisHeader
-        title="Guests & Check-in"
+        title="Guests & Doors"
         align="center"
         onBack={() => router.back()}
         right={
@@ -206,6 +385,95 @@ export default function OrganiserGuestsScreen() {
         }
       />
 
+      {/* Primary Section Switcher: Check-In | Activity | Doors */}
+      <View style={styles.sectionSwitcher}>
+        <Pressable
+          onPress={() => {
+            hapticTick();
+            setSectionTab("guests");
+          }}
+          style={[
+            styles.sectionTabBtn,
+            sectionTab === "guests" && styles.sectionTabBtnActive,
+          ]}
+        >
+          <Ionicons
+            name="people-outline"
+            size={14}
+            color={sectionTab === "guests" ? "#141108" : "rgba(255,255,255,0.68)"}
+          />
+          <Text
+            style={[
+              styles.sectionTabText,
+              sectionTab === "guests" && styles.sectionTabTextActive,
+            ]}
+          >
+            Check-In
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => {
+            hapticTick();
+            setSectionTab("activity");
+          }}
+          style={[
+            styles.sectionTabBtn,
+            sectionTab === "activity" && styles.sectionTabBtnActive,
+          ]}
+        >
+          <Ionicons
+            name="pulse-outline"
+            size={14}
+            color={sectionTab === "activity" ? "#141108" : "rgba(255,255,255,0.68)"}
+          />
+          <Text
+            style={[
+              styles.sectionTabText,
+              sectionTab === "activity" && styles.sectionTabTextActive,
+            ]}
+          >
+            Activity
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => {
+            hapticTick();
+            setSectionTab("doors");
+          }}
+          style={[
+            styles.sectionTabBtn,
+            sectionTab === "doors" && styles.sectionTabBtnActive,
+          ]}
+        >
+          <Ionicons
+            name="enter-outline"
+            size={14}
+            color={sectionTab === "doors" ? "#141108" : "rgba(255,255,255,0.68)"}
+          />
+          <Text
+            style={[
+              styles.sectionTabText,
+              sectionTab === "doors" && styles.sectionTabTextActive,
+            ]}
+          >
+            Doors{gates.length > 0 ? ` (${gates.length})` : ""}
+          </Text>
+        </Pressable>
+      </View>
+
+      {sectionTab === "doors" ? (
+        <EventGatesControlPanel
+          eventId={eventId}
+          eventTitle={dashboard?.eventTitle || event?.title}
+          onGatesChanged={setGates}
+        />
+      ) : sectionTab === "activity" ? (
+        <CheckInActivityPanel
+          dashboard={dashboard}
+          refreshing={refreshing}
+          onRefresh={() => void onRefresh()}
+        />
+      ) : (
       <FlatList
         data={visibleGuests}
         keyExtractor={(item) => item.bookingId}
@@ -225,34 +493,70 @@ export default function OrganiserGuestsScreen() {
         }
         ListHeaderComponent={
           <View style={styles.headerBlock}>
-            {event ? (
-              <Text style={styles.eventName} numberOfLines={2}>
-                {event.title}
+            <Pressable
+              onPress={() => {
+                if (managedEvents.length > 1) {
+                  hapticLight();
+                  setEventPickerOpen(true);
+                }
+              }}
+              style={styles.eventTitleSwitchRow}
+            >
+              <Text style={[styles.eventName, { flex: 1 }]} numberOfLines={2}>
+                {dashboard?.eventTitle || event?.title || "Event Check-In"}
               </Text>
-            ) : null}
+              {managedEvents.length > 1 ? (
+                <View style={styles.switchEventPill}>
+                  <Text style={styles.switchEventText}>Switch</Text>
+                  <Ionicons name="chevron-down" size={14} color="#F5B82E" />
+                </View>
+              ) : null}
+            </Pressable>
 
-            {/* Open-canvas KPI Strip */}
-            <View style={styles.kpiStrip}>
-              <View style={styles.kpiItem}>
-                <Text style={styles.kpiValue}>
-                  {stats.checkedInTickets}
-                  <Text style={styles.kpiMuted}>/{stats.soldTickets}</Text>
-                </Text>
-                <Text style={styles.kpiLabel}>Checked in</Text>
+            {/* Full Check-In Dashboard KPI Strip + Progress */}
+            <View style={styles.dashboardStatsCard}>
+              <View style={styles.progressHead}>
+                <Text style={styles.progressLabel}>Check-in Progress</Text>
+                <Text style={styles.progressPct}>{stats.checkInPct}%</Text>
               </View>
-              <View style={styles.kpiDivider} />
-              <View style={styles.kpiItem}>
-                <Text style={styles.kpiValue}>{stats.soldTickets}</Text>
-                <Text style={styles.kpiLabel}>Passes</Text>
+              <View style={styles.progressTrack}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    { width: `${Math.min(100, Math.max(0, stats.checkInPct))}%` },
+                  ]}
+                />
               </View>
-              <View style={styles.kpiDivider} />
-              <View style={styles.kpiItem}>
-                <Text style={[styles.kpiValue, { color: "#F5B82E" }]} numberOfLines={1}>
-                  {stats.revenue > 0
-                    ? `${currency} ${stats.revenue.toLocaleString()}`
-                    : "Free"}
-                </Text>
-                <Text style={styles.kpiLabel}>Sales</Text>
+
+              <View style={styles.kpiStrip}>
+                <View style={styles.kpiItem}>
+                  <Text style={styles.kpiValue}>{stats.soldTickets}</Text>
+                  <Text style={styles.kpiLabel}>Valid Sold</Text>
+                </View>
+                <View style={styles.kpiDivider} />
+                <View style={styles.kpiItem}>
+                  <Text style={[styles.kpiValue, { color: "#34D399" }]}>
+                    {stats.checkedInTickets}
+                  </Text>
+                  <Text style={styles.kpiLabel}>Checked In</Text>
+                </View>
+                <View style={styles.kpiDivider} />
+                <View style={styles.kpiItem}>
+                  <Text style={styles.kpiValue}>{stats.notCheckedInTickets}</Text>
+                  <Text style={styles.kpiLabel}>Remaining</Text>
+                </View>
+                <View style={styles.kpiDivider} />
+                <View style={styles.kpiItem}>
+                  <Text
+                    style={[
+                      styles.kpiValue,
+                      stats.cancelledOrRefunded > 0 && { color: "#F87171" },
+                    ]}
+                  >
+                    {stats.cancelledOrRefunded}
+                  </Text>
+                  <Text style={styles.kpiLabel}>Canc/Ref</Text>
+                </View>
               </View>
             </View>
 
@@ -344,6 +648,20 @@ export default function OrganiserGuestsScreen() {
         }
         renderItem={({ item }) => {
           const isChecked = Boolean(item.checkedInAt);
+          const meta = attendeeMetaByPassId.get(item.bookingId);
+          const payBadge =
+            meta?.paymentStatus === "refunded"
+              ? { label: "REFUNDED", color: "#F87171" }
+              : meta?.paymentStatus === "pending"
+                ? { label: "PENDING", color: "#F59E0B" }
+                : meta?.paymentStatus === "failed"
+                  ? { label: "FAILED", color: "#F87171" }
+                  : meta?.paymentStatus === "cancelled" || item.status === "cancelled"
+                    ? { label: "CANCELLED", color: "#F87171" }
+                    : item.totalPrice > 0 || meta?.paymentStatus === "paid"
+                      ? { label: "PAID", color: "#34D399" }
+                      : { label: "FREE", color: "#F5B82E" };
+
           return (
             <View style={styles.guestRow}>
               <View style={styles.guestAvatar}>
@@ -353,16 +671,27 @@ export default function OrganiserGuestsScreen() {
               </View>
 
               <View style={styles.guestMain}>
-                <Text style={styles.guestName} numberOfLines={1}>
-                  {item.attendeeName}
-                </Text>
+                <View style={styles.guestTitleRow}>
+                  <Text style={styles.guestName} numberOfLines={1}>
+                    {item.attendeeName}
+                  </Text>
+                  <Text style={[styles.payStatusTag, { color: payBadge.color }]}>
+                    {payBadge.label}
+                  </Text>
+                </View>
+                {item.attendeeEmail ? (
+                  <Text style={styles.guestEmailText} numberOfLines={1}>
+                    {item.attendeeEmail}
+                  </Text>
+                ) : null}
                 <Text style={styles.guestMeta} numberOfLines={1}>
-                  {item.tableLabel ? `Table ${item.tableLabel} · ` : `${item.tierName} × ${item.quantity} · `}
+                  {item.tableLabel ? `Table ${item.tableLabel} · ` : `${item.tierName} · `}
                   {item.ticketCode}
                 </Text>
                 {isChecked ? (
-                  <Text style={styles.guestCheckedNote}>
-                    Checked in at {formatShortTime(item.checkedInAt)}
+                  <Text style={styles.guestCheckedNote} numberOfLines={1}>
+                    Checked in {formatShortDateTime(item.checkedInAt)}
+                    {meta?.checkedInByName ? ` · by ${meta.checkedInByName}` : ""}
                   </Text>
                 ) : item.totalPrice > 0 ? (
                   <Text style={styles.guestPriceNote}>
@@ -371,32 +700,92 @@ export default function OrganiserGuestsScreen() {
                 ) : null}
               </View>
 
-              <Pressable
-                onPress={() => void handleToggleCheckIn(item)}
-                style={[
-                  styles.checkInBtn,
-                  isChecked && styles.checkInBtnDone,
-                ]}
-                accessibilityRole="button"
-              >
-                <Ionicons
-                  name={isChecked ? "checkmark-circle" : "ellipse-outline"}
-                  size={15}
-                  color={isChecked ? "#34D399" : "#FFFFFF"}
-                />
-                <Text
+              {item.status !== "cancelled" && meta?.ticketStatus !== "refunded" ? (
+                <Pressable
+                  onPress={() => void handleToggleCheckIn(item)}
                   style={[
-                    styles.checkInBtnText,
-                    isChecked && { color: "#34D399" },
+                    styles.checkInBtn,
+                    isChecked && styles.checkInBtnDone,
                   ]}
+                  accessibilityRole="button"
                 >
-                  {isChecked ? "In" : "Check in"}
-                </Text>
-              </Pressable>
+                  <Ionicons
+                    name={isChecked ? "checkmark-circle" : "ellipse-outline"}
+                    size={15}
+                    color={isChecked ? "#34D399" : "#FFFFFF"}
+                  />
+                  <Text
+                    style={[
+                      styles.checkInBtnText,
+                      isChecked && { color: "#34D399" },
+                    ]}
+                  >
+                    {isChecked ? "In" : "Check in"}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           );
         }}
       />
+      )}
+
+      {/* MULTI-EVENT SWITCHER MODAL */}
+      <Modal
+        visible={eventPickerOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setEventPickerOpen(false)}
+      >
+        <View style={styles.eventModalBackdrop}>
+          <View
+            style={[
+              styles.eventModalSheet,
+              { paddingBottom: Math.max(insets.bottom, 20) + 12 },
+            ]}
+          >
+            <View style={styles.eventModalHead}>
+              <Text style={styles.eventModalTitle}>Select Event</Text>
+              <Pressable onPress={() => setEventPickerOpen(false)} hitSlop={10}>
+                <Ionicons name="close" size={22} color="#FFFFFF" />
+              </Pressable>
+            </View>
+            <FlatList
+              data={managedEvents}
+              keyExtractor={(e) => e.eventId}
+              style={{ maxHeight: 380 }}
+              renderItem={({ item: ev }) => {
+                const active = ev.eventId === eventId;
+                return (
+                  <Pressable
+                    onPress={() => {
+                      hapticTick();
+                      setEventPickerOpen(false);
+                      setSelectedEventId(ev.eventId);
+                    }}
+                    style={[
+                      styles.eventPickRow,
+                      active && styles.eventPickRowActive,
+                    ]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.eventPickTitle} numberOfLines={1}>
+                        {ev.title}
+                      </Text>
+                      <Text style={styles.eventPickSub} numberOfLines={1}>
+                        {ev.startDate} · {ev.location}
+                      </Text>
+                    </View>
+                    {active ? (
+                      <Ionicons name="checkmark-circle" size={20} color="#F5B82E" />
+                    ) : null}
+                  </Pressable>
+                );
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
 
       {/* LIVE CAMERA QR DOOR SCANNER MODAL */}
       <Modal
@@ -486,6 +875,59 @@ export default function OrganiserGuestsScreen() {
               { paddingBottom: Math.max(insets.bottom, 16) + 12 },
             ]}
           >
+            {gates.length > 0 ? (
+              <View style={styles.gateQuickRow}>
+                <Pressable
+                  onPress={() => {
+                    hapticTick();
+                    setActiveGateId(null);
+                  }}
+                  style={[
+                    styles.gateQuickChip,
+                    activeGateId === null && styles.gateQuickChipActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.gateQuickChipText,
+                      activeGateId === null && styles.gateQuickChipTextActive,
+                    ]}
+                  >
+                    All Doors
+                  </Text>
+                </Pressable>
+                {gates.slice(0, 6).map((g) => (
+                  <Pressable
+                    key={g.id}
+                    onPress={() => {
+                      hapticTick();
+                      setActiveGateId(g.id);
+                    }}
+                    style={[
+                      styles.gateQuickChip,
+                      activeGateId === g.id && styles.gateQuickChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.gateQuickChipText,
+                        activeGateId === g.id && styles.gateQuickChipTextActive,
+                      ]}
+                    >
+                      {g.name}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+
+            {gateNotice ? (
+              <View style={styles.gateNoticeBanner}>
+                <Ionicons name="alert-circle" size={20} color="#F59E0B" />
+                <Text style={styles.gateNoticeText}>{gateNotice}</Text>
+              </View>
+            ) : null}
+
             {scanOutcome ? <ScanOutcomeBanner outcome={scanOutcome} /> : null}
 
             <View style={styles.manualRow}>
@@ -583,6 +1025,201 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: "#08080A",
+  },
+  sectionSwitcher: {
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 4,
+  },
+  sectionTabBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: "#131317",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+  },
+  sectionTabBtnActive: {
+    backgroundColor: "#F5B82E",
+    borderColor: "#F5B82E",
+  },
+  sectionTabText: {
+    color: "rgba(255,255,255,0.72)",
+    fontSize: 13.5,
+    fontFamily: "Inter_700Bold",
+  },
+  sectionTabTextActive: {
+    color: "#141108",
+  },
+  gateQuickRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginBottom: 8,
+  },
+  gateQuickChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(20, 20, 24, 0.85)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.18)",
+  },
+  gateQuickChipActive: {
+    backgroundColor: "#F5B82E",
+    borderColor: "#F5B82E",
+  },
+  gateQuickChipText: {
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  gateQuickChipTextActive: {
+    color: "#141108",
+    fontFamily: "Inter_700Bold",
+  },
+  gateNoticeBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "rgba(245, 158, 11, 0.2)",
+    borderWidth: 1,
+    borderColor: "#F59E0B",
+    marginBottom: 8,
+  },
+  gateNoticeText: {
+    flex: 1,
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+  },
+  eventTitleSwitchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  switchEventPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.35)",
+  },
+  switchEventText: {
+    color: "#F5B82E",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+  },
+  dashboardStatsCard: {
+    backgroundColor: "#131317",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+    paddingHorizontal: 12,
+    paddingTop: 12,
+    paddingBottom: 2,
+    gap: 8,
+  },
+  progressHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  progressLabel: {
+    color: "rgba(255,255,255,0.62)",
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+  },
+  progressPct: {
+    color: "#F5B82E",
+    fontSize: 14,
+    fontFamily: "Inter_800ExtraBold",
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "rgba(255,255,255,0.08)",
+    overflow: "hidden",
+  },
+  progressFill: {
+    height: "100%",
+    borderRadius: 3,
+    backgroundColor: "#34D399",
+  },
+  guestTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  payStatusTag: {
+    fontSize: 10,
+    letterSpacing: 0.6,
+    fontFamily: "Inter_800ExtraBold",
+  },
+  guestEmailText: {
+    color: "rgba(255,255,255,0.48)",
+    fontSize: 11.5,
+    fontFamily: "Inter_400Regular",
+  },
+  eventModalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.72)",
+    justifyContent: "flex-end",
+  },
+  eventModalSheet: {
+    backgroundColor: "#121216",
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    gap: 10,
+  },
+  eventModalHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  eventModalTitle: {
+    color: "#FFFFFF",
+    fontSize: 17,
+    fontFamily: "Inter_800ExtraBold",
+  },
+  eventPickRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 13,
+    borderRadius: 12,
+    backgroundColor: "#1B1B22",
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.06)",
+  },
+  eventPickRowActive: {
+    borderColor: "#F5B82E",
+    backgroundColor: "rgba(245, 184, 46, 0.12)",
+  },
+  eventPickTitle: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+  },
+  eventPickSub: {
+    color: "rgba(255,255,255,0.52)",
+    fontSize: 12,
+    marginTop: 2,
+    fontFamily: "Inter_400Regular",
   },
   scanHeaderBtn: {
     flexDirection: "row",

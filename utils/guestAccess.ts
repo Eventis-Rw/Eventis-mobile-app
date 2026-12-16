@@ -1,7 +1,7 @@
 /** Routes that only read public Eventis content. Private sections still require an account. */
 export function isGuestRoute(segments: readonly string[]): boolean {
   const [section, page] = segments;
-  if (!section || ["auth", "invite", "legal", "onboarding", "presentation-splash", "search"].includes(section)) return true;
+  if (!section || ["auth", "invite", "legal", "onboarding", "presentation-splash", "scanner", "search"].includes(section)) return true;
   if (section === "event") return segments.length === 2 && (page === "[id]" || /^[0-9a-f-]{36}$/i.test(page));
   return (
     section === "(tabs)" &&

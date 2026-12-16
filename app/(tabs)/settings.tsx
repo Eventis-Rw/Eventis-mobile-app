@@ -10,6 +10,7 @@ import { AccountSettings, AccountSummary } from "@/components/settings/AccountSe
 import { NotificationSettings } from "@/components/settings/NotificationSettings";
 import { PreferenceSettings } from "@/components/settings/PreferenceSettings";
 import { PrivacySecuritySettings } from "@/components/settings/PrivacySecuritySettings";
+import { SettingsGroup, SettingsRow } from "@/components/settings/SettingsPrimitives";
 import { APP_VERSION, SupportSettings } from "@/components/settings/SupportSettings";
 import { VerificationSettings } from "@/components/settings/VerificationSettings";
 import { getAccountType, useAuth } from "@/context/AuthContext";
@@ -47,6 +48,19 @@ export default function SettingsScreen() {
           <>
             <AccountSummary user={user} accountType={getAccountType(user)} />
             <AccountSettings capabilities={capabilities} />
+            {capabilities.isPublisher ? (
+              <SettingsGroup
+                title="Ticket Scanning Staff"
+                footer="Invite door staff by email, assign events, and monitor check-in activity."
+              >
+                <SettingsRow
+                  icon="scan-outline"
+                  label="Ticket Scanning Staff"
+                  sublabel="Invite staff by email, assign events, activate or revoke access"
+                  onPress={() => router.push("/organiser/scanner-staff" as any)}
+                />
+              </SettingsGroup>
+            ) : null}
             <NotificationSettings capabilities={capabilities} />
             <PreferenceSettings capabilities={capabilities} />
             <PrivacySecuritySettings capabilities={capabilities} />
