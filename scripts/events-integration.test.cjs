@@ -254,6 +254,42 @@ test("paid entry without a ticket price sends the ticket link and clears the pri
   assert.equal(mapped.organizerWebsite, "https://tickets.example.rw/night");
 });
 
+test("event writes preserve location coordinates and validated organisation metadata", async () => {
+  const { createApiEvent, updateApiEvent } = loadEventApi();
+  const organisationId = "123e4567-e89b-42d3-a456-426614174000";
+  const input = {
+    organisationId,
+    image: "file:///event-cover.jpg",
+    title: "Kigali Music Night",
+    description: "Live music",
+    category: "Music",
+    location: "Kigali Arena, Kigali",
+    latitude: -1.94,
+    longitude: 30.06,
+    radiusMeters: 500,
+    date: "2026-12-10",
+    time: "18:30",
+    capacity: 250,
+    isPaid: false,
+    price: 0,
+  };
+
+  await createApiEvent(input);
+  const form = calls[0].body.parts;
+  assert.equal(form.get("latitude").value, "-1.94");
+  assert.equal(form.get("longitude").value, "30.06");
+  assert.equal(form.get("radius_meters").value, "500");
+  assert.equal(form.get("city").value, "Kigali");
+  assert.equal(form.get("organisation_id").value, organisationId);
+
+  await updateApiEvent("event-1", { ...input, image: "https://cdn.eventis.rw/event.jpg" });
+  assert.equal(calls[1].body.latitude, -1.94);
+  assert.equal(calls[1].body.longitude, 30.06);
+  assert.equal(calls[1].body.radius_meters, 500);
+  assert.equal(calls[1].body.city, "Kigali");
+  assert.equal(calls[1].body.organisation_id, organisationId);
+});
+
 test("updates use PATCH and omit unsupported image/status fields when unchanged", async () => {
   const { updateApiEvent } = loadEventApi();
   const input = {

@@ -14,6 +14,9 @@ export interface CreateEventFormDraft {
   description: string;
   category: Exclude<EventCategory, "All"> | "";
   location: string;
+  latitude?: number;
+  longitude?: number;
+  radiusMeters?: string;
   date: string;
   time: string;
   endDate: string;

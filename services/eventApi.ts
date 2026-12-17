@@ -14,6 +14,9 @@ export interface ApiEvent {
   category: string | null;
   location: string;
   city: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  radius_meters: number | null;
   start_date: string;
   time: string;
   end_date: string | null;
@@ -132,6 +135,9 @@ export interface EventWriteInput {
   description: string;
   category: Exclude<EventCategory, "All">;
   location: string;
+  latitude?: number;
+  longitude?: number;
+  radiusMeters?: number;
   date: string;
   time: string;
   endDate?: string;
@@ -308,6 +314,9 @@ export function mapApiEvent(record: ApiEvent, organizer?: string): Event {
     category: category ?? "Community",
     description: record.description ?? "",
     location: record.location,
+    latitude: record.latitude ?? undefined,
+    longitude: record.longitude ?? undefined,
+    radiusMeters: record.radius_meters ?? undefined,
     city: record.city ?? record.location.split(",").pop()?.trim() ?? record.location,
     date: record.start_date.slice(0, 10),
     time: record.time,
@@ -416,6 +425,9 @@ function toApiPayload(
     location: input.location.trim(),
     ...(cityTail ? { city: cityTail } : {}),
     ...(orgId && UUID_PATTERN.test(orgId) ? { organisation_id: orgId } : {}),
+    ...(input.latitude !== undefined ? { latitude: input.latitude } : {}),
+    ...(input.longitude !== undefined ? { longitude: input.longitude } : {}),
+    ...(input.radiusMeters !== undefined ? { radius_meters: input.radiusMeters } : {}),
     start_date: input.date,
     time: input.time,
     ...(status

@@ -17,7 +17,8 @@
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": [
           "audio",
-          "remote-notification"
+          "remote-notification",
+          "location"
         ],
         "NSPhotoLibraryAddUsageDescription": "Allow Eventis to save photos and event tickets to your photo library.",
         "LSApplicationQueriesSchemes": [
@@ -73,8 +74,10 @@
         "android.permission.WRITE_CONTACTS",
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
         "android.permission.POST_NOTIFICATIONS",
@@ -85,7 +88,8 @@
         "foregroundImage": "./assets/images/adaptive-icon-foreground.png",
         "backgroundColor": "#08080A"
       },
-      "package": "com.nzizaprince5.mobile",
+      "package": "com.eventis.app",
+      "googleServicesFile": "./google-services.json",
       "softwareKeyboardLayoutMode": "resize"
     },
     "web": {
@@ -137,7 +141,10 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Eventis uses your location to show events near you."
+          "locationWhenInUsePermission": "Eventis uses your location to show events near you.",
+          "locationAlwaysAndWhenInUsePermission": "Eventis uses your location in the background to notify you about events nearby.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true
         }
       ],
       [
@@ -203,9 +210,9 @@
         }
       },
       "eas": {
-        "projectId": "2e35084e-8666-4033-b8ad-f6f2e1a567e9"
+        "projectId": "34eae1dc-52be-4387-8b83-5a6df2d66711"
       }
     },
-    "owner": "muben"
+    "owner": "flamanc"
   }
 }
