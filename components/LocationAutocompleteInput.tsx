@@ -6,7 +6,7 @@ import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, Vi
 import { LocationMapPreview, type MapPinCoords } from "@/components/LocationMapPreview";
 import { useOrganiserColors } from "@/hooks/useOrganiserPalette";
 import {
-  fetchPlaceSuggestions,
+  fetchVenueSuggestions,
   formatPlaceSuggestion,
   placeSuggestionIcon,
   resolvePlaceCoords,
@@ -55,7 +55,7 @@ export function LocationAutocompleteInput({
     if (trimmed.length < 3 || pinnedCoords) return;
     initialGeocodedRef.current = true;
     const controller = new AbortController();
-    void fetchPlaceSuggestions(trimmed, controller.signal)
+    void fetchVenueSuggestions(trimmed, controller.signal)
       .then(async (hits) => {
         if (controller.signal.aborted || hits.length === 0) return;
         const first = hits[0]!;
@@ -87,7 +87,7 @@ export function LocationAutocompleteInput({
     debounceRef.current = setTimeout(() => {
       const controller = new AbortController();
       abortRef.current = controller;
-      fetchPlaceSuggestions(query, controller.signal)
+      fetchVenueSuggestions(query, controller.signal)
         .then(async (results) => {
           if (controller.signal.aborted) return;
           setSuggestions(results);
@@ -161,6 +161,7 @@ export function LocationAutocompleteInput({
         const fallbackText = `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`;
         setPreviewLabel(fallbackText);
         onChangeText(fallbackText);
+        onSelectSuggestion?.({ id: fallbackText, label: fallbackText, secondaryLabel: "", ...coords });
       }
     } catch {
       // Ignore transient GPS timeout.
@@ -172,6 +173,12 @@ export function LocationAutocompleteInput({
   function handleAdjustPin(next: MapPinCoords) {
     setPinnedCoords(next);
     setPreviewCoords(next);
+    onSelectSuggestion?.({
+      id: `${next.latitude},${next.longitude}`,
+      label: value,
+      secondaryLabel: "",
+      ...next,
+    });
     reverseAbortRef.current?.abort();
     const controller = new AbortController();
     reverseAbortRef.current = controller;

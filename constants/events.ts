@@ -18,6 +18,9 @@ export interface Event {
   category: EventCategory;
   description: string;
   location: string;
+  latitude?: number;
+  longitude?: number;
+  radiusMeters?: number;
   city: string;
   date: string;
   time: string;

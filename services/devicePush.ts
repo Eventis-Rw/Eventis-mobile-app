@@ -54,12 +54,14 @@ export async function syncDevicePush(
     Constants.easConfig?.projectId ??
     Constants.expoConfig?.extra?.eas?.projectId;
   const token = permission.granted
-    ? (
-        await notifications.getExpoPushTokenAsync({
-          projectId,
-          devicePushToken,
-        })
-      ).data
+    ? Platform.OS === "android"
+      ? (devicePushToken ?? (await notifications.getDevicePushTokenAsync())).data
+      : (
+          await notifications.getExpoPushTokenAsync({
+            projectId,
+            devicePushToken,
+          })
+        ).data
     : null;
 
   // Only serialize the account writes. Signing out can proceed while Android or

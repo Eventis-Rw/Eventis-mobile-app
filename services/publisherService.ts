@@ -42,6 +42,11 @@ export interface PublisherEventInput {
   description: string;
   category: Exclude<EventCategory, "All">;
   location: string;
+  /** Coordinates selected from the venue autocomplete, used for nearby alerts. */
+  latitude?: number;
+  longitude?: number;
+  /** Geofence radius in meters. */
+  radiusMeters?: number;
   /** YYYY-MM-DD */
   date: string;
   /** HH:MM, 24-hour */
@@ -74,6 +79,9 @@ export function validateEventInput(input: PublisherEventInput, today = localDate
   if (input.description.length > EVENT_DESCRIPTION_MAX) return "The description is too long.";
   if (!input.category) return "Choose a category.";
   if (!input.location.trim()) return "Add the venue or location.";
+  if (input.latitude !== undefined && (input.latitude < -90 || input.latitude > 90)) return "Choose a valid venue location.";
+  if (input.longitude !== undefined && (input.longitude < -180 || input.longitude > 180)) return "Choose a valid venue location.";
+  if (input.radiusMeters !== undefined && (!Number.isInteger(input.radiusMeters) || input.radiusMeters < 50 || input.radiusMeters > 100000)) return "Choose a venue radius between 50 and 100000 meters.";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || Number.isNaN(new Date(input.date).getTime()) || new Date(input.date).toISOString().slice(0, 10) !== input.date) {
     return "Enter the date as YYYY-MM-DD.";
   }

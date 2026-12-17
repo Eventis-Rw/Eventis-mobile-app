@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
+import * as Location from "expo-location";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -82,6 +83,9 @@ interface FormState {
   description: string;
   category: Exclude<EventCategory, "All"> | "";
   location: string;
+  latitude?: number;
+  longitude?: number;
+  radiusMeters: string;
   date: string;
   time: string;
   endDate: string;
@@ -106,6 +110,7 @@ const INITIAL: FormState = {
   description: "",
   category: "",
   location: "",
+  radiusMeters: "250",
   date: "",
   time: "",
   endDate: "",
@@ -140,6 +145,9 @@ function toInput(form: FormState): PublisherEventInput {
     description: form.description,
     category: form.category as Exclude<EventCategory, "All">,
     location: form.location,
+    latitude: form.latitude,
+    longitude: form.longitude,
+    radiusMeters: Number(form.radiusMeters),
     date: form.date,
     time: form.time.trim(),
     endDate: form.endDate.trim(),
@@ -164,6 +172,9 @@ function toForm(event: PublisherEvent): FormState {
     description: event.description,
     category: event.category === "All" ? "" : event.category,
     location: event.location,
+    latitude: event.latitude,
+    longitude: event.longitude,
+    radiusMeters: event.radiusMeters ? String(event.radiusMeters) : "250",
     date: event.date,
     time: event.time,
     endDate: event.endDate && event.endDate !== event.date ? event.endDate : "",
@@ -186,6 +197,9 @@ function serializeComparable(form: FormState): string {
     description: form.description.trim(),
     category: form.category,
     location: form.location.trim(),
+    latitude: form.latitude,
+    longitude: form.longitude,
+    radiusMeters: form.radiusMeters.trim(),
     date: form.date.trim(),
     time: form.time.trim(),
     endDate: form.endDate.trim(),
@@ -455,6 +469,7 @@ export default function CreateEventScreen() {
           );
           return;
         }
+
       }
       const options: ImagePicker.ImagePickerOptions = {
         mediaTypes: ["images"],
@@ -477,6 +492,48 @@ export default function CreateEventScreen() {
       );
     } finally {
       setPickingImage(false);
+    }
+  }
+
+  async function useCurrentLocation() {
+    setError(null);
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (!permission.granted) {
+        setError("Allow location access to use your current position as the venue.");
+        return;
+      }
+      const position = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      const { latitude, longitude } = position.coords;
+      let label = `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+      try {
+        const addresses = await Location.reverseGeocodeAsync({ latitude, longitude });
+        const address = addresses[0];
+        if (address) {
+          label =
+            [
+              address.name,
+              address.street,
+              address.city || address.subregion,
+              address.country,
+            ]
+              .filter(Boolean)
+              .filter((part, index, parts) => parts.indexOf(part) === index)
+              .join(", ") || label;
+        }
+      } catch {
+        // Coordinates remain valid even when the platform geocoder is unavailable.
+      }
+      setForm((current) => ({ ...current, location: label, latitude, longitude }));
+    } catch (locationError) {
+      setError(
+        describeProfileError(
+          locationError,
+          "We couldn't read your current location. You can search for the venue instead.",
+        ),
+      );
     }
   }
 
@@ -960,10 +1017,50 @@ export default function CreateEventScreen() {
               <Field label="Venue / Address" required palette={palette}>
                 <LocationAutocompleteInput
                   value={form.location}
-                  onChangeText={(v) => set("location", v)}
+                  onChangeText={(v) => {
+                    set("location", v);
+                    setForm((current) => ({ ...current, latitude: undefined, longitude: undefined }));
+                  }}
+                  onSelectSuggestion={(suggestion) => {
+                    setForm((current) => ({
+                      ...current,
+                      latitude: suggestion.latitude,
+                      longitude: suggestion.longitude,
+                    }));
+                  }}
                   placeholder="e.g. Kigali Convention Centre"
                   colors={colors}
                   showMapPreview
+                />
+                <Pressable
+                  onPress={() => void useCurrentLocation()}
+                  style={({ pressed }) => ({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    alignSelf: "flex-start",
+                    gap: 6,
+                    marginTop: 8,
+                    opacity: pressed ? 0.7 : 1,
+                  })}
+                  accessibilityRole="button"
+                  accessibilityLabel="Use my current location"
+                >
+                  <Ionicons name="navigate-outline" size={16} color={palette.blue} />
+                  <Text style={{ color: palette.blue, fontFamily: "Inter_600SemiBold", fontSize: 13 }}>
+                    Use my current location
+                  </Text>
+                </Pressable>
+                <Text style={[styles.fieldHint, { color: palette.muted }]}>Choose a suggested venue so nearby event alerts can use its exact coordinates.</Text>
+              </Field>
+
+              <Field label="Nearby alert radius (meters)" hint="50–100000" palette={palette}>
+                <TextInput
+                  style={[styles.iconInputText, styles.radiusInput, { color: palette.text, backgroundColor: palette.surfaceRaised, borderColor: palette.line }]}
+                  value={form.radiusMeters}
+                  onChangeText={(value) => set("radiusMeters", value.replace(/[^0-9]/g, ""))}
+                  keyboardType="number-pad"
+                  placeholder="250"
+                  placeholderTextColor={palette.muted}
                 />
               </Field>
 
@@ -1242,6 +1339,18 @@ export default function CreateEventScreen() {
 }
 
 const styles = StyleSheet.create({
+  fieldHint: {
+    marginTop: 6,
+    fontSize: 12,
+    lineHeight: 17,
+    fontFamily: "Inter_400Regular",
+  },
+  radiusInput: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
   root: { flex: 1 },
   kav: { flex: 1 },
   loading: {

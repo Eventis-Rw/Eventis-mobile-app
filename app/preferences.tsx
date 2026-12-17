@@ -16,6 +16,12 @@ import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import { useDiscoveryPreferences } from "@/hooks/useDiscoveryPreferences";
 import { useLocationPermission } from "@/hooks/useLocationPermission";
+import {
+  isLocationEventNotificationsEnabled,
+  LOCATION_EVENT_NOTIFICATIONS_ENABLED,
+  requestLocationEventNotifications,
+  stopLocationEventNotifications,
+} from "@/services/locationEventNotifications";
 import { PROFILE_LIMITS, validateMaxLength } from "@/utils/profileValidation";
 
 /** Preferred event categories and location, used for recommendations and category alerts. */
@@ -37,6 +43,7 @@ export default function DiscoveryPreferencesScreen() {
   const [locateError, setLocateError] = useState<string | null>(null);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   const [allowLeave, setAllowLeave] = useState(false);
+  const [nearbyEventAlerts, setNearbyEventAlerts] = useState(false);
 
   // Seed the form once the saved preferences arrive.
   useEffect(() => {
@@ -45,6 +52,22 @@ export default function DiscoveryPreferencesScreen() {
     setLocation(discovery.preferences.location ?? "");
     setInitialised(true);
   }, [discovery.preferences, initialised]);
+
+  useEffect(() => {
+    if (LOCATION_EVENT_NOTIFICATIONS_ENABLED) {
+      void isLocationEventNotificationsEnabled().then(setNearbyEventAlerts);
+    }
+  }, []);
+
+  const toggleNearbyEventAlerts = async () => {
+    if (nearbyEventAlerts) {
+      await stopLocationEventNotifications().catch(() => {});
+      setNearbyEventAlerts(false);
+      return;
+    }
+    const enabled = await requestLocationEventNotifications().catch(() => false);
+    setNearbyEventAlerts(enabled);
+  };
 
   const options = useMemo(() => allCategories.filter((c) => c !== "All"), [allCategories]);
   const saved = discovery.preferences;
@@ -198,6 +221,30 @@ export default function DiscoveryPreferencesScreen() {
           ) : null}
           {locateError ? <InlineError message={locateError} /> : null}
         </View>
+
+        {LOCATION_EVENT_NOTIFICATIONS_ENABLED && Platform.OS !== "web" ? (
+          <View style={styles.section}>
+            <Text style={[styles.title, { color: colors.foreground }]}>Nearby event alerts</Text>
+            <Text style={[styles.hint, { color: colors.mutedForeground }]}>
+              Get an alert when you are near an event you may like. Location checks are infrequent to reduce battery use.
+            </Text>
+            <Pressable
+              onPress={toggleNearbyEventAlerts}
+              style={({ pressed }) => [styles.locateBtn, { borderColor: colors.border, opacity: pressed ? 0.7 : 1 }]}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: nearbyEventAlerts }}
+            >
+              <Ionicons
+                name={nearbyEventAlerts ? "notifications" : "notifications-off-outline"}
+                size={16}
+                color={colors.primary}
+              />
+              <Text style={[styles.locateText, { color: colors.primary }]}>
+                {nearbyEventAlerts ? "Nearby alerts on" : "Turn on nearby alerts"}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {error ? <InlineError message={error} /> : null}
 

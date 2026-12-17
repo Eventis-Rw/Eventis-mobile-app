@@ -1,3 +1,5 @@
+import { api } from "@/utils/apiClient";
+
 // Place search & reverse geocoding for event venue selection.
 // Uses Google Places API automatically when `EXPO_PUBLIC_GOOGLE_MAPS_API_KEY`
 // is configured, otherwise uses Rwanda-biased Photon + Nominatim (OpenStreetMap)
@@ -256,6 +258,18 @@ export async function reverseGeocodeCoords(
   } catch {
     return null;
   }
+}
+
+export async function fetchVenueSuggestions(
+  query: string,
+  signal?: AbortSignal,
+): Promise<PlaceSuggestion[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 3 || signal?.aborted) return [];
+  const response = await api.get<{ items: PlaceSuggestion[] }>(
+    `/api/v1/venues/search?q=${encodeURIComponent(trimmed)}&limit=6`,
+  );
+  return signal?.aborted ? [] : response.items;
 }
 
 export function formatPlaceSuggestion(suggestion: PlaceSuggestion): string {
