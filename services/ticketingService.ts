@@ -2,7 +2,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import type { Event } from "@/constants/events";
 import type { Booking } from "@/context/BookingsContext";
-import { api, getToken } from "@/utils/apiClient";
+import type { TicketCategoryPreset, VenueSeatingType } from "@/types/venue";
+import { api, ApiError, getToken } from "@/utils/apiClient";
 
 /**
  * Luma-style multi-tier ticketing & door check-in service.
@@ -32,11 +33,23 @@ export interface TicketTier {
   requiresApproval?: boolean;
   /** Optional max tickets per order (default 10). */
   perOrderMax?: number;
+  /** Standard category preset or custom category. */
+  categoryPreset?: TicketCategoryPreset;
+  /** Optional visual color tag matching venue sections/seats. */
+  color?: string;
+  /** Optional sales period start (ISO or YYYY-MM-DD HH:mm). */
+  salesStartAt?: string;
+  /** Optional sales period end (ISO or YYYY-MM-DD HH:mm). */
+  salesEndAt?: string;
+  /** Whether this ticket category is currently available for purchase (default true). */
+  available?: boolean;
 }
 
 export interface EventTicketingConfig {
   eventId: string;
   mode: TicketingMode;
+  /** Standard (GA), Reserved seating/tables, or Mixed (reserved + GA). */
+  seatingType?: VenueSeatingType;
   /** Enables 1-tap Free RSVP with QR pass on free events. */
   rsvpEnabled: boolean;
   /** Default host approval gate for registrations on this event. */
@@ -65,9 +78,15 @@ export interface EventGuestRecord {
   purchasedAt: string;
   checkedInAt?: string;
   checkedInBy?: string;
-  /** Optional assigned venue table/zone from 2D/3D room map. */
+  /** Optional assigned venue section, table, row & seat from 2D/3D venue map. */
   tableId?: string;
   tableLabel?: string;
+  sectionId?: string;
+  sectionName?: string;
+  rowLabel?: string;
+  seatLabel?: string;
+  bookingRef?: string;
+  paymentStatus?: "paid" | "pending" | "failed" | "refunded" | "cancelled" | "free";
 }
 
 export type CheckInScanOutcome =
@@ -76,6 +95,7 @@ export type CheckInScanOutcome =
   | { kind: "pending_approval"; guest: EventGuestRecord }
   | { kind: "cancelled"; guest: EventGuestRecord }
   | { kind: "wrong_event"; scannedEventId: string; ticketCode: string }
+  | { kind: "rejected"; reason: string }
   | { kind: "not_found"; raw: string };
 
 const CONFIG_STORAGE_KEY = "@eventis_ticketing_configs_v1";
@@ -85,12 +105,59 @@ export function buildTicketQrPayload(eventId: string, ticketCode: string): strin
   return `eventis:ticket:v1:${eventId}:${ticketCode}`;
 }
 
+const B64_ALPHABET =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function decodeBase64UrlUtf8(input: string): string | null {
+  try {
+    const base64 = input.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    if (typeof globalThis.atob === "function") {
+      return globalThis.atob(padded);
+    }
+    let out = "";
+    for (let i = 0; i < padded.length; i += 4) {
+      const a = B64_ALPHABET.indexOf(padded[i]);
+      const b = B64_ALPHABET.indexOf(padded[i + 1]);
+      const c = padded[i + 2] === "=" ? -1 : B64_ALPHABET.indexOf(padded[i + 2]);
+      const d = padded[i + 3] === "=" ? -1 : B64_ALPHABET.indexOf(padded[i + 3]);
+      if (a < 0 || b < 0) return null;
+      const bits = (a << 18) | (b << 12) | ((c > 0 ? c : 0) << 6) | (d > 0 ? d : 0);
+      out += String.fromCharCode((bits >> 16) & 0xff);
+      if (c >= 0) out += String.fromCharCode((bits >> 8) & 0xff);
+      if (d >= 0) out += String.fromCharCode(bits & 0xff);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 export function parseTicketQrPayload(raw: string): {
   eventId?: string;
   ticketCode: string;
 } | null {
   const cleaned = raw.trim();
   if (!cleaned) return null;
+  // Signed Ed25519 ADR 0008 token: ev1.<base64url-json>.<signature>
+  if (cleaned.startsWith("ev1.")) {
+    const parts = cleaned.slice(4).split(".");
+    if (parts.length === 2 && parts[0]) {
+      const jsonStr = decodeBase64UrlUtf8(parts[0]);
+      if (jsonStr) {
+        try {
+          const parsed = JSON.parse(jsonStr) as { e?: unknown; c?: unknown };
+          if (typeof parsed.c === "string" && parsed.c.trim()) {
+            return {
+              eventId: typeof parsed.e === "string" && parsed.e.trim() ? parsed.e.trim() : undefined,
+              ticketCode: parsed.c.trim().toUpperCase(),
+            };
+          }
+        } catch {}
+      }
+    }
+    return null;
+  }
   if (cleaned.startsWith("eventis:ticket:v1:")) {
     const rest = cleaned.slice("eventis:ticket:v1:".length);
     const lastColon = rest.lastIndexOf(":");
@@ -263,6 +330,7 @@ export async function getEventTicketingConfig(
       ticketing?: {
         event_id: string;
         mode: string;
+        seating_type?: string | null;
         rsvp_enabled: boolean;
         currency: string;
         updated_at: string;
@@ -275,13 +343,24 @@ export async function getEventTicketingConfig(
           capacity?: number | null;
           sold_count: number;
           per_order_max?: number;
+          category_preset?: string | null;
+          color?: string | null;
+          sales_start_at?: string | null;
+          sales_end_at?: string | null;
+          available?: boolean | null;
         }>;
       };
     }>(`/api/v1/events/${encodeURIComponent(eventId)}/ticketing`);
     if (res?.ticketing) {
+      const seatingRaw = res.ticketing.seating_type;
+      const seatingType: VenueSeatingType | undefined =
+        seatingRaw === "reserved" || seatingRaw === "mixed" || seatingRaw === "standard"
+          ? seatingRaw
+          : undefined;
       const mapped: EventTicketingConfig = {
         eventId: res.ticketing.event_id,
         mode: res.ticketing.mode === "external" ? "external" : "in_app",
+        seatingType,
         rsvpEnabled: Boolean(res.ticketing.rsvp_enabled),
         requiresApproval: false,
         tiers: (res.ticketing.tiers ?? []).map((t) => ({
@@ -293,6 +372,11 @@ export async function getEventTicketingConfig(
           capacity: t.capacity ?? undefined,
           soldCount: t.sold_count ?? 0,
           perOrderMax: t.per_order_max ?? 10,
+          categoryPreset: (t.category_preset as TicketCategoryPreset) ?? undefined,
+          color: t.color ?? undefined,
+          salesStartAt: t.sales_start_at ?? undefined,
+          salesEndAt: t.sales_end_at ?? undefined,
+          available: t.available ?? true,
         })),
         updatedAt: res.ticketing.updated_at || new Date().toISOString(),
       };
@@ -326,6 +410,7 @@ export async function saveEventTicketingConfig(
         ticketing?: {
           event_id: string;
           mode: string;
+          seating_type?: string | null;
           rsvp_enabled: boolean;
           currency: string;
           updated_at: string;
@@ -338,10 +423,16 @@ export async function saveEventTicketingConfig(
             capacity?: number | null;
             sold_count: number;
             per_order_max?: number;
+            category_preset?: string | null;
+            color?: string | null;
+            sales_start_at?: string | null;
+            sales_end_at?: string | null;
+            available?: boolean | null;
           }>;
         };
       }>(`/api/v1/events/${encodeURIComponent(config.eventId)}/ticketing`, {
         mode: config.mode,
+        seating_type: config.seatingType ?? "standard",
         rsvp_enabled: config.rsvpEnabled,
         currency: config.tiers[0]?.currency || "RWF",
         tiers: config.tiers.map((t) => ({
@@ -352,12 +443,23 @@ export async function saveEventTicketingConfig(
           currency: t.currency || "RWF",
           capacity: t.capacity && t.capacity > 0 ? t.capacity : null,
           per_order_max: t.perOrderMax ?? 10,
+          category_preset: t.categoryPreset ?? null,
+          color: t.color ?? null,
+          sales_start_at: t.salesStartAt ?? null,
+          sales_end_at: t.salesEndAt ?? null,
+          available: t.available ?? true,
         })),
       });
       if (res?.ticketing) {
+        const seatingRaw = res.ticketing.seating_type;
+        const seatingType: VenueSeatingType =
+          seatingRaw === "reserved" || seatingRaw === "mixed" || seatingRaw === "standard"
+            ? seatingRaw
+            : config.seatingType ?? "standard";
         next = {
           eventId: res.ticketing.event_id,
           mode: res.ticketing.mode === "external" ? "external" : "in_app",
+          seatingType,
           rsvpEnabled: Boolean(res.ticketing.rsvp_enabled),
           requiresApproval: false,
           tiers: (res.ticketing.tiers ?? []).map((t) => ({
@@ -369,6 +471,11 @@ export async function saveEventTicketingConfig(
             capacity: t.capacity ?? undefined,
             soldCount: t.sold_count ?? 0,
             perOrderMax: t.per_order_max ?? 10,
+            categoryPreset: (t.category_preset as TicketCategoryPreset) ?? undefined,
+            color: t.color ?? undefined,
+            salesStartAt: t.sales_start_at ?? undefined,
+            salesEndAt: t.sales_end_at ?? undefined,
+            available: t.available ?? true,
           })),
           updatedAt: res.ticketing.updated_at || next.updatedAt,
         };
@@ -417,6 +524,12 @@ export async function listEventGuests(eventId: string): Promise<EventGuestRecord
           tier_name: string;
           table_id: string | null;
           table_label: string | null;
+          section_id?: string | null;
+          section_name?: string | null;
+          row_label?: string | null;
+          seat_label?: string | null;
+          booking_ref?: string | null;
+          payment_status?: string | null;
           attendee_name: string;
           attendee_email: string | null;
           unit_price_minor: string;
@@ -450,6 +563,18 @@ export async function listEventGuests(eventId: string): Promise<EventGuestRecord
             checkedInBy: g.checked_in_by ?? undefined,
             tableId: g.table_id ?? undefined,
             tableLabel: g.table_label ?? undefined,
+            sectionId: g.section_id ?? undefined,
+            sectionName: g.section_name ?? undefined,
+            rowLabel: g.row_label ?? undefined,
+            seatLabel: g.seat_label ?? undefined,
+            bookingRef: g.booking_ref ?? g.ticket_code,
+            paymentStatus:
+              (g.payment_status as EventGuestRecord["paymentStatus"]) ??
+              (g.status.toLowerCase() === "cancelled"
+                ? "cancelled"
+                : price > 0
+                  ? "paid"
+                  : "free"),
           };
         });
         const others = (await readAllGuests()).filter((g) => g.eventId !== eventId);
@@ -508,6 +633,19 @@ export async function recordGuestFromBooking(
     checkedInBy: booking.checkedInBy,
     tableId: booking.tableId,
     tableLabel: booking.tableLabel,
+    sectionId: booking.sectionId,
+    sectionName: booking.sectionName,
+    rowLabel: booking.rowLabel,
+    seatLabel: booking.seatLabel,
+    bookingRef: booking.orderId ?? booking.ticketCode,
+    paymentStatus:
+      booking.status === "cancelled"
+        ? "cancelled"
+        : booking.status === "pending"
+          ? "pending"
+          : booking.isPaid
+            ? "paid"
+            : "free",
   };
 
   const all = await readAllGuests();
@@ -606,6 +744,12 @@ export async function scanTicketAtDoor(
           tier_name: string;
           table_id: string | null;
           table_label: string | null;
+          section_id?: string | null;
+          section_name?: string | null;
+          row_label?: string | null;
+          seat_label?: string | null;
+          booking_ref?: string | null;
+          payment_status?: string | null;
           attendee_name: string;
           attendee_email: string | null;
           unit_price_minor: string;
@@ -656,7 +800,14 @@ export async function scanTicketAtDoor(
         if (res.outcome === "already_checked_in") return { kind: "already_checked_in", guest };
         if (res.outcome === "cancelled") return { kind: "cancelled", guest };
       }
-    } catch {}
+    } catch (err) {
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        return {
+          kind: "rejected",
+          reason: err.message || "Ticket verification failed.",
+        };
+      }
+    }
   }
 
   const parsed = parseTicketQrPayload(rawQrOrCode);

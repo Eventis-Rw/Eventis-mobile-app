@@ -168,6 +168,10 @@ export function EventTicketStubCard({
 
   const cleanTier = tierLabel.trim();
   const cleanTable = booking.tableLabel?.trim() ?? "";
+  const cleanSection = booking.sectionName?.trim() ?? "";
+  const cleanSeat = booking.seatLabel?.trim() ?? "";
+  const cleanRow = booking.rowLabel?.trim() ?? "";
+  const hasVenueAssignment = Boolean(cleanSection || cleanTable || cleanSeat || cleanRow);
   const slotHeading = cleanTable
     ? cleanTier && !cleanTable.toLowerCase().includes(cleanTier.toLowerCase())
       ? "TIER · TABLE"
@@ -366,6 +370,43 @@ export function EventTicketStubCard({
             </View>
           </View>
 
+          {hasVenueAssignment ? (
+            <View
+              style={[
+                styles.venueAssignGrid,
+                {
+                  backgroundColor: hexToRgba(palette.accentPrimary, 0.09),
+                  borderColor: hexToRgba(palette.accentPrimary, 0.28),
+                },
+              ]}
+            >
+              {cleanSection ? (
+                <View style={styles.venueAssignCell}>
+                  <Text style={styles.metaLabel}>SECTION</Text>
+                  <Text style={styles.venueAssignVal} numberOfLines={1}>
+                    {cleanSection}
+                  </Text>
+                </View>
+              ) : null}
+              {cleanTable ? (
+                <View style={styles.venueAssignCell}>
+                  <Text style={styles.metaLabel}>TABLE / ZONE</Text>
+                  <Text style={[styles.venueAssignVal, { color: palette.accentPrimary }]} numberOfLines={1}>
+                    {cleanTable}
+                  </Text>
+                </View>
+              ) : null}
+              {cleanRow || cleanSeat ? (
+                <View style={styles.venueAssignCell}>
+                  <Text style={styles.metaLabel}>{cleanRow && !cleanSeat ? "ROW" : "SEAT"}</Text>
+                  <Text style={[styles.venueAssignVal, { color: palette.accentPrimary }]} numberOfLines={1}>
+                    {cleanSeat || `Row ${cleanRow}`}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
           {booking.assignedGateLabel ? (
             <View
               style={[
@@ -428,8 +469,8 @@ export function EventTicketStubCard({
             <View style={styles.qrPaper}>
               <QrCodeSvg
                 value={qrValue}
-                size={168}
-                quietZone={10}
+                size={200}
+                quietZone={14}
                 dimmed={!isValid && !isCheckedIn}
               />
             </View>
@@ -704,6 +745,26 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     backgroundColor: "#0A090D",
     marginLeft: -11,
+  },
+  venueAssignGrid: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginTop: 8,
+  },
+  venueAssignCell: {
+    flex: 1,
+    gap: 2,
+  },
+  venueAssignVal: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
   },
   gateBannerRow: {
     marginTop: 10,

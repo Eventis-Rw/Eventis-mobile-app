@@ -38,6 +38,7 @@ import Animated, {
 import { EventInteractions } from "@/components/EventInteractions";
 import { EventLocationMapCard } from "@/components/EventLocationMapCard";
 import { LumaCheckoutSheet } from "@/components/ticketing/LumaCheckoutSheet";
+import { VenueMapCanvas } from "@/components/ticketing/VenueMapCanvas";
 import { useBookings } from "@/context/BookingsContext";
 import {
   getEventTicketingConfig,
@@ -47,9 +48,14 @@ import {
 } from "@/services/ticketingService";
 import {
   getEventVenueLayout,
+  sanitizeVenueLayoutForCustomer,
   summarizeVenueLayout,
   type VenueLayout,
 } from "@/services/venueLayoutService";
+import {
+  applyVenueAvailabilityPatch,
+  useVenueRealtimeSync,
+} from "@/services/venueRealtimeService";
 import {
   EventisImpressionsIcon,
   EventisSaveIcon,
@@ -220,7 +226,40 @@ export default function EventDetailScreen() {
   const [hostAvatarFailed, setHostAvatarFailed] = useState(false);
   const [savedTicketingCfg, setSavedTicketingCfg] = useState<EventTicketingConfig | null>(null);
   const [venueLayout, setVenueLayout] = useState<VenueLayout | null>(null);
+  const [previewTableId, setPreviewTableId] = useState<string | null>(null);
   const [showCheckoutSheet, setShowCheckoutSheet] = useState(false);
+
+  const safeCustomerVenueLayout = useMemo(
+    () => (venueLayout ? sanitizeVenueLayoutForCustomer(venueLayout) : null),
+    [venueLayout],
+  );
+  const venueSummary = useMemo(
+    () => (safeCustomerVenueLayout ? summarizeVenueLayout(safeCustomerVenueLayout) : null),
+    [safeCustomerVenueLayout],
+  );
+
+  // Real-time Socket.IO availability sync for customers browsing the event page / checkout
+  useVenueRealtimeSync(event?.id, {
+    enabled: Boolean(event?.id && venueLayout),
+    pollIntervalMs: 20_000,
+    onPatch: (patch) => {
+      setVenueLayout((prev) => (prev ? applyVenueAvailabilityPatch(prev, patch) : prev));
+    },
+    onLayoutUpdated: () => {
+      if (event?.id) {
+        void getEventVenueLayout(event.id).then((v) => {
+          if (v) setVenueLayout(v);
+        });
+      }
+    },
+    onPollRefresh: () => {
+      if (event?.id && showCheckoutSheet) {
+        void getEventVenueLayout(event.id).then((v) => {
+          if (v) setVenueLayout(v);
+        });
+      }
+    },
+  });
 
   useEffect(() => {
     if (!event?.id) {
@@ -921,6 +960,44 @@ export default function EventDetailScreen() {
             </View>
           </View>
 
+          {/* SECTION: INTERACTIVE 2D / 3D VENUE SEATING PREVIEW */}
+          {safeCustomerVenueLayout && venueSummary && venueSummary.totalBookable > 0 && timing.kind !== "ended" ? (
+            <View style={styles.venuePreviewSection}>
+              <View style={styles.venuePreviewHeader}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.venuePreviewEyebrow}>INTERACTIVE VENUE MAP</Text>
+                  <Text style={styles.venuePreviewTitle} numberOfLines={1}>
+                    {safeCustomerVenueLayout.name}
+                  </Text>
+                  <Text style={styles.venuePreviewSub}>
+                    {venueSummary.availableSeats.toLocaleString()} seats available · {venueSummary.availableTables} of {venueSummary.totalBookable} units open
+                    {venueSummary.lowestPrice ? ` · From ${event.currency || "RWF"} ${venueSummary.lowestPrice.toLocaleString()}` : ""}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={openLumaCheckout}
+                  style={({ pressed }) => [styles.venuePreviewCta, pressed && { opacity: 0.85 }]}
+                  accessibilityRole="button"
+                >
+                  <Ionicons name="ticket-outline" size={14} color="#141108" />
+                  <Text style={styles.venuePreviewCtaText}>Pick Seat</Text>
+                </Pressable>
+              </View>
+
+              <VenueMapCanvas
+                layout={safeCustomerVenueLayout}
+                mode="select"
+                selectedId={previewTableId}
+                onSelectItem={(item) => {
+                  setPreviewTableId(item.id);
+                  openLumaCheckout();
+                }}
+                height={235}
+                showLegend
+              />
+            </View>
+          ) : null}
+
           {/* SECTION: LOCATION & MAP CARD (Luma-style open header + rounded street map card) */}
           <View style={styles.locationMapSectionWrap}>
             <EventLocationMapCard
@@ -1428,7 +1505,11 @@ export default function EventDetailScreen() {
           event={event}
           config={ticketingConfig}
           venueLayout={venueLayout}
-          onClose={() => setShowCheckoutSheet(false)}
+          initialTableId={previewTableId}
+          onClose={() => {
+            setShowCheckoutSheet(false);
+            setPreviewTableId(null);
+          }}
           onOpenTicket={(bookingId) =>
             router.push({ pathname: "/ticket/[id]", params: { id: bookingId } } as any)
           }
@@ -2148,6 +2229,52 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     height: StyleSheet.hairlineWidth,
     backgroundColor: "rgba(255, 255, 255, 0.18)",
     marginTop: 8,
+  },
+  venuePreviewSection: {
+    marginHorizontal: 18,
+    marginTop: 14,
+    padding: 14,
+    borderRadius: 20,
+    backgroundColor: "rgba(20, 20, 26, 0.88)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.22)",
+    gap: 12,
+  },
+  venuePreviewHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  venuePreviewEyebrow: {
+    color: "#F5B82E",
+    fontSize: 10,
+    letterSpacing: 1.0,
+    fontFamily: "Inter_700Bold",
+  },
+  venuePreviewTitle: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontFamily: "Inter_700Bold",
+  },
+  venuePreviewSub: {
+    color: "rgba(255,255,255,0.62)",
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+  },
+  venuePreviewCta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 13,
+    height: 34,
+    borderRadius: 999,
+    backgroundColor: "#F5B82E",
+  },
+  venuePreviewCtaText: {
+    color: "#141108",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
   },
   locationMapSectionWrap: {
     marginTop: 26,

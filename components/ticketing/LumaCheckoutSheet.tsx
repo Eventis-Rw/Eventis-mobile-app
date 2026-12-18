@@ -16,6 +16,8 @@ import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredShee
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { QrCodeSvg } from "@/components/ticketing/QrCodeSvg";
 import { VenueMapCanvas } from "@/components/ticketing/VenueMapCanvas";
+import { VenueSeatListSelector } from "@/components/ticketing/VenueSeatListSelector";
+import { VenueStatusLegend } from "@/components/ticketing/VenueStatusLegend";
 import { formatEventLocation } from "@/constants/eventPresentation";
 import type { Event } from "@/constants/events";
 import { useAuth } from "@/context/AuthContext";
@@ -35,10 +37,12 @@ import {
   isVenueItemSoldOut,
   markVenueTableBooked,
   releaseTableHold,
+  sanitizeVenueLayoutForCustomer,
   type TableHold,
   type VenueItem,
   type VenueLayout,
 } from "@/services/venueLayoutService";
+import { resolveEffectiveItemPrice } from "@/utils/venueGeometry";
 import {
   hapticLight,
   hapticRefreshDone,
@@ -49,12 +53,34 @@ import {
 type SheetStep = "select" | "checkout" | "awaiting_payment" | "confirmed";
 type PaidMethod = "mtn_momo" | "airtel_money";
 
+interface CheckoutCartLine {
+  id: string;
+  kind: "venue" | "ga";
+  label: string;
+  tierId: string;
+  tierName: string;
+  tableId?: string;
+  tableLabel?: string;
+  sectionId?: string;
+  sectionName?: string;
+  rowLabel?: string;
+  seatIds?: string[];
+  seatLabels?: string[];
+  isWholeTable: boolean;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  currency: string;
+}
+
 interface LumaCheckoutSheetProps {
   visible: boolean;
   event: Event;
   config: EventTicketingConfig;
   /** Optional 2D/3D venue layout enabling interactive table/zone selection. */
   venueLayout?: VenueLayout | null;
+  /** Optional table/zone pre-selected from the event page inline 2D/3D preview. */
+  initialTableId?: string | null;
   onClose: () => void;
   onOpenTicket: (bookingId: string) => void;
   onBooked?: (booking: Booking) => void;
@@ -88,6 +114,7 @@ export function LumaCheckoutSheet({
   event,
   config,
   venueLayout,
+  initialTableId = null,
   onClose,
   onOpenTicket,
   onBooked,
@@ -96,11 +123,50 @@ export function LumaCheckoutSheet({
   const { user } = useAuth();
   const { addBookings, checkOrderStatus } = useBookings();
 
-  const bookableTables = useMemo(
-    () => (venueLayout ? venueLayout.items.filter((i) => i.bookable) : []),
+  const safeVenueLayout = useMemo(
+    () => (venueLayout ? sanitizeVenueLayoutForCustomer(venueLayout) : null),
     [venueLayout],
   );
-  const hasVenueMap = Boolean(event.isPaid && venueLayout && bookableTables.length > 0);
+  const bookableTables = useMemo(
+    () => (safeVenueLayout ? safeVenueLayout.items.filter((i) => i.bookable && i.visible !== false) : []),
+    [safeVenueLayout],
+  );
+  const venueAvailable = Boolean(event.isPaid && safeVenueLayout && bookableTables.length > 0);
+  const supportsMixedSelection = Boolean(
+    venueAvailable &&
+      config.tiers.length > 0 &&
+      (config.seatingType === "mixed" || !config.seatingType),
+  );
+
+  const [selectionSource, setSelectionSource] = useState<"venue" | "ga">("venue");
+  const [venueDisplayMode, setVenueDisplayMode] = useState<"map" | "list">("map");
+  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
+  const [selectedSeatIds, setSelectedSeatIds] = useState<string[]>([]);
+  const [cartLines, setCartLines] = useState<CheckoutCartLine[]>([]);
+  const extraHoldsRef = useRef<TableHold[]>([]);
+  const hasVenueMap = venueAvailable && selectionSource === "venue";
+
+  const venueCategories = useMemo(() => {
+    const names = new Set<string>();
+    for (const item of bookableTables) {
+      const cat = item.ticketCategoryName?.trim();
+      if (cat) names.add(cat);
+    }
+    return Array.from(names);
+  }, [bookableTables]);
+
+  const filteredVenueLayout = useMemo(() => {
+    if (!safeVenueLayout || !categoryFilter) return safeVenueLayout;
+    const target = categoryFilter.toLowerCase();
+    return {
+      ...safeVenueLayout,
+      items: safeVenueLayout.items.map((item) => {
+        if (!item.bookable) return item;
+        const cat = (item.ticketCategoryName || item.ticketCategoryPreset || "Regular").toLowerCase();
+        return cat === target ? item : { ...item, visible: false };
+      }),
+    };
+  }, [safeVenueLayout, categoryFilter]);
 
   const [step, setStep] = useState<SheetStep>("select");
   const [selectedTierId, setSelectedTierId] = useState<string>("");
@@ -139,7 +205,7 @@ export function LumaCheckoutSheet({
   const activeHoldRef = useRef<TableHold | null>(null);
   activeHoldRef.current = activeHold;
 
-  // Release any unconsumed atomic table hold when closing the sheet
+  // Release any unconsumed atomic table holds when closing the sheet
   const releaseActiveHold = () => {
     const hold = activeHoldRef.current;
     if (hold) {
@@ -147,6 +213,11 @@ export function LumaCheckoutSheet({
       setActiveHold(null);
       setHoldSecondsLeft(0);
       void releaseTableHold(hold.id);
+    }
+    if (extraHoldsRef.current.length > 0) {
+      const extras = extraHoldsRef.current;
+      extraHoldsRef.current = [];
+      extras.forEach((h) => void releaseTableHold(h.id));
     }
   };
 
@@ -170,10 +241,26 @@ export function LumaCheckoutSheet({
         return rem === null || rem > 0;
       }) ?? config.tiers[0];
     setSelectedTierId(firstAvailable?.id ?? "");
+    const preferredTable = initialTableId
+      ? bookableTables.find((t) => t.id === initialTableId && !isVenueItemSoldOut(t))
+      : undefined;
     const firstOpenTable =
-      bookableTables.find((t) => !isVenueItemSoldOut(t)) ?? bookableTables[0] ?? null;
+      preferredTable ??
+      bookableTables.find((t) => !isVenueItemSoldOut(t)) ??
+      bookableTables[0] ??
+      null;
     setSelectedTableId(firstOpenTable?.id ?? null);
-    setQuantity(1);
+    setSelectedSeatIds([]);
+    setCartLines([]);
+    extraHoldsRef.current = [];
+    setCategoryFilter(null);
+    setSelectionSource(venueAvailable ? "venue" : "ga");
+    setVenueDisplayMode("map");
+    const minInitQty =
+      firstOpenTable && firstOpenTable.bookMode === "variable"
+        ? Math.max(1, firstOpenTable.minOccupancy ?? 1)
+        : 1;
+    setQuantity(minInitQty);
     setStep("select");
     setGuestNames([user?.username ?? ""]);
     setAttendeeEmail(user?.email ?? "");
@@ -257,14 +344,22 @@ export function LumaCheckoutSheet({
     };
   }, [visible, step, pendingOrder, checkOrderStatus, event, onBooked]);
 
-  // Keep guestNames array length synced with selected ticket quantity
+  const totalGuestSlots = useMemo(
+    () =>
+      cartLines.length > 0
+        ? cartLines.reduce((sum, l) => sum + l.quantity, 0)
+        : quantity,
+    [cartLines, quantity],
+  );
+
+  // Keep guestNames array length synced with active cart or single-selection quantity
   useEffect(() => {
     setGuestNames((prev) => {
-      if (prev.length === quantity) return prev;
-      if (prev.length > quantity) return prev.slice(0, quantity);
-      return [...prev, ...Array.from({ length: quantity - prev.length }, () => "")];
+      if (prev.length === totalGuestSlots) return prev;
+      if (prev.length > totalGuestSlots) return prev.slice(0, totalGuestSlots);
+      return [...prev, ...Array.from({ length: totalGuestSlots - prev.length }, () => "")];
     });
-  }, [quantity]);
+  }, [totalGuestSlots]);
 
   const selectedTier: TicketTier | undefined = useMemo(
     () => config.tiers.find((t) => t.id === selectedTierId) ?? config.tiers[0],
@@ -283,6 +378,12 @@ export function LumaCheckoutSheet({
   const isWholeTableOrder = Boolean(
     hasVenueMap && selectedTable && selectedTable.bookMode === "table",
   );
+  const minQty = useMemo(() => {
+    if (hasVenueMap && selectedTable && selectedTable.bookMode === "variable") {
+      return Math.max(1, selectedTable.minOccupancy ?? 1);
+    }
+    return 1;
+  }, [hasVenueMap, selectedTable]);
 
   const spotsLeft = hasVenueMap && selectedTable
     ? availableSeatsForItem(selectedTable)
@@ -290,15 +391,21 @@ export function LumaCheckoutSheet({
       ? remainingSpots(selectedTier)
       : null;
 
+  const selectedTablePricing = useMemo(() => {
+    if (!hasVenueMap || !selectedTable || !safeVenueLayout) return null;
+    return resolveEffectiveItemPrice(selectedTable, safeVenueLayout);
+  }, [hasVenueMap, selectedTable, safeVenueLayout]);
+
   const isPaidTier = hasVenueMap
-    ? (selectedTable?.price ?? 0) > 0
+    ? (selectedTablePricing?.price ?? selectedTable?.price ?? 0) > 0
     : (selectedTier?.price ?? 0) > 0;
 
   // Free RSVP is individual-only (1 pass per person); paid events & venue tables allow booking for guests.
   const maxQty = useMemo(() => {
     if (hasVenueMap && selectedTable) {
       if (isVenueItemSoldOut(selectedTable)) return 0;
-      return Math.max(1, Math.min(10, availableSeatsForItem(selectedTable)));
+      const avail = availableSeatsForItem(selectedTable);
+      return Math.max(1, Math.min(selectedTable.bookMode === "table" ? selectedTable.seats : 20, avail));
     }
     if (!isPaidTier) {
       if (spotsLeft !== null && spotsLeft <= 0) return 0;
@@ -310,10 +417,14 @@ export function LumaCheckoutSheet({
   }, [hasVenueMap, selectedTable, isPaidTier, selectedTier?.perOrderMax, spotsLeft]);
 
   const unitPrice = hasVenueMap && selectedTable
-    ? selectedTable.price
+    ? (selectedTablePricing?.price ?? selectedTable.price)
     : (selectedTier?.price ?? 0);
   // Whole-table reservations charge the single table price regardless of how many guests (1..seats) sit at the table.
-  const totalPrice = isWholeTableOrder ? unitPrice : unitPrice * quantity;
+  const singleLineTotal = isWholeTableOrder ? unitPrice : unitPrice * quantity;
+  const totalPrice =
+    cartLines.length > 0
+      ? cartLines.reduce((sum, l) => sum + l.lineTotal, 0)
+      : singleLineTotal;
   const isPaidOrder = totalPrice > 0;
   const currency =
     (hasVenueMap && selectedTable?.currency) ||
@@ -321,17 +432,90 @@ export function LumaCheckoutSheet({
     event.currency ||
     "RWF";
   const activeSelectionName =
-    hasVenueMap && selectedTable
-      ? selectedTable.label
-      : (selectedTier?.name ?? "General Admission");
+    cartLines.length > 0
+      ? cartLines.map((l) => l.label).join(" + ")
+      : hasVenueMap && selectedTable
+        ? selectedTable.label
+        : (selectedTier?.name ?? "General Admission");
   const issuedBooking = issuedBookings[activePassIndex] ?? issuedBookings[0] ?? null;
+
+  const addCurrentSelectionToCart = () => {
+    if (maxQty <= 0) return;
+    hapticLight();
+    setError(null);
+    if (hasVenueMap && selectedTable) {
+      const seatObjs = selectedTable.seatMap
+        ? selectedSeatIds
+            .map((sid) => selectedTable.seatMap!.find((s) => s.id === sid))
+            .filter(Boolean)
+        : [];
+      const lineId = `venue:${selectedTable.id}`;
+      const nextLine: CheckoutCartLine = {
+        id: lineId,
+        kind: "venue",
+        label: selectedTable.label,
+        tierId: selectedTable.ticketCategoryId || selectedTier?.id || selectedTable.id,
+        tierName: selectedTable.ticketCategoryName || selectedTable.label,
+        tableId: selectedTable.id,
+        tableLabel: selectedTable.label,
+        sectionId: selectedTable.sectionId,
+        sectionName: selectedTable.sectionName,
+        rowLabel: selectedTable.rowLabel,
+        seatIds: seatObjs.map((s) => s!.id),
+        seatLabels: seatObjs.map((s) => s!.label),
+        isWholeTable: isWholeTableOrder,
+        quantity,
+        unitPrice,
+        lineTotal: singleLineTotal,
+        currency,
+      };
+      setCartLines((prev) => [...prev.filter((l) => l.id !== lineId), nextLine]);
+      setSelectedSeatIds([]);
+    } else if (selectedTier) {
+      const lineId = `ga:${selectedTier.id}`;
+      const nextLine: CheckoutCartLine = {
+        id: lineId,
+        kind: "ga",
+        label: selectedTier.name,
+        tierId: selectedTier.id,
+        tierName: selectedTier.name,
+        isWholeTable: false,
+        quantity,
+        unitPrice: selectedTier.price,
+        lineTotal: selectedTier.price * quantity,
+        currency: selectedTier.currency || currency,
+      };
+      setCartLines((prev) => [...prev.filter((l) => l.id !== lineId), nextLine]);
+    }
+  };
+
+  const removeCartLine = (lineId: string) => {
+    hapticTick();
+    setCartLines((prev) => prev.filter((l) => l.id !== lineId));
+  };
 
   const selectTable = (item: VenueItem) => {
     if (!item.bookable || isVenueItemSoldOut(item)) return;
     setSelectedTableId(item.id);
+    setSelectedSeatIds([]);
     const avail = availableSeatsForItem(item);
-    setQuantity((q) => Math.max(1, Math.min(q, Math.min(10, avail))));
+    const minReq = item.bookMode === "variable" ? Math.max(1, item.minOccupancy ?? 1) : 1;
+    setQuantity((q) => Math.max(minReq, Math.min(q, Math.min(20, avail))));
     setError(null);
+  };
+
+  const toggleSeatPick = (seatId: string) => {
+    if (!selectedTable) return;
+    hapticTick();
+    setSelectedSeatIds((prev) => {
+      const next = prev.includes(seatId)
+        ? prev.filter((id) => id !== seatId)
+        : prev.length < maxQty
+          ? [...prev, seatId]
+          : prev;
+      if (next.length > 0) setQuantity(next.length);
+      return next;
+    });
   };
 
   const selectTier = (tier: TicketTier) => {
@@ -354,16 +538,19 @@ export function LumaCheckoutSheet({
 
   const adjustQty = (delta: number) => {
     if (maxQty <= 0) return;
-    const next = Math.max(1, Math.min(maxQty, quantity + delta));
+    const next = Math.max(minQty, Math.min(maxQty, quantity + delta));
     if (next !== quantity) {
       hapticTick();
       setQuantity(next);
+      if (selectedSeatIds.length > next) {
+        setSelectedSeatIds((prev) => prev.slice(0, next));
+      }
     }
   };
 
   const goToCheckout = async () => {
     if (holdingBusy) return;
-    if (!selectedTier || maxQty <= 0) {
+    if (cartLines.length === 0 && (!selectedTier || maxQty <= 0)) {
       hapticWarning();
       setError("This ticket tier is currently sold out.");
       return;
@@ -371,27 +558,56 @@ export function LumaCheckoutSheet({
     hapticLight();
     setError(null);
 
-    // Acquire a real 10-minute atomic table hold before collecting details/payment
-    if (hasVenueMap && selectedTable) {
+    // Acquire atomic holds for all venue selections (multi-table cart OR single table)
+    const venueHoldRequests: Array<{
+      tableId: string;
+      tierId?: string;
+      seatIds?: string[];
+      quantity: number;
+    }> =
+      cartLines.length > 0
+        ? cartLines
+            .filter((l) => l.kind === "venue" && l.tableId)
+            .map((l) => ({
+              tableId: l.tableId!,
+              tierId: l.tierId,
+              seatIds: l.seatIds && l.seatIds.length > 0 ? l.seatIds : undefined,
+              quantity: l.isWholeTable ? 1 : l.quantity,
+            }))
+        : hasVenueMap && selectedTable
+          ? [
+              {
+                tableId: selectedTable.id,
+                tierId: selectedTable.ticketCategoryId ?? selectedTier?.id,
+                seatIds: selectedSeatIds.length > 0 ? selectedSeatIds : undefined,
+                quantity: selectedTable.bookMode === "table" ? 1 : quantity,
+              },
+            ]
+          : [];
+
+    if (venueHoldRequests.length > 0) {
       setHoldingBusy(true);
+      const acquired: TableHold[] = [];
       try {
-        const holdQty = selectedTable.bookMode === "table" ? 1 : quantity;
-        const hold = await createTableHold(event.id, {
-          tableId: selectedTable.id,
-          quantity: holdQty,
-        });
-        if (hold) {
-          setActiveHold(hold);
+        for (const req of venueHoldRequests) {
+          const hold = await createTableHold(event.id, req);
+          if (hold) acquired.push(hold);
+        }
+        if (acquired.length > 0) {
+          setActiveHold(acquired[0]);
+          extraHoldsRef.current = acquired.slice(1);
           setHoldSecondsLeft(
-            Math.max(0, Math.floor((Date.parse(hold.expiresAt) - Date.now()) / 1000)),
+            Math.max(0, Math.floor((Date.parse(acquired[0].expiresAt) - Date.now()) / 1000)),
           );
         }
       } catch (err) {
+        // Atomic rollback of any earlier holds in this multi-item cart
+        acquired.forEach((h) => void releaseTableHold(h.id));
         hapticWarning();
         setError(
           err instanceof Error
             ? err.message
-            : "This table was just reserved by someone else. Please pick another.",
+            : "One of your selected tables/seats was just reserved by someone else. Please pick another.",
         );
         setHoldingBusy(false);
         return;
@@ -453,13 +669,13 @@ export function LumaCheckoutSheet({
   };
 
   const completeOrder = async () => {
-    if (busy || !selectedTier || !user) return;
-    const cleanedNames = guestNames.slice(0, quantity).map((n) => n.trim());
+    if (busy || !user || (cartLines.length === 0 && !selectedTier)) return;
+    const cleanedNames = guestNames.slice(0, totalGuestSlots).map((n) => n.trim());
     const missingIdx = cleanedNames.findIndex((n) => n.length < 2);
     if (missingIdx !== -1) {
       hapticWarning();
       setError(
-        quantity === 1
+        totalGuestSlots === 1
           ? "Enter the attendee's full name for the door list."
           : `Enter the full name for Guest ${missingIdx + 1}.`,
       );
@@ -494,41 +710,114 @@ export function LumaCheckoutSheet({
         ? `${paymentMethod === "mtn_momo" ? "MOMO" : "AIRTEL"}-${Date.now().toString(36).toUpperCase().slice(-6)}`
         : undefined;
 
-      // Issue one individual QR pass per guest (all sharing the same delivery email & orderId)
-      const perPassPrice = isWholeTableOrder
-        ? Math.round(totalPrice / Math.max(1, cleanedNames.length))
-        : unitPrice;
-      const bookingsList = await addBookings(
-        cleanedNames.map((guestName, idx) => ({
-          eventId: event.id,
-          eventTitle: event.title,
-          eventDate: event.date,
-          eventTime: event.time,
-          eventLocation: formatEventLocation(event),
-          eventImage: event.image,
-          userId: user.id,
-          quantity: 1,
-          totalPrice: isWholeTableOrder ? (idx === 0 ? totalPrice : 0) : unitPrice,
-          currency,
-          isPaid: isPaidOrder,
-          tierId: hasVenueMap && selectedTable ? selectedTable.id : selectedTier.id,
-          tierName: activeSelectionName,
-          unitPrice: perPassPrice,
-          attendeeName: guestName,
-          attendeeEmail: deliveryEmail || undefined,
-          attendeePhone: normalizedPaymentPhone || attendeePhone.trim() || user.phone,
-          paymentMethod: isPaidOrder ? paymentMethod : "free",
-          paymentRef,
-          orderId,
-          holdId: activeHold?.id,
-          tableId: hasVenueMap && selectedTable ? selectedTable.id : undefined,
-          tableLabel: hasVenueMap && selectedTable ? selectedTable.label : undefined,
-          initialStatus: "confirmed",
-        })),
-      );
+      // Issue one individual QR pass per guest (supports both multi-item mixed cart & single selection)
+      const idempotencyKey = `idem_${event.id}_${user.id}_${Date.now().toString(36)}`;
+      const bookingInputs: Parameters<typeof addBookings>[0] = (() => {
+        if (cartLines.length > 0) {
+          let cursor = 0;
+          const out: Parameters<typeof addBookings>[0] = [];
+          for (const line of cartLines) {
+            const perPass = line.isWholeTable
+              ? Math.round(line.lineTotal / Math.max(1, line.quantity))
+              : line.unitPrice;
+            for (let k = 0; k < line.quantity; k++) {
+              const guestName = cleanedNames[cursor++] ?? cleanedNames[0] ?? "Guest";
+              out.push({
+                eventId: event.id,
+                eventTitle: event.title,
+                eventDate: event.date,
+                eventTime: event.time,
+                eventLocation: formatEventLocation(event),
+                eventImage: event.image,
+                userId: user.id,
+                quantity: 1,
+                totalPrice: line.isWholeTable ? (k === 0 ? line.lineTotal : 0) : line.unitPrice,
+                currency: line.currency,
+                isPaid: isPaidOrder,
+                tierId: line.tierId,
+                tierName: line.tierName,
+                unitPrice: perPass,
+                attendeeName: guestName,
+                attendeeEmail: deliveryEmail || undefined,
+                attendeePhone: normalizedPaymentPhone || attendeePhone.trim() || user.phone,
+                paymentMethod: isPaidOrder ? paymentMethod : "free",
+                paymentRef,
+                orderId,
+                holdId: activeHold?.id,
+                idempotencyKey,
+                tableId: line.tableId,
+                tableLabel: line.tableLabel,
+                sectionId: line.sectionId,
+                sectionName: line.sectionName,
+                rowLabel: line.rowLabel,
+                seatId: line.seatIds?.[k],
+                seatLabel: line.seatLabels?.[k],
+                initialStatus: "confirmed",
+              });
+            }
+          }
+          return out;
+        }
 
-      // Hold is now consumed by the server order
+        const perPassPrice = isWholeTableOrder
+          ? Math.round(totalPrice / Math.max(1, cleanedNames.length))
+          : unitPrice;
+        const chosenSeats =
+          hasVenueMap && selectedTable?.seatMap
+            ? selectedSeatIds
+                .map((sid) => selectedTable.seatMap!.find((s) => s.id === sid))
+                .filter(Boolean)
+            : [];
+        return cleanedNames.map((guestName, idx) => {
+          const seatObj = chosenSeats[idx];
+          return {
+            eventId: event.id,
+            eventTitle: event.title,
+            eventDate: event.date,
+            eventTime: event.time,
+            eventLocation: formatEventLocation(event),
+            eventImage: event.image,
+            userId: user.id,
+            quantity: 1,
+            totalPrice: isWholeTableOrder ? (idx === 0 ? totalPrice : 0) : unitPrice,
+            currency,
+            isPaid: isPaidOrder,
+            tierId:
+              hasVenueMap && selectedTable
+                ? selectedTable.ticketCategoryId || selectedTier!.id
+                : selectedTier!.id,
+            tierName:
+              hasVenueMap && selectedTable
+                ? selectedTable.ticketCategoryName || activeSelectionName
+                : activeSelectionName,
+            unitPrice: perPassPrice,
+            attendeeName: guestName,
+            attendeeEmail: deliveryEmail || undefined,
+            attendeePhone: normalizedPaymentPhone || attendeePhone.trim() || user.phone,
+            paymentMethod: isPaidOrder ? paymentMethod : "free",
+            paymentRef,
+            orderId,
+            holdId: activeHold?.id,
+            idempotencyKey,
+            tableId: hasVenueMap && selectedTable ? selectedTable.id : undefined,
+            tableLabel: hasVenueMap && selectedTable ? selectedTable.label : undefined,
+            sectionId: hasVenueMap && selectedTable ? selectedTable.sectionId : undefined,
+            sectionName: hasVenueMap && selectedTable ? selectedTable.sectionName : undefined,
+            rowLabel:
+              seatObj?.rowLabel ??
+              (hasVenueMap && selectedTable ? selectedTable.rowLabel : undefined),
+            seatId: seatObj?.id,
+            seatLabel: seatObj?.label,
+            initialStatus: "confirmed" as const,
+          };
+        });
+      })();
+
+      const bookingsList = await addBookings(bookingInputs);
+
+      // Holds are now consumed by the server order
       activeHoldRef.current = null;
+      extraHoldsRef.current = [];
       setActiveHold(null);
 
       const firstIssued = bookingsList[0];
@@ -548,7 +837,13 @@ export function LumaCheckoutSheet({
         return;
       }
 
-      if (hasVenueMap && selectedTable) {
+      if (cartLines.length > 0) {
+        for (const line of cartLines) {
+          if (line.kind === "venue" && line.tableId) {
+            await markVenueTableBooked(event.id, line.tableId, line.quantity);
+          }
+        }
+      } else if (hasVenueMap && selectedTable) {
         await markVenueTableBooked(event.id, selectedTable.id, cleanedNames.length);
       }
 
@@ -694,42 +989,246 @@ export function LumaCheckoutSheet({
                   </Text>
                 </View>
 
-                {/* Interactive 2D / 3D Venue Table Picker (when organiser designed a room) */}
-                {hasVenueMap && venueLayout ? (
+                {/* Mixed Ticketing Mode Switcher (Reserved Seats vs General Admission) */}
+                {supportsMixedSelection ? (
+                  <View style={styles.mixedToggleRow}>
+                    {(
+                      [
+                        { id: "venue" as const, label: "Reserved Seats & Tables", icon: "grid-outline" as const },
+                        { id: "ga" as const, label: "General Admission", icon: "ticket-outline" as const },
+                      ]
+                    ).map((opt) => {
+                      const active = selectionSource === opt.id;
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          onPress={() => {
+                            hapticTick();
+                            setSelectionSource(opt.id);
+                          }}
+                          style={[styles.mixedTab, active && styles.mixedTabActive]}
+                        >
+                          <Ionicons
+                            name={opt.icon}
+                            size={14}
+                            color={active ? "#141108" : "rgba(255,255,255,0.72)"}
+                          />
+                          <Text style={[styles.mixedTabText, active && styles.mixedTabTextActive]}>
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : null}
+
+                {/* Interactive 2D / 3D Venue Map + List-Based Alternative */}
+                {hasVenueMap && filteredVenueLayout && safeVenueLayout ? (
                   <>
-                    <VenueMapCanvas
-                      layout={venueLayout}
-                      mode="select"
-                      selectedId={selectedTable?.id ?? null}
-                      onSelectItem={selectTable}
-                      height={265}
-                    />
+                    <View style={styles.venueViewBar}>
+                      <View style={styles.mapListToggle}>
+                        {(
+                          [
+                            { id: "map" as const, label: "Interactive Map", icon: "map-outline" as const },
+                            { id: "list" as const, label: "List View", icon: "list-outline" as const },
+                          ]
+                        ).map((m) => {
+                          const active = venueDisplayMode === m.id;
+                          return (
+                            <Pressable
+                              key={m.id}
+                              onPress={() => {
+                                hapticTick();
+                                setVenueDisplayMode(m.id);
+                              }}
+                              style={[styles.mapListPill, active && styles.mapListPillActive]}
+                            >
+                              <Ionicons
+                                name={m.icon}
+                                size={13}
+                                color={active ? "#141108" : "rgba(255,255,255,0.72)"}
+                              />
+                              <Text style={[styles.mapListText, active && styles.mapListTextActive]}>
+                                {m.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+
+                    {venueCategories.length > 1 ? (
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.catFilterRow}
+                      >
+                        <Pressable
+                          onPress={() => {
+                            hapticTick();
+                            setCategoryFilter(null);
+                          }}
+                          style={[
+                            styles.catFilterChip,
+                            categoryFilter === null && styles.catFilterChipActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.catFilterText,
+                              categoryFilter === null && styles.catFilterTextActive,
+                            ]}
+                          >
+                            All Categories
+                          </Text>
+                        </Pressable>
+                        {venueCategories.map((cat) => {
+                          const active = categoryFilter === cat;
+                          return (
+                            <Pressable
+                              key={cat}
+                              onPress={() => {
+                                hapticTick();
+                                setCategoryFilter(active ? null : cat);
+                              }}
+                              style={[
+                                styles.catFilterChip,
+                                active && styles.catFilterChipActive,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.catFilterText,
+                                  active && styles.catFilterTextActive,
+                                ]}
+                              >
+                                {cat}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </ScrollView>
+                    ) : null}
+
+                    {venueDisplayMode === "map" ? (
+                      <>
+                        <VenueMapCanvas
+                          layout={filteredVenueLayout}
+                          mode="select"
+                          selectedId={selectedTable?.id ?? null}
+                          onSelectItem={selectTable}
+                          onSelectSeat={(item, seat) => {
+                            if (selectedTable?.id !== item.id) {
+                              selectTable(item);
+                            }
+                            toggleSeatPick(seat.id);
+                          }}
+                          height={275}
+                          showLegend={false}
+                        />
+                        <VenueStatusLegend variant="customer" />
+                      </>
+                    ) : (
+                      <VenueSeatListSelector
+                        layout={safeVenueLayout}
+                        selectedTableId={selectedTable?.id ?? null}
+                        categoryFilter={categoryFilter}
+                        onSelectItem={selectTable}
+                      />
+                    )}
+
                     {selectedTable ? (
                       <View style={styles.selectedTableBanner}>
-                        <View style={{ flex: 1, gap: 2 }}>
+                        <View style={{ flex: 1, gap: 3 }}>
                           <View style={styles.tierNameRow}>
                             <Text style={styles.tierName}>{selectedTable.label}</Text>
+                            {selectedTable.sectionName ? (
+                              <View style={styles.tableModeChip}>
+                                <Text style={styles.tableModeChipText}>
+                                  {selectedTable.sectionName}
+                                </Text>
+                              </View>
+                            ) : null}
                             <View style={styles.tableModeChip}>
                               <Text style={styles.tableModeChipText}>
                                 {selectedTable.bookMode === "table"
                                   ? `Whole table · ${selectedTable.seats} seats`
-                                  : `${availableSeatsForItem(selectedTable)} seats left`}
+                                  : selectedTable.bookMode === "variable"
+                                    ? `${selectedTable.minOccupancy ?? 1}–${availableSeatsForItem(selectedTable)} guests`
+                                    : `${availableSeatsForItem(selectedTable)} seats left`}
                               </Text>
                             </View>
                           </View>
+                          {selectedTablePricing?.promoRuleName ? (
+                            <Text style={styles.promoNote}>
+                              ★ {selectedTablePricing.promoRuleName} promotional pricing applied
+                            </Text>
+                          ) : null}
                           {selectedTable.perk ? (
                             <Text style={styles.tierDesc}>{selectedTable.perk}</Text>
                           ) : null}
                         </View>
-                        <Text style={styles.tierPrice}>
-                          {currency} {selectedTable.price.toLocaleString()}
-                        </Text>
+                        <View style={{ alignItems: "flex-end" }}>
+                          <Text style={styles.tierPrice}>
+                            {currency} {(selectedTablePricing?.price ?? selectedTable.price).toLocaleString()}
+                          </Text>
+                          {selectedTablePricing?.promoRuleName &&
+                          selectedTablePricing.basePrice > selectedTablePricing.price ? (
+                            <Text style={styles.strikePriceText}>
+                              {currency} {selectedTablePricing.basePrice.toLocaleString()}
+                            </Text>
+                          ) : null}
+                        </View>
                       </View>
                     ) : (
                       <Text style={styles.tierMeta}>
-                        Tap any available table, booth, or zone on the map above.
+                        Tap any available table, booth, row, or zone above.
                       </Text>
                     )}
+
+                    {/* Individual Seat Picker Chips for per-seat tables/rows */}
+                    {selectedTable &&
+                    selectedTable.bookMode === "seat" &&
+                    selectedTable.seatMap &&
+                    selectedTable.seatMap.length > 0 &&
+                    selectedTable.seatMap.length <= 48 ? (
+                      <View style={styles.seatPickBox}>
+                        <Text style={styles.seatPickTitle}>
+                          Pick exact seats (optional · {selectedSeatIds.length} selected)
+                        </Text>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={styles.seatPickRow}
+                        >
+                          {selectedTable.seatMap.map((seat) => {
+                            const picked = selectedSeatIds.includes(seat.id);
+                            const disabled = seat.status !== "available";
+                            return (
+                              <Pressable
+                                key={seat.id}
+                                disabled={disabled}
+                                onPress={() => toggleSeatPick(seat.id)}
+                                style={[
+                                  styles.seatPickChip,
+                                  picked && styles.seatPickChipActive,
+                                  disabled && styles.seatPickChipDisabled,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.seatPickText,
+                                    picked && styles.seatPickTextActive,
+                                  ]}
+                                >
+                                  {seat.label}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </ScrollView>
+                      </View>
+                    ) : null}
                   </>
                 ) : (
                   config.tiers.map((tier) => {
@@ -806,10 +1305,10 @@ export function LumaCheckoutSheet({
                       <View style={styles.stepper}>
                         <Pressable
                           onPress={() => adjustQty(-1)}
-                          disabled={quantity <= 1}
+                          disabled={quantity <= minQty}
                           style={[
                             styles.stepperBtn,
-                            quantity <= 1 && styles.stepperBtnDisabled,
+                            quantity <= minQty && styles.stepperBtnDisabled,
                           ]}
                           accessibilityRole="button"
                           accessibilityLabel="Decrease quantity"
@@ -840,6 +1339,58 @@ export function LumaCheckoutSheet({
                     </View>
                   )
                 ) : null}
+
+                {/* Multi-Table / Mixed GA Order Cart Builder */}
+                {(venueAvailable || supportsMixedSelection) && maxQty > 0 && isPaidTier ? (
+                  <Pressable
+                    onPress={addCurrentSelectionToCart}
+                    style={({ pressed }) => [styles.addCartBtn, pressed && { opacity: 0.82 }]}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons name="bag-add-outline" size={15} color="#F5B82E" />
+                    <Text style={styles.addCartBtnText}>
+                      Add to Order (Combine multiple tables / GA tickets)
+                    </Text>
+                  </Pressable>
+                ) : null}
+
+                {cartLines.length > 0 ? (
+                  <View style={styles.cartCard}>
+                    <View style={styles.cartHeaderRow}>
+                      <Text style={styles.cartTitle}>
+                        Your Selection ({cartLines.length} {cartLines.length === 1 ? "item" : "items"} · {totalGuestSlots} {totalGuestSlots === 1 ? "pass" : "passes"})
+                      </Text>
+                      <Pressable onPress={() => setCartLines([])} hitSlop={8}>
+                        <Text style={styles.cartClearText}>Clear</Text>
+                      </Pressable>
+                    </View>
+                    {cartLines.map((line) => (
+                      <View key={line.id} style={styles.cartLineRow}>
+                        <View style={{ flex: 1, gap: 1 }}>
+                          <Text style={styles.cartLineName} numberOfLines={1}>
+                            {line.label}
+                            {line.seatLabels?.length ? ` (${line.seatLabels.join(", ")})` : ""}
+                          </Text>
+                          <Text style={styles.cartLineSub}>
+                            {line.isWholeTable
+                              ? `Whole table · ${line.quantity} guests`
+                              : `${line.quantity} × ${line.currency} ${line.unitPrice.toLocaleString()}`}
+                          </Text>
+                        </View>
+                        <Text style={styles.cartLinePrice}>
+                          {line.currency} {line.lineTotal.toLocaleString()}
+                        </Text>
+                        <Pressable
+                          onPress={() => removeCartLine(line.id)}
+                          hitSlop={8}
+                          accessibilityLabel={`Remove ${line.label}`}
+                        >
+                          <Ionicons name="close-circle" size={17} color="#FCA5A5" />
+                        </Pressable>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
               </View>
             ) : null}
 
@@ -862,9 +1413,11 @@ export function LumaCheckoutSheet({
                 <View style={styles.orderSummaryRow}>
                   <View style={styles.orderSummaryLeft}>
                     <Text style={styles.orderSummaryTitle}>
-                      {isWholeTableOrder
-                        ? `${activeSelectionName} · ${quantity} ${quantity === 1 ? "guest" : "guests"}`
-                        : `${quantity} × ${activeSelectionName}`}
+                      {cartLines.length > 0
+                        ? `${cartLines.length} selections · ${totalGuestSlots} ${totalGuestSlots === 1 ? "pass" : "passes"}`
+                        : isWholeTableOrder
+                          ? `${activeSelectionName} · ${quantity} ${quantity === 1 ? "guest" : "guests"}`
+                          : `${quantity} × ${activeSelectionName}`}
                     </Text>
                     <Text style={styles.orderSummarySub}>
                       Instant scannable QR pass on completion
@@ -1495,6 +2048,208 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_600SemiBold",
+  },
+  mixedToggleRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  mixedTab: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: "#151519",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.10)",
+  },
+  mixedTabActive: {
+    backgroundColor: "#F5B82E",
+    borderColor: "#F5B82E",
+  },
+  mixedTabText: {
+    color: "rgba(255,255,255,0.75)",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+  },
+  mixedTabTextActive: {
+    color: "#141108",
+  },
+  venueViewBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  mapListToggle: {
+    flexDirection: "row",
+    padding: 3,
+    borderRadius: 999,
+    backgroundColor: "#151519",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.10)",
+    gap: 3,
+  },
+  mapListPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 11,
+    height: 28,
+    borderRadius: 999,
+  },
+  mapListPillActive: {
+    backgroundColor: "#F5B82E",
+  },
+  mapListText: {
+    color: "rgba(255,255,255,0.72)",
+    fontSize: 11.5,
+    fontFamily: "Inter_700Bold",
+  },
+  mapListTextActive: {
+    color: "#141108",
+  },
+  catFilterRow: {
+    gap: 6,
+  },
+  catFilterChip: {
+    paddingHorizontal: 11,
+    height: 28,
+    borderRadius: 999,
+    backgroundColor: "#151519",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.10)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  catFilterChipActive: {
+    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    borderColor: "#F5B82E",
+  },
+  catFilterText: {
+    color: "rgba(255,255,255,0.75)",
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  catFilterTextActive: {
+    color: "#F5B82E",
+  },
+  promoNote: {
+    color: "#38BDF8",
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+  },
+  strikePriceText: {
+    color: "rgba(255,255,255,0.42)",
+    fontSize: 11,
+    textDecorationLine: "line-through",
+    fontFamily: "Inter_500Medium",
+  },
+  seatPickBox: {
+    gap: 6,
+    padding: 10,
+    borderRadius: 14,
+    backgroundColor: "#141418",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.09)",
+  },
+  seatPickTitle: {
+    color: "rgba(255,255,255,0.72)",
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  seatPickRow: {
+    gap: 6,
+  },
+  seatPickChip: {
+    paddingHorizontal: 10,
+    height: 30,
+    borderRadius: 9,
+    backgroundColor: "rgba(34, 197, 94, 0.14)",
+    borderWidth: 1,
+    borderColor: "#22C55E",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  seatPickChipActive: {
+    backgroundColor: "#F5B82E",
+    borderColor: "#F5B82E",
+  },
+  seatPickChipDisabled: {
+    opacity: 0.35,
+    backgroundColor: "rgba(100,116,139,0.2)",
+    borderColor: "#475569",
+  },
+  seatPickText: {
+    color: "#DCFCE7",
+    fontSize: 11.5,
+    fontFamily: "Inter_700Bold",
+  },
+  seatPickTextActive: {
+    color: "#141108",
+  },
+  addCartBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: "rgba(245, 184, 46, 0.10)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.36)",
+  },
+  addCartBtnText: {
+    color: "#F5B82E",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+  },
+  cartCard: {
+    borderRadius: 14,
+    padding: 11,
+    backgroundColor: "#141418",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.30)",
+    gap: 8,
+  },
+  cartHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  cartTitle: {
+    color: "#F5B82E",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+  },
+  cartClearText: {
+    color: "rgba(255,255,255,0.58)",
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  cartLineRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingTop: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255,255,255,0.08)",
+  },
+  cartLineName: {
+    color: "#FFFFFF",
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
+  },
+  cartLineSub: {
+    color: "rgba(255,255,255,0.56)",
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+  },
+  cartLinePrice: {
+    color: "#FFFFFF",
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
   },
   qtySub: {
     color: "rgba(255, 255, 255, 0.52)",

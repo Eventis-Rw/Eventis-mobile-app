@@ -50,6 +50,7 @@ export default function BusinessLayout() {
       <Stack.Screen name="event/[id]" />
       <Stack.Screen name="guests/[id]" />
       <Stack.Screen name="venue-builder" />
+      <Stack.Screen name="venue-designs" />
       <Stack.Screen name="verification" />
       <Stack.Screen name="create-post" />
       <Stack.Screen name="create-story" options={{ presentation: "fullScreenModal", animation: "slide_from_bottom" }} />

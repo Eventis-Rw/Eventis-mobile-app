@@ -119,7 +119,12 @@ export interface GateScannedPassSummary {
   ticketCode: string;
   tierId?: string;
   tierName: string;
+  sectionName?: string;
   tableLabel?: string;
+  rowLabel?: string;
+  seatLabel?: string;
+  paymentStatus?: string;
+  bookingRef?: string;
   attendeeName: string;
   attendeeEmail?: string;
   status: string;
@@ -222,7 +227,12 @@ interface WireScanResponse {
     ticket_code: string;
     tier_id?: string | null;
     tier_name: string;
+    section_name?: string | null;
     table_label?: string | null;
+    row_label?: string | null;
+    seat_label?: string | null;
+    payment_status?: string | null;
+    booking_ref?: string | null;
     attendee_name: string;
     attendee_email?: string | null;
     status: string;
@@ -304,7 +314,12 @@ function mapScanResponse(w: WireScanResponse): GateScanResult {
           ticketCode: w.pass.ticket_code,
           tierId: w.pass.tier_id ?? undefined,
           tierName: w.pass.tier_name,
+          sectionName: w.pass.section_name ?? undefined,
           tableLabel: w.pass.table_label ?? undefined,
+          rowLabel: w.pass.row_label ?? undefined,
+          seatLabel: w.pass.seat_label ?? undefined,
+          paymentStatus: w.pass.payment_status ?? undefined,
+          bookingRef: w.pass.booking_ref ?? undefined,
           attendeeName: w.pass.attendee_name,
           attendeeEmail: w.pass.attendee_email ?? undefined,
           status: w.pass.status,
