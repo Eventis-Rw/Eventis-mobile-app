@@ -696,6 +696,56 @@ export default function ManageEventScreen() {
             ) : null}
 
             <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: "/business/guests/[id]",
+                  params: { id: event.id, tab: "venue" },
+                } as any)
+              }
+              disabled={!!busy}
+              accessibilityRole="button"
+              accessibilityLabel="Open live venue seating dashboard"
+              style={({ pressed }) => [
+                styles.controlBtn,
+                {
+                  backgroundColor: "rgba(245, 184, 46, 0.14)",
+                  borderColor: "rgba(245, 184, 46, 0.38)",
+                  borderWidth: 1,
+                  opacity: pressed ? 0.82 : busy ? 0.55 : 1,
+                  transform: [{ scale: pressed ? 0.98 : 1 }],
+                },
+              ]}
+            >
+              <Ionicons name="cube-outline" size={16} color="#F5B82E" />
+              <Text style={[styles.controlBtnText, { color: "#F5B82E" }]}>Venue & Seating</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: "/business/guests/[id]",
+                  params: { id: event.id },
+                } as any)
+              }
+              disabled={!!busy}
+              accessibilityRole="button"
+              accessibilityLabel="Open guest list and QR check-in"
+              style={({ pressed }) => [
+                styles.controlBtn,
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.line,
+                  borderWidth: 1,
+                  opacity: pressed ? 0.82 : busy ? 0.55 : 1,
+                  transform: [{ scale: pressed ? 0.98 : 1 }],
+                },
+              ]}
+            >
+              <Ionicons name="scan-outline" size={16} color={palette.text} />
+              <Text style={[styles.controlBtnText, { color: palette.text }]}>Guests & Check-in</Text>
+            </Pressable>
+
+            <Pressable
               onPress={() => setConfirmDelete(true)}
               disabled={!!busy}
               accessibilityRole="button"

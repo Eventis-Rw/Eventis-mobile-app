@@ -18,6 +18,7 @@ import {
 import { EventisHeader } from "@/components/EventisHeader";
 import { CheckInActivityPanel } from "@/components/ticketing/CheckInActivityPanel";
 import { EventGatesControlPanel } from "@/components/ticketing/EventGatesControlPanel";
+import { OrganiserVenueDashboard } from "@/components/ticketing/OrganiserVenueDashboard";
 import { useAuth } from "@/context/AuthContext";
 import { useListedEvent } from "@/context/EventsContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -73,7 +74,7 @@ function formatShortTime(iso?: string): string {
  * Luma-grade Organiser Guest List & Live Camera QR Door Check-In Scanner.
  */
 export default function OrganiserGuestsScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, tab } = useLocalSearchParams<{ id: string; tab?: string }>();
   const [selectedEventId, setSelectedEventId] = useState(id ?? "");
   useEffect(() => {
     if (id) setSelectedEventId(id);
@@ -92,7 +93,9 @@ export default function OrganiserGuestsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<GuestFilter>("all");
-  const [sectionTab, setSectionTab] = useState<"guests" | "activity" | "doors">("guests");
+  const [sectionTab, setSectionTab] = useState<"guests" | "venue" | "activity" | "doors">(
+    tab === "venue" ? "venue" : tab === "doors" ? "doors" : tab === "activity" ? "activity" : "guests",
+  );
   const [gates, setGates] = useState<EventGateRecord[]>([]);
   const [activeGateId, setActiveGateId] = useState<string | null>(null);
   const [gateNotice, setGateNotice] = useState<string | null>(null);
@@ -220,6 +223,10 @@ export default function OrganiserGuestsScreen() {
         g.attendeeName.toLowerCase().includes(q) ||
         g.ticketCode.toLowerCase().includes(q) ||
         g.tierName.toLowerCase().includes(q) ||
+        (g.tableLabel?.toLowerCase().includes(q) ?? false) ||
+        (g.sectionName?.toLowerCase().includes(q) ?? false) ||
+        (g.seatLabel?.toLowerCase().includes(q) ?? false) ||
+        (g.rowLabel?.toLowerCase().includes(q) ?? false) ||
         (g.attendeeEmail?.toLowerCase().includes(q) ?? false) ||
         (meta?.paymentStatus?.toLowerCase().includes(q) ?? false) ||
         (meta?.ticketStatus?.toLowerCase().includes(q) ?? false)
@@ -337,6 +344,22 @@ export default function OrganiserGuestsScreen() {
             hapticWarning();
             return;
           }
+          if (res.outcome === "invalid_signature") {
+            setScanOutcome({
+              kind: "rejected",
+              reason: "QR ticket signature could not be verified on the server.",
+            });
+            hapticWarning();
+            return;
+          }
+          if (res.outcome === "expired") {
+            setScanOutcome({
+              kind: "rejected",
+              reason: "This QR ticket has expired.",
+            });
+            hapticWarning();
+            return;
+          }
           setScanOutcome({ kind: "not_found", raw: cleaned });
           hapticWarning();
           return;
@@ -414,6 +437,30 @@ export default function OrganiserGuestsScreen() {
         <Pressable
           onPress={() => {
             hapticTick();
+            setSectionTab("venue");
+          }}
+          style={[
+            styles.sectionTabBtn,
+            sectionTab === "venue" && styles.sectionTabBtnActive,
+          ]}
+        >
+          <Ionicons
+            name="cube-outline"
+            size={14}
+            color={sectionTab === "venue" ? "#141108" : "rgba(255,255,255,0.68)"}
+          />
+          <Text
+            style={[
+              styles.sectionTabText,
+              sectionTab === "venue" && styles.sectionTabTextActive,
+            ]}
+          >
+            Venue
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => {
+            hapticTick();
             setSectionTab("activity");
           }}
           style={[
@@ -461,7 +508,14 @@ export default function OrganiserGuestsScreen() {
         </Pressable>
       </View>
 
-      {sectionTab === "doors" ? (
+      {sectionTab === "venue" ? (
+        <OrganiserVenueDashboard
+          eventId={eventId}
+          guests={guests}
+          canViewCustomerDetails={Boolean(user)}
+          onRefreshData={loadGuests}
+        />
+      ) : sectionTab === "doors" ? (
         <EventGatesControlPanel
           eventId={eventId}
           eventTitle={dashboard?.eventTitle || event?.title}
@@ -685,8 +739,14 @@ export default function OrganiserGuestsScreen() {
                   </Text>
                 ) : null}
                 <Text style={styles.guestMeta} numberOfLines={1}>
-                  {item.tableLabel ? `Table ${item.tableLabel} · ` : `${item.tierName} · `}
-                  {item.ticketCode}
+                  {[
+                    item.sectionName ? `Sec ${item.sectionName}` : null,
+                    item.tableLabel ? `Table ${item.tableLabel}` : item.tierName,
+                    item.seatLabel ? `Seat ${item.seatLabel}` : null,
+                    item.ticketCode,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </Text>
                 {isChecked ? (
                   <Text style={styles.guestCheckedNote} numberOfLines={1}>
@@ -971,7 +1031,15 @@ function ScanOutcomeBanner({ outcome }: { outcome: CheckInScanOutcome }) {
   switch (outcome.kind) {
     case "checked_in":
       title = `Checked in · ${outcome.guest.attendeeName}`;
-      subtitle = `${outcome.guest.tableLabel ? `Table ${outcome.guest.tableLabel}` : outcome.guest.tierName} · Admits ${outcome.guest.quantity} (${outcome.guest.ticketCode})`;
+      subtitle = [
+        outcome.guest.paymentStatus ? `Pay: ${outcome.guest.paymentStatus.toUpperCase()}` : "PAID",
+        outcome.guest.sectionName ? `Sec ${outcome.guest.sectionName}` : null,
+        outcome.guest.tableLabel ? `Table ${outcome.guest.tableLabel}` : outcome.guest.tierName,
+        outcome.guest.seatLabel ? `Seat ${outcome.guest.seatLabel}` : null,
+        `Admits ${outcome.guest.quantity} (${outcome.guest.ticketCode})`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
       break;
     case "already_checked_in":
       bg = "rgba(245, 184, 46, 0.22)";
@@ -1000,6 +1068,13 @@ function ScanOutcomeBanner({ outcome }: { outcome: CheckInScanOutcome }) {
       icon = "close-circle";
       title = "Wrong event";
       subtitle = `Ticket ${outcome.ticketCode} belongs to a different Eventis event.`;
+      break;
+    case "rejected":
+      bg = "rgba(248, 113, 113, 0.22)";
+      border = "#F87171";
+      icon = "close-circle";
+      title = "Ticket rejected";
+      subtitle = outcome.reason;
       break;
     case "not_found":
       bg = "rgba(248, 113, 113, 0.22)";

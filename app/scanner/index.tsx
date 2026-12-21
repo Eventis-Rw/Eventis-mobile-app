@@ -738,6 +738,42 @@ export default function DoorScannerScreen() {
               {flashResult.pass.attendeeName}
             </Text>
           ) : null}
+          {flashResult.pass &&
+          (flashResult.pass.sectionName ||
+            flashResult.pass.tableLabel ||
+            flashResult.pass.seatLabel ||
+            flashResult.pass.paymentStatus) ? (
+            <View style={styles.flashSeatChips}>
+              {flashResult.pass.paymentStatus ? (
+                <View style={styles.flashSeatChip}>
+                  <Text style={styles.flashSeatChipText}>
+                    PAY: {flashResult.pass.paymentStatus.toUpperCase()}
+                  </Text>
+                </View>
+              ) : null}
+              {flashResult.pass.sectionName ? (
+                <View style={styles.flashSeatChip}>
+                  <Text style={styles.flashSeatChipText}>
+                    SEC: {flashResult.pass.sectionName}
+                  </Text>
+                </View>
+              ) : null}
+              {flashResult.pass.tableLabel ? (
+                <View style={styles.flashSeatChip}>
+                  <Text style={styles.flashSeatChipText}>
+                    TABLE: {flashResult.pass.tableLabel}
+                  </Text>
+                </View>
+              ) : null}
+              {flashResult.pass.seatLabel || flashResult.pass.rowLabel ? (
+                <View style={styles.flashSeatChip}>
+                  <Text style={styles.flashSeatChipText}>
+                    SEAT: {flashResult.pass.seatLabel || `Row ${flashResult.pass.rowLabel}`}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
           <Text style={styles.flashDetail}>
             {flashTheme(flashResult).detail}
           </Text>
@@ -943,7 +979,9 @@ function flashTheme(result: GateScanResult): {
             : "VALID · ADMIT",
         detail: [
           result.pass?.tierName,
+          result.pass?.sectionName ? `Sec ${result.pass.sectionName}` : null,
           result.pass?.tableLabel ? `Table ${result.pass.tableLabel}` : null,
+          result.pass?.seatLabel ? `Seat ${result.pass.seatLabel}` : null,
           result.pass?.ticketCode || result.ticketCode,
         ]
           .filter(Boolean)
@@ -1364,6 +1402,27 @@ const styles = StyleSheet.create({
     fontSize: 22,
     textAlign: "center",
     fontFamily: "Inter_800ExtraBold",
+  },
+  flashSeatChips: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 6,
+    marginVertical: 4,
+  },
+  flashSeatChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.28)",
+  },
+  flashSeatChipText: {
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.4,
   },
   flashDetail: {
     color: "rgba(255,255,255,0.88)",

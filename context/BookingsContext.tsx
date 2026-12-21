@@ -62,9 +62,14 @@ export interface Booking {
   qrPayload?: string;
   /** Shared order reference when multiple individual guest passes are bought together. */
   orderId?: string;
-  /** Optional assigned table / booth / zone from the 2D/3D venue map. */
+  /** Optional assigned section, table, row & seat from the 2D/3D venue map. */
   tableId?: string;
   tableLabel?: string;
+  sectionId?: string;
+  sectionName?: string;
+  rowLabel?: string;
+  seatId?: string;
+  seatLabel?: string;
   /** Optional assigned venue entrance/gate range (e.g. "VIP Entrance (Gates 1-5)"). */
   assignedGateLabel?: string;
 }
@@ -77,6 +82,8 @@ export type AddBookingInput = Omit<
   initialStatus?: "confirmed" | "pending";
   /** Optional 10-minute atomic table/tier hold ID from `/events/:id/table-holds`. */
   holdId?: string;
+  /** Client idempotency key to prevent duplicate bookings on retries. */
+  idempotencyKey?: string;
 };
 
 export interface OrderStatusResult {
@@ -135,6 +142,11 @@ interface ApiTicketPassWire {
   tier_name: string;
   table_id: string | null;
   table_label: string | null;
+  section_id?: string | null;
+  section_name?: string | null;
+  row_label?: string | null;
+  seat_id?: string | null;
+  seat_label?: string | null;
   ticket_code: string;
   qr_payload: string;
   attendee_name: string;
@@ -250,6 +262,11 @@ function mapApiPassToBooking(
     checkedInBy: pass.checked_in_by ?? undefined,
     tableId: pass.table_id ?? fallback?.tableId,
     tableLabel: pass.table_label ?? fallback?.tableLabel,
+    sectionId: pass.section_id ?? fallback?.sectionId,
+    sectionName: pass.section_name ?? fallback?.sectionName,
+    rowLabel: pass.row_label ?? fallback?.rowLabel,
+    seatId: pass.seat_id ?? fallback?.seatId,
+    seatLabel: pass.seat_label ?? fallback?.seatLabel,
   };
 }
 
@@ -349,11 +366,22 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
               : "mtn_momo"
             : "free";
 
+          const seatIds = inputs
+            .map((item) => item.seatId)
+            .filter((s): s is string => Boolean(s));
+          const seatLabels = inputs
+            .map((item) => item.seatLabel)
+            .filter((s): s is string => Boolean(s));
           const data = await api.post<ApiCheckoutResponse>("/api/v1/bookings", {
             event_id: first.eventId,
             ...(first.tierId ? { tier_id: first.tierId } : {}),
             ...(first.tableId ? { table_id: first.tableId } : {}),
+            ...(first.sectionId ? { section_id: first.sectionId } : {}),
+            ...(first.sectionName ? { section_name: first.sectionName } : {}),
+            ...(seatIds.length > 0 ? { seat_ids: seatIds } : {}),
+            ...(seatLabels.length > 0 ? { seat_labels: seatLabels } : {}),
             ...(first.holdId ? { hold_id: first.holdId } : {}),
+            ...(first.idempotencyKey ? { idempotency_key: first.idempotencyKey } : {}),
             quantity: inputs.length > 1 ? inputs.length : Math.max(1, first.quantity || 1),
             ...(first.attendeeName?.trim() ? { attendee_name: first.attendeeName.trim() } : {}),
             ...(guestNames.length > 0 ? { guest_names: guestNames } : {}),
@@ -380,7 +408,7 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
           } else if (data?.order) {
             // Paid order awaiting Mobile Money approval on user's phone.
             for (let i = 0; i < inputs.length; i++) {
-              const { initialStatus: _ignored, holdId: _hold, ...bookingData } = inputs[i];
+              const { initialStatus: _ignored, holdId: _hold, idempotencyKey: _idem, ...bookingData } = inputs[i];
               const pendingBooking: Booking = {
                 ...bookingData,
                 id: inputs.length === 1 ? data.order.id : `${data.order.id}-${i + 1}`,
@@ -415,7 +443,7 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
 
       if (created.length === 0) {
         for (let i = 0; i < inputs.length; i++) {
-          const { initialStatus, holdId: _hold, ...bookingData } = inputs[i];
+          const { initialStatus, holdId: _hold, idempotencyKey: _idem, ...bookingData } = inputs[i];
           const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
           const ticketCode = `EVT-${(baseTs + i).toString(36).toUpperCase().slice(-5)}-${suffix}`;
           const issued: Booking = {

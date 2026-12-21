@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
-import React from "react";
+import React, { useState } from "react";
 import {
   Pressable,
+  ScrollView,
   StyleSheet,
   Switch,
   Text,
@@ -15,6 +16,7 @@ import {
   type TicketingMode,
   type TicketTier,
 } from "@/services/ticketingService";
+import type { TicketCategoryPreset } from "@/types/venue";
 import { hapticLight, hapticTick } from "@/utils/haptics";
 
 export interface EditableTier {
@@ -23,6 +25,12 @@ export interface EditableTier {
   price: string;
   capacity: string;
   description: string;
+  categoryPreset?: TicketCategoryPreset;
+  color?: string;
+  perOrderMax?: string;
+  salesStartAt?: string;
+  salesEndAt?: string;
+  available?: boolean;
 }
 
 export function tiersToEditable(tiers: TicketTier[]): EditableTier[] {
@@ -32,6 +40,12 @@ export function tiersToEditable(tiers: TicketTier[]): EditableTier[] {
     price: t.price > 0 ? String(t.price) : "",
     capacity: t.capacity && t.capacity > 0 ? String(t.capacity) : "",
     description: t.description ?? "",
+    categoryPreset: t.categoryPreset,
+    color: t.color,
+    perOrderMax: t.perOrderMax ? String(t.perOrderMax) : "10",
+    salesStartAt: t.salesStartAt ?? "",
+    salesEndAt: t.salesEndAt ?? "",
+    available: t.available ?? true,
   }));
 }
 
@@ -44,30 +58,41 @@ export function editableToTiers(
     .map((r) => {
       const priceNum = Number(r.price.replace(/[\s,]/g, "")) || 0;
       const capNum = Number(r.capacity.replace(/[\s,]/g, "")) || 0;
+      const maxNum = Number((r.perOrderMax ?? "").replace(/[\s,]/g, "")) || 10;
       return {
         id: r.id,
-        name: r.name.trim() || "General Admission",
+        name: r.name.trim() || "Regular",
         description: r.description.trim() || undefined,
         price: Math.max(0, Math.round(priceNum)),
         currency,
         capacity: capNum > 0 ? Math.round(capNum) : undefined,
         soldCount: 0,
         requiresApproval,
-        perOrderMax: 10,
+        perOrderMax: Math.max(1, Math.min(50, Math.round(maxNum))),
+        categoryPreset: r.categoryPreset ?? "custom",
+        color: r.color,
+        salesStartAt: r.salesStartAt?.trim() || undefined,
+        salesEndAt: r.salesEndAt?.trim() || undefined,
+        available: r.available ?? true,
       };
     })
     .filter((t) => t.name.length > 0);
 }
 
 const TIER_PRESETS: ReadonlyArray<{
+  preset: TicketCategoryPreset;
   name: string;
   price: string;
+  color: string;
   description: string;
 }> = [
-  { name: "Early Bird", price: "5000", description: "Limited discounted early access" },
-  { name: "General Admission", price: "10000", description: "Standard event access & QR pass" },
-  { name: "VIP Pass", price: "25000", description: "Priority entry & reserved lounge" },
-  { name: "VIP Table (4)", price: "120000", description: "Reserved table for 4 guests" },
+  { preset: "early_bird", name: "Early Bird", price: "5000", color: "#38BDF8", description: "Limited discounted early access" },
+  { preset: "regular", name: "Regular", price: "10000", color: "#22C55E", description: "Standard event access & QR pass" },
+  { preset: "vip", name: "VIP", price: "25000", color: "#F5B82E", description: "Priority entry & reserved VIP zone" },
+  { preset: "vvip", name: "VVIP", price: "100000", color: "#C084FC", description: "Front-row VVIP seating & hospitality" },
+  { preset: "student", name: "Student", price: "4000", color: "#2DD4BF", description: "Discounted student ticket (valid ID)" },
+  { preset: "corporate", name: "Corporate", price: "150000", color: "#60A5FA", description: "Reserved corporate table & invoice" },
+  { preset: "group", name: "Group", price: "40000", color: "#FB923C", description: "Bundled group admission savings" },
 ];
 
 export function TicketTierBuilder({
@@ -101,6 +126,13 @@ export function TicketTierBuilder({
   onChangeLegacyPrice: (v: string) => void;
   palette: ReturnType<typeof useOrganiserPalette>;
 }) {
+  const [expandedTierIds, setExpandedTierIds] = useState<Record<string, boolean>>({});
+
+  const toggleAdvanced = (id: string) => {
+    hapticTick();
+    setExpandedTierIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   const updateTier = (id: string, patch: Partial<EditableTier>) => {
     onChangeTiers(tiers.map((t) => (t.id === id ? { ...t, ...patch } : t)));
   };
@@ -121,6 +153,12 @@ export function TicketTierBuilder({
         price: preset?.price ?? "",
         capacity: "",
         description: preset?.description ?? "",
+        categoryPreset: preset?.preset ?? "custom",
+        color: preset?.color ?? "#F5B82E",
+        perOrderMax: "10",
+        salesStartAt: "",
+        salesEndAt: "",
+        available: true,
       },
     ]);
   };
@@ -236,75 +274,165 @@ export function TicketTierBuilder({
             ) : null}
           </View>
 
-          {tiers.map((tier, idx) => (
-            <View
-              key={tier.id}
-              style={[
-                styles.tierCard,
-                { backgroundColor: palette.surfaceRaised, borderColor: palette.line },
-              ]}
-            >
-              <View style={styles.tierTopRow}>
-                <Text style={styles.tierIndex}>TIER {idx + 1}</Text>
-                {tiers.length > 1 ? (
-                  <Pressable
-                    onPress={() => removeTier(tier.id)}
-                    hitSlop={8}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove ${tier.name || `tier ${idx + 1}`}`}
-                  >
-                    <Ionicons name="trash-outline" size={16} color="#F87171" />
-                  </Pressable>
+          {tiers.map((tier, idx) => {
+            const expanded = Boolean(expandedTierIds[tier.id]);
+            const isAvailable = tier.available ?? true;
+            return (
+              <View
+                key={tier.id}
+                style={[
+                  styles.tierCard,
+                  {
+                    backgroundColor: palette.surfaceRaised,
+                    borderColor: isAvailable ? palette.line : "rgba(248, 113, 113, 0.35)",
+                    opacity: isAvailable ? 1 : 0.78,
+                  },
+                ]}
+              >
+                <View style={styles.tierTopRow}>
+                  <View style={styles.tierLabelRow}>
+                    <View
+                      style={[
+                        styles.tierDot,
+                        { backgroundColor: tier.color || "#F5B82E" },
+                      ]}
+                    />
+                    <Text style={styles.tierIndex}>
+                      CATEGORY {idx + 1}
+                      {!isAvailable ? " · PAUSED" : ""}
+                    </Text>
+                  </View>
+                  <View style={styles.tierTopActions}>
+                    <Pressable
+                      onPress={() => toggleAdvanced(tier.id)}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      style={styles.advancedToggleBtn}
+                    >
+                      <Ionicons
+                        name={expanded ? "chevron-up" : "options-outline"}
+                        size={14}
+                        color={palette.muted}
+                      />
+                      <Text style={[styles.advancedToggleText, { color: palette.muted }]}>
+                        {expanded ? "Less" : "Rules"}
+                      </Text>
+                    </Pressable>
+                    {tiers.length > 1 ? (
+                      <Pressable
+                        onPress={() => removeTier(tier.id)}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${tier.name || `category ${idx + 1}`}`}
+                      >
+                        <Ionicons name="trash-outline" size={16} color="#F87171" />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+
+                <TextInput
+                  value={tier.name}
+                  onChangeText={(v) => updateTier(tier.id, { name: v })}
+                  placeholder="Category name (e.g. Early Bird, Regular, VIP, VVIP)"
+                  placeholderTextColor={palette.muted}
+                  style={[styles.tierNameInput, { color: palette.text, borderColor: palette.line }]}
+                />
+
+                <View style={styles.tierNumberRow}>
+                  <View style={[styles.tierInputBox, { borderColor: palette.line }]}>
+                    <Text style={[styles.tierPrefix, { color: palette.muted }]}>RWF</Text>
+                    <TextInput
+                      value={tier.price}
+                      onChangeText={(v) => updateTier(tier.id, { price: v })}
+                      placeholder="10000"
+                      placeholderTextColor={palette.muted}
+                      keyboardType="number-pad"
+                      style={[styles.tierNumInput, { color: palette.text }]}
+                    />
+                  </View>
+
+                  <View style={[styles.tierInputBox, { borderColor: palette.line }]}>
+                    <Ionicons name="people-outline" size={14} color={palette.muted} />
+                    <TextInput
+                      value={tier.capacity}
+                      onChangeText={(v) => updateTier(tier.id, { capacity: v })}
+                      placeholder="Unlimited"
+                      placeholderTextColor={palette.muted}
+                      keyboardType="number-pad"
+                      style={[styles.tierNumInput, { color: palette.text }]}
+                    />
+                  </View>
+                </View>
+
+                <TextInput
+                  value={tier.description}
+                  onChangeText={(v) => updateTier(tier.id, { description: v })}
+                  placeholder="Perks or note (optional, e.g. Includes welcome drink)"
+                  placeholderTextColor={palette.muted}
+                  style={[styles.tierDescInput, { color: palette.text, borderColor: palette.line }]}
+                />
+
+                {expanded ? (
+                  <View style={[styles.advancedBox, { borderColor: palette.line }]}>
+                    <View style={styles.tierNumberRow}>
+                      <View style={[styles.tierInputBox, { borderColor: palette.line }]}>
+                        <Text style={[styles.tierPrefix, { color: palette.muted }]}>MAX</Text>
+                        <TextInput
+                          value={tier.perOrderMax ?? "10"}
+                          onChangeText={(v) => updateTier(tier.id, { perOrderMax: v })}
+                          placeholder="10"
+                          placeholderTextColor={palette.muted}
+                          keyboardType="number-pad"
+                          style={[styles.tierNumInput, { color: palette.text }]}
+                        />
+                      </View>
+
+                      <View style={[styles.tierAvailBox, { borderColor: palette.line }]}>
+                        <Text style={[styles.tierAvailLabel, { color: palette.text }]}>
+                          {isAvailable ? "On sale" : "Paused"}
+                        </Text>
+                        <Switch
+                          value={isAvailable}
+                          onValueChange={(v) => {
+                            hapticTick();
+                            updateTier(tier.id, { available: v });
+                          }}
+                          trackColor={{ false: "rgba(255,255,255,0.14)", true: "#22C55E" }}
+                          thumbColor="#FFFFFF"
+                        />
+                      </View>
+                    </View>
+
+                    <View style={styles.tierNumberRow}>
+                      <TextInput
+                        value={tier.salesStartAt ?? ""}
+                        onChangeText={(v) => updateTier(tier.id, { salesStartAt: v })}
+                        placeholder="Sales start (YYYY-MM-DD)"
+                        placeholderTextColor={palette.muted}
+                        style={[styles.tierDescInput, { flex: 1, color: palette.text, borderColor: palette.line }]}
+                      />
+                      <TextInput
+                        value={tier.salesEndAt ?? ""}
+                        onChangeText={(v) => updateTier(tier.id, { salesEndAt: v })}
+                        placeholder="Sales end (YYYY-MM-DD)"
+                        placeholderTextColor={palette.muted}
+                        style={[styles.tierDescInput, { flex: 1, color: palette.text, borderColor: palette.line }]}
+                      />
+                    </View>
+                  </View>
                 ) : null}
               </View>
+            );
+          })}
 
-              <TextInput
-                value={tier.name}
-                onChangeText={(v) => updateTier(tier.id, { name: v })}
-                placeholder="Tier name (e.g. Early Bird, Regular, VIP)"
-                placeholderTextColor={palette.muted}
-                style={[styles.tierNameInput, { color: palette.text, borderColor: palette.line }]}
-              />
-
-              <View style={styles.tierNumberRow}>
-                <View style={[styles.tierInputBox, { borderColor: palette.line }]}>
-                  <Text style={[styles.tierPrefix, { color: palette.muted }]}>RWF</Text>
-                  <TextInput
-                    value={tier.price}
-                    onChangeText={(v) => updateTier(tier.id, { price: v })}
-                    placeholder="10000"
-                    placeholderTextColor={palette.muted}
-                    keyboardType="number-pad"
-                    style={[styles.tierNumInput, { color: palette.text }]}
-                  />
-                </View>
-
-                <View style={[styles.tierInputBox, { borderColor: palette.line }]}>
-                  <Ionicons name="people-outline" size={14} color={palette.muted} />
-                  <TextInput
-                    value={tier.capacity}
-                    onChangeText={(v) => updateTier(tier.id, { capacity: v })}
-                    placeholder="Unlimited"
-                    placeholderTextColor={palette.muted}
-                    keyboardType="number-pad"
-                    style={[styles.tierNumInput, { color: palette.text }]}
-                  />
-                </View>
-              </View>
-
-              <TextInput
-                value={tier.description}
-                onChangeText={(v) => updateTier(tier.id, { description: v })}
-                placeholder="Perks or note (optional, e.g. Includes welcome drink)"
-                placeholderTextColor={palette.muted}
-                style={[styles.tierDescInput, { color: palette.text, borderColor: palette.line }]}
-              />
-            </View>
-          ))}
-
-          {/* Quick-add preset pills + Custom Tier button */}
-          <View style={styles.presetRow}>
-            {availablePresets.slice(0, 3).map((preset) => (
+          {/* Quick-add preset pills (Early Bird, Regular, VIP, VVIP, Student, Corporate, Group + Custom) */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.presetRow}
+          >
+            {availablePresets.map((preset) => (
               <Pressable
                 key={preset.name}
                 onPress={() => addPresetTier(preset)}
@@ -318,7 +446,7 @@ export function TicketTierBuilder({
                 ]}
                 accessibilityRole="button"
               >
-                <Ionicons name="add" size={14} color="#F5B82E" />
+                <View style={[styles.presetDot, { backgroundColor: preset.color }]} />
                 <Text style={[styles.presetText, { color: palette.text }]}>
                   {preset.name}
                 </Text>
@@ -339,10 +467,10 @@ export function TicketTierBuilder({
             >
               <Ionicons name="add-circle-outline" size={14} color="#F5B82E" />
               <Text style={[styles.presetText, { color: "#F5B82E" }]}>
-                Custom tier
+                Custom category
               </Text>
             </Pressable>
-          </View>
+          </ScrollView>
         </>
       ) : (
         <View style={styles.stack}>
@@ -443,6 +571,59 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+  },
+  tierLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  tierDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  tierTopActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  advancedToggleBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: "rgba(255,255,255,0.05)",
+  },
+  advancedToggleText: {
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+  },
+  advancedBox: {
+    marginTop: 2,
+    paddingTop: 9,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  tierAvailBox: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 11,
+    height: 42,
+    borderRadius: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  tierAvailLabel: {
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  presetDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
   },
   tierIndex: {
     fontSize: 10.5,

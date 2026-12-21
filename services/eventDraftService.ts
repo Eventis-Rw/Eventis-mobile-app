@@ -4,6 +4,7 @@ import type { EditableTier } from "@/components/ticketing/TicketTierBuilder";
 import type { EventCategory } from "@/constants/events";
 import type { TicketingMode } from "@/services/ticketingService";
 import type { VenueLayout } from "@/services/venueLayoutService";
+import type { VenueSeatingType } from "@/types/venue";
 import { ApiError } from "@/utils/apiClient";
 
 export interface CreateEventFormDraft {
@@ -26,6 +27,7 @@ export interface CreateEventFormDraft {
   price: string;
   websiteUrl: string;
   ticketingMode: TicketingMode;
+  seatingType?: VenueSeatingType;
   rsvpEnabled: boolean;
   requiresApproval: boolean;
   tiers: EditableTier[];

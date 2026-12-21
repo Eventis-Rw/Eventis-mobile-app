@@ -44,6 +44,7 @@ import {
   summarizeVenueLayout,
   type VenueLayout,
 } from "@/services/venueLayoutService";
+import type { VenueSeatingType } from "@/types/venue";
 import { CoverImageCropper } from "@/components/media/CoverImageCropper";
 import { OrganiserAtmosphere } from "@/components/OrganiserAtmosphere";
 import { PortalScreenHeader } from "@/components/PortalScreenHeader";
@@ -95,12 +96,39 @@ interface FormState {
   price: string;
   websiteUrl: string;
   ticketingMode: TicketingMode;
+  seatingType: VenueSeatingType;
   rsvpEnabled: boolean;
   requiresApproval: boolean;
   tiers: EditableTier[];
 }
 
 const DEFAULT_EDITABLE_TIERS: EditableTier[] = tiersToEditable(defaultPaidTiers(10000, "RWF"));
+
+const SEATING_OPTIONS: ReadonlyArray<{
+  value: VenueSeatingType;
+  title: string;
+  subtitle: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}> = [
+  {
+    value: "standard",
+    title: "Standard",
+    subtitle: "General admission, no assigned seats",
+    icon: "ticket-outline",
+  },
+  {
+    value: "reserved",
+    title: "Reserved Seating",
+    subtitle: "Assigned tables & seats on 2D/3D map",
+    icon: "grid-outline",
+  },
+  {
+    value: "mixed",
+    title: "Mixed",
+    subtitle: "Reserved tables/seats + GA tickets",
+    icon: "layers-outline",
+  },
+];
 
 const INITIAL: FormState = {
   image: "",
@@ -120,23 +148,40 @@ const INITIAL: FormState = {
   price: "",
   websiteUrl: "",
   ticketingMode: "in_app",
+  seatingType: "standard",
   rsvpEnabled: true,
   requiresApproval: false,
   tiers: DEFAULT_EDITABLE_TIERS,
 };
 
-function computeStartingPrice(form: FormState): number {
+function computeStartingPrice(form: FormState, venueLayout?: VenueLayout | null): number {
   if (!form.isPaid) return 0;
   if (form.ticketingMode === "external") {
     return form.price.trim() ? Number(form.price.replace(/[\s,]/g, "")) : 0;
   }
-  const prices = form.tiers
-    .map((t) => Number(t.price.replace(/[\s,]/g, "")))
-    .filter((n) => Number.isFinite(n) && n > 0);
+  const prices: number[] = [];
+  if (form.seatingType !== "reserved") {
+    for (const t of form.tiers) {
+      const n = Number(t.price.replace(/[\s,]/g, ""));
+      if (Number.isFinite(n) && n > 0) prices.push(n);
+    }
+  }
+  if (form.seatingType !== "standard" && venueLayout) {
+    const summary = summarizeVenueLayout(venueLayout);
+    if (summary.lowestPrice && summary.lowestPrice > 0) {
+      prices.push(summary.lowestPrice);
+    }
+  }
+  if (prices.length === 0) {
+    for (const t of form.tiers) {
+      const n = Number(t.price.replace(/[\s,]/g, ""));
+      if (Number.isFinite(n) && n > 0) prices.push(n);
+    }
+  }
   return prices.length ? Math.min(...prices) : 0;
 }
 
-function toInput(form: FormState): PublisherEventInput {
+function toInput(form: FormState, venueLayout?: VenueLayout | null): PublisherEventInput {
   return {
     image: form.image,
     imageMimeType: form.imageMimeType || undefined,
@@ -154,7 +199,7 @@ function toInput(form: FormState): PublisherEventInput {
     endTime: form.endTime.trim(),
     capacity: form.capacity.trim() ? Number(form.capacity) : 0,
     isPaid: form.isPaid,
-    price: computeStartingPrice(form),
+    price: computeStartingPrice(form, venueLayout),
     websiteUrl: form.ticketingMode === "external" ? form.websiteUrl : "",
     ticketingMode: form.ticketingMode,
     rsvpEnabled: form.rsvpEnabled,
@@ -184,13 +229,14 @@ function toForm(event: PublisherEvent): FormState {
     price: event.isPaid && event.price > 0 ? String(event.price) : "",
     websiteUrl: event.organizerWebsite ?? "",
     ticketingMode: event.ticketingMode ?? (hasExternal ? "external" : "in_app"),
+    seatingType: "standard",
     rsvpEnabled: event.rsvpEnabled ?? true,
     requiresApproval: event.requiresApproval ?? false,
     tiers: tiersToEditable(defaultPaidTiers(event.price > 0 ? event.price : 10000, event.currency || "RWF")),
   };
 }
 
-function serializeComparable(form: FormState): string {
+function serializeComparable(form: FormState, venueLayout: VenueLayout | null): string {
   return JSON.stringify({
     image: form.image.trim(),
     title: form.title.trim(),
@@ -209,9 +255,19 @@ function serializeComparable(form: FormState): string {
     price: form.isPaid ? form.price.trim() : "",
     websiteUrl: form.isPaid ? form.websiteUrl.trim() : "",
     ticketingMode: form.ticketingMode,
+    seatingType: form.seatingType,
     rsvpEnabled: form.rsvpEnabled,
     requiresApproval: form.requiresApproval,
     tiers: form.tiers,
+    venueLayout: venueLayout
+      ? {
+          name: venueLayout.name,
+          templateId: venueLayout.templateId,
+          layoutVersion: venueLayout.layoutVersion,
+          items: venueLayout.items,
+          promoPricingRules: venueLayout.promoPricingRules ?? [],
+        }
+      : null,
   });
 }
 
@@ -300,6 +356,7 @@ export default function CreateEventScreen() {
         setForm({
           ...INITIAL,
           ...saved.form,
+          seatingType: saved.form.seatingType ?? (saved.venueLayout ? "mixed" : "standard"),
           tiers:
             Array.isArray(saved.form.tiers) && saved.form.tiers.length > 0
               ? saved.form.tiers
@@ -335,6 +392,9 @@ export default function CreateEventScreen() {
       void readDraftVenueLayout().then((draft) => {
         if (active && draft) {
           setVenueLayout(draft);
+          setForm((prev) =>
+            prev.seatingType === "standard" ? { ...prev, seatingType: "reserved" } : prev,
+          );
         }
       });
       if (!editId) {
@@ -398,10 +458,13 @@ export default function CreateEventScreen() {
           if (savedVenue) {
             setVenueLayout(savedVenue);
           }
+          const inferredSeating: VenueSeatingType =
+            savedCfg?.seatingType ?? (savedVenue ? "mixed" : "standard");
           const hydrated: FormState = savedCfg
             ? {
                 ...loaded,
                 ticketingMode: savedCfg.mode,
+                seatingType: inferredSeating,
                 rsvpEnabled: savedCfg.rsvpEnabled,
                 requiresApproval: savedCfg.requiresApproval,
                 tiers:
@@ -409,9 +472,9 @@ export default function CreateEventScreen() {
                     ? tiersToEditable(savedCfg.tiers)
                     : loaded.tiers,
               }
-            : loaded;
+            : { ...loaded, seatingType: inferredSeating };
           setForm(hydrated);
-          setInitialSnapshot(serializeComparable(hydrated));
+          setInitialSnapshot(serializeComparable(hydrated, savedVenue ?? null));
         } else {
           setError("This event no longer exists.");
         }
@@ -433,8 +496,8 @@ export default function CreateEventScreen() {
 
   const hasChanges = useMemo(() => {
     if (!editId || initialSnapshot === null) return true;
-    return serializeComparable(form) !== initialSnapshot;
-  }, [editId, form, initialSnapshot]);
+    return serializeComparable(form, venueLayout) !== initialSnapshot;
+  }, [editId, form, venueLayout, initialSnapshot]);
 
   const isValid = Boolean(
     form.image.trim() &&
@@ -539,7 +602,16 @@ export default function CreateEventScreen() {
 
   async function handleSubmit() {
     if (!canSubmit || !user) return;
-    const input = toInput(form);
+    if (
+      form.isPaid &&
+      form.ticketingMode === "in_app" &&
+      form.seatingType === "reserved" &&
+      !venueLayout
+    ) {
+      setError("Choose a saved venue template or design your 2D/3D venue map for reserved seating.");
+      return;
+    }
+    const input = toInput(form, venueLayout);
     const problem = validateEventInput(input);
     if (problem) {
       setError(problem);
@@ -585,14 +657,20 @@ export default function CreateEventScreen() {
       await saveEventTicketingConfig({
         eventId: savedEvent.id,
         mode: form.isPaid ? form.ticketingMode : "in_app",
+        seatingType: form.isPaid && form.ticketingMode === "in_app" ? form.seatingType : "standard",
         rsvpEnabled: !form.isPaid ? form.rsvpEnabled : false,
         requiresApproval: false,
         tiers: tiersToSave,
         updatedAt: new Date().toISOString(),
       });
-      if (form.isPaid && form.ticketingMode === "in_app" && venueLayout) {
+      if (
+        form.isPaid &&
+        form.ticketingMode === "in_app" &&
+        form.seatingType !== "standard" &&
+        venueLayout
+      ) {
         await saveEventVenueLayout({ ...venueLayout, eventId: savedEvent.id });
-      } else if (editId && !venueLayout) {
+      } else if (editId && (!venueLayout || form.seatingType === "standard")) {
         await removeEventVenueLayout(savedEvent.id);
       }
       await saveDraftVenueLayout(null);
@@ -1156,68 +1234,144 @@ export default function CreateEventScreen() {
 
               {form.isPaid && form.ticketingMode === "in_app" ? (
                 <View style={[styles.venueCard, { borderColor: palette.line }]}>
-                  <View style={styles.venueCardHeader}>
-                    <Ionicons name="cube-outline" size={18} color="#F5B82E" />
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={[styles.venueCardTitle, { color: palette.text }]}>
-                        2D / 3D Room & Table Map{" "}
-                        <Text style={{ color: palette.muted, fontFamily: "Inter_400Regular" }}>
-                          (Optional)
-                        </Text>
-                      </Text>
-                      <Text style={[styles.venueCardSub, { color: palette.muted }]}>
-                        {venueLayout
-                          ? (() => {
-                              const s = summarizeVenueLayout(venueLayout);
-                              return `${venueLayout.name} · ${s.totalBookable} tables/zones · ${s.totalSeats} seats`;
-                            })()
-                          : "Let buyers pick their exact VIP table or zone on a 2D & 3D floor plan."}
-                      </Text>
+                  <View style={styles.seatingHeaderRow}>
+                    <Ionicons name="map-outline" size={16} color="#F5B82E" />
+                    <Text style={[styles.venueCardTitle, { color: palette.text }]}>
+                      Seating & Venue Layout Mode
+                    </Text>
+                  </View>
+
+                  <View style={styles.seatingModeGrid}>
+                    {SEATING_OPTIONS.map((opt) => {
+                      const active = form.seatingType === opt.value;
+                      return (
+                        <Pressable
+                          key={opt.value}
+                          onPress={() => {
+                            if (Platform.OS !== "web") void Haptics.selectionAsync();
+                            set("seatingType", opt.value);
+                          }}
+                          accessibilityRole="radio"
+                          accessibilityState={{ checked: active }}
+                          style={[
+                            styles.seatingModeCard,
+                            {
+                              backgroundColor: active
+                                ? "rgba(245, 184, 46, 0.12)"
+                                : palette.surfaceRaised,
+                              borderColor: active ? "#F5B82E" : palette.line,
+                            },
+                          ]}
+                        >
+                          <Ionicons
+                            name={opt.icon}
+                            size={16}
+                            color={active ? "#F5B82E" : palette.muted}
+                          />
+                          <Text
+                            style={[
+                              styles.seatingModeTitle,
+                              { color: active ? "#FFFFFF" : palette.text },
+                            ]}
+                          >
+                            {opt.title}
+                          </Text>
+                          <Text
+                            style={[styles.seatingModeSub, { color: palette.muted }]}
+                            numberOfLines={2}
+                          >
+                            {opt.subtitle}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  {form.seatingType !== "standard" ? (
+                    <View style={[styles.venueSubBox, { borderColor: palette.line, backgroundColor: palette.surfaceRaised }]}>
+                      <View style={styles.venueCardHeader}>
+                        <Ionicons name="cube-outline" size={18} color="#F5B82E" />
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Text style={[styles.venueCardTitle, { color: palette.text }]}>
+                            2D / 3D Venue Designer{" "}
+                            <Text style={{ color: form.seatingType === "reserved" ? "#F5B82E" : palette.muted, fontFamily: "Inter_500Medium" }}>
+                              {form.seatingType === "reserved" ? "(Required)" : "(Reserved + GA)"}
+                            </Text>
+                          </Text>
+                          <Text style={[styles.venueCardSub, { color: palette.muted }]}>
+                            {venueLayout
+                              ? (() => {
+                                  const s = summarizeVenueLayout(venueLayout);
+                                  return `${venueLayout.name} · ${s.totalBookable} bookable units · ${s.totalSeats} seats${s.lowestPrice ? ` · From RWF ${s.lowestPrice.toLocaleString()}` : ""}`;
+                                })()
+                              : "Pick a reusable layout from My Venue Designs or build a new 2D & 3D floor plan."}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.venueCardActions}>
+                        <Pressable
+                          onPress={async () => {
+                            if (venueLayout) await saveDraftVenueLayout(venueLayout);
+                            router.push({
+                              pathname: "/business/venue-builder",
+                              params: editId ? { eventId: editId } : {},
+                            } as any);
+                          }}
+                          style={({ pressed }) => [
+                            styles.venuePrimaryPill,
+                            pressed && { opacity: 0.85 },
+                          ]}
+                          accessibilityRole="button"
+                        >
+                          <Ionicons
+                            name={venueLayout ? "create-outline" : "grid-outline"}
+                            size={14}
+                            color="#141108"
+                          />
+                          <Text style={styles.venuePrimaryPillText}>
+                            {venueLayout ? "Edit 2D / 3D Venue" : "New Venue Design"}
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() => {
+                            router.push({
+                              pathname: "/business/venue-designs",
+                              params: { pickFor: "create-event", ...(editId ? { eventId: editId } : {}) },
+                            } as any);
+                          }}
+                          style={({ pressed }) => [
+                            styles.venueSecondaryPill,
+                            { borderColor: palette.line },
+                            pressed && { opacity: 0.8 },
+                          ]}
+                          accessibilityRole="button"
+                        >
+                          <Ionicons name="albums-outline" size={14} color="#F5B82E" />
+                          <Text style={[styles.venueSecondaryPillText, { color: palette.text }]}>
+                            Templates
+                          </Text>
+                        </Pressable>
+
+                        {venueLayout ? (
+                          <Pressable
+                            onPress={() => {
+                              setVenueLayout(null);
+                              void saveDraftVenueLayout(null);
+                            }}
+                            style={({ pressed }) => [
+                              styles.venueRemoveBtn,
+                              pressed && { opacity: 0.72 },
+                            ]}
+                            accessibilityRole="button"
+                          >
+                            <Ionicons name="trash-outline" size={14} color="#FCA5A5" />
+                          </Pressable>
+                        ) : null}
+                      </View>
                     </View>
-                  </View>
-
-                  <View style={styles.venueCardActions}>
-                    <Pressable
-                      onPress={async () => {
-                        if (venueLayout) await saveDraftVenueLayout(venueLayout);
-                        router.push({
-                          pathname: "/business/venue-builder",
-                          params: editId ? { eventId: editId } : {},
-                        } as any);
-                      }}
-                      style={({ pressed }) => [
-                        styles.venuePrimaryPill,
-                        pressed && { opacity: 0.85 },
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      <Ionicons
-                        name={venueLayout ? "create-outline" : "grid-outline"}
-                        size={14}
-                        color="#141108"
-                      />
-                      <Text style={styles.venuePrimaryPillText}>
-                        {venueLayout ? "Edit 2D / 3D Room" : "Design 2D / 3D Room"}
-                      </Text>
-                    </Pressable>
-
-                    {venueLayout ? (
-                      <Pressable
-                        onPress={() => {
-                          setVenueLayout(null);
-                          void saveDraftVenueLayout(null);
-                        }}
-                        style={({ pressed }) => [
-                          styles.venueRemoveBtn,
-                          pressed && { opacity: 0.72 },
-                        ]}
-                        accessibilityRole="button"
-                      >
-                        <Ionicons name="trash-outline" size={14} color="#FCA5A5" />
-                        <Text style={styles.venueRemoveText}>Remove</Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
+                  ) : null}
                 </View>
               ) : null}
             </View>
@@ -1630,6 +1784,37 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     gap: 10,
   },
+  seatingHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  seatingModeGrid: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  seatingModeCard: {
+    flex: 1,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 10,
+    gap: 4,
+  },
+  seatingModeTitle: {
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
+  },
+  seatingModeSub: {
+    fontSize: 10.5,
+    lineHeight: 14,
+    fontFamily: "Inter_400Regular",
+  },
+  venueSubBox: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 12,
+    gap: 10,
+  },
   venueCardHeader: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -1646,6 +1831,7 @@ const styles = StyleSheet.create({
   },
   venueCardActions: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 8,
   },
@@ -1663,11 +1849,26 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontFamily: "Inter_700Bold",
   },
+  venueSecondaryPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    height: 36,
+    borderRadius: 999,
+    borderWidth: 1,
+    backgroundColor: "rgba(255,255,255,0.04)",
+  },
+  venueSecondaryPillText: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+  },
   venueRemoveBtn: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     gap: 4,
-    paddingHorizontal: 11,
+    paddingHorizontal: 10,
     height: 36,
     borderRadius: 999,
     backgroundColor: "rgba(239, 68, 68, 0.14)",
