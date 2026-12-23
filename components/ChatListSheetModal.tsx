@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import * as Clipboard from "expo-clipboard";
-import * as Haptics from "expo-haptics";
+import * as Haptics from "@/utils/haptics";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -771,8 +771,8 @@ export function ChatListSheetModal({
             <BlurView
               intensity={42}
               blurTarget={blurTarget ?? undefined}
-              blurMethod="dimezisBlurView"
-              blurReductionFactor={3.0}
+              blurMethod="dimezisBlurViewSdk31Plus"
+              blurReductionFactor={4.0}
               tint={isDark ? "dark" : "light"}
               style={StyleSheet.absoluteFill}
             />

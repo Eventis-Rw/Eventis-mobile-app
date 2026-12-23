@@ -8,7 +8,7 @@ import {
   type FlashMode,
 } from "expo-camera";
 import { LinearGradient } from "expo-linear-gradient";
-import * as MediaLibrary from "expo-media-library";
+import * as MediaLibrary from "expo-media-library/legacy";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -93,10 +93,13 @@ export function WhatsAppCameraModal({
       }
       try {
         setLoadingGallery(true);
-        const current = await MediaLibrary.getPermissionsAsync();
+        const granular: MediaLibrary.GranularPermission[] = allowVideos
+          ? ["photo", "video"]
+          : ["photo"];
+        const current = await MediaLibrary.getPermissionsAsync(false, granular);
         let granted = current.granted;
         if (!granted && requestIfNeeded) {
-          const asked = await MediaLibrary.requestPermissionsAsync();
+          const asked = await MediaLibrary.requestPermissionsAsync(false, granular);
           granted = asked.granted;
         }
         if (!granted) {

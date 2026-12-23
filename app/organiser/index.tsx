@@ -1,8 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import React from "react";
-import { Image, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import React, { useCallback, useState } from "react";
+import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 
 import { useAuth } from "@/context/AuthContext";
@@ -23,8 +23,49 @@ export default function BecomeOrganiserScreen() {
   const { from } = useLocalSearchParams<{ from?: string }>();
   const { step } = useOrganiserAccess();
 
-  const { user, isRestoringOrganiser } = useAuth();
+  const { user, isRestoringOrganiser, refreshOrganiserSubscription } = useAuth();
   const application = user?.organiserApplication;
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
+
+  const isWaitingForApproval =
+    application?.status === "IN_REVIEW" ||
+    application?.status === "PENDING_PAYMENT";
+
+  // Refresh organiser & application status every time this screen gains focus,
+  // and poll while awaiting admin review so approvals unlock without restart.
+  useFocusEffect(
+    useCallback(() => {
+      if (!USE_ORGANISER_API || !user || user.isDemo) return;
+      let active = true;
+      const sync = () => {
+        if (!active) return;
+        void refreshOrganiserSubscription().catch(() => {});
+      };
+      sync();
+      if (!isWaitingForApproval && !isRestoringOrganiser) {
+        return () => {
+          active = false;
+        };
+      }
+      const timer = setInterval(sync, 8_000);
+      return () => {
+        active = false;
+        clearInterval(timer);
+      };
+    }, [isRestoringOrganiser, isWaitingForApproval, refreshOrganiserSubscription, user]),
+  );
+
+  const handleManualRefresh = async () => {
+    if (refreshingStatus) return;
+    setRefreshingStatus(true);
+    try {
+      await refreshOrganiserSubscription();
+    } catch {
+      // Ignore transient refresh errors; user can tap again.
+    } finally {
+      setRefreshingStatus(false);
+    }
+  };
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -134,22 +175,68 @@ export default function BecomeOrganiserScreen() {
           },
         ]}
       >
-        {/* Status Callout if Application is In-Review or Rejected */}
+        {/* Status Callout if Application is In-Review, Approved, or Rejected */}
         {application?.status === "IN_REVIEW" ? (
+          <Animated.View entering={enter(30)} style={styles.statusRow}>
+            <View
+              style={[
+                styles.statusPill,
+                {
+                  backgroundColor: palette.dark
+                    ? "rgba(245, 158, 11, 0.14)"
+                    : "rgba(245, 158, 11, 0.1)",
+                  borderColor: "rgba(245, 158, 11, 0.35)",
+                },
+              ]}
+            >
+              <Ionicons name="time-outline" size={15} color="#F59E0B" />
+              <Text style={styles.statusPillText}>Application under review</Text>
+            </View>
+
+            <Pressable
+              onPress={() => void handleManualRefresh()}
+              disabled={refreshingStatus}
+              style={({ pressed }) => [
+                styles.refreshStatusBtn,
+                {
+                  backgroundColor: palette.surfaceRaised,
+                  borderColor: palette.line,
+                  opacity: pressed ? 0.75 : 1,
+                },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Refresh approval status"
+              hitSlop={6}
+            >
+              {refreshingStatus ? (
+                <ActivityIndicator size="small" color={palette.text} />
+              ) : (
+                <>
+                  <Ionicons name="refresh-outline" size={14} color={palette.text} />
+                  <Text style={[styles.refreshStatusText, { color: palette.text }]}>
+                    Refresh status
+                  </Text>
+                </>
+              )}
+            </Pressable>
+          </Animated.View>
+        ) : step === "ready" || application?.status === "APPROVED" ? (
           <Animated.View
             entering={enter(30)}
             style={[
               styles.statusPill,
               {
                 backgroundColor: palette.dark
-                  ? "rgba(245, 158, 11, 0.14)"
-                  : "rgba(245, 158, 11, 0.1)",
-                borderColor: "rgba(245, 158, 11, 0.35)",
+                  ? "rgba(16, 185, 129, 0.14)"
+                  : "rgba(16, 185, 129, 0.1)",
+                borderColor: "rgba(16, 185, 129, 0.35)",
               },
             ]}
           >
-            <Ionicons name="time-outline" size={15} color="#F59E0B" />
-            <Text style={styles.statusPillText}>Application under review</Text>
+            <Ionicons name="checkmark-circle-outline" size={15} color="#10B981" />
+            <Text style={[styles.statusPillText, { color: "#10B981" }]}>
+              Organiser approved
+            </Text>
           </Animated.View>
         ) : application?.status === "REJECTED" ? (
           <Animated.View
@@ -283,6 +370,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     gap: 24,
   },
+  statusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8,
+  },
   statusPill: {
     flexDirection: "row",
     alignItems: "center",
@@ -296,6 +389,20 @@ const styles = StyleSheet.create({
   statusPillText: {
     color: "#F59E0B",
     fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  refreshStatusBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+    minHeight: 30,
+  },
+  refreshStatusText: {
+    fontSize: 12,
     fontFamily: "Inter_600SemiBold",
   },
   textBlock: {

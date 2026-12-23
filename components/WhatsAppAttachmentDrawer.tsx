@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import * as MediaLibrary from "expo-media-library";
+import * as MediaLibrary from "expo-media-library/legacy";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -14,7 +14,7 @@ import {
 
 import type { ChatAction } from "@/components/ChatActionSheet";
 import type { PreviewMediaItem } from "@/components/MediaPreviewModal";
-import { BlurredSheetSurface } from "@/components/BlurredSheet";
+import { BlurredSheetSurface, type BlurTargetRef } from "@/components/BlurredSheet";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useChatColors } from "@/hooks/useChatColors";
 
@@ -39,6 +39,7 @@ export function WhatsAppAttachmentDrawer({
   maxSelection = 8,
   allowVideos = true,
   accentColor,
+  blurTarget,
   onOpenFullGallery,
   onConfirmAssets,
   onClose,
@@ -48,6 +49,8 @@ export function WhatsAppAttachmentDrawer({
   maxSelection?: number;
   allowVideos?: boolean;
   accentColor?: string;
+  /** Optional sibling BlurTargetView ref for safe Android blur when docked inline. */
+  blurTarget?: BlurTargetRef | null;
   onOpenCamera?: () => void;
   onOpenFullGallery: () => void;
   onSwitchToKeyboard?: () => void;
@@ -73,10 +76,13 @@ export function WhatsAppAttachmentDrawer({
       }
       try {
         setLoading(true);
-        const current = await MediaLibrary.getPermissionsAsync();
+        const granular: MediaLibrary.GranularPermission[] = allowVideos
+          ? ["photo", "video"]
+          : ["photo"];
+        const current = await MediaLibrary.getPermissionsAsync(false, granular);
         let granted = current.granted;
         if (!granted && requestIfNeeded) {
-          const asked = await MediaLibrary.requestPermissionsAsync();
+          const asked = await MediaLibrary.requestPermissionsAsync(false, granular);
           granted = asked.granted;
         }
         if (!granted) {
@@ -101,13 +107,17 @@ export function WhatsAppAttachmentDrawer({
     [allowVideos],
   );
 
-  // Load recent photos whenever the drawer opens; clear selections on close.
+  // Defer MediaStore lookup slightly so the drawer renders instantaneously on Android
+  // even while the soft keyboard is collapsing.
   useEffect(() => {
     if (!visible) {
       setSelectedIds([]);
       return;
     }
-    void loadRecentPhotos(permissionState === "unknown");
+    const timer = setTimeout(() => {
+      void loadRecentPhotos(permissionState === "unknown");
+    }, 120);
+    return () => clearTimeout(timer);
   }, [visible, loadRecentPhotos, permissionState]);
 
   if (!visible) return null;
@@ -164,6 +174,8 @@ export function WhatsAppAttachmentDrawer({
 
   return (
     <BlurredSheetSurface
+      blurTarget={blurTarget}
+      swipeToDismiss={false}
       style={[
         styles.drawer,
         {

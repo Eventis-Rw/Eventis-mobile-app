@@ -82,6 +82,8 @@ const PALETTE_GROUPS: PaletteGroup[] = [
   "Facilities",
 ];
 
+type WorkbenchTab = "edit" | "add" | "templates";
+
 export default function VenueBuilderScreen() {
   const { eventId } = useLocalSearchParams<{ eventId?: string }>();
   const scopeKey = eventId || "draft";
@@ -97,6 +99,8 @@ export default function VenueBuilderScreen() {
   const layout = history.present;
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [clipboard, setClipboard] = useState<VenueItem[]>([]);
+  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("edit");
+  const [showProTools, setShowProTools] = useState(false);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const [snapToGrid, setSnapToGrid] = useState(true);
@@ -107,11 +111,9 @@ export default function VenueBuilderScreen() {
   const [savedTemplates, setSavedTemplates] = useState<SavedVenueTemplate[]>([]);
   const [eventTiers, setEventTiers] = useState<TicketTier[]>([]);
   const [templateSavedNotice, setTemplateSavedNotice] = useState(false);
-  const [autosaveTime, setAutosaveTime] = useState<string | null>(null);
   const [recoverableDraft, setRecoverableDraft] = useState<AutosavedVenueDraft | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
-  // Snapshot before drag starts so onDragEnd pushes 1 clean undo step
   const preDragLayoutRef = useRef<VenueLayout | null>(null);
 
   const commitLayout = (updater: (prev: VenueLayout) => VenueLayout) => {
@@ -138,7 +140,6 @@ export default function VenueBuilderScreen() {
     }));
   };
 
-  // Hydrate draft / existing event layout + event ticket tiers + org templates + autosave recovery
   useEffect(() => {
     let active = true;
     (async () => {
@@ -190,12 +191,7 @@ export default function VenueBuilderScreen() {
   useEffect(() => {
     if (!hydrated) return;
     const timer = setTimeout(() => {
-      void saveVenueAutosaveDraft(scopeKey, layout).then((iso) => {
-        const d = new Date(iso);
-        setAutosaveTime(
-          `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`,
-        );
-      });
+      void saveVenueAutosaveDraft(scopeKey, layout);
     }, 800);
     return () => clearTimeout(timer);
   }, [hydrated, scopeKey, layout]);
@@ -220,6 +216,7 @@ export default function VenueBuilderScreen() {
     commitLayout(() => next);
     const first = next.items.find((i) => i.bookable)?.id;
     setSelectedIds(first ? [first] : []);
+    setWorkbenchTab("edit");
   };
 
   const applySavedTemplate = (tpl: SavedVenueTemplate) => {
@@ -228,6 +225,7 @@ export default function VenueBuilderScreen() {
     commitLayout(() => next);
     const first = next.items.find((i) => i.bookable)?.id;
     setSelectedIds(first ? [first] : []);
+    setWorkbenchTab("edit");
   };
 
   const handleMoveItem = (id: string, x: number, y: number) => {
@@ -289,6 +287,7 @@ export default function VenueBuilderScreen() {
       updatedAt: new Date().toISOString(),
     }));
     setSelectedIds([nextItem.id]);
+    setWorkbenchTab("edit");
   };
 
   const handleDeleteSelected = () => {
@@ -413,14 +412,12 @@ export default function VenueBuilderScreen() {
 
   const dims = layout.dimensions ?? DEFAULT_VENUE_DIMENSIONS;
 
-  const editorCanvasColumn = (
+  const canvasSection = (
     <View style={styles.mainColumn}>
-      {/* Draft Recovery Banner */}
       {recoverableDraft ? (
         <View style={styles.recoveryBanner}>
-          <Ionicons name="refresh-circle-outline" size={18} color="#38BDF8" />
-          <Text style={styles.recoveryText}>
-            Unsaved autosave draft found. Restore previous edits?
+          <Text style={styles.recoveryText} numberOfLines={1}>
+            Restore unsaved draft?
           </Text>
           <Pressable
             onPress={() => {
@@ -439,230 +436,235 @@ export default function VenueBuilderScreen() {
             }}
             hitSlop={8}
           >
-            <Ionicons name="close" size={16} color="#94A3B8" />
+            <Ionicons name="close" size={16} color="rgba(255, 255, 255, 0.56)" />
           </Pressable>
         </View>
       ) : null}
 
-      {/* Venue Name + Save Reusable Template + My Designs */}
-      <View style={styles.nameRow}>
+      {/* Compact Venue Title + Essential Quick Actions (Undo / Redo / Bookmark / Tools) */}
+      <View style={styles.topRow}>
         <TextInput
           value={layout.name}
           onChangeText={(name) =>
             setHistory((prev) => replaceEditorPresent(prev, { ...prev.present, name }))
           }
-          placeholder="Venue design name (e.g. Kigali Arena VIP)"
-          placeholderTextColor="rgba(255,255,255,0.4)"
+          placeholder="Venue name"
+          placeholderTextColor="rgba(255, 255, 255, 0.35)"
           style={styles.roomNameInput}
         />
+
+        <Pressable
+          onPress={() => {
+            hapticTick();
+            setHistory(undoEditorHistory);
+          }}
+          disabled={history.past.length === 0}
+          style={[styles.quickBtn, history.past.length === 0 && styles.quickBtnDisabled]}
+          accessibilityLabel="Undo"
+        >
+          <Ionicons
+            name="arrow-undo-outline"
+            size={16}
+            color={history.past.length === 0 ? "rgba(255,255,255,0.24)" : "#FFFFFF"}
+          />
+        </Pressable>
+
+        <Pressable
+          onPress={() => {
+            hapticTick();
+            setHistory(redoEditorHistory);
+          }}
+          disabled={history.future.length === 0}
+          style={[styles.quickBtn, history.future.length === 0 && styles.quickBtnDisabled]}
+          accessibilityLabel="Redo"
+        >
+          <Ionicons
+            name="arrow-redo-outline"
+            size={16}
+            color={history.future.length === 0 ? "rgba(255,255,255,0.24)" : "#FFFFFF"}
+          />
+        </Pressable>
+
         {user ? (
           <Pressable
             onPress={() => void handleSaveReusable()}
-            style={({ pressed }) => [styles.reuseBtn, pressed && { opacity: 0.78 }]}
-            accessibilityRole="button"
+            style={[styles.quickBtn, templateSavedNotice && styles.quickBtnActive]}
+            accessibilityLabel="Save as reusable template"
           >
             <Ionicons
               name={templateSavedNotice ? "checkmark" : "bookmark-outline"}
-              size={14}
-              color="#F5B82E"
+              size={16}
+              color={templateSavedNotice ? "#141108" : "#F5B82E"}
             />
-            <Text style={styles.reuseBtnText}>
-              {templateSavedNotice ? "Saved" : "Save Template"}
-            </Text>
           </Pressable>
         ) : null}
+
+        <Pressable
+          onPress={() => {
+            hapticTick();
+            setShowProTools((v) => !v);
+          }}
+          style={[styles.quickBtn, showProTools && styles.quickBtnActive]}
+          accessibilityLabel="Toggle extra tools"
+        >
+          <Ionicons
+            name="options-outline"
+            size={16}
+            color={showProTools ? "#141108" : "#FFFFFF"}
+          />
+        </Pressable>
       </View>
 
-      {/* Live Capacity, Revenue, Overlap & Autosave Strip */}
-      <View style={styles.statsStrip}>
-        <View style={styles.statChip}>
-          <Ionicons name="people-outline" size={13} color="#F5B82E" />
-          <Text style={styles.statText}>{summary.totalSeats.toLocaleString()} seats</Text>
-        </View>
-        <View style={styles.statChip}>
-          <Ionicons name="grid-outline" size={13} color="#38BDF8" />
-          <Text style={styles.statText}>{summary.totalBookable} bookable</Text>
-        </View>
-        {summary.estimatedMaxRevenue > 0 ? (
-          <View style={styles.statChip}>
-            <Ionicons name="cash-outline" size={13} color="#22C55E" />
-            <Text style={styles.statText}>
-              RWF {summary.estimatedMaxRevenue.toLocaleString()}
-            </Text>
-          </View>
-        ) : null}
+      {/* Quiet Live Summary Line */}
+      <View style={styles.metaLine}>
+        <Text style={styles.metaLineText} numberOfLines={1}>
+          {summary.totalSeats.toLocaleString()} seats · {summary.totalBookable} bookable
+          {summary.estimatedMaxRevenue > 0
+            ? ` · RWF ${summary.estimatedMaxRevenue.toLocaleString()}`
+            : ""}
+        </Text>
         {overlapReport.pairs.length > 0 ? (
           <Pressable
             onPress={() => {
               hapticWarning();
               setSelectedIds([overlapReport.pairs[0].aId]);
+              setWorkbenchTab("edit");
             }}
             style={styles.overlapChip}
           >
-            <Ionicons name="warning-outline" size={13} color="#FCA5A5" />
             <Text style={styles.overlapText}>
               {overlapReport.pairs.length} overlap{overlapReport.pairs.length > 1 ? "s" : ""}
             </Text>
           </Pressable>
         ) : null}
-        {autosaveTime ? (
-          <Text style={styles.autosaveLabel}>Autosaved {autosaveTime}</Text>
-        ) : null}
       </View>
 
-      {/* Primary Pro CAD Toolbar */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.toolBarRow}
-      >
-        <ToolButton
-          icon="arrow-undo-outline"
-          label="Undo"
-          disabled={history.past.length === 0}
-          onPress={() => {
-            hapticTick();
-            setHistory(undoEditorHistory);
-          }}
-        />
-        <ToolButton
-          icon="arrow-redo-outline"
-          label="Redo"
-          disabled={history.future.length === 0}
-          onPress={() => {
-            hapticTick();
-            setHistory(redoEditorHistory);
-          }}
-        />
-        <ToolButton
-          icon="clipboard-outline"
-          label="Copy"
-          disabled={selectedIds.length === 0}
-          onPress={handleCopy}
-        />
-        <ToolButton
-          icon="documents-outline"
-          label={clipboard.length > 0 ? `Paste (${clipboard.length})` : "Paste"}
-          disabled={clipboard.length === 0}
-          onPress={handlePaste}
-        />
-        <ToolButton
-          icon="checkbox-outline"
-          label={multiSelectMode ? `Multi (${selectedIds.length})` : "Multi"}
-          active={multiSelectMode}
-          onPress={() => {
-            hapticTick();
-            setMultiSelectMode((v) => !v);
-          }}
-        />
-        <ToolButton
-          icon="grid-outline"
-          label="Grid"
-          active={showGrid}
-          onPress={() => {
-            hapticTick();
-            setShowGrid((v) => !v);
-          }}
-        />
-        <ToolButton
-          icon="magnet-outline"
-          label="Snap"
-          active={snapToGrid}
-          onPress={() => {
-            hapticTick();
-            setSnapToGrid((v) => !v);
-          }}
-        />
-        <ToolButton
-          icon="resize-outline"
-          label="Measure"
-          active={showMeasurements}
-          onPress={() => {
-            hapticTick();
-            setShowMeasurements((v) => !v);
-          }}
-        />
-        <ToolButton
-          icon="list-outline"
-          label="Auto #"
-          onPress={handleAutoNumber}
-        />
-        <ToolButton
-          icon="layers-outline"
-          label="Layers"
-          active={showLayersPanel}
-          onPress={() => {
-            hapticTick();
-            setShowLayersPanel((v) => !v);
-          }}
-        />
-        <ToolButton
-          icon="pricetag-outline"
-          label={
-            (layout.promoPricingRules?.length ?? 0) > 0
-              ? `Promos (${layout.promoPricingRules!.length})`
-              : "Promos"
-          }
-          active={(layout.promoPricingRules?.length ?? 0) > 0}
-          onPress={() => {
-            hapticTick();
-            setShowPromoModal(true);
-          }}
-        />
-      </ScrollView>
+      {/* Optional Pro CAD Tools Strip (only shown when user taps Tools) */}
+      {showProTools ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.toolBarRow}
+        >
+          <ToolButton
+            icon="grid-outline"
+            label="Grid"
+            active={showGrid}
+            onPress={() => {
+              hapticTick();
+              setShowGrid((v) => !v);
+            }}
+          />
+          <ToolButton
+            icon="magnet-outline"
+            label="Snap"
+            active={snapToGrid}
+            onPress={() => {
+              hapticTick();
+              setSnapToGrid((v) => !v);
+            }}
+          />
+          <ToolButton
+            icon="checkbox-outline"
+            label={multiSelectMode ? `Multi (${selectedIds.length})` : "Multi"}
+            active={multiSelectMode}
+            onPress={() => {
+              hapticTick();
+              setMultiSelectMode((v) => !v);
+            }}
+          />
+          <ToolButton
+            icon="documents-outline"
+            label={clipboard.length > 0 ? `Paste (${clipboard.length})` : "Paste"}
+            disabled={clipboard.length === 0}
+            onPress={handlePaste}
+          />
+          <ToolButton
+            icon="resize-outline"
+            label="Measure"
+            active={showMeasurements}
+            onPress={() => {
+              hapticTick();
+              setShowMeasurements((v) => !v);
+            }}
+          />
+          <ToolButton icon="list-outline" label="Auto #" onPress={handleAutoNumber} />
+          <ToolButton
+            icon="layers-outline"
+            label="Layers"
+            active={showLayersPanel}
+            onPress={() => {
+              hapticTick();
+              setShowLayersPanel((v) => !v);
+            }}
+          />
+          <ToolButton
+            icon="pricetag-outline"
+            label={
+              (layout.promoPricingRules?.length ?? 0) > 0
+                ? `Promos (${layout.promoPricingRules!.length})`
+                : "Promos"
+            }
+            active={(layout.promoPricingRules?.length ?? 0) > 0}
+            onPress={() => {
+              hapticTick();
+              setShowPromoModal(true);
+            }}
+          />
+        </ScrollView>
+      ) : null}
 
-      {/* Multi-Select Alignment & Distribution Bar */}
       {selectedIds.length >= 2 ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.alignBar}
+          contentContainerStyle={styles.toolBarRow}
         >
-          <Text style={styles.alignHeading}>Align ({selectedIds.length}):</Text>
           {(
             [
-              { mode: "left", label: "Left" },
+              { mode: "left", label: "Align Left" },
               { mode: "center_h", label: "Center H" },
               { mode: "right", label: "Right" },
               { mode: "top", label: "Top" },
-              { mode: "center_v", label: "Middle V" },
-              { mode: "bottom", label: "Bottom" },
+              { mode: "center_v", label: "Middle" },
             ] as const
           ).map((a) => (
             <Pressable
               key={a.mode}
               onPress={() => handleAlign(a.mode)}
-              style={styles.alignChip}
+              style={styles.toolBtn}
             >
-              <Text style={styles.alignChipText}>{a.label}</Text>
+              <Text style={styles.toolBtnText}>{a.label}</Text>
             </Pressable>
           ))}
           {selectedIds.length >= 3 ? (
             <>
-              <Pressable onPress={() => handleDistribute("horizontal")} style={styles.alignChip}>
-                <Text style={[styles.alignChipText, { color: "#38BDF8" }]}>Distribute H</Text>
+              <Pressable onPress={() => handleDistribute("horizontal")} style={styles.toolBtn}>
+                <Text style={styles.toolBtnText}>Space H</Text>
               </Pressable>
-              <Pressable onPress={() => handleDistribute("vertical")} style={styles.alignChip}>
-                <Text style={[styles.alignChipText, { color: "#38BDF8" }]}>Distribute V</Text>
+              <Pressable onPress={() => handleDistribute("vertical")} style={styles.toolBtn}>
+                <Text style={styles.toolBtnText}>Space V</Text>
               </Pressable>
             </>
           ) : null}
-          <Pressable onPress={handleGroup} style={styles.alignChip}>
-            <Text style={[styles.alignChipText, { color: "#F5B82E" }]}>Group</Text>
+          <Pressable onPress={handleGroup} style={styles.toolBtn}>
+            <Text style={[styles.toolBtnText, { color: "#F5B82E" }]}>Group</Text>
           </Pressable>
         </ScrollView>
       ) : null}
 
-      {/* Collapsible Layers & Room Dimensions Panel */}
       {showLayersPanel ? (
         <View style={styles.layersCard}>
           <View style={styles.layersTopRow}>
-            <Text style={styles.sectionLabel}>LAYERS & ROOM DIMENSIONS</Text>
+            <Text style={styles.layersTitle}>Room size & layers</Text>
             <View style={styles.roomDimInputs}>
               <TextInput
                 value={String(dims.widthMeters)}
                 onChangeText={(v) => {
-                  const n = Math.max(4, Math.min(300, Number(v.replace(/[^0-9]/g, "")) || dims.widthMeters));
+                  const n = Math.max(
+                    4,
+                    Math.min(300, Number(v.replace(/[^0-9]/g, "")) || dims.widthMeters),
+                  );
                   commitLayout((prev) => ({
                     ...prev,
                     dimensions: { ...dims, widthMeters: n },
@@ -675,7 +677,10 @@ export default function VenueBuilderScreen() {
               <TextInput
                 value={String(dims.heightMeters)}
                 onChangeText={(v) => {
-                  const n = Math.max(4, Math.min(300, Number(v.replace(/[^0-9]/g, "")) || dims.heightMeters));
+                  const n = Math.max(
+                    4,
+                    Math.min(300, Number(v.replace(/[^0-9]/g, "")) || dims.heightMeters),
+                  );
                   commitLayout((prev) => ({
                     ...prev,
                     dimensions: { ...dims, heightMeters: n },
@@ -704,22 +709,22 @@ export default function VenueBuilderScreen() {
               <View style={styles.layerBtns}>
                 <Pressable
                   onPress={() => handleToggleLayer(layer.id, "visible")}
-                  style={[styles.layerIconBtn, !layer.visible && styles.layerIconBtnDim]}
+                  style={styles.layerIconBtn}
                 >
                   <Ionicons
                     name={layer.visible ? "eye-outline" : "eye-off-outline"}
                     size={15}
-                    color={layer.visible ? "#FFFFFF" : "#64748B"}
+                    color={layer.visible ? "#FFFFFF" : "rgba(255,255,255,0.3)"}
                   />
                 </Pressable>
                 <Pressable
                   onPress={() => handleToggleLayer(layer.id, "locked")}
-                  style={[styles.layerIconBtn, layer.locked && styles.layerIconBtnWarn]}
+                  style={styles.layerIconBtn}
                 >
                   <Ionicons
                     name={layer.locked ? "lock-closed" : "lock-open-outline"}
                     size={15}
-                    color={layer.locked ? "#F5B82E" : "#94A3B8"}
+                    color={layer.locked ? "#F5B82E" : "rgba(255,255,255,0.4)"}
                   />
                 </Pressable>
               </View>
@@ -728,7 +733,7 @@ export default function VenueBuilderScreen() {
         </View>
       ) : null}
 
-      {/* Interactive 2D/3D Venue Canvas */}
+      {/* Interactive 2D / 3D Canvas */}
       <VenueMapCanvas
         layout={layout}
         mode="edit"
@@ -737,6 +742,7 @@ export default function VenueBuilderScreen() {
         multiSelectMode={multiSelectMode}
         onSelectItem={(item) => {
           if (!multiSelectMode) setSelectedIds([item.id]);
+          setWorkbenchTab("edit");
         }}
         onSelectionChange={setSelectedIds}
         onMoveItem={handleMoveItem}
@@ -748,131 +754,164 @@ export default function VenueBuilderScreen() {
         snapToGrid={snapToGrid}
         showMeasurements={showMeasurements}
         overlappingIds={overlapReport.overlappingIds}
-        height={isWideScreen ? 460 : 350}
-        showLegend
+        height={isWideScreen ? 460 : 320}
+        showLegend={false}
       />
-
-      {/* Categorized 26-Object Add Palette */}
-      <View style={styles.paletteSection}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.paletteTabRow}
-        >
-          {PALETTE_GROUPS.map((grp) => {
-            const active = activePaletteGroup === grp;
-            return (
-              <Pressable
-                key={grp}
-                onPress={() => {
-                  hapticTick();
-                  setActivePaletteGroup(grp);
-                }}
-                style={[styles.paletteTab, active && styles.paletteTabActive]}
-              >
-                <Text style={[styles.paletteTabText, active && styles.paletteTabTextActive]}>
-                  {grp}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.paletteRow}
-        >
-          {paletteItems.map((entry) => (
-            <Pressable
-              key={entry.kind}
-              onPress={() => handleAddItem(entry.kind)}
-              style={({ pressed }) => [styles.addChip, pressed && { opacity: 0.78 }]}
-              accessibilityRole="button"
-            >
-              <Ionicons name={entry.icon as any} size={14} color="#F5B82E" />
-              <Text style={styles.addChipText}>+ {entry.label}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      </View>
-
-      {/* Templates & Saved Venue Designs Switcher */}
-      <View style={styles.templatesBlock}>
-        <View style={styles.templatesHeader}>
-          <Text style={styles.sectionLabel}>TEMPLATES & MY VENUE DESIGNS</Text>
-          <Pressable
-            onPress={() => router.push("/business/venue-designs" as any)}
-            hitSlop={8}
-          >
-            <Text style={styles.manageLink}>Manage all →</Text>
-          </Pressable>
-        </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.templateRow}
-        >
-          {savedTemplates.map((tpl) => (
-            <Pressable
-              key={tpl.id}
-              onPress={() => applySavedTemplate(tpl)}
-              style={styles.savedTplChip}
-            >
-              <Ionicons name="bookmark" size={12} color="#F5B82E" />
-              <Text style={styles.savedTplText} numberOfLines={1}>
-                {tpl.name}
-              </Text>
-            </Pressable>
-          ))}
-          {VENUE_TEMPLATE_META.map((meta) => {
-            const active = layout.templateId === meta.id;
-            return (
-              <Pressable
-                key={meta.id}
-                onPress={() => applyTemplate(meta.id)}
-                style={[styles.tplChip, active && styles.tplChipActive]}
-              >
-                <Ionicons
-                  name={meta.icon}
-                  size={13}
-                  color={active ? "#141108" : "rgba(255,255,255,0.72)"}
-                />
-                <Text style={[styles.tplText, active && styles.tplTextActive]}>
-                  {meta.name}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      </View>
     </View>
   );
 
-  const inspectorColumn = (
-    <View style={isWideScreen ? styles.sideColumn : styles.mobileInspectorWrap}>
-      {selectedItem ? (
-        <VenueObjectInspector
-          item={selectedItem}
-          selectedCount={selectedIds.length}
-          dimensions={dims}
-          eventTiers={eventTiers}
-          onUpdate={(patch) => handleUpdateSelected(patch)}
-          onDuplicate={handleDuplicate}
-          onCopy={handleCopy}
-          onToggleLock={handleToggleLock}
-          onReorder={handleReorder}
-          onDelete={handleDeleteSelected}
-          onGroup={handleGroup}
-          onUngroup={handleUngroup}
-        />
+  const workbenchSection = (
+    <View style={isWideScreen ? styles.sideColumn : styles.mobileWorkbench}>
+      {/* Clean 3-Tab Workbench: Edit | + Add | Templates */}
+      <View style={styles.workbenchTabs} accessibilityRole="tablist">
+        {(
+          [
+            { key: "edit", label: selectedItem ? "Edit" : "Select", icon: "sliders-outline" as const },
+            { key: "add", label: "Add item", icon: "add-circle-outline" as const },
+            { key: "templates", label: "Templates", icon: "grid-outline" as const },
+          ] as const
+        ).map((tab) => {
+          const active = workbenchTab === tab.key;
+          return (
+            <Pressable
+              key={tab.key}
+              onPress={() => {
+                hapticTick();
+                setWorkbenchTab(tab.key);
+              }}
+              style={[styles.workbenchTab, active && styles.workbenchTabActive]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+            >
+              <Text style={[styles.workbenchTabText, active && styles.workbenchTabTextActive]}>
+                {tab.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {workbenchTab === "edit" ? (
+        selectedItem ? (
+          <VenueObjectInspector
+            item={selectedItem}
+            selectedCount={selectedIds.length}
+            dimensions={dims}
+            eventTiers={eventTiers}
+            onUpdate={(patch) => handleUpdateSelected(patch)}
+            onDuplicate={handleDuplicate}
+            onCopy={handleCopy}
+            onToggleLock={handleToggleLock}
+            onReorder={handleReorder}
+            onDelete={handleDeleteSelected}
+            onGroup={handleGroup}
+            onUngroup={handleUngroup}
+          />
+        ) : (
+          <View style={styles.emptyInspector}>
+            <Text style={styles.emptyInspectorTitle}>Tap any item on the map</Text>
+            <Text style={styles.emptyInspectorText}>
+              Drag to move, or tap "+ Add item" to place tables, chairs, VIP booths, or a stage.
+            </Text>
+            <Pressable
+              onPress={() => {
+                hapticTick();
+                setWorkbenchTab("add");
+              }}
+              style={styles.emptyAddBtn}
+            >
+              <Ionicons name="add" size={16} color="#141108" />
+              <Text style={styles.emptyAddBtnText}>Add item</Text>
+            </Pressable>
+          </View>
+        )
+      ) : workbenchTab === "add" ? (
+        <View style={styles.panelCard}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.paletteTabRow}
+          >
+            {PALETTE_GROUPS.map((grp) => {
+              const active = activePaletteGroup === grp;
+              return (
+                <Pressable
+                  key={grp}
+                  onPress={() => {
+                    hapticTick();
+                    setActivePaletteGroup(grp);
+                  }}
+                  style={[styles.paletteTab, active && styles.paletteTabActive]}
+                >
+                  <Text
+                    style={[styles.paletteTabText, active && styles.paletteTabTextActive]}
+                  >
+                    {grp}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          <View style={styles.addGrid}>
+            {paletteItems.map((entry) => (
+              <Pressable
+                key={entry.kind}
+                onPress={() => handleAddItem(entry.kind)}
+                style={({ pressed }) => [styles.addTile, pressed && styles.addTilePressed]}
+                accessibilityRole="button"
+              >
+                <Ionicons name={entry.icon as any} size={17} color="#F5B82E" />
+                <Text style={styles.addTileText} numberOfLines={1}>
+                  {entry.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
       ) : (
-        <View style={styles.emptyInspector}>
-          <Ionicons name="hand-left-outline" size={20} color="#F5B82E" />
-          <Text style={styles.emptyInspectorTitle}>Select any venue object</Text>
-          <Text style={styles.emptyInspectorText}>
-            Tap an object on the canvas to drag, resize with the blue handle, rotate with the gold knob, or configure ticket categories, chairs, pricing & availability.
-          </Text>
+        <View style={styles.panelCard}>
+          <View style={styles.templatesTop}>
+            <Text style={styles.templatesHint}>Switch starting layout</Text>
+            <Pressable
+              onPress={() => router.push("/business/venue-designs" as any)}
+              hitSlop={8}
+            >
+              <Text style={styles.manageLink}>Open library</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.tplGrid}>
+            {savedTemplates.map((tpl) => (
+              <Pressable
+                key={tpl.id}
+                onPress={() => applySavedTemplate(tpl)}
+                style={styles.tplBtn}
+              >
+                <Ionicons name="bookmark" size={13} color="#F5B82E" />
+                <Text style={styles.tplBtnText} numberOfLines={1}>
+                  {tpl.name}
+                </Text>
+              </Pressable>
+            ))}
+            {VENUE_TEMPLATE_META.map((meta) => {
+              const active = layout.templateId === meta.id;
+              return (
+                <Pressable
+                  key={meta.id}
+                  onPress={() => applyTemplate(meta.id)}
+                  style={[styles.tplBtn, active && styles.tplBtnActive]}
+                >
+                  <Text
+                    style={[styles.tplBtnText, active && styles.tplBtnTextActive]}
+                    numberOfLines={1}
+                  >
+                    {meta.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
       )}
     </View>
@@ -881,7 +920,7 @@ export default function VenueBuilderScreen() {
   return (
     <KeyboardAvoidingView style={styles.root} behavior="padding">
       <EventisHeader
-        title="2D & 3D Venue Designer"
+        title="Venue Designer"
         align="center"
         onBack={() => router.back()}
         right={
@@ -898,14 +937,14 @@ export default function VenueBuilderScreen() {
       <ScrollView
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: Math.max(insets.bottom, 20) + 36 },
+          { paddingBottom: Math.max(insets.bottom, 20) + 28 },
         ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
         <View style={isWideScreen ? styles.wideGrid : styles.narrowStack}>
-          {editorCanvasColumn}
-          {inspectorColumn}
+          {canvasSection}
+          {workbenchSection}
         </View>
       </ScrollView>
 
@@ -954,7 +993,7 @@ function ToolButton({
       <Ionicons
         name={icon}
         size={14}
-        color={active ? "#141108" : disabled ? "rgba(255,255,255,0.28)" : "#E2E8F0"}
+        color={active ? "#0A0A0D" : disabled ? "rgba(255,255,255,0.26)" : "#E2E8F0"}
       />
       <Text
         style={[
@@ -972,7 +1011,7 @@ function ToolButton({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: "#09090C",
+    backgroundColor: "#0A0A0D",
   },
   content: {
     paddingHorizontal: 14,
@@ -984,23 +1023,25 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   narrowStack: {
-    gap: 14,
+    gap: 12,
   },
   mainColumn: {
-    flex: 1.55,
-    gap: 11,
+    flex: 1.5,
+    gap: 9,
   },
   sideColumn: {
     flex: 1,
     maxWidth: 420,
+    gap: 10,
   },
-  mobileInspectorWrap: {
+  mobileWorkbench: {
     width: "100%",
+    gap: 10,
   },
   saveBtn: {
-    paddingHorizontal: 15,
+    paddingHorizontal: 14,
     height: 32,
-    borderRadius: 999,
+    borderRadius: 10,
     backgroundColor: "#F5B82E",
     alignItems: "center",
     justifyContent: "center",
@@ -1008,114 +1049,95 @@ const styles = StyleSheet.create({
   saveBtnText: {
     color: "#141108",
     fontSize: 13,
-    fontFamily: "Inter_700Bold",
+    fontFamily: "Inter_600SemiBold",
   },
   recoveryBanner: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 12,
-    backgroundColor: "rgba(56, 189, 248, 0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(56, 189, 248, 0.35)",
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.1)",
   },
   recoveryText: {
     flex: 1,
-    color: "#E0F2FE",
-    fontSize: 12,
+    color: "rgba(255, 255, 255, 0.78)",
+    fontSize: 12.5,
     fontFamily: "Inter_500Medium",
   },
   recoveryBtn: {
     paddingHorizontal: 10,
     height: 26,
-    borderRadius: 999,
-    backgroundColor: "#38BDF8",
+    borderRadius: 8,
+    backgroundColor: "#F5B82E",
     alignItems: "center",
     justifyContent: "center",
   },
   recoveryBtnText: {
-    color: "#082F49",
-    fontSize: 11.5,
-    fontFamily: "Inter_700Bold",
+    color: "#141108",
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
   },
-  nameRow: {
+  topRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 6,
   },
   roomNameInput: {
     flex: 1,
-    height: 40,
-    borderRadius: 12,
-    paddingHorizontal: 12,
+    height: 38,
+    borderRadius: 10,
+    paddingHorizontal: 11,
     backgroundColor: "#141418",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.10)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.08)",
     color: "#FFFFFF",
     fontSize: 14,
-    fontFamily: "Inter_600SemiBold",
+    fontFamily: "Inter_500Medium",
   },
-  reuseBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 12,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.35)",
-  },
-  reuseBtnText: {
-    color: "#F5B82E",
-    fontSize: 12,
-    fontFamily: "Inter_700Bold",
-  },
-  statsStrip: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: 7,
-  },
-  statChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 999,
+  quickBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
     backgroundColor: "#141418",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.08)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  statText: {
-    color: "#E2E8F0",
-    fontSize: 11.5,
-    fontFamily: "Inter_600SemiBold",
+  quickBtnActive: {
+    backgroundColor: "#F5B82E",
+    borderColor: "#F5B82E",
+  },
+  quickBtnDisabled: {
+    opacity: 0.45,
+  },
+  metaLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 2,
+    gap: 8,
+  },
+  metaLineText: {
+    color: "rgba(255, 255, 255, 0.48)",
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    flex: 1,
   },
   overlapChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
     backgroundColor: "rgba(239, 68, 68, 0.16)",
-    borderWidth: 1,
-    borderColor: "rgba(239, 68, 68, 0.45)",
   },
   overlapText: {
     color: "#FCA5A5",
     fontSize: 11.5,
-    fontFamily: "Inter_700Bold",
-  },
-  autosaveLabel: {
-    marginLeft: "auto",
-    color: "rgba(255,255,255,0.42)",
-    fontSize: 11,
-    fontFamily: "Inter_500Medium",
+    fontFamily: "Inter_600SemiBold",
   },
   toolBarRow: {
     gap: 6,
@@ -1127,60 +1149,36 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: 10,
     height: 32,
-    borderRadius: 10,
-    backgroundColor: "#151519",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.10)",
+    borderRadius: 9,
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.08)",
   },
   toolBtnActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "#F5B82E",
+    backgroundColor: "#FFFFFF",
+    borderColor: "#FFFFFF",
   },
   toolBtnDisabled: {
-    opacity: 0.45,
+    opacity: 0.4,
   },
   toolBtnText: {
-    color: "#E2E8F0",
-    fontSize: 11.5,
-    fontFamily: "Inter_600SemiBold",
+    color: "rgba(255, 255, 255, 0.78)",
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
   },
   toolBtnTextActive: {
-    color: "#141108",
+    color: "#0A0A0D",
+    fontFamily: "Inter_600SemiBold",
   },
   toolBtnTextDisabled: {
-    color: "rgba(255,255,255,0.35)",
-  },
-  alignBar: {
-    alignItems: "center",
-    gap: 6,
-    paddingVertical: 2,
-  },
-  alignHeading: {
-    color: "rgba(255,255,255,0.6)",
-    fontSize: 11.5,
-    fontFamily: "Inter_600SemiBold",
-  },
-  alignChip: {
-    paddingHorizontal: 10,
-    height: 28,
-    borderRadius: 8,
-    backgroundColor: "#151519",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.12)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  alignChipText: {
-    color: "#FFFFFF",
-    fontSize: 11,
-    fontFamily: "Inter_600SemiBold",
+    color: "rgba(255, 255, 255, 0.3)",
   },
   layersCard: {
     borderRadius: 14,
-    padding: 12,
     backgroundColor: "#141418",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.10)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+    padding: 12,
     gap: 8,
   },
   layersTopRow: {
@@ -1188,6 +1186,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
+  },
+  layersTitle: {
+    color: "rgba(255, 255, 255, 0.6)",
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
   },
   roomDimInputs: {
     flexDirection: "row",
@@ -1197,189 +1200,218 @@ const styles = StyleSheet.create({
   dimInput: {
     width: 44,
     height: 28,
-    borderRadius: 8,
-    backgroundColor: "#0D0D11",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.12)",
+    borderRadius: 7,
+    backgroundColor: "#0E0E12",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.12)",
     color: "#FFFFFF",
-    textAlign: "center",
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
+    textAlign: "center",
   },
   dimSep: {
-    color: "rgba(255,255,255,0.45)",
+    color: "rgba(255, 255, 255, 0.45)",
     fontSize: 12,
   },
   unitPill: {
     paddingHorizontal: 8,
     height: 28,
-    borderRadius: 8,
-    backgroundColor: "rgba(56, 189, 248, 0.16)",
+    borderRadius: 7,
+    backgroundColor: "#1F1F27",
     alignItems: "center",
     justifyContent: "center",
   },
   unitPillText: {
-    color: "#38BDF8",
+    color: "#FFFFFF",
     fontSize: 11.5,
-    fontFamily: "Inter_700Bold",
+    fontFamily: "Inter_600SemiBold",
   },
   layerRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingVertical: 4,
+    paddingVertical: 2,
   },
   layerName: {
-    color: "#E2E8F0",
-    fontSize: 12.5,
-    fontFamily: "Inter_600SemiBold",
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontFamily: "Inter_400Regular",
   },
   layerBtns: {
     flexDirection: "row",
     gap: 6,
   },
   layerIconBtn: {
-    width: 30,
+    width: 28,
     height: 28,
     borderRadius: 8,
-    backgroundColor: "rgba(255,255,255,0.07)",
+    backgroundColor: "#1D1D24",
     alignItems: "center",
     justifyContent: "center",
   },
-  layerIconBtnDim: {
-    opacity: 0.5,
+  workbenchTabs: {
+    flexDirection: "row",
+    backgroundColor: "#141418",
+    borderRadius: 12,
+    padding: 3,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.07)",
   },
-  layerIconBtnWarn: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+  workbenchTab: {
+    flex: 1,
+    height: 36,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  paletteSection: {
-    gap: 8,
+  workbenchTabActive: {
+    backgroundColor: "#23232B",
+  },
+  workbenchTabText: {
+    color: "rgba(255, 255, 255, 0.5)",
+    fontSize: 13.5,
+    fontFamily: "Inter_500Medium",
+  },
+  workbenchTabTextActive: {
+    color: "#FFFFFF",
+    fontFamily: "Inter_600SemiBold",
+  },
+  emptyInspector: {
+    borderRadius: 16,
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+    paddingVertical: 22,
+    paddingHorizontal: 18,
+    alignItems: "center",
+    gap: 7,
+  },
+  emptyInspectorTitle: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontFamily: "Inter_600SemiBold",
+  },
+  emptyInspectorText: {
+    color: "rgba(255, 255, 255, 0.5)",
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: "center",
+    fontFamily: "Inter_400Regular",
+  },
+  emptyAddBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 6,
+    paddingHorizontal: 16,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: "#F5B82E",
+  },
+  emptyAddBtnText: {
+    color: "#141108",
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  panelCard: {
+    borderRadius: 16,
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+    padding: 13,
+    gap: 12,
   },
   paletteTabRow: {
     gap: 6,
   },
   paletteTab: {
     paddingHorizontal: 11,
-    height: 28,
-    borderRadius: 999,
-    backgroundColor: "#141418",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.08)",
-    alignItems: "center",
+    height: 30,
+    borderRadius: 8,
     justifyContent: "center",
+    backgroundColor: "#1C1C23",
   },
   paletteTabActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderColor: "#F5B82E",
+    backgroundColor: "#FFFFFF",
   },
   paletteTabText: {
-    color: "rgba(255,255,255,0.68)",
-    fontSize: 11.5,
-    fontFamily: "Inter_600SemiBold",
+    color: "rgba(255, 255, 255, 0.65)",
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
   },
   paletteTabTextActive: {
-    color: "#F5B82E",
-  },
-  paletteRow: {
-    gap: 7,
-  },
-  addChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 11,
-    height: 34,
-    borderRadius: 999,
-    backgroundColor: "#151519",
-    borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.28)",
-  },
-  addChipText: {
-    color: "#FFFFFF",
-    fontSize: 12,
+    color: "#0A0A0D",
     fontFamily: "Inter_600SemiBold",
   },
-  templatesBlock: {
+  addGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
     gap: 8,
   },
-  templatesHeader: {
+  addTile: {
+    width: "48%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 11,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: "#1B1B22",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.07)",
+  },
+  addTilePressed: {
+    backgroundColor: "#24242E",
+  },
+  addTileText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+    flex: 1,
+  },
+  templatesTop: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
-  sectionLabel: {
-    color: "rgba(255,255,255,0.48)",
-    fontSize: 10.5,
-    letterSpacing: 0.9,
-    fontFamily: "Inter_700Bold",
+  templatesHint: {
+    color: "rgba(255, 255, 255, 0.54)",
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
   },
   manageLink: {
     color: "#F5B82E",
-    fontSize: 12,
+    fontSize: 13,
     fontFamily: "Inter_600SemiBold",
   },
-  templateRow: {
-    gap: 7,
-  },
-  savedTplChip: {
+  tplGrid: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 11,
-    height: 32,
-    borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
-    borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.45)",
-    maxWidth: 180,
+    flexWrap: "wrap",
+    gap: 8,
   },
-  savedTplText: {
-    color: "#F5B82E",
-    fontSize: 12,
-    fontFamily: "Inter_700Bold",
-  },
-  tplChip: {
+  tplBtn: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 11,
-    height: 32,
-    borderRadius: 999,
-    backgroundColor: "#151519",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.10)",
-  },
-  tplChipActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "#F5B82E",
-  },
-  tplText: {
-    color: "rgba(255,255,255,0.75)",
-    fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
-  },
-  tplTextActive: {
-    color: "#141108",
-  },
-  emptyInspector: {
-    borderRadius: 18,
-    padding: 18,
-    backgroundColor: "#141418",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.09)",
     alignItems: "center",
     gap: 6,
+    paddingHorizontal: 12,
+    height: 36,
+    borderRadius: 9,
+    backgroundColor: "#1B1B22",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.08)",
   },
-  emptyInspectorTitle: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontFamily: "Inter_700Bold",
+  tplBtnActive: {
+    backgroundColor: "#FFFFFF",
+    borderColor: "#FFFFFF",
   },
-  emptyInspectorText: {
-    color: "rgba(255,255,255,0.55)",
-    fontSize: 12,
-    lineHeight: 17,
-    textAlign: "center",
-    fontFamily: "Inter_400Regular",
+  tplBtnText: {
+    color: "rgba(255, 255, 255, 0.8)",
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
+    maxWidth: 150,
+  },
+  tplBtnTextActive: {
+    color: "#0A0A0D",
+    fontFamily: "Inter_600SemiBold",
   },
 });

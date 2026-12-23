@@ -186,7 +186,7 @@ function TabIcon({
             ]}
           >
             <Text style={[styles.tabBadgeText, { color: colors.primaryForeground }]}>
-              {badgeCount > 9 ? "9+" : badgeCount}
+              {badgeCount > 99 ? "99+" : badgeCount}
             </Text>
           </View>
         )}
@@ -444,6 +444,7 @@ function FloatingPillTabBar({
                   key={route.key}
                   onPress={handlePress}
                   onLongPress={handleLongPress}
+                  hitSlop={6}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: focused }}
                   accessibilityLabel={label}
@@ -535,7 +536,7 @@ function TabLayoutInner() {
   const isLiveNow = liveRooms.length > 0;
   const [showOrganizerSheet, setShowOrganizerSheet] = useState(false);
   const unread = user
-    ? conversations.reduce((count, item) => count + item.unreadCount, 0)
+    ? conversations.filter((item) => (item.unreadCount || 0) > 0).length
     : 0;
   const colors = useColors();
   const insets = useAppSafeAreaInsets();
@@ -604,7 +605,7 @@ function TabLayoutInner() {
             tabPress: (event) => {
               if (!user) return;
               event.preventDefault();
-              if (user?.isBusinessAccount || hasOrganiserAccess) {
+              if (isRestoringOrganiser || user?.isBusinessAccount || hasOrganiserAccess) {
                 setShowOrganizerSheet(true);
               } else {
                 openOrganiserFlow();
@@ -896,7 +897,8 @@ const styles = StyleSheet.create({
     position: "absolute",
     left: 16,
     right: 16,
-    zIndex: 20,
+    zIndex: 30,
+    elevation: 24,
     alignItems: "center",
   },
   floatingPillStage: {

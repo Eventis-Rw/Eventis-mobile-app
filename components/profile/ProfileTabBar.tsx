@@ -97,9 +97,9 @@ export function ProfileTabBar<K extends string>({ tabs, active, onChange }: Prof
 const styles = StyleSheet.create({
   bar: {
     marginHorizontal: -16,
-    backgroundColor: "#08080A",
+    backgroundColor: "#0A0A0D",
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "rgba(255, 255, 255, 0.1)",
+    borderBottomColor: "rgba(255, 255, 255, 0.08)",
   },
   stretchRow: {
     flexDirection: "row",

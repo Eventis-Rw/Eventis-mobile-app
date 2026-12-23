@@ -137,7 +137,12 @@ import {
   extractSharedEventId,
   stripSharedEventBoilerplate,
 } from "@/utils/shareEvent";
-import { formatChatDayLabel, groupSenderColor } from "@/utils/chatDates";
+import {
+  formatChatDayLabel,
+  formatChatTime,
+  formatShortMonthDay,
+  groupSenderColor,
+} from "@/utils/chatDates";
 import { formatCallDurationLabel } from "@/utils/chatRichMessages";
 
 function dayLabel(value: string) {
@@ -158,6 +163,24 @@ type ComposerMedia = {
   width?: number;
   height?: number;
 };
+
+function formatLastActive(iso?: string | null, nowMs = Date.now()): string {
+  if (!iso) return "Offline";
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "Offline";
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return "Active just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins === 1) return "Active 1 minute ago";
+  if (mins < 60) return `Active ${mins} minutes ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours === 1) return "Active 1 hour ago";
+  if (hours < 24) return `Active ${hours} hours ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "Active yesterday";
+  if (days < 7) return `Active ${days} days ago`;
+  return `Active ${formatShortMonthDay(new Date(ts))}`;
+}
 
 function nameInitials(name?: string | null): string {
   const parts = (name ?? "")
@@ -359,11 +382,7 @@ const MessageBubble = React.memo(function MessageBubble({
   const bubbleMetaColor = own ? chatTheme.outgoingMeta : chatTheme.incomingMeta;
   const receiptColor = own ? chatTheme.outgoingReceipt : colors.receipt;
   const senderColor = groupSenderColor(message.senderId || senderName, colors.isDark);
-  const formattedTime = new Date(message.sentAt).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  const formattedTime = formatChatTime(message.sentAt);
   const isPureSharedEvent =
     Boolean(sharedEventId) &&
     !displayMessageText &&
@@ -435,11 +454,19 @@ const MessageBubble = React.memo(function MessageBubble({
       }
     >
       {!message.deleted && message.editedAt ? (
-        <Text style={[styles.timestamp, { color: bubbleMetaColor }]}>
+        <Text
+          numberOfLines={1}
+          maxFontSizeMultiplier={1.2}
+          style={[styles.timestamp, { color: bubbleMetaColor }]}
+        >
           Edited
         </Text>
       ) : null}
-      <Text style={[styles.timestamp, { color: bubbleMetaColor }]}>
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={1.2}
+        style={[styles.timestamp, { color: bubbleMetaColor }]}
+      >
         {formattedTime}
       </Text>
       {own && !message.deleted ? (
@@ -473,7 +500,13 @@ const MessageBubble = React.memo(function MessageBubble({
               },
             ]}
           >
-            <Text style={[styles.dayText, { color: colors.datePillText }]}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+              maxFontSizeMultiplier={1.25}
+              style={[styles.dayText, { color: chatTheme.datePillText }]}
+            >
               {dayLabel(message.sentAt)}
             </Text>
           </View>
@@ -613,7 +646,11 @@ const MessageBubble = React.memo(function MessageBubble({
                     style={styles.standaloneImageScrim}
                   />
                   <View pointerEvents="none" style={styles.standaloneImageMeta}>
-                    <Text style={styles.standaloneImageTime}>
+                    <Text
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.2}
+                      style={styles.standaloneImageTime}
+                    >
                       {formattedTime}
                     </Text>
                     {own ? (
@@ -1417,6 +1454,11 @@ export default function ConversationScreen() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [presenceNow, setPresenceNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setPresenceNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
   const [query, setQuery] = useState("");
   const [matchIndex, setMatchIndex] = useState(0);
   const [focusedMessageId, setFocusedMessageId] = useState(messageId);
@@ -2194,6 +2236,7 @@ export default function ConversationScreen() {
     setCameraModalOpen(true);
   };
 
+  const attachPressInAtRef = useRef(0);
   const openAttachments = () => {
     if (busy || editing) return;
     if (attachOpen) {
@@ -2815,156 +2858,245 @@ export default function ConversationScreen() {
                   { paddingTop: insets.top + 8 },
                 ]}
               >
-                <ChatBlurBackdrop
-                  targetRef={chatBlurTarget}
-                  intensity={44}
-                  tintColor={chatTheme.barTint}
-                  isLight={chatTheme.isLight}
-                />
+                {/* Floating Liquid-Glass Back Circle */}
                 <Pressable
                   onPress={back}
                   accessibilityRole="button"
                   accessibilityLabel="Back to conversations"
-                  hitSlop={8}
+                  hitSlop={6}
                   style={({ pressed }) => [
-                    styles.headerBackBtn,
-                    { opacity: pressed ? 0.72 : 1 },
+                    styles.composerGlassCircle,
+                    {
+                      borderColor: chatTheme.isLight
+                        ? "rgba(255, 255, 255, 0.92)"
+                        : "rgba(255, 255, 255, 0.22)",
+                      backgroundColor: chatTheme.isLight
+                        ? "rgba(255, 255, 255, 0.72)"
+                        : "rgba(28, 32, 42, 0.62)",
+                      opacity: pressed ? 0.78 : 1,
+                      transform: [{ scale: pressed ? 0.94 : 1 }],
+                    },
                   ]}
                 >
+                  <ChatBlurBackdrop
+                    targetRef={chatBlurTarget}
+                    intensity={68}
+                    tintColor={
+                      chatTheme.isLight
+                        ? "rgba(255, 255, 255, 0.55)"
+                        : "rgba(22, 26, 36, 0.45)"
+                    }
+                    isLight={chatTheme.isLight}
+                    borderRadiusStyle={styles.composerGlassRadius}
+                  />
                   <Ionicons name="chevron-back" size={22} color={chatTheme.headerFg} />
                 </Pressable>
-                <Pressable
-                  onPress={() =>
-                    isGroupChat
-                      ? router.push({
-                          pathname: "/chat/group-info",
-                          params: { id },
-                        })
-                      : router.push({
-                          pathname: "/chat/contact/[id]",
-                          params: { id: contact.id, conversationId: id },
-                        })
-                  }
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    isGroupChat
-                      ? `View ${contactDisplayName} group info`
-                      : `View ${contact.name}'s contact details`
-                  }
-                  style={({ pressed }) => [
-                    styles.profile,
-                    { opacity: pressed ? 0.8 : 1 },
-                  ]}
-                >
-                  <View style={styles.avatarWrap}>
-                    {headerAvatarUri && !headerAvatarFailed ? (
-                      <View style={styles.avatar}>
-                        <Image
-                          source={{ uri: headerAvatarUri }}
-                          style={styles.avatarImg}
-                          resizeMode="cover"
-                          onError={() => setHeaderAvatarFailed(true)}
+
+                {/* Adaptive-Width Floating Liquid-Glass Profile Pill (short for short names, expands for long names) */}
+                <View style={styles.headerProfileSlot}>
+                  <Pressable
+                    onPress={() =>
+                      isGroupChat
+                        ? router.push({
+                            pathname: "/chat/group-info",
+                            params: { id },
+                          })
+                        : router.push({
+                            pathname: "/chat/contact/[id]",
+                            params: { id: contact.id, conversationId: id },
+                          })
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isGroupChat
+                        ? `View ${contactDisplayName} group info`
+                        : `View ${contact.name}'s contact details`
+                    }
+                    style={({ pressed }) => [
+                      styles.profileGlassPill,
+                      {
+                        borderColor: chatTheme.isLight
+                          ? "rgba(255, 255, 255, 0.92)"
+                          : "rgba(255, 255, 255, 0.22)",
+                        backgroundColor: chatTheme.isLight
+                          ? "rgba(255, 255, 255, 0.72)"
+                          : "rgba(28, 32, 42, 0.62)",
+                        opacity: pressed ? 0.84 : 1,
+                        transform: [{ scale: pressed ? 0.98 : 1 }],
+                      },
+                    ]}
+                  >
+                    <ChatBlurBackdrop
+                      targetRef={chatBlurTarget}
+                      intensity={68}
+                      tintColor={
+                        chatTheme.isLight
+                          ? "rgba(255, 255, 255, 0.55)"
+                          : "rgba(22, 26, 36, 0.45)"
+                      }
+                      isLight={chatTheme.isLight}
+                      borderRadiusStyle={styles.composerGlassRadius}
+                    />
+                    <View style={styles.avatarWrap}>
+                      {headerAvatarUri && !headerAvatarFailed ? (
+                        <View style={styles.avatar}>
+                          <Image
+                            source={{ uri: headerAvatarUri }}
+                            style={styles.avatarImg}
+                            resizeMode="cover"
+                            onError={() => setHeaderAvatarFailed(true)}
+                          />
+                        </View>
+                      ) : (
+                        <View
+                          style={[
+                            styles.avatar,
+                            styles.avatarFallback,
+                            {
+                              backgroundColor: isGroupChat
+                                ? "rgba(245, 184, 46, 0.16)"
+                                : chatTheme.isLight
+                                  ? "rgba(15, 23, 42, 0.08)"
+                                  : "rgba(255, 255, 255, 0.10)",
+                              borderColor: isGroupChat
+                                ? "rgba(245, 184, 46, 0.36)"
+                                : chatTheme.isLight
+                                  ? "rgba(15, 23, 42, 0.12)"
+                                  : "rgba(255, 255, 255, 0.16)",
+                            },
+                          ]}
+                        >
+                          {isGroupChat ? (
+                            <Ionicons
+                              name="people"
+                              size={17}
+                              color={chatTheme.accent}
+                            />
+                          ) : (
+                            <Text
+                              style={[
+                                styles.avatarInitialsText,
+                                { color: chatTheme.headerFg },
+                              ]}
+                            >
+                              {nameInitials(contactDisplayName)}
+                            </Text>
+                          )}
+                        </View>
+                      )}
+                      {!isGroupChat && !contact.blocked ? (
+                        <View
+                          style={[
+                            styles.headerPresenceDot,
+                            {
+                              backgroundColor: contact.isOnline ? "#22C55E" : "#EF4444",
+                              borderColor: chatTheme.isLight ? "#FFFFFF" : "#0B0C11",
+                            },
+                          ]}
                         />
-                      </View>
-                    ) : (
-                      <View
-                        style={[
-                          styles.avatar,
-                          styles.avatarFallback,
-                          {
-                            backgroundColor: isGroupChat
-                              ? "rgba(245, 184, 46, 0.16)"
-                              : "rgba(255, 255, 255, 0.08)",
-                            borderColor: isGroupChat
-                              ? "rgba(245, 184, 46, 0.36)"
-                              : "rgba(255, 255, 255, 0.14)",
-                          },
-                        ]}
+                      ) : null}
+                    </View>
+                    <View style={styles.profileTextCol}>
+                      <Text
+                        style={[styles.title, { color: chatTheme.headerFg }]}
+                        numberOfLines={1}
                       >
-                        {isGroupChat ? (
+                        {contactDisplayName}
+                      </Text>
+                      {activityHint && !contact.blocked ? (
+                        <View style={styles.headerActivityRow}>
                           <Ionicons
-                            name="people"
-                            size={19}
+                            name={
+                              activityHint.kind === "recording_video"
+                                ? "videocam"
+                                : activityHint.kind === "recording"
+                                  ? "mic"
+                                  : "ellipsis-horizontal"
+                            }
+                            size={12}
                             color={chatTheme.accent}
                           />
-                        ) : (
-                          <Text style={styles.avatarInitialsText}>
-                            {nameInitials(contactDisplayName)}
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.headerSubtitle,
+                              { color: chatTheme.accent, fontFamily: "Inter_600SemiBold" },
+                            ]}
+                          >
+                            {activityHint.label}
                           </Text>
-                        )}
-                      </View>
-                    )}
-                    {!isGroupChat && !contact.blocked && contact.isOnline ? (
-                      <View style={styles.headerPresenceDot} />
-                    ) : null}
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text
-                      style={[styles.title, { color: chatTheme.headerFg }]}
-                      numberOfLines={1}
-                    >
-                      {contactDisplayName}
-                    </Text>
-                    {activityHint && !contact.blocked ? (
-                      <View style={styles.headerActivityRow}>
-                        <Ionicons
-                          name={
-                            activityHint.kind === "recording_video"
-                              ? "videocam"
-                              : activityHint.kind === "recording"
-                                ? "mic"
-                                : "ellipsis-horizontal"
-                          }
-                          size={12}
-                          color={chatTheme.accent}
-                        />
+                        </View>
+                      ) : (
                         <Text
                           numberOfLines={1}
                           style={[
                             styles.headerSubtitle,
-                            { color: chatTheme.accent, fontFamily: "Inter_600SemiBold" },
+                            {
+                              color:
+                                !isGroupChat && !contact.blocked && contact.isOnline
+                                  ? "#22C55E"
+                                  : chatTheme.isLight
+                                    ? "rgba(15, 23, 42, 0.62)"
+                                    : "rgba(226, 232, 240, 0.65)",
+                              fontFamily:
+                                !isGroupChat && !contact.blocked && contact.isOnline
+                                  ? "Inter_600SemiBold"
+                                  : "Inter_400Regular",
+                            },
                           ]}
                         >
-                          {activityHint.label}
-                        </Text>
-                      </View>
-                    ) : (
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.headerSubtitle,
-                          {
-                            color:
-                              !isGroupChat && !contact.blocked && contact.isOnline
-                                ? "#4ADE80"
-                                : "rgba(226, 232, 240, 0.58)",
-                            fontFamily:
-                              !isGroupChat && !contact.blocked && contact.isOnline
-                                ? "Inter_500Medium"
-                                : "Inter_400Regular",
-                          },
-                        ]}
-                      >
-                        {isGroupChat
-                          ? `${conversation.memberCount ?? contact.memberCount ?? 2} members`
-                          : contact.blocked
-                            ? chat.isDemoMode
-                              ? "Blocked on this device"
-                              : "Blocked"
-                            : chat.isDemoMode
-                              ? contact.isOnline
-                                ? "Online · demo"
-                                : "Offline · demo"
-                              : contact.isOnline === undefined
-                                ? "On Eventis"
+                          {isGroupChat
+                            ? `${conversation.memberCount ?? contact.memberCount ?? 2} members`
+                            : contact.blocked
+                              ? chat.isDemoMode
+                                ? "Blocked on this device"
+                                : "Blocked"
+                              : chat.isDemoMode
+                                ? contact.isOnline
+                                  ? "Online · demo"
+                                  : formatLastActive(
+                                      contact.lastSeenAt ?? conversation.lastMessageAt,
+                                      presenceNow,
+                                    )
                                 : contact.isOnline
                                   ? "Online"
-                                  : "Offline"}
-                      </Text>
-                    )}
-                  </View>
-                </Pressable>
-                <View style={styles.headerCallPill}>
+                                  : formatLastActive(
+                                      contact.lastSeenAt ??
+                                        messages.find((m) => m.direction === "incoming")?.sentAt ??
+                                        conversation.lastMessageAt,
+                                      presenceNow,
+                                    )}
+                        </Text>
+                      )}
+                    </View>
+                  </Pressable>
+                </View>
+
+                {/* Floating Liquid-Glass Call Pill */}
+                <View
+                  style={[
+                    styles.headerCallPill,
+                    {
+                      borderColor: chatTheme.isLight
+                        ? "rgba(255, 255, 255, 0.92)"
+                        : "rgba(255, 255, 255, 0.22)",
+                      backgroundColor: chatTheme.isLight
+                        ? "rgba(255, 255, 255, 0.72)"
+                        : "rgba(28, 32, 42, 0.62)",
+                    },
+                  ]}
+                >
+                  <ChatBlurBackdrop
+                    targetRef={chatBlurTarget}
+                    intensity={68}
+                    tintColor={
+                      chatTheme.isLight
+                        ? "rgba(255, 255, 255, 0.55)"
+                        : "rgba(22, 26, 36, 0.45)"
+                    }
+                    isLight={chatTheme.isLight}
+                    borderRadiusStyle={styles.composerGlassRadius}
+                  />
                   <Pressable
                     onPress={() => startCall("VIDEO")}
                     accessibilityRole="button"
@@ -2977,7 +3109,7 @@ export default function ConversationScreen() {
                   >
                     <Ionicons
                       name="videocam-outline"
-                      size={22}
+                      size={21}
                       color={chatTheme.headerFg}
                     />
                   </Pressable>
@@ -2993,7 +3125,7 @@ export default function ConversationScreen() {
                   >
                     <Ionicons
                       name="call-outline"
-                      size={20}
+                      size={19}
                       color={chatTheme.headerFg}
                     />
                   </Pressable>
@@ -3210,7 +3342,13 @@ export default function ConversationScreen() {
                     tintColor={chatTheme.datePillBg}
                     borderRadiusStyle={{ borderRadius: 999 }}
                   />
-                  <Text style={[styles.dayText, { color: chatTheme.datePillText }]}>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.85}
+                    maxFontSizeMultiplier={1.25}
+                    style={[styles.dayText, { color: chatTheme.datePillText }]}
+                  >
                     {floatingDate}
                   </Text>
                 </View>
@@ -3468,57 +3606,103 @@ export default function ConversationScreen() {
                   style={[
                     styles.composer,
                     {
-                      paddingBottom: bottomInset + 8,
-                      borderTopColor: chatTheme.barBorder,
+                      paddingBottom:
+                        attachOpen || emojiOpen || quickReplyOpen
+                          ? 8
+                          : bottomInset + 8,
                     },
                   ]}
                 >
-                  <ChatBlurBackdrop
-                    targetRef={chatBlurTarget}
-                    intensity={76}
-                    tintColor={chatTheme.barTint}
-                    isLight={chatTheme.isLight}
-                    showTopSheen={!chatTheme.isLight}
-                  />
+                  {/* Floating Liquid-Glass "+" Circle */}
                   <Pressable
-                    onPress={openAttachments}
+                    onPressIn={() => {
+                      if (busy || editing) return;
+                      attachPressInAtRef.current = Date.now();
+                      openAttachments();
+                    }}
+                    onPress={() => {
+                      if (Date.now() - attachPressInAtRef.current < 500) return;
+                      openAttachments();
+                    }}
                     disabled={busy || Boolean(editing)}
                     accessibilityRole="button"
                     accessibilityLabel={
                       attachOpen ? "Switch to keyboard" : "Add an attachment"
                     }
-                    hitSlop={6}
+                    hitSlop={8}
                     style={({ pressed }) => [
-                      styles.composerPlusButton,
-                      { opacity: pressed ? 0.65 : 1 },
+                      styles.composerGlassCircle,
+                      {
+                        borderColor: chatTheme.isLight
+                          ? "rgba(255, 255, 255, 0.92)"
+                          : "rgba(255, 255, 255, 0.22)",
+                        backgroundColor: chatTheme.isLight
+                          ? Platform.OS === "android"
+                            ? "rgba(255, 255, 255, 0.92)"
+                            : "rgba(255, 255, 255, 0.72)"
+                          : Platform.OS === "android"
+                            ? "rgba(28, 32, 42, 0.92)"
+                            : "rgba(28, 32, 42, 0.62)",
+                        opacity: pressed ? 0.78 : 1,
+                        transform: [{ scale: pressed ? 0.94 : 1 }],
+                      },
                     ]}
                   >
+                    {Platform.OS !== "android" ? (
+                      <ChatBlurBackdrop
+                        targetRef={chatBlurTarget}
+                        intensity={68}
+                        tintColor={
+                          chatTheme.isLight
+                            ? "rgba(255, 255, 255, 0.55)"
+                            : "rgba(22, 26, 36, 0.45)"
+                        }
+                        isLight={chatTheme.isLight}
+                        borderRadiusStyle={styles.composerGlassRadius}
+                      />
+                    ) : null}
                     {attachOpen ? (
                       <MaterialCommunityIcons
                         name="keyboard-outline"
-                        size={25}
-                        color={busy || editing ? colors.disabled : chatTheme.iconAccent}
+                        size={23}
+                        color={busy || editing ? colors.disabled : chatTheme.headerFg}
                       />
                     ) : (
                       <Ionicons
                         name="add"
-                        size={30}
-                        color={busy || editing ? colors.disabled : chatTheme.iconAccent}
+                        size={27}
+                        color={busy || editing ? colors.disabled : chatTheme.headerFg}
                       />
                     )}
                   </Pressable>
 
+                  {/* Floating Liquid-Glass Message Capsule (clean, no sticker button) */}
                   <View
                     style={[
                       styles.inputPill,
                       {
-                        backgroundColor: chatTheme.composerPillBg,
+                        backgroundColor: chatTheme.isLight
+                          ? "rgba(255, 255, 255, 0.72)"
+                          : "rgba(28, 32, 42, 0.62)",
                         borderColor: composer.trim()
                           ? chatTheme.composerPillFocusedBorder
-                          : chatTheme.composerPillBorder,
+                          : chatTheme.isLight
+                            ? "rgba(255, 255, 255, 0.92)"
+                            : "rgba(255, 255, 255, 0.22)",
                       },
                     ]}
                   >
+                    <ChatBlurBackdrop
+                      targetRef={chatBlurTarget}
+                      intensity={68}
+                      tintColor={
+                        chatTheme.isLight
+                          ? "rgba(255, 255, 255, 0.55)"
+                          : "rgba(22, 26, 36, 0.45)"
+                      }
+                      isLight={chatTheme.isLight}
+                      borderRadiusStyle={styles.composerGlassRadius}
+                    />
                     <TextInput
                       ref={input}
                       value={composer}
@@ -3557,60 +3741,96 @@ export default function ConversationScreen() {
                         void send();
                       }}
                       disabled={busy}
-                      hitSlop={8}
+                      hitSlop={6}
                       accessibilityRole="button"
                       accessibilityLabel={editing ? "Save edited message" : "Send message"}
                       style={({ pressed }) => [
                         styles.send,
                         {
                           backgroundColor: chatTheme.accent,
+                          shadowColor: chatTheme.accent,
                           opacity: pressed ? 0.85 : 1,
+                          transform: [{ scale: pressed ? 0.94 : 1 }],
                         },
                       ]}
                     >
                       <Ionicons
                         name={editing ? "checkmark" : "send"}
-                        size={editing ? 19 : 16}
+                        size={editing ? 21 : 18}
                         color={chatTheme.sendInk}
                         style={editing ? undefined : { marginLeft: 2 }}
                       />
                     </Pressable>
                   ) : (
                     <View style={styles.composerRightActions}>
+                      {/* Floating Liquid-Glass Camera Circle */}
                       <Pressable
                         onPress={openCameraGallery}
                         onLongPress={() => void recordVideo()}
                         delayLongPress={320}
                         disabled={busy || Boolean(editing)}
-                        hitSlop={6}
+                        hitSlop={8}
                         accessibilityRole="button"
                         accessibilityLabel="Open camera or choose from gallery"
                         style={({ pressed }) => [
-                          styles.composerActionBtn,
-                          { opacity: pressed ? 0.65 : 1 },
+                          styles.composerGlassCircle,
+                          {
+                            borderColor: chatTheme.isLight
+                              ? "rgba(255, 255, 255, 0.92)"
+                              : "rgba(255, 255, 255, 0.22)",
+                            backgroundColor: chatTheme.isLight
+                              ? Platform.OS === "android"
+                                ? "rgba(255, 255, 255, 0.92)"
+                                : "rgba(255, 255, 255, 0.72)"
+                              : Platform.OS === "android"
+                                ? "rgba(28, 32, 42, 0.92)"
+                                : "rgba(28, 32, 42, 0.62)",
+                            opacity: pressed ? 0.78 : 1,
+                            transform: [{ scale: pressed ? 0.94 : 1 }],
+                          },
                         ]}
                       >
+                        {Platform.OS !== "android" ? (
+                          <ChatBlurBackdrop
+                            targetRef={chatBlurTarget}
+                            intensity={68}
+                            tintColor={
+                              chatTheme.isLight
+                                ? "rgba(255, 255, 255, 0.55)"
+                                : "rgba(22, 26, 36, 0.45)"
+                            }
+                            isLight={chatTheme.isLight}
+                            borderRadiusStyle={styles.composerGlassRadius}
+                          />
+                        ) : null}
                         <Ionicons
                           name="camera-outline"
-                          size={24}
-                          color={busy || editing ? colors.disabled : chatTheme.iconAccent}
+                          size={22}
+                          color={busy || editing ? colors.disabled : chatTheme.headerFg}
                         />
                       </Pressable>
+
+                      {/* Floating Solid Accent Microphone Circle */}
                       <Pressable
                         onPress={() => void startVoiceRecording()}
                         disabled={busy}
-                        hitSlop={6}
+                        hitSlop={4}
                         accessibilityRole="button"
                         accessibilityLabel="Record a voice note"
                         style={({ pressed }) => [
-                          styles.composerActionBtn,
-                          { opacity: pressed ? 0.65 : 1 },
+                          styles.send,
+                          {
+                            backgroundColor: busy ? colors.disabled : chatTheme.accent,
+                            shadowColor: chatTheme.accent,
+                            opacity: pressed ? 0.85 : 1,
+                            transform: [{ scale: pressed ? 0.94 : 1 }],
+                          },
                         ]}
                       >
                         <Ionicons
-                          name="mic-outline"
-                          size={24}
-                          color={busy ? colors.disabled : chatTheme.iconAccent}
+                          name="mic"
+                          size={21}
+                          color={chatTheme.sendInk}
                         />
                       </Pressable>
                     </View>
@@ -3923,6 +4143,8 @@ export default function ConversationScreen() {
                         chatMessagePreview(selected)}
                 </Text>
                 <Text
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.2}
                   style={[
                     styles.focusedPreviewTime,
                     {
@@ -3933,11 +4155,7 @@ export default function ConversationScreen() {
                     },
                   ]}
                 >
-                  {new Date(selected.sentAt).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    hour12: false,
-                  })}
+                  {formatChatTime(selected.sentAt)}
                 </Text>
               </LinearGradient>
             </View>
@@ -4613,30 +4831,59 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     zIndex: 20,
+    elevation: 20,
   },
   header: {
     position: "relative",
     flexDirection: "row",
     alignItems: "center",
-    gap: 11,
-    paddingHorizontal: 14,
-    paddingBottom: 12,
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingBottom: 10,
+    backgroundColor: "transparent",
+  },
+  headerProfileSlot: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  profileGlassPill: {
+    flexShrink: 1,
+    maxWidth: "100%",
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    paddingLeft: 4,
+    paddingRight: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
     overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  profileTextCol: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   headerBackBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: "rgba(255, 255, 255, 0.11)",
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: "rgba(255, 255, 255, 0.18)",
     alignItems: "center",
     justifyContent: "center",
     shadowColor: "#000",
-    shadowOpacity: 0.26,
+    shadowOpacity: 0.14,
     shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 4,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
   },
   iconButton: {
     width: 44,
@@ -4647,18 +4894,17 @@ const styles = StyleSheet.create({
   headerCallPill: {
     flexDirection: "row",
     alignItems: "center",
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: "rgba(255, 255, 255, 0.11)",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.18)",
-    paddingHorizontal: 6,
-    gap: 4,
-    shadowColor: "#000",
-    shadowOpacity: 0.26,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    paddingHorizontal: 5,
+    gap: 2,
+    overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOpacity: 0.14,
     shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 4,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
   },
   headerActionBtn: {
     width: 38,
@@ -4669,15 +4915,15 @@ const styles = StyleSheet.create({
   },
   profile: { flex: 1, flexDirection: "row", alignItems: "center", gap: 11, minWidth: 0 },
   avatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     overflow: "hidden",
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: "rgba(255, 255, 255, 0.18)",
     backgroundColor: "rgba(255, 255, 255, 0.08)",
   },
-  avatarImg: { width: "100%", height: "100%", borderRadius: 21 },
+  avatarImg: { width: "100%", height: "100%", borderRadius: 18 },
   avatarFallback: { alignItems: "center", justifyContent: "center" },
   avatarInitialsText: {
     color: "#FFFFFF",
@@ -4929,6 +5175,8 @@ const styles = StyleSheet.create({
     lineHeight: 14,
     fontFamily: "Inter_500Medium",
     fontVariant: ["tabular-nums"],
+    flexShrink: 0,
+    includeFontPadding: false,
   },
   bubble: {
     maxWidth: "100%",
@@ -5075,6 +5323,7 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
     gap: 3.5,
     marginTop: 4,
+    flexShrink: 0,
   },
   metaInlineFlow: {
     flexDirection: "row",
@@ -5083,6 +5332,7 @@ const styles = StyleSheet.create({
     gap: 3.5,
     paddingTop: 2,
     marginBottom: 1,
+    flexShrink: 0,
   },
   receiptIcon: {
     marginBottom: -1,
@@ -5092,9 +5342,20 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     letterSpacing: 0.1,
     fontVariant: ["tabular-nums"],
+    flexShrink: 0,
+    includeFontPadding: false,
   },
-  day: { alignItems: "center", marginTop: 14, marginBottom: 8 },
+  day: {
+    alignItems: "center",
+    paddingHorizontal: 16,
+    marginTop: 14,
+    marginBottom: 8,
+  },
   dayPill: {
+    maxWidth: "85%",
+    alignSelf: "center",
+    alignItems: "center",
+    justifyContent: "center",
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 999,
@@ -5109,12 +5370,16 @@ const styles = StyleSheet.create({
   dayText: {
     fontFamily: "Inter_600SemiBold",
     fontSize: 11.5,
+    lineHeight: 15,
+    textAlign: "center",
+    includeFontPadding: false,
   },
   floatingDateWrap: {
     position: "absolute",
     top: 8,
     left: 0,
     right: 0,
+    paddingHorizontal: 16,
     alignItems: "center",
     zIndex: 19,
   },
@@ -5326,12 +5591,28 @@ const styles = StyleSheet.create({
   },
   composer: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-end",
     paddingTop: 8,
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
     gap: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    backgroundColor: "transparent",
+  },
+  composerGlassRadius: {
+    borderRadius: 22,
+  },
+  composerGlassCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
     overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
+    elevation: 3,
   },
   composerContextIcon: {
     width: 32,
@@ -5418,53 +5699,62 @@ const styles = StyleSheet.create({
   recordingBar: { width: 3, borderRadius: 2 },
   inputPill: {
     flex: 1,
-    minHeight: 38,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingLeft: 4,
-    paddingRight: 2,
+    borderRadius: 22,
+    borderWidth: 1,
+    paddingHorizontal: 6,
+    overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
+    elevation: 3,
   },
   input: {
     flex: 1,
     minWidth: 0,
-    minHeight: 36,
+    minHeight: 42,
     maxHeight: 128,
-    borderRadius: 18,
+    borderRadius: 20,
     paddingHorizontal: Platform.OS === "android" ? 10 : 12,
-    paddingTop: Platform.OS === "android" ? 7 : 8,
-    paddingBottom: Platform.OS === "android" ? 7 : 8,
+    paddingTop: Platform.OS === "android" ? 9 : 11,
+    paddingBottom: Platform.OS === "android" ? 9 : 10,
     fontSize: 15.5,
     textAlignVertical: "center",
   },
   send: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    elevation: 4,
   },
   composerSideButton: {
-    width: 36,
-    height: 38,
+    width: 44,
+    height: 44,
     alignItems: "center",
     justifyContent: "center",
   },
   composerPlusButton: {
-    width: 36,
-    height: 38,
+    width: 44,
+    height: 44,
     justifyContent: "center",
     alignItems: "center",
   },
   composerRightActions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 8,
   },
   composerActionBtn: {
-    width: 34,
-    height: 38,
+    width: 44,
+    height: 44,
     alignItems: "center",
     justifyContent: "center",
   },

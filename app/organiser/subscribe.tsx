@@ -1,7 +1,7 @@
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
-import * as Haptics from "expo-haptics";
+import * as Haptics from "@/utils/haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -33,6 +33,7 @@ import { ReceiptPhotoPicker } from "@/components/payments/ReceiptPhotoPicker";
 import { COUNTRIES, PhoneInput, type Country } from "@/components/PhoneInput";
 import { useAuth } from "@/context/AuthContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
+import { useOrganiserAccess } from "@/hooks/useOrganiserAccess";
 import { usePaymentMode } from "@/hooks/usePaymentMode";
 import { useOrganiserColors } from "@/hooks/useOrganiserPalette";
 import { useOrganiserPalette } from "@/hooks/useOrganiserPalette";
@@ -186,6 +187,7 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
   const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
   const returningToEventDraft = returnTo === "create-event";
   const { user, isLoading, refreshOrganiserSubscription } = useAuth();
+  const { step: organiserStep } = useOrganiserAccess();
 
   const returnToEventDraft = useCallback(() => {
     void refreshOrganiserSubscription().catch(() => {});
@@ -227,8 +229,59 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [duplicatePayment, setDuplicatePayment] = useState(false);
   const [submission, setSubmission] = useState<ManualPaymentSubmission | null>(null);
+  const [checkingResultStatus, setCheckingResultStatus] = useState(false);
 
   const currentSub = user?.organiserSubscription;
+
+  const syncSubmissionStatus = useCallback(async () => {
+    if (!submission) return;
+    try {
+      const [page] = await Promise.all([
+        fetchMyManualPayments({ platform: "organiser", limit: 20 }),
+        refreshOrganiserSubscription().catch(() => {}),
+      ]);
+      const latest = page.items.find(
+        (item) => item.id === submission.id || item.reference === submission.reference,
+      );
+      if (latest) {
+        setSubmission(latest);
+      }
+    } catch {
+      // Non-critical live poll; user can tap Refresh status.
+    }
+  }, [refreshOrganiserSubscription, submission]);
+
+  useEffect(() => {
+    if (step !== "result" || !submission) return;
+    const isRejected = submission.status === "rejected";
+    const isFullyUnlocked =
+      submission.status === "approved" &&
+      (organiserStep === "ready" ||
+        organiserStep === "setup" ||
+        user?.organiserApplication?.status === "APPROVED");
+    if (isRejected || isFullyUnlocked) return;
+
+    const timer = setInterval(() => {
+      void syncSubmissionStatus();
+    }, 8_000);
+    return () => clearInterval(timer);
+  }, [
+    organiserStep,
+    step,
+    submission,
+    syncSubmissionStatus,
+    user?.organiserApplication?.status,
+  ]);
+
+  const handleRefreshResultStatus = async () => {
+    if (checkingResultStatus) return;
+    setCheckingResultStatus(true);
+    try {
+      await syncSubmissionStatus();
+    } finally {
+      setCheckingResultStatus(false);
+    }
+  };
 
   const loadPendingPayment = useCallback(async () => {
     try {
@@ -308,7 +361,13 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
   /** A returning organiser managing an existing plan, vs. a first-time subscriber. */
   const isChangingPlan = !!currentSub || !!user?.organisation;
 
-  if (!isLoading && !user?.isDemo && !user?.serverRoles?.includes("organizer_owner") && user?.organiserApplication?.status !== "PENDING_PAYMENT") {
+  if (
+    step !== "result" &&
+    !isLoading &&
+    !user?.isDemo &&
+    !user?.serverRoles?.includes("organizer_owner") &&
+    user?.organiserApplication?.status !== "PENDING_PAYMENT"
+  ) {
     return <Redirect href={"/organiser" as any} />;
   }
 
@@ -466,6 +525,61 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
       ? `${activePlan.price.toLocaleString("en-US")} RWF`
       : formatMinorAmount(submission.amountMinor, submission.currency || "RWF");
 
+    const isPaymentRejected = submission.status === "rejected";
+    const isPaymentApproved = submission.status === "approved";
+    const isFullyApproved =
+      isPaymentApproved &&
+      (organiserStep === "ready" ||
+        organiserStep === "setup" ||
+        user?.organiserApplication?.status === "APPROVED");
+    const isPaymentVerifiedAwaitingApp = isPaymentApproved && !isFullyApproved;
+
+    const statusBadgeColor = isFullyApproved
+      ? colors.success
+      : isPaymentRejected
+      ? palette.danger
+      : palette.accent;
+    const statusBadgeLabel = isFullyApproved
+      ? "Approved & active"
+      : isPaymentVerifiedAwaitingApp
+      ? "Payment verified · Final review"
+      : isPaymentRejected
+      ? "Payment needs attention"
+      : "Under review";
+
+    const heroTitle = isFullyApproved
+      ? "Organiser access active!"
+      : isPaymentVerifiedAwaitingApp
+      ? "Payment verified!"
+      : isPaymentRejected
+      ? "Payment could not be verified"
+      : "You're all set!";
+
+    const primaryResultLabel = isFullyApproved
+      ? returningToEventDraft
+        ? "Back to Event Draft"
+        : organiserStep === "ready"
+        ? "Open Organiser Dashboard"
+        : "Continue Profile Setup"
+      : returningToEventDraft
+      ? "Back to Event Draft"
+      : "Back to Discover";
+
+    const handlePrimaryResultPress = () => {
+      if (isFullyApproved) {
+        if (returningToEventDraft) {
+          returnToEventDraft();
+        } else if (organiserStep === "ready") {
+          router.replace("/business/dashboard" as any);
+        } else {
+          router.replace("/organiser/setup" as any);
+        }
+        return;
+      }
+      if (returningToEventDraft) returnToEventDraft();
+      else router.replace("/(tabs)" as any);
+    };
+
     return (
       <View style={[styles.root, { backgroundColor: palette.canvas }]}>
         <OrganiserAtmosphere />
@@ -481,17 +595,45 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
         >
           <Animated.View entering={FadeIn} style={styles.status}>
             <View style={[styles.statusIconWrap, { backgroundColor: palette.surfaceRaised, borderColor: palette.line }]}>
-              <Ionicons name="checkmark-circle" size={44} color={palette.accent} />
+              <Ionicons
+                name={
+                  isPaymentRejected
+                    ? "alert-circle"
+                    : isFullyApproved
+                    ? "checkmark-circle"
+                    : "checkmark-circle"
+                }
+                size={44}
+                color={statusBadgeColor}
+              />
             </View>
 
             <Text style={[styles.statusTitle, { color: palette.text, fontSize: 24, letterSpacing: -0.3 }]}>
-              You're all set!
+              {heroTitle}
             </Text>
 
             <Text style={[styles.statusText, { color: palette.muted, fontSize: 14.5, lineHeight: 23 }]}>
-              We've received your payment of <Text style={{ fontFamily: "Inter_700Bold", color: palette.text }}>{formattedAmount}</Text> for <Text style={{ fontFamily: "Inter_600SemiBold", color: palette.text }}>{submission.plan.name}</Text>!
-              {"\n\n"}
-              Our team is reviewing your confirmation right now, and we'll let you know as soon as your organiser access is activated so you can start creating events.
+              {isFullyApproved ? (
+                <>
+                  Your payment of <Text style={{ fontFamily: "Inter_700Bold", color: palette.text }}>{formattedAmount}</Text> for <Text style={{ fontFamily: "Inter_600SemiBold", color: palette.text }}>{submission.plan.name}</Text> is approved and your organiser workspace is ready.
+                </>
+              ) : isPaymentVerifiedAwaitingApp ? (
+                <>
+                  Your payment of <Text style={{ fontFamily: "Inter_700Bold", color: palette.text }}>{formattedAmount}</Text> for <Text style={{ fontFamily: "Inter_600SemiBold", color: palette.text }}>{submission.plan.name}</Text> has been verified.
+                  {"\n\n"}
+                  Your organiser application is now in final admin review. This screen will unlock automatically once approved.
+                </>
+              ) : isPaymentRejected ? (
+                <>
+                  {submission.rejectionReason || "Your payment proof could not be verified. Please check your payment history or submit a new receipt."}
+                </>
+              ) : (
+                <>
+                  We've received your payment of <Text style={{ fontFamily: "Inter_700Bold", color: palette.text }}>{formattedAmount}</Text> for <Text style={{ fontFamily: "Inter_600SemiBold", color: palette.text }}>{submission.plan.name}</Text>!
+                  {"\n\n"}
+                  Our team is reviewing your confirmation right now, and we'll let you know as soon as your organiser access is activated so you can start creating events.
+                </>
+              )}
               {"\n\n"}
               <Text style={{ fontSize: 13, color: palette.muted }}>Reference: #{submission.reference}</Text>
             </Text>
@@ -500,8 +642,8 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
             <View style={[styles.enhancedTrackCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
               <View style={styles.trackCardHeader}>
                 <View style={styles.trackStatusIndicatorRow}>
-                  <View style={[styles.pulseDot, { backgroundColor: palette.accent }]} />
-                  <Text style={[styles.trackStatusLabel, { color: palette.accent }]}>Under review</Text>
+                  <View style={[styles.pulseDot, { backgroundColor: statusBadgeColor }]} />
+                  <Text style={[styles.trackStatusLabel, { color: statusBadgeColor }]}>{statusBadgeLabel}</Text>
                 </View>
                 <Text style={[styles.trackReferenceTag, { color: palette.muted }]}>#{submission.reference}</Text>
               </View>
@@ -514,21 +656,99 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
                   </View>
                   <Text style={[styles.timelineTextActive, { color: palette.text }]}>Submitted</Text>
                 </View>
-                <View style={[styles.timelineLine, { backgroundColor: palette.accent }]} />
+                <View style={[styles.timelineLine, { backgroundColor: isPaymentApproved ? colors.success : statusBadgeColor }]} />
                 <View style={styles.timelineItem}>
-                  <View style={[styles.timelineIconPending, { backgroundColor: palette.accent }]}>
-                    <Ionicons name="time" size={12} color="#000000" />
+                  <View
+                    style={[
+                      isPaymentApproved ? styles.timelineIconActive : styles.timelineIconPending,
+                      {
+                        backgroundColor: isPaymentApproved
+                          ? colors.success
+                          : isPaymentRejected
+                          ? palette.danger
+                          : palette.accent,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={isPaymentApproved ? "checkmark" : isPaymentRejected ? "close" : "time"}
+                      size={12}
+                      color={isPaymentApproved || isPaymentRejected ? "#FFFFFF" : "#000000"}
+                    />
                   </View>
-                  <Text style={[styles.timelineTextPending, { color: palette.accent }]}>Reviewing</Text>
+                  <Text
+                    style={[
+                      styles.timelineTextPending,
+                      {
+                        color: isPaymentApproved
+                          ? colors.success
+                          : isPaymentRejected
+                          ? palette.danger
+                          : palette.accent,
+                      },
+                    ]}
+                  >
+                    {isPaymentApproved ? "Verified" : isPaymentRejected ? "Declined" : "Reviewing"}
+                  </Text>
                 </View>
-                <View style={[styles.timelineLine, { backgroundColor: palette.line }]} />
+                <View
+                  style={[
+                    styles.timelineLine,
+                    { backgroundColor: isFullyApproved ? colors.success : isPaymentVerifiedAwaitingApp ? palette.accent : palette.line },
+                  ]}
+                />
                 <View style={styles.timelineItem}>
-                  <View style={[styles.timelineIconUpcoming, { backgroundColor: palette.surfaceRaised, borderColor: palette.line }]}>
-                    <Ionicons name="shield-checkmark-outline" size={12} color={palette.muted} />
+                  <View
+                    style={[
+                      isFullyApproved ? styles.timelineIconActive : styles.timelineIconUpcoming,
+                      {
+                        backgroundColor: isFullyApproved
+                          ? colors.success
+                          : isPaymentVerifiedAwaitingApp
+                          ? palette.accent
+                          : palette.surfaceRaised,
+                        borderColor: isFullyApproved ? colors.success : palette.line,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={isFullyApproved ? "checkmark" : isPaymentVerifiedAwaitingApp ? "time" : "shield-checkmark-outline"}
+                      size={12}
+                      color={isFullyApproved ? "#FFFFFF" : isPaymentVerifiedAwaitingApp ? "#000000" : palette.muted}
+                    />
                   </View>
-                  <Text style={[styles.timelineTextUpcoming, { color: palette.muted }]}>Activated</Text>
+                  <Text
+                    style={[
+                      styles.timelineTextUpcoming,
+                      { color: isFullyApproved ? colors.success : isPaymentVerifiedAwaitingApp ? palette.accent : palette.muted },
+                    ]}
+                  >
+                    {isFullyApproved ? "Active" : isPaymentVerifiedAwaitingApp ? "App Review" : "Activated"}
+                  </Text>
                 </View>
               </View>
+
+              {!isFullyApproved && !isPaymentRejected ? (
+                <Pressable
+                  onPress={() => void handleRefreshResultStatus()}
+                  disabled={checkingResultStatus}
+                  style={({ pressed }) => [
+                    styles.resultRefreshRow,
+                    { borderTopColor: palette.line, opacity: pressed ? 0.72 : 1 },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Refresh approval status"
+                >
+                  {checkingResultStatus ? (
+                    <ActivityIndicator size="small" color={palette.accent} />
+                  ) : (
+                    <Ionicons name="refresh-outline" size={14} color={palette.accent} />
+                  )}
+                  <Text style={[styles.resultRefreshText, { color: palette.accent }]}>
+                    {checkingResultStatus ? "Checking latest status…" : "Refresh status"}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
 
             {returningToEventDraft ? (
@@ -540,17 +760,11 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
             <View style={[styles.statusActions, { marginTop: 18 }]}>
               <Pressable
                 style={[styles.primaryPayBtn, { backgroundColor: colors.primary }]}
-                onPress={() =>
-                  returningToEventDraft
-                    ? returnToEventDraft()
-                    : router.replace("/(tabs)" as any)
-                }
+                onPress={handlePrimaryResultPress}
                 accessibilityRole="button"
-                accessibilityLabel={returningToEventDraft ? "Back to Event Draft" : "Back to Discover"}
+                accessibilityLabel={primaryResultLabel}
               >
-                <Text style={styles.primaryPayBtnText}>
-                  {returningToEventDraft ? "Back to Event Draft" : "Back to Discover"}
-                </Text>
+                <Text style={styles.primaryPayBtnText}>{primaryResultLabel}</Text>
               </Pressable>
 
               <Pressable
@@ -3465,5 +3679,18 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     lineHeight: 18,
     fontFamily: "Inter_400Regular",
+  },
+  resultRefreshRow: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  resultRefreshText: {
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
   },
 });

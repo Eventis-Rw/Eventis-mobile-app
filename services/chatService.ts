@@ -27,6 +27,7 @@ export interface ChatContact {
   isEventisUser: boolean;
   username?: string;
   isOnline?: boolean;
+  lastSeenAt?: string | null;
   invited?: boolean;
   blocked?: boolean;
   firstName?: string;

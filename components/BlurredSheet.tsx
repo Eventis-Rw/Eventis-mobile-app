@@ -54,6 +54,7 @@ type SheetDismissContextValue = {
 };
 
 const SheetDismissContext = createContext<SheetDismissContextValue | null>(null);
+const InsideSheetPortalContext = createContext(false);
 
 /**
  * Wraps the root navigation tree in a `<BlurTargetView>` on Android and mounts a
@@ -210,26 +211,28 @@ export function BlurredSheetModal({
     if (visible) {
       portal.upsert(
         id,
-        <SheetDismissContext.Provider value={dismissValue}>
-          <Animated.View
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                opacity: anim,
-                transform: [
-                  {
-                    translateY: anim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [26, 0],
-                    }),
-                  },
-                ],
-              },
-            ]}
-          >
-            {children}
-          </Animated.View>
-        </SheetDismissContext.Provider>,
+        <InsideSheetPortalContext.Provider value={true}>
+          <SheetDismissContext.Provider value={dismissValue}>
+            <Animated.View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  opacity: anim,
+                  transform: [
+                    {
+                      translateY: anim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [26, 0],
+                      }),
+                    },
+                  ],
+                },
+              ]}
+            >
+              {children}
+            </Animated.View>
+          </SheetDismissContext.Provider>
+        </InsideSheetPortalContext.Provider>,
       );
     } else {
       portal.remove(id);
@@ -254,9 +257,11 @@ export function BlurredSheetModal({
       onRequestClose={onRequestClose}
       {...rest}
     >
-      <SheetDismissContext.Provider value={dismissValue}>
-        {children}
-      </SheetDismissContext.Provider>
+      <InsideSheetPortalContext.Provider value={true}>
+        <SheetDismissContext.Provider value={dismissValue}>
+          {children}
+        </SheetDismissContext.Provider>
+      </InsideSheetPortalContext.Provider>
     </Modal>
   );
 }
@@ -269,14 +274,24 @@ export function BlurredSheetModal({
 export function BlurredSheetBackdrop({
   intensity,
   borderRadiusStyle,
+  blurTarget: explicitBlurTarget,
 }: {
   intensity?: number;
   borderRadiusStyle?: StyleProp<ViewStyle>;
+  /** Optional sibling BlurTargetView ref when rendered inline outside BlurredSheetModal. */
+  blurTarget?: BlurTargetRef | null;
 }) {
   const { scheme } = useTheme();
   const isDark = scheme === "dark";
-  const blurTarget = useAppBlurTarget();
+  const rootBlurTarget = useAppBlurTarget();
+  const insideSheetPortal = useContext(InsideSheetPortalContext);
+  // CRITICAL (Android dimezisBlurView): never target the root BlurTargetView
+  // from a descendant rendered inline inside it — blurring an ancestor causes
+  // recursive draw loops, blank drawers, or freezes on Android phones.
+  const safeAndroidTarget =
+    explicitBlurTarget ?? (insideSheetPortal ? rootBlurTarget : null);
   const resolvedIntensity = intensity ?? (isDark ? 88 : 82);
+  const inlineAndroidFallback = Platform.OS === "android" && !safeAndroidTarget;
 
   return (
     <View
@@ -289,16 +304,16 @@ export function BlurredSheetBackdrop({
           tint={isDark ? "systemUltraThinMaterialDark" : "systemThinMaterialLight"}
           style={StyleSheet.absoluteFill}
         />
-      ) : Platform.OS === "android" ? (
+      ) : Platform.OS === "android" && safeAndroidTarget ? (
         <BlurView
-          intensity={resolvedIntensity}
-          blurTarget={blurTarget ?? undefined}
-          blurMethod="dimezisBlurView"
-          blurReductionFactor={2.0}
+          intensity={Math.min(resolvedIntensity, 96)}
+          blurTarget={safeAndroidTarget}
+          blurMethod="dimezisBlurViewSdk31Plus"
+          blurReductionFactor={4.0}
           tint={isDark ? "dark" : "light"}
           style={StyleSheet.absoluteFill}
         />
-      ) : (
+      ) : Platform.OS === "web" ? (
         <View
           style={[
             StyleSheet.absoluteFill,
@@ -308,16 +323,20 @@ export function BlurredSheetBackdrop({
             } as any,
           ]}
         />
-      )}
+      ) : null}
 
       {/* Translucent frosted glass tint veil (tuned for Celebrofy obsidian glass & light glass) */}
       <View
         style={[
           StyleSheet.absoluteFill,
           {
-            backgroundColor: isDark
-              ? "rgba(18, 18, 22, 0.42)"
-              : "rgba(255, 255, 255, 0.54)",
+            backgroundColor: inlineAndroidFallback
+              ? isDark
+                ? "rgba(18, 19, 24, 0.95)"
+                : "rgba(248, 249, 252, 0.96)"
+              : isDark
+                ? "rgba(18, 18, 22, 0.42)"
+                : "rgba(255, 255, 255, 0.54)",
           },
         ]}
       />
@@ -347,8 +366,13 @@ export function BlurredSheetSurface({
   style,
   intensity,
   swipeToDismiss = true,
+  blurTarget,
   ...rest
-}: ViewProps & { intensity?: number; swipeToDismiss?: boolean }) {
+}: ViewProps & {
+  intensity?: number;
+  swipeToDismiss?: boolean;
+  blurTarget?: BlurTargetRef | null;
+}) {
   const { scheme } = useTheme();
   const isDark = scheme === "dark";
   const dismissCtx = useContext(SheetDismissContext);
@@ -452,7 +476,7 @@ export function BlurredSheetSurface({
         canSwipe ? { transform: [{ translateY: dragY }] } : undefined,
       ]}
     >
-      <BlurredSheetBackdrop intensity={intensity} />
+      <BlurredSheetBackdrop intensity={intensity} blurTarget={blurTarget} />
       {children}
     </Animated.View>
   );

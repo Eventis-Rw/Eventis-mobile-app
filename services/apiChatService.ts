@@ -61,7 +61,9 @@ interface ApiParticipant {
   role: string;
   status: string;
   joinedAt: string;
+  lastReadAt?: string | null;
   isOnline?: boolean;
+  lastSeenAt?: string | null;
   isArchived: boolean;
   isMuted: boolean;
   hiddenAt: string | null;
@@ -1752,9 +1754,19 @@ export class ApiChatService implements ChatService {
       if (participant.userId) {
         const pProfile = participant.profile || (participant as any).user;
         const pAvatar = extractAvatarFromProfile(pProfile) || extractAvatarFromProfile(participant);
+        const pLastSeen =
+          participant.lastSeenAt ??
+          participant.lastReadAt ??
+          (conversation.lastMessage?.senderId === participant.userId
+            ? conversation.lastMessage.createdAt
+            : null);
         const existing = this.contacts.get(participant.userId);
         if (existing) {
           if (!existing.avatarUrl && pAvatar) existing.avatarUrl = pAvatar;
+          if (participant.isOnline !== undefined) existing.isOnline = participant.isOnline;
+          if (pLastSeen && (!existing.lastSeenAt || pLastSeen > existing.lastSeenAt)) {
+            existing.lastSeenAt = pLastSeen;
+          }
         } else {
           this.contacts.set(participant.userId, {
             id: participant.userId,
@@ -1764,6 +1776,7 @@ export class ApiChatService implements ChatService {
             headline: "On Eventis",
             isEventisUser: true,
             isOnline: participant.isOnline ?? false,
+            lastSeenAt: pLastSeen,
           });
         }
       }
@@ -1824,6 +1837,15 @@ export class ApiChatService implements ChatService {
     const alias = profile ? this.aliasByUserId.get(profile.id) : undefined;
     const id = peer?.userId ?? `conversation:${conversation.id}`;
     const peerAvatar = extractAvatarFromProfile(profile) || extractAvatarFromProfile(peer) || resolveAvatarUrl((peer as any)?.avatarUrl);
+    const peerLastSeen =
+      peer?.lastSeenAt ??
+      peer?.lastReadAt ??
+      (conversation.lastMessage?.senderId === id
+        ? conversation.lastMessage.createdAt
+        : null) ??
+      conversation.lastMessage?.createdAt ??
+      conversation.updatedAt ??
+      null;
     return {
       id,
       name: displayName(profile, conversation.title ?? "Eventis user"),
@@ -1832,6 +1854,7 @@ export class ApiChatService implements ChatService {
       headline: "On Eventis",
       isEventisUser: true,
       isOnline: peer?.isOnline ?? false,
+      lastSeenAt: peerLastSeen,
       firstName: profile?.firstName ?? alias?.firstName ?? undefined,
       lastName: profile?.lastName ?? alias?.lastName ?? undefined,
       isInAddressBook: Boolean(alias),

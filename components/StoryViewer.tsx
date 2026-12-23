@@ -2,7 +2,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useRequireAccount } from "@/context/AccountPromptContext";
 import type { AccountAction } from "@/utils/guestAccess";
 import { Ionicons } from "@expo/vector-icons";
-import * as Haptics from "expo-haptics";
+import * as Haptics from "@/utils/haptics";
 import { useRouter } from "expo-router";
 import React, { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {

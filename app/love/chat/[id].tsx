@@ -60,7 +60,7 @@ import {
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import * as Clipboard from "expo-clipboard";
 import * as DocumentPicker from "expo-document-picker";
-import * as Haptics from "expo-haptics";
+import * as Haptics from "@/utils/haptics";
 import * as ImagePicker from "expo-image-picker";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -538,6 +538,7 @@ export default function LoveChatScreen() {
     },
   ).current;
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const attachPressInAtRef = useRef(0);
   const listRef = useRef<FlatList<LoveChatMessage>>(null);
   const callButtonRef = useRef<ComponentRef<typeof View>>(null);
   const openCallMenu = () => {
@@ -1649,7 +1650,9 @@ export default function LoveChatScreen() {
             ]}
           >
             <Pressable
-              onPress={() => {
+              onPressIn={() => {
+                if (sending || editing) return;
+                attachPressInAtRef.current = Date.now();
                 if (attachOpen) {
                   setAttachOpen(false);
                   setTimeout(() => inputRef.current?.focus(), 60);
@@ -1660,6 +1663,19 @@ export default function LoveChatScreen() {
                 setQuickReplyOpen(false);
                 setAttachOpen(true);
               }}
+              onPress={() => {
+                if (Date.now() - attachPressInAtRef.current < 500) return;
+                if (attachOpen) {
+                  setAttachOpen(false);
+                  setTimeout(() => inputRef.current?.focus(), 60);
+                  return;
+                }
+                Keyboard.dismiss();
+                setEmojiOpen(false);
+                setQuickReplyOpen(false);
+                setAttachOpen(true);
+              }}
+              hitSlop={8}
               disabled={sending || Boolean(editing)}
               style={[
                 styles.composerSide,

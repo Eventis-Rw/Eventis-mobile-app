@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   Platform,
@@ -10,6 +11,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -17,7 +19,6 @@ import { EventisHeader } from "@/components/EventisHeader";
 import { VenueMapCanvas } from "@/components/ticketing/VenueMapCanvas";
 import { useAuth } from "@/context/AuthContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
-import { useOrganiserPalette } from "@/hooks/useOrganiserPalette";
 import {
   createTemplateLayout,
   deleteSavedVenueTemplate,
@@ -32,10 +33,108 @@ import {
   VENUE_TEMPLATE_META,
   type SavedVenueTemplate,
   type VenueCategory,
+  type VenueItem,
   type VenueLayout,
   type VenueTemplateId,
 } from "@/services/venueLayoutService";
 import { hapticLight, hapticRefreshDone, hapticTick } from "@/utils/haptics";
+
+type LibraryTab = "saved" | "templates";
+
+function blueprintItemColor(item: VenueItem): { fill: string; border: string } {
+  if (item.kind === "stage" || item.kind === "dj_booth") {
+    return { fill: "rgba(245, 184, 46, 0.34)", border: "rgba(245, 184, 46, 0.72)" };
+  }
+  if (item.kind === "vip_booth" || item.kind === "vvip_section") {
+    return { fill: "rgba(245, 184, 46, 0.22)", border: "rgba(245, 184, 46, 0.56)" };
+  }
+  if (item.kind === "dance_floor" || item.kind === "standing_zone") {
+    return { fill: "rgba(148, 163, 184, 0.14)", border: "rgba(148, 163, 184, 0.36)" };
+  }
+  if (!item.bookable) {
+    return { fill: "rgba(255, 255, 255, 0.08)", border: "rgba(255, 255, 255, 0.2)" };
+  }
+  return { fill: "rgba(255, 255, 255, 0.2)", border: "rgba(255, 255, 255, 0.45)" };
+}
+
+/** Crisp architectural floor-plan thumbnail rendered from normalized 0..100 coordinates. */
+function VenueMiniBlueprint({
+  items,
+  capacity,
+  height = 108,
+  onPress,
+}: {
+  items: VenueItem[];
+  capacity: number;
+  height?: number;
+  onPress?: () => void;
+}) {
+  const rendered = items.slice(0, 48);
+
+  const canvas = (
+    <View style={[styles.blueprintWrap, { height }]}>
+      <View pointerEvents="none" style={styles.blueprintGridV1} />
+      <View pointerEvents="none" style={styles.blueprintGridV2} />
+      <View pointerEvents="none" style={styles.blueprintGridH1} />
+      <View pointerEvents="none" style={styles.blueprintGridH2} />
+
+      <View style={styles.blueprintStageArea}>
+        {rendered.map((item) => {
+          const { fill, border } = blueprintItemColor(item);
+          const isRound =
+            item.shape === "circle" ||
+            item.kind === "round_table" ||
+            item.kind === "chair";
+          const left = Math.max(0, Math.min(96, item.x));
+          const top = Math.max(0, Math.min(96, item.y));
+          const w = Math.max(3.5, Math.min(100 - left, item.width));
+          const h = Math.max(4, Math.min(100 - top, item.height));
+          return (
+            <View
+              key={item.id}
+              style={{
+                position: "absolute",
+                left: `${left}%`,
+                top: `${top}%`,
+                width: `${w}%`,
+                height: `${h}%`,
+                backgroundColor: fill,
+                borderColor: border,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderRadius: isRound ? 999 : 2.5,
+                transform: item.rotation ? [{ rotate: `${item.rotation}deg` }] : undefined,
+              }}
+            />
+          );
+        })}
+      </View>
+
+      <View pointerEvents="none" style={styles.blueprintBadge}>
+        <Text style={styles.blueprintBadgeText} numberOfLines={1}>
+          {capacity > 0 ? `${capacity.toLocaleString()} seats` : `${items.length} items`}
+        </Text>
+      </View>
+    </View>
+  );
+
+  if (!onPress) return canvas;
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [pressed && { opacity: 0.88 }]}
+      accessibilityRole="button"
+      accessibilityLabel="Preview venue floor plan"
+    >
+      {canvas}
+    </Pressable>
+  );
+}
+
+type PreviewTarget = {
+  layout: VenueLayout;
+  actionLabel: string;
+  onUse: () => Promise<void>;
+};
 
 export default function VenueDesignsScreen() {
   const { pickFor, eventId } = useLocalSearchParams<{
@@ -45,17 +144,26 @@ export default function VenueDesignsScreen() {
   const isPickerMode = pickFor === "create-event";
   const router = useRouter();
   const insets = useAppSafeAreaInsets();
-  const palette = useOrganiserPalette();
+  const { width: viewportWidth } = useWindowDimensions();
   const { user } = useAuth();
 
   const [savedDesigns, setSavedDesigns] = useState<SavedVenueTemplate[]>([]);
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<LibraryTab>("templates");
+  const initialTabResolved = useRef(false);
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState<VenueCategory | "all">("all");
-  const [previewLayout, setPreviewLayout] = useState<VenueLayout | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+  const [menuTarget, setMenuTarget] = useState<SavedVenueTemplate | null>(null);
   const [renamingTpl, setRenamingTpl] = useState<SavedVenueTemplate | null>(null);
   const [renameText, setRenameText] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+
+  const columns = viewportWidth >= 820 ? 3 : viewportWidth >= 340 ? 2 : 1;
+  const cardWidth =
+    columns === 1
+      ? undefined
+      : Math.floor((viewportWidth - 32 - (columns - 1) * 12) / columns);
 
   const flashNotice = (msg: string) => {
     setNotice(msg);
@@ -71,6 +179,10 @@ export default function VenueDesignsScreen() {
     try {
       const list = await listSavedVenueTemplates(user.id);
       setSavedDesigns(list);
+      if (!initialTabResolved.current) {
+        initialTabResolved.current = true;
+        setActiveTab(list.length > 0 ? "saved" : "templates");
+      }
     } finally {
       setLoading(false);
     }
@@ -81,6 +193,22 @@ export default function VenueDesignsScreen() {
       void loadTemplates();
     }, [loadTemplates]),
   );
+
+  useEffect(() => {
+    if (!user?.id) {
+      setActiveTab("templates");
+    }
+  }, [user?.id]);
+
+  const starterCards = useMemo(() => {
+    return VENUE_TEMPLATE_META.map((meta) => {
+      const sample = createTemplateLayout(meta.id, "preview");
+      const summary = summarizeVenueLayout(sample);
+      const categoryLabel =
+        VENUE_CATEGORY_META.find((c) => c.id === meta.category)?.label ?? "Venue";
+      return { meta, sample, summary, categoryLabel };
+    });
+  }, []);
 
   const filteredSaved = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -99,21 +227,21 @@ export default function VenueDesignsScreen() {
 
   const filteredStarters = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return VENUE_TEMPLATE_META.filter((meta) => {
+    return starterCards.filter(({ meta, categoryLabel }) => {
       if (activeCategory !== "all" && meta.category !== activeCategory) {
         return false;
       }
       if (!q) return true;
       return (
         meta.name.toLowerCase().includes(q) ||
-        meta.subtitle.toLowerCase().includes(q)
+        meta.subtitle.toLowerCase().includes(q) ||
+        categoryLabel.toLowerCase().includes(q)
       );
     });
-  }, [search, activeCategory]);
+  }, [starterCards, search, activeCategory]);
 
   const handleUseSavedTemplate = async (tpl: SavedVenueTemplate) => {
     hapticRefreshDone();
-    // Always instantiate a clean, decoupled copy so original template is untouched
     const copy = instantiateEventLayoutFromTemplate(tpl, eventId || "draft");
     await saveDraftVenueLayout(copy);
     if (isPickerMode) {
@@ -149,7 +277,7 @@ export default function VenueDesignsScreen() {
       isReusableTemplate: true,
     });
     setSavedDesigns((prev) => [saved, ...prev.filter((t) => t.id !== saved.id)]);
-    flashNotice(`Saved "${saved.name}" to My Venue Designs`);
+    flashNotice(`Saved "${saved.name}" to My Designs`);
   };
 
   const handleDuplicate = async (tpl: SavedVenueTemplate) => {
@@ -180,7 +308,7 @@ export default function VenueDesignsScreen() {
       hapticTick();
       await deleteSavedVenueTemplate(user.id, tpl.id);
       setSavedDesigns((prev) => prev.filter((t) => t.id !== tpl.id));
-      flashNotice(`Deleted "${tpl.name}"`);
+      flashNotice(`Removed "${tpl.name}"`);
     };
 
     if (Platform.OS === "web") {
@@ -188,8 +316,8 @@ export default function VenueDesignsScreen() {
       return;
     }
     Alert.alert(
-      "Delete Venue Design?",
-      `Remove "${tpl.name}" from My Venue Designs? Events that already imported it will keep their own copies.`,
+      "Delete venue design?",
+      `"${tpl.name}" will be removed from your library. Existing events keep their own layout.`,
       [
         { text: "Cancel", style: "cancel" },
         { text: "Delete", style: "destructive", onPress: () => void runDelete() },
@@ -208,9 +336,9 @@ export default function VenueDesignsScreen() {
   };
 
   return (
-    <View style={[styles.root, { backgroundColor: palette.canvas }]}>
+    <View style={styles.root}>
       <EventisHeader
-        title={isPickerMode ? "Choose Venue Template" : "My Venue Designs"}
+        title={isPickerMode ? "Choose Venue" : "Venue Designs"}
         align="center"
         onBack={() => router.back()}
         right={
@@ -218,6 +346,7 @@ export default function VenueDesignsScreen() {
             onPress={() => void handleOpenNewBlank()}
             style={({ pressed }) => [styles.newBtn, pressed && { opacity: 0.85 }]}
             accessibilityRole="button"
+            accessibilityLabel="Create blank venue design"
           >
             <Ionicons name="add" size={16} color="#141108" />
             <Text style={styles.newBtnText}>New</Text>
@@ -235,37 +364,71 @@ export default function VenueDesignsScreen() {
       >
         {notice ? (
           <View style={styles.noticeBanner}>
-            <Ionicons name="checkmark-circle" size={16} color="#22C55E" />
+            <Ionicons name="checkmark-circle" size={15} color="#22C55E" />
             <Text style={styles.noticeText}>{notice}</Text>
           </View>
         ) : null}
 
-        {/* Info Banner */}
-        <View style={[styles.infoCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
-          <Ionicons name="layers-outline" size={18} color="#F5B82E" />
-          <Text style={[styles.infoCopy, { color: palette.muted }]}>
-            Saved venue designs stay separate from event prices, customer bookings, and payment records. Importing or editing a copy never changes the original template.
-          </Text>
+        {/* Clean Studio Segmented Switcher */}
+        <View style={styles.segmentTrack} accessibilityRole="tablist">
+          <Pressable
+            onPress={() => {
+              hapticTick();
+              setActiveTab("saved");
+            }}
+            style={[styles.segmentBtn, activeTab === "saved" && styles.segmentBtnActive]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === "saved" }}
+          >
+            <Text
+              style={[
+                styles.segmentText,
+                activeTab === "saved" && styles.segmentTextActive,
+              ]}
+            >
+              My Designs{savedDesigns.length > 0 ? ` (${savedDesigns.length})` : ""}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              hapticTick();
+              setActiveTab("templates");
+            }}
+            style={[styles.segmentBtn, activeTab === "templates" && styles.segmentBtnActive]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === "templates" }}
+          >
+            <Text
+              style={[
+                styles.segmentText,
+                activeTab === "templates" && styles.segmentTextActive,
+              ]}
+            >
+              Templates ({VENUE_TEMPLATE_META.length})
+            </Text>
+          </Pressable>
         </View>
 
         {/* Search */}
-        <View style={[styles.searchBox, { backgroundColor: palette.surface, borderColor: palette.line }]}>
-          <Ionicons name="search-outline" size={16} color={palette.muted} />
+        <View style={styles.searchBox}>
+          <Ionicons name="search-outline" size={16} color="rgba(255, 255, 255, 0.42)" />
           <TextInput
             value={search}
             onChangeText={setSearch}
-            placeholder="Search saved designs or venue types..."
-            placeholderTextColor={palette.muted}
-            style={[styles.searchInput, { color: palette.text }]}
+            placeholder={
+              activeTab === "saved" ? "Search your designs…" : "Search venue templates…"
+            }
+            placeholderTextColor="rgba(255, 255, 255, 0.36)"
+            style={styles.searchInput}
           />
           {search ? (
             <Pressable onPress={() => setSearch("")} hitSlop={8}>
-              <Ionicons name="close-circle" size={16} color={palette.muted} />
+              <Ionicons name="close-circle" size={16} color="rgba(255, 255, 255, 0.42)" />
             </Pressable>
           ) : null}
         </View>
 
-        {/* Venue Category Filter Chips */}
+        {/* Minimal Monochrome Category Filter Bar */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -276,22 +439,15 @@ export default function VenueDesignsScreen() {
               hapticTick();
               setActiveCategory("all");
             }}
-            style={[
-              styles.catChip,
-              {
-                borderColor: activeCategory === "all" ? "#F5B82E" : palette.line,
-                backgroundColor:
-                  activeCategory === "all" ? "rgba(245,184,46,0.14)" : palette.surface,
-              },
-            ]}
+            style={[styles.catChip, activeCategory === "all" && styles.catChipActive]}
           >
             <Text
               style={[
                 styles.catChipText,
-                { color: activeCategory === "all" ? "#F5B82E" : palette.text },
+                activeCategory === "all" && styles.catChipTextActive,
               ]}
             >
-              All Venues
+              All
             </Text>
           </Pressable>
           {VENUE_CATEGORY_META.map((cat) => {
@@ -303,16 +459,9 @@ export default function VenueDesignsScreen() {
                   hapticTick();
                   setActiveCategory(cat.id);
                 }}
-                style={[
-                  styles.catChip,
-                  {
-                    borderColor: active ? "#F5B82E" : palette.line,
-                    backgroundColor: active ? "rgba(245,184,46,0.14)" : palette.surface,
-                  },
-                ]}
+                style={[styles.catChip, active && styles.catChipActive]}
               >
-                <Ionicons name={cat.icon} size={13} color={active ? "#F5B82E" : palette.muted} />
-                <Text style={[styles.catChipText, { color: active ? "#F5B82E" : palette.text }]}>
+                <Text style={[styles.catChipText, active && styles.catChipTextActive]}>
                   {cat.label}
                 </Text>
               </Pressable>
@@ -320,230 +469,314 @@ export default function VenueDesignsScreen() {
           })}
         </ScrollView>
 
-        {/* Section 1: My Saved Reusable Designs */}
-        <View style={styles.sectionBlock}>
-          <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: palette.text }]}>
-              Saved Reusable Designs ({filteredSaved.length})
-            </Text>
-          </View>
-
-          {loading ? (
-            <Text style={[styles.emptyText, { color: palette.muted }]}>
-              Loading your saved venue designs...
-            </Text>
+        {/* Tab 1: My Saved Designs */}
+        {activeTab === "saved" ? (
+          loading ? (
+            <View style={styles.emptyBox}>
+              <ActivityIndicator color="#F5B82E" />
+              <Text style={styles.emptyText}>Loading your designs…</Text>
+            </View>
           ) : filteredSaved.length === 0 ? (
-            <View style={[styles.emptyBox, { backgroundColor: palette.surface, borderColor: palette.line }]}>
-              <Ionicons name="albums-outline" size={24} color={palette.muted} />
-              <Text style={[styles.emptyTitle, { color: palette.text }]}>
-                No saved venue designs yet
+            <View style={styles.emptyBox}>
+              <Ionicons name="layers-outline" size={26} color="rgba(255, 255, 255, 0.4)" />
+              <Text style={styles.emptyTitle}>
+                {savedDesigns.length === 0 ? "No saved designs yet" : "No matching designs"}
               </Text>
-              <Text style={[styles.emptyText, { color: palette.muted }]}>
-                Pick any starter blueprint below or design a custom venue and save it for reuse across future events.
+              <Text style={styles.emptyText}>
+                {savedDesigns.length === 0
+                  ? "Start from a blank floor plan or customize a template to build your reusable library."
+                  : "Try clearing your search or choosing another category."}
               </Text>
+              {savedDesigns.length === 0 ? (
+                <View style={styles.emptyActions}>
+                  <Pressable
+                    onPress={() => setActiveTab("templates")}
+                    style={({ pressed }) => [styles.secondaryBtn, pressed && { opacity: 0.8 }]}
+                  >
+                    <Text style={styles.secondaryBtnText}>Browse templates</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void handleOpenNewBlank()}
+                    style={({ pressed }) => [styles.primaryBtn, pressed && { opacity: 0.85 }]}
+                  >
+                    <Text style={styles.primaryBtnText}>Start blank</Text>
+                  </Pressable>
+                </View>
+              ) : null}
             </View>
           ) : (
-            <View style={styles.cardList}>
+            <View style={styles.savedList}>
               {filteredSaved.map((tpl) => {
-                const layoutForSummary = instantiateEventLayoutFromTemplate(tpl, "preview");
-                const summary = summarizeVenueLayout(layoutForSummary);
+                const layoutForPreview = instantiateEventLayoutFromTemplate(tpl, "preview");
+                const summary = summarizeVenueLayout(layoutForPreview);
                 const catLabel =
                   VENUE_CATEGORY_META.find((c) => c.id === tpl.venueCategory)?.label ?? "Custom";
 
                 return (
-                  <View
-                    key={tpl.id}
-                    style={[
-                      styles.designCard,
-                      { backgroundColor: palette.surface, borderColor: palette.line },
-                    ]}
-                  >
-                    <View style={styles.designTop}>
-                      <View style={{ flex: 1, gap: 3 }}>
-                        <View style={styles.designTitleRow}>
-                          <Text style={[styles.designName, { color: palette.text }]} numberOfLines={1}>
+                  <View key={tpl.id} style={styles.savedCard}>
+                    <VenueMiniBlueprint
+                      items={tpl.items}
+                      capacity={summary.totalSeats}
+                      height={122}
+                      onPress={() => {
+                        hapticTick();
+                        setPreviewTarget({
+                          layout: layoutForPreview,
+                          actionLabel: isPickerMode ? "Use this design" : "Open in designer",
+                          onUse: () => handleUseSavedTemplate(tpl),
+                        });
+                      }}
+                    />
+
+                    <View style={styles.savedBody}>
+                      <View style={styles.savedHeaderRow}>
+                        <View style={styles.savedCopy}>
+                          <Text style={styles.savedName} numberOfLines={1}>
                             {tpl.name}
                           </Text>
-                          <View style={styles.categoryBadge}>
-                            <Text style={styles.categoryBadgeText}>{catLabel}</Text>
-                          </View>
+                          <Text style={styles.savedMeta} numberOfLines={1}>
+                            {catLabel} · {summary.totalBookable} bookable · {tpl.items.length} objects
+                          </Text>
                         </View>
-                        <Text style={[styles.designMeta, { color: palette.muted }]}>
-                          {summary.totalBookable} bookable units · {summary.totalSeats} seats ·{" "}
-                          {tpl.items.length} total objects
-                        </Text>
+                        <Pressable
+                          onPress={() => {
+                            hapticTick();
+                            setMenuTarget(tpl);
+                          }}
+                          hitSlop={8}
+                          style={({ pressed }) => [styles.moreBtn, pressed && styles.moreBtnPressed]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`More options for ${tpl.name}`}
+                        >
+                          <Ionicons name="ellipsis-horizontal" size={18} color="rgba(255, 255, 255, 0.72)" />
+                        </Pressable>
                       </View>
-                    </View>
 
-                    <View style={styles.designActions}>
-                      <Pressable
-                        onPress={() => void handleUseSavedTemplate(tpl)}
-                        style={({ pressed }) => [
-                          styles.primaryActionBtn,
-                          pressed && { opacity: 0.85 },
-                        ]}
-                      >
-                        <Ionicons
-                          name={isPickerMode ? "checkmark-circle-outline" : "create-outline"}
-                          size={14}
-                          color="#141108"
-                        />
-                        <Text style={styles.primaryActionText}>
-                          {isPickerMode ? "Import Copy" : "Open Copy"}
-                        </Text>
-                      </Pressable>
-
-                      <Pressable
-                        onPress={() => {
-                          hapticTick();
-                          setPreviewLayout(layoutForSummary);
-                        }}
-                        style={[styles.iconActionBtn, { borderColor: palette.line }]}
-                        accessibilityLabel={`Preview ${tpl.name}`}
-                      >
-                        <Ionicons name="eye-outline" size={15} color={palette.text} />
-                      </Pressable>
-
-                      <Pressable
-                        onPress={() => void handleDuplicate(tpl)}
-                        style={[styles.iconActionBtn, { borderColor: palette.line }]}
-                        accessibilityLabel={`Duplicate ${tpl.name}`}
-                      >
-                        <Ionicons name="copy-outline" size={15} color={palette.text} />
-                      </Pressable>
-
-                      <Pressable
-                        onPress={() => {
-                          hapticTick();
-                          setRenamingTpl(tpl);
-                          setRenameText(tpl.name);
-                        }}
-                        style={[styles.iconActionBtn, { borderColor: palette.line }]}
-                        accessibilityLabel={`Rename ${tpl.name}`}
-                      >
-                        <Ionicons name="pencil-outline" size={15} color={palette.text} />
-                      </Pressable>
-
-                      <Pressable
-                        onPress={() => handleDelete(tpl)}
-                        style={[
-                          styles.iconActionBtn,
-                          { borderColor: "rgba(248, 113, 113, 0.35)" },
-                        ]}
-                        accessibilityLabel={`Delete ${tpl.name}`}
-                      >
-                        <Ionicons name="trash-outline" size={15} color="#FCA5A5" />
-                      </Pressable>
+                      <View style={styles.savedFooter}>
+                        <Pressable
+                          onPress={() => {
+                            hapticTick();
+                            setPreviewTarget({
+                              layout: layoutForPreview,
+                              actionLabel: isPickerMode ? "Use this design" : "Open in designer",
+                              onUse: () => handleUseSavedTemplate(tpl),
+                            });
+                          }}
+                          style={({ pressed }) => [styles.ghostActionBtn, pressed && { opacity: 0.78 }]}
+                        >
+                          <Text style={styles.ghostActionText}>Preview</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => void handleUseSavedTemplate(tpl)}
+                          style={({ pressed }) => [styles.primaryActionBtn, pressed && { opacity: 0.86 }]}
+                        >
+                          <Text style={styles.primaryActionText}>
+                            {isPickerMode ? "Use design" : "Open"}
+                          </Text>
+                        </Pressable>
+                      </View>
                     </View>
                   </View>
                 );
               })}
             </View>
-          )}
-        </View>
-
-        {/* Section 2: Professional Starter Blueprints */}
-        <View style={styles.sectionBlock}>
-          <Text style={[styles.sectionTitle, { color: palette.text }]}>
-            Starter Venue Blueprints ({filteredStarters.length})
-          </Text>
-          <View style={styles.starterGrid}>
-            {filteredStarters.map((meta) => {
-              const sample = createTemplateLayout(meta.id, "preview");
-              const summary = summarizeVenueLayout(sample);
-              return (
+          )
+        ) : (
+          /* Tab 2: Architectural Templates Grid */
+          filteredStarters.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Ionicons name="search-outline" size={24} color="rgba(255, 255, 255, 0.4)" />
+              <Text style={styles.emptyTitle}>No matching templates</Text>
+              <Text style={styles.emptyText}>Try a different venue category or search term.</Text>
+            </View>
+          ) : (
+            <View style={styles.templateGrid}>
+              {filteredStarters.map(({ meta, sample, summary, categoryLabel }) => (
                 <View
                   key={meta.id}
                   style={[
-                    styles.starterCard,
-                    { backgroundColor: palette.surface, borderColor: palette.line },
+                    styles.templateCard,
+                    cardWidth ? { width: cardWidth } : { width: "100%" },
                   ]}
                 >
-                  <View style={styles.starterTop}>
-                    <View style={styles.starterIconWrap}>
-                      <Ionicons name={meta.icon} size={18} color="#F5B82E" />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.starterName, { color: palette.text }]}>
-                        {meta.name}
-                      </Text>
-                      <Text style={[styles.starterSub, { color: palette.muted }]} numberOfLines={2}>
-                        {meta.subtitle}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={[styles.starterStats, { color: palette.muted }]}>
-                    {summary.totalBookable} units · {summary.totalSeats} capacity
-                  </Text>
-                  <View style={styles.starterActions}>
-                    <Pressable
-                      onPress={() => void handleUseStarterBlueprint(meta.id)}
-                      style={({ pressed }) => [
-                        styles.starterUseBtn,
-                        pressed && { opacity: 0.85 },
-                      ]}
-                    >
-                      <Text style={styles.starterUseText}>
-                        {isPickerMode ? "Use Blueprint" : "Customize"}
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => {
-                        hapticTick();
-                        setPreviewLayout(sample);
-                      }}
-                      style={[styles.iconActionBtn, { borderColor: palette.line }]}
-                      accessibilityLabel={`Preview ${meta.name}`}
-                    >
-                      <Ionicons name="eye-outline" size={14} color={palette.text} />
-                    </Pressable>
-                    {user ? (
+                  <VenueMiniBlueprint
+                    items={sample.items}
+                    capacity={summary.totalSeats}
+                    height={102}
+                    onPress={() => {
+                      hapticTick();
+                      setPreviewTarget({
+                        layout: sample,
+                        actionLabel: isPickerMode ? "Use template" : "Customize",
+                        onUse: () => handleUseStarterBlueprint(meta.id),
+                      });
+                    }}
+                  />
+
+                  <View style={styles.templateBody}>
+                    <Text style={styles.templateName} numberOfLines={1}>
+                      {meta.name}
+                    </Text>
+                    <Text style={styles.templateMeta} numberOfLines={1}>
+                      {categoryLabel} · {summary.totalBookable} units
+                    </Text>
+
+                    <View style={styles.templateActions}>
                       <Pressable
-                        onPress={() => void handleSaveStarterToLibrary(meta.id)}
-                        style={[styles.iconActionBtn, { borderColor: palette.line }]}
-                        accessibilityLabel={`Save ${meta.name} to library`}
+                        onPress={() => void handleUseStarterBlueprint(meta.id)}
+                        style={({ pressed }) => [
+                          styles.templateUseBtn,
+                          pressed && { opacity: 0.85 },
+                        ]}
                       >
-                        <Ionicons name="bookmark-outline" size={14} color="#F5B82E" />
+                        <Text style={styles.templateUseText}>
+                          {isPickerMode ? "Use" : "Customize"}
+                        </Text>
                       </Pressable>
-                    ) : null}
+                      {user ? (
+                        <Pressable
+                          onPress={() => void handleSaveStarterToLibrary(meta.id)}
+                          style={({ pressed }) => [
+                            styles.templateSaveBtn,
+                            pressed && { opacity: 0.72 },
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Save ${meta.name} to My Designs`}
+                        >
+                          <Ionicons name="bookmark-outline" size={15} color="rgba(255, 255, 255, 0.72)" />
+                        </Pressable>
+                      ) : null}
+                    </View>
                   </View>
                 </View>
-              );
-            })}
-          </View>
-        </View>
+              ))}
+            </View>
+          )
+        )}
       </ScrollView>
 
-      {/* Interactive 2D/3D Preview Modal */}
+      {/* Interactive 2D/3D Floor Plan Preview Modal */}
       <Modal
-        visible={Boolean(previewLayout)}
+        visible={Boolean(previewTarget)}
         animationType="slide"
         transparent
-        onRequestClose={() => setPreviewLayout(null)}
+        onRequestClose={() => setPreviewTarget(null)}
       >
         <View style={styles.modalOverlay}>
-          <View style={[styles.previewModal, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+          <View style={styles.previewModal}>
             <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, { color: palette.text }]} numberOfLines={1}>
-                {previewLayout?.name ?? "Venue Preview"}
+              <Text style={styles.modalTitle} numberOfLines={1}>
+                {previewTarget?.layout.name ?? "Venue Preview"}
               </Text>
-              <Pressable onPress={() => setPreviewLayout(null)} hitSlop={10}>
-                <Ionicons name="close" size={22} color={palette.text} />
+              <Pressable onPress={() => setPreviewTarget(null)} hitSlop={10}>
+                <Ionicons name="close" size={22} color="rgba(255, 255, 255, 0.78)" />
               </Pressable>
             </View>
-            {previewLayout ? (
-              <VenueMapCanvas
-                layout={previewLayout}
-                mode="select"
-                height={330}
-                showLegend
-              />
+            {previewTarget ? (
+              <>
+                <VenueMapCanvas
+                  layout={previewTarget.layout}
+                  mode="select"
+                  height={330}
+                  showLegend
+                />
+                <Pressable
+                  onPress={() => {
+                    const target = previewTarget;
+                    setPreviewTarget(null);
+                    void target.onUse();
+                  }}
+                  style={({ pressed }) => [styles.modalPrimaryBtn, pressed && { opacity: 0.86 }]}
+                >
+                  <Text style={styles.modalPrimaryText}>{previewTarget.actionLabel}</Text>
+                </Pressable>
+              </>
             ) : null}
           </View>
         </View>
       </Modal>
 
-      {/* Rename Template Modal */}
+      {/* Clean Overflow Menu Sheet for Saved Design */}
+      <Modal
+        visible={Boolean(menuTarget)}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setMenuTarget(null)}
+      >
+        <Pressable style={styles.sheetBackdrop} onPress={() => setMenuTarget(null)}>
+          <Pressable style={styles.sheetCard} onPress={() => {}}>
+            <Text style={styles.sheetTitle} numberOfLines={1}>
+              {menuTarget?.name}
+            </Text>
+
+            <Pressable
+              onPress={() => {
+                if (!menuTarget) return;
+                const tpl = menuTarget;
+                setMenuTarget(null);
+                const layoutForPreview = instantiateEventLayoutFromTemplate(tpl, "preview");
+                setPreviewTarget({
+                  layout: layoutForPreview,
+                  actionLabel: isPickerMode ? "Use this design" : "Open in designer",
+                  onUse: () => handleUseSavedTemplate(tpl),
+                });
+              }}
+              style={({ pressed }) => [styles.sheetRow, pressed && styles.sheetRowPressed]}
+            >
+              <Ionicons name="eye-outline" size={19} color="rgba(255, 255, 255, 0.8)" />
+              <Text style={styles.sheetRowText}>Preview 2D / 3D</Text>
+            </Pressable>
+
+            <View style={styles.sheetDivider} />
+
+            <Pressable
+              onPress={() => {
+                if (!menuTarget) return;
+                const tpl = menuTarget;
+                setMenuTarget(null);
+                void handleDuplicate(tpl);
+              }}
+              style={({ pressed }) => [styles.sheetRow, pressed && styles.sheetRowPressed]}
+            >
+              <Ionicons name="copy-outline" size={19} color="rgba(255, 255, 255, 0.8)" />
+              <Text style={styles.sheetRowText}>Duplicate</Text>
+            </Pressable>
+
+            <View style={styles.sheetDivider} />
+
+            <Pressable
+              onPress={() => {
+                if (!menuTarget) return;
+                const tpl = menuTarget;
+                setMenuTarget(null);
+                setRenamingTpl(tpl);
+                setRenameText(tpl.name);
+              }}
+              style={({ pressed }) => [styles.sheetRow, pressed && styles.sheetRowPressed]}
+            >
+              <Ionicons name="pencil-outline" size={19} color="rgba(255, 255, 255, 0.8)" />
+              <Text style={styles.sheetRowText}>Rename</Text>
+            </Pressable>
+
+            <View style={styles.sheetDivider} />
+
+            <Pressable
+              onPress={() => {
+                if (!menuTarget) return;
+                const tpl = menuTarget;
+                setMenuTarget(null);
+                handleDelete(tpl);
+              }}
+              style={({ pressed }) => [styles.sheetRow, pressed && styles.sheetRowPressed]}
+            >
+              <Ionicons name="trash-outline" size={19} color="#F87171" />
+              <Text style={[styles.sheetRowText, { color: "#F87171" }]}>Delete</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Rename Modal */}
       <Modal
         visible={Boolean(renamingTpl)}
         animationType="fade"
@@ -551,30 +784,28 @@ export default function VenueDesignsScreen() {
         onRequestClose={() => setRenamingTpl(null)}
       >
         <View style={styles.modalOverlay}>
-          <View style={[styles.renameModal, { backgroundColor: palette.surface, borderColor: palette.line }]}>
-            <Text style={[styles.modalTitle, { color: palette.text }]}>Rename Venue Design</Text>
+          <View style={styles.renameModal}>
+            <Text style={styles.modalTitle}>Rename design</Text>
             <TextInput
               value={renameText}
               onChangeText={setRenameText}
-              placeholder="Enter venue design name"
-              placeholderTextColor={palette.muted}
+              placeholder="Venue design name"
+              placeholderTextColor="rgba(255, 255, 255, 0.36)"
               autoFocus
-              style={[styles.renameInput, { color: palette.text, borderColor: palette.line }]}
+              style={styles.renameInput}
             />
             <View style={styles.renameActions}>
               <Pressable
                 onPress={() => setRenamingTpl(null)}
-                style={[styles.renameCancelBtn, { borderColor: palette.line }]}
+                style={styles.renameCancelBtn}
               >
-                <Text style={{ color: palette.text, fontFamily: "Inter_600SemiBold", fontSize: 13 }}>
-                  Cancel
-                </Text>
+                <Text style={styles.renameCancelText}>Cancel</Text>
               </Pressable>
               <Pressable
                 onPress={() => void handleConfirmRename()}
                 style={styles.primaryActionBtn}
               >
-                <Text style={styles.primaryActionText}>Save Name</Text>
+                <Text style={styles.primaryActionText}>Save</Text>
               </Pressable>
             </View>
           </View>
@@ -585,21 +816,21 @@ export default function VenueDesignsScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 12, gap: 16 },
+  root: { flex: 1, backgroundColor: "#0A0A0D" },
+  content: { paddingHorizontal: 16, paddingTop: 10, gap: 14 },
   newBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
     paddingHorizontal: 12,
     height: 32,
-    borderRadius: 999,
+    borderRadius: 10,
     backgroundColor: "#F5B82E",
   },
   newBtnText: {
     color: "#141108",
-    fontSize: 12.5,
-    fontFamily: "Inter_700Bold",
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
   },
   noticeBanner: {
     flexDirection: "row",
@@ -608,220 +839,347 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: 12,
-    backgroundColor: "rgba(34, 197, 94, 0.14)",
-    borderWidth: 1,
-    borderColor: "rgba(34, 197, 94, 0.35)",
+    backgroundColor: "rgba(34, 197, 94, 0.12)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(34, 197, 94, 0.32)",
   },
   noticeText: {
     color: "#BBF7D0",
-    fontSize: 12.5,
-    fontFamily: "Inter_600SemiBold",
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
     flex: 1,
   },
-  infoCard: {
+  segmentTrack: {
     flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 10,
-    padding: 12,
-    borderRadius: 14,
-    borderWidth: 1,
+    backgroundColor: "#141418",
+    borderRadius: 12,
+    padding: 3,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.07)",
   },
-  infoCopy: {
+  segmentBtn: {
     flex: 1,
-    fontSize: 12,
-    lineHeight: 17,
-    fontFamily: "Inter_400Regular",
+    minHeight: 36,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 10,
+  },
+  segmentBtnActive: {
+    backgroundColor: "#23232B",
+  },
+  segmentText: {
+    color: "rgba(255, 255, 255, 0.5)",
+    fontSize: 13.5,
+    fontFamily: "Inter_500Medium",
+  },
+  segmentTextActive: {
+    color: "#FFFFFF",
+    fontFamily: "Inter_600SemiBold",
   },
   searchBox: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     paddingHorizontal: 12,
-    height: 44,
-    borderRadius: 14,
-    borderWidth: 1,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.07)",
   },
   searchInput: {
     flex: 1,
+    color: "#FFFFFF",
     fontSize: 14,
-    fontFamily: "Inter_500Medium",
+    fontFamily: "Inter_400Regular",
   },
   chipRow: {
     gap: 8,
-    paddingVertical: 2,
+    paddingVertical: 1,
   },
   catChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 12,
-    height: 34,
-    borderRadius: 999,
-    borderWidth: 1,
+    paddingHorizontal: 13,
+    height: 32,
+    borderRadius: 9,
+    justifyContent: "center",
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.07)",
+  },
+  catChipActive: {
+    backgroundColor: "#FFFFFF",
+    borderColor: "#FFFFFF",
   },
   catChipText: {
-    fontSize: 12,
+    color: "rgba(255, 255, 255, 0.66)",
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
+  },
+  catChipTextActive: {
+    color: "#0A0A0D",
     fontFamily: "Inter_600SemiBold",
   },
-  sectionBlock: { gap: 10 },
-  sectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+  blueprintWrap: {
+    width: "100%",
+    backgroundColor: "#0E0F14",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255, 255, 255, 0.06)",
+    position: "relative",
+    overflow: "hidden",
+    padding: 10,
   },
-  sectionTitle: {
-    fontSize: 15,
-    fontFamily: "Inter_700Bold",
+  blueprintStageArea: {
+    flex: 1,
+    position: "relative",
+  },
+  blueprintGridV1: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    left: "33.3%",
+    width: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
+  },
+  blueprintGridV2: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    left: "66.6%",
+    width: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
+  },
+  blueprintGridH1: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: "33.3%",
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
+  },
+  blueprintGridH2: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: "66.6%",
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
+  },
+  blueprintBadge: {
+    position: "absolute",
+    right: 8,
+    bottom: 7,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 6,
+    backgroundColor: "rgba(10, 10, 13, 0.82)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.1)",
+  },
+  blueprintBadgeText: {
+    color: "rgba(255, 255, 255, 0.78)",
+    fontSize: 10.5,
+    fontFamily: "Inter_500Medium",
+    fontVariant: ["tabular-nums"],
   },
   emptyBox: {
-    padding: 20,
+    paddingVertical: 32,
+    paddingHorizontal: 22,
     borderRadius: 16,
-    borderWidth: 1,
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.07)",
     alignItems: "center",
-    gap: 6,
+    gap: 8,
   },
   emptyTitle: {
-    fontSize: 14,
-    fontFamily: "Inter_700Bold",
+    color: "#FFFFFF",
+    fontSize: 15.5,
+    fontFamily: "Inter_600SemiBold",
   },
   emptyText: {
-    fontSize: 12.5,
-    lineHeight: 18,
+    color: "rgba(255, 255, 255, 0.5)",
+    fontSize: 13,
+    lineHeight: 19,
     textAlign: "center",
     fontFamily: "Inter_400Regular",
   },
-  cardList: { gap: 10 },
-  designCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 13,
+  emptyActions: {
+    flexDirection: "row",
     gap: 10,
+    marginTop: 8,
   },
-  designTop: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
+  secondaryBtn: {
+    paddingHorizontal: 16,
+    height: 38,
+    borderRadius: 10,
+    justifyContent: "center",
+    backgroundColor: "#1E1E26",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.1)",
   },
-  designTitleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  designName: {
-    fontSize: 15,
-    fontFamily: "Inter_700Bold",
-    flexShrink: 1,
-  },
-  categoryBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
-  },
-  categoryBadgeText: {
-    color: "#F5B82E",
-    fontSize: 10.5,
-    fontFamily: "Inter_700Bold",
-  },
-  designMeta: {
-    fontSize: 12,
+  secondaryBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
     fontFamily: "Inter_500Medium",
   },
-  designActions: {
+  primaryBtn: {
+    paddingHorizontal: 16,
+    height: 38,
+    borderRadius: 10,
+    justifyContent: "center",
+    backgroundColor: "#F5B82E",
+  },
+  primaryBtnText: {
+    color: "#141108",
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  savedList: { gap: 12 },
+  savedCard: {
+    borderRadius: 16,
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+    overflow: "hidden",
+  },
+  savedBody: {
+    padding: 13,
+    gap: 11,
+  },
+  savedHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  savedCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  savedName: {
+    color: "#FFFFFF",
+    fontSize: 15.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  savedMeta: {
+    color: "rgba(255, 255, 255, 0.48)",
+    fontSize: 12.5,
+    fontFamily: "Inter_400Regular",
+  },
+  moreBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+  },
+  moreBtnPressed: {
+    backgroundColor: "rgba(255, 255, 255, 0.1)",
+  },
+  savedFooter: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
   },
-  primaryActionBtn: {
-    flexDirection: "row",
+  ghostActionBtn: {
+    flex: 1,
+    height: 38,
+    borderRadius: 10,
     alignItems: "center",
-    gap: 6,
+    justifyContent: "center",
+    backgroundColor: "#1D1D24",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.09)",
+  },
+  ghostActionText: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontFamily: "Inter_500Medium",
+  },
+  primaryActionBtn: {
+    flex: 1,
+    height: 38,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
     paddingHorizontal: 14,
-    height: 36,
-    borderRadius: 999,
     backgroundColor: "#F5B82E",
   },
   primaryActionText: {
     color: "#141108",
-    fontSize: 12.5,
-    fontFamily: "Inter_700Bold",
-  },
-  iconActionBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  starterGrid: {
-    gap: 10,
-  },
-  starterCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 13,
-    gap: 8,
-  },
-  starterTop: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  starterIconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  starterName: {
-    fontSize: 14,
-    fontFamily: "Inter_700Bold",
-  },
-  starterSub: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontFamily: "Inter_400Regular",
-  },
-  starterStats: {
-    fontSize: 11.5,
+    fontSize: 13.5,
     fontFamily: "Inter_600SemiBold",
   },
-  starterActions: {
+  templateGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+  },
+  templateCard: {
+    borderRadius: 14,
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+    overflow: "hidden",
+  },
+  templateBody: {
+    padding: 11,
+    gap: 4,
+  },
+  templateName: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+  },
+  templateMeta: {
+    color: "rgba(255, 255, 255, 0.46)",
+    fontSize: 11.5,
+    fontFamily: "Inter_400Regular",
+    marginBottom: 6,
+  },
+  templateActions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 7,
   },
-  starterUseBtn: {
-    paddingHorizontal: 14,
+  templateUseBtn: {
+    flex: 1,
     height: 34,
-    borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.45)",
+    borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
+    backgroundColor: "#1F1F27",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.1)",
   },
-  starterUseText: {
-    color: "#F5B82E",
+  templateUseText: {
+    color: "#FFFFFF",
     fontSize: 12.5,
-    fontFamily: "Inter_700Bold",
+    fontFamily: "Inter_600SemiBold",
+  },
+  templateSaveBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#1A1A21",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.08)",
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.72)",
-    alignItems: "center",
+    backgroundColor: "rgba(0, 0, 0, 0.72)",
     justifyContent: "center",
-    padding: 18,
+    padding: 16,
   },
   previewModal: {
-    width: "100%",
-    maxWidth: 540,
-    borderRadius: 20,
-    borderWidth: 1,
+    borderRadius: 18,
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.1)",
     padding: 14,
     gap: 12,
   },
@@ -832,23 +1190,81 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   modalTitle: {
-    fontSize: 15.5,
-    fontFamily: "Inter_700Bold",
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontFamily: "Inter_600SemiBold",
     flex: 1,
   },
-  renameModal: {
-    width: "100%",
-    maxWidth: 400,
+  modalPrimaryBtn: {
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: "#F5B82E",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalPrimaryText: {
+    color: "#141108",
+    fontSize: 14.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.65)",
+    justifyContent: "flex-end",
+    padding: 16,
+  },
+  sheetCard: {
     borderRadius: 18,
-    borderWidth: 1,
+    backgroundColor: "#16161C",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.1)",
+    overflow: "hidden",
+    paddingTop: 14,
+    paddingBottom: 6,
+  },
+  sheetTitle: {
+    color: "rgba(255, 255, 255, 0.52)",
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+  },
+  sheetRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 16,
+    minHeight: 48,
+  },
+  sheetRowPressed: {
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+  },
+  sheetRowText: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontFamily: "Inter_500Medium",
+  },
+  sheetDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    marginLeft: 47,
+  },
+  renameModal: {
+    borderRadius: 16,
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.1)",
     padding: 16,
     gap: 12,
   },
   renameInput: {
-    height: 44,
-    borderRadius: 12,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+    backgroundColor: "#0E0E12",
+    color: "#FFFFFF",
+    borderRadius: 10,
     paddingHorizontal: 12,
+    height: 44,
     fontSize: 14.5,
     fontFamily: "Inter_500Medium",
   },
@@ -856,13 +1272,20 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "flex-end",
     gap: 10,
+    marginTop: 2,
   },
   renameCancelBtn: {
-    paddingHorizontal: 14,
-    height: 36,
-    borderRadius: 999,
-    borderWidth: 1,
+    flex: 1,
+    height: 38,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.12)",
     alignItems: "center",
     justifyContent: "center",
+  },
+  renameCancelText: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontFamily: "Inter_500Medium",
   },
 });

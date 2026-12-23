@@ -46,6 +46,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
   const [popup, setPopup] = useState<PopupNotification | null>(null);
 
   const requestId = useRef(0);
+  const inFlightRef = useRef(false);
   const knownIdsRef = useRef<Set<string>>(new Set());
   const initializedRef = useRef(false);
   const popupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -59,8 +60,9 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
   }, []);
 
   const refresh = useCallback(async () => {
-    const revision = ++requestId.current;
     if (!enabled) {
+      ++requestId.current;
+      inFlightRef.current = false;
       setNotifications([]);
       setUnreadCount(0);
       setError(null);
@@ -68,6 +70,9 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       knownIdsRef.current = new Set();
       return;
     }
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    const revision = ++requestId.current;
     try {
       setError(null);
       const list = await fetchNotifications({ page: 1, limit: 50 });
@@ -91,6 +96,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     } catch (e) {
       if (revision === requestId.current) setError(e instanceof Error ? e.message : "Could not load notifications.");
     } finally {
+      inFlightRef.current = false;
       if (revision === requestId.current) setIsLoading(false);
     }
   }, [enabled, showPopup, user?.id]);
@@ -108,10 +114,14 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
   useEffect(() => {
     if (!enabled) return;
     const id = setInterval(() => {
-      void refresh();
+      if (AppState.currentState === "active") {
+        void refresh();
+      }
     }, POLL_INTERVAL_MS);
     const unsubPush = subscribeForegroundPush(() => {
-      void refresh();
+      if (AppState.currentState === "active") {
+        void refresh();
+      }
     });
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "active") void refresh();

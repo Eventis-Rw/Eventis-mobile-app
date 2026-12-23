@@ -172,7 +172,11 @@ function ConversationRow({
             <MembershipBadge type={profile.accountType} size="sm" iconOnly />
           </View>
           {lastMessage ? (
-            <Text style={[styles.chatTime, { color: unread ? colors.primary : colors.mutedForeground }, unread && styles.chatTimeUnread]}>
+            <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.2}
+              style={[styles.chatTime, { color: unread ? colors.primary : colors.mutedForeground }, unread && styles.chatTimeUnread]}
+            >
               {formatInboxTime(lastMessage.sentAt)}
             </Text>
           ) : null}
@@ -186,7 +190,7 @@ function ConversationRow({
           </Text>
           {unread ? (
             <View style={[styles.unreadBadge, { backgroundColor: colors.primary }]}>
-              <Text style={styles.unreadText}>{unreadCount > 9 ? "9+" : unreadCount}</Text>
+              <Text style={styles.unreadText}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
             </View>
           ) : null}
         </View>
@@ -217,7 +221,15 @@ const styles = StyleSheet.create({
   onlineDot: { position: "absolute", right: 1, bottom: 1, width: 14, height: 14, borderRadius: 7, borderWidth: 2 },
   chatTopRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   chatName: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 5 },
-  chatTime: { fontSize: 12, fontFamily: "Inter_500Medium" },
+  chatTime: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: "Inter_500Medium",
+    flexShrink: 0,
+    textAlign: "right",
+    fontVariant: ["tabular-nums"],
+    includeFontPadding: false,
+  },
   chatTimeUnread: { fontFamily: "Inter_700Bold" },
   chatBottomRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 },
   chatPreview: { flex: 1, fontSize: 14, fontFamily: "Inter_400Regular" },

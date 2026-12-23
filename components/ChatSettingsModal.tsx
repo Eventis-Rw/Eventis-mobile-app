@@ -1,6 +1,6 @@
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
-import * as Haptics from "expo-haptics";
+import * as Haptics from "@/utils/haptics";
 import * as ImagePicker from "expo-image-picker";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { type ComponentRef, useEffect, useRef, useState } from "react";
@@ -279,8 +279,8 @@ export function ChatSettingsModal({
           <BlurView
             intensity={26}
             blurTarget={blurTarget}
-            blurMethod="dimezisBlurView"
-            blurReductionFactor={3}
+            blurMethod="dimezisBlurViewSdk31Plus"
+            blurReductionFactor={4}
             tint="dark"
             style={StyleSheet.absoluteFill}
             pointerEvents="none"

@@ -36,6 +36,7 @@ import { FIND_LOVE_ENABLED } from "@/services/findLoveService";
 import { useDevicePush } from "@/hooks/useDevicePush";
 import { useLocationEventNotifications } from "@/hooks/useLocationEventNotifications";
 import { useColors } from "@/hooks/useColors";
+import { loadHapticsEnabled } from "@/utils/haptics";
 
 SplashScreen.preventAutoHideAsync();
 
@@ -58,6 +59,9 @@ function ThemedStatusBar() {
 
 function RootLayoutNav() {
   const { user, isAuthenticated, isLoading } = useAuth();
+  useEffect(() => {
+    void loadHapticsEnabled();
+  }, []);
   useDevicePush(isAuthenticated && !user?.isDemo ? user?.id : undefined);
   useLocationEventNotifications(isAuthenticated && !user?.isDemo);
   const segments = useSegments();
