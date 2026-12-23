@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Asset } from "expo-asset";
-import * as Haptics from "expo-haptics";
+import * as Haptics from "@/utils/haptics";
 import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
 import React, { type ComponentRef, useEffect, useMemo, useRef, useState } from "react";

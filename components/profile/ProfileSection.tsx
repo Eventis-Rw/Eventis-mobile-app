@@ -22,7 +22,7 @@ export function ProfileSection({ title, actionLabel, onAction, children }: Profi
   return (
     <View style={styles.section}>
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>{title.toUpperCase()}</Text>
+        <Text style={styles.sectionTitle}>{title}</Text>
         {actionLabel && onAction ? (
           <Pressable
             onPress={onAction}
@@ -85,17 +85,17 @@ export function ProfileNavRow({ icon, label, sublabel, onPress }: ProfileNavRowP
   return (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => [styles.navRow, { opacity: pressed ? 0.72 : 1 }]}
+      style={({ pressed }) => [styles.navRow, pressed && styles.navRowPressed]}
       accessibilityRole="button"
       accessibilityLabel={label}
     >
       <View style={styles.navIcon}>
         {icon === "bookmark" || icon === "bookmark-outline" ? (
-          <EventisSaveIcon saved={icon === "bookmark"} size={18} color="#F5B82E" />
+          <EventisSaveIcon saved={icon === "bookmark"} size={19} color="rgba(255, 255, 255, 0.78)" />
         ) : icon === "share-social" || icon === "share-social-outline" ? (
-          <EventisShareIcon size={18} color="#F5B82E" />
+          <EventisShareIcon size={19} color="rgba(255, 255, 255, 0.78)" />
         ) : (
-          <Ionicons name={icon} size={18} color="#F5B82E" />
+          <Ionicons name={icon} size={20} color="rgba(255, 255, 255, 0.78)" />
         )}
       </View>
       <View style={styles.navCopy}>
@@ -106,7 +106,7 @@ export function ProfileNavRow({ icon, label, sublabel, onPress }: ProfileNavRowP
           </Text>
         ) : null}
       </View>
-      <Ionicons name="chevron-forward" size={16} color="rgba(255, 255, 255, 0.36)" />
+      <Ionicons name="chevron-forward" size={16} color="rgba(255, 255, 255, 0.3)" />
     </Pressable>
   );
 }
@@ -231,23 +231,22 @@ export function InlineError({ message }: { message: string }) {
 }
 
 const styles = StyleSheet.create({
-  section: { gap: 11 },
+  section: { gap: 8 },
   sectionHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 2,
+    paddingHorizontal: 4,
   },
   sectionTitle: {
     color: "rgba(255, 255, 255, 0.48)",
-    fontSize: 11.5,
-    letterSpacing: 1,
-    fontFamily: "Inter_600SemiBold",
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
   },
   sectionAction: {
     color: "#F5B82E",
     fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
+    fontFamily: "Inter_500Medium",
   },
   statGrid: { flexDirection: "row", gap: 10 },
   statCell: { flex: 1 },
@@ -256,16 +255,15 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     paddingHorizontal: 8,
     gap: 5,
-    borderRadius: 20,
-    backgroundColor: "#151519",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.08)",
+    borderRadius: 16,
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.07)",
   },
   statIconBadge: {
-    width: 32,
-    height: 32,
-    borderRadius: 11,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    width: 28,
+    height: 28,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 2,
@@ -277,102 +275,100 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   statLabel: {
-    color: "rgba(255, 255, 255, 0.56)",
+    color: "rgba(255, 255, 255, 0.52)",
     fontSize: 12,
-    fontFamily: "Inter_500Medium",
+    fontFamily: "Inter_400Regular",
   },
   card: {
-    paddingHorizontal: 14,
-    paddingVertical: 4,
-    borderRadius: 22,
-    backgroundColor: "#151519",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.08)",
+    borderRadius: 16,
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.07)",
+    overflow: "hidden",
   },
   divider: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    marginLeft: 54,
   },
   navRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    paddingVertical: 13,
+    minHeight: 52,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  navRowPressed: {
+    backgroundColor: "rgba(255, 255, 255, 0.045)",
   },
   navIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 13,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.2)",
+    width: 28,
+    height: 28,
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
   navCopy: { flex: 1, minWidth: 0 },
   navLabel: {
     color: "#FFFFFF",
-    fontSize: 14.5,
-    fontFamily: "Inter_600SemiBold",
+    fontSize: 15,
+    fontFamily: "Inter_500Medium",
   },
   navSublabel: {
-    color: "rgba(255, 255, 255, 0.52)",
+    color: "rgba(255, 255, 255, 0.46)",
     fontSize: 12.5,
     fontFamily: "Inter_400Regular",
     marginTop: 1.5,
   },
   state: {
     alignItems: "center",
-    paddingVertical: 30,
+    paddingVertical: 28,
     paddingHorizontal: 22,
     gap: 8,
-    borderRadius: 22,
-    backgroundColor: "#151519",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.08)",
+    borderRadius: 16,
+    backgroundColor: "#141418",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.07)",
   },
   stateIconRing: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 4,
   },
   stateIconRingGold: {
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.24)",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
   },
   stateIconRingError: {
     backgroundColor: "rgba(239, 68, 68, 0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(239, 68, 68, 0.24)",
   },
   stateTitle: {
     color: "#FFFFFF",
-    fontSize: 16,
-    fontFamily: "Inter_700Bold",
+    fontSize: 15.5,
+    fontFamily: "Inter_600SemiBold",
     textAlign: "center",
   },
   stateText: {
-    color: "rgba(255, 255, 255, 0.58)",
+    color: "rgba(255, 255, 255, 0.52)",
     fontSize: 13.5,
     lineHeight: 19,
     fontFamily: "Inter_400Regular",
     textAlign: "center",
   },
   stateBtn: {
-    marginTop: 10,
-    paddingHorizontal: 22,
-    paddingVertical: 11,
-    borderRadius: 999,
+    marginTop: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 12,
     backgroundColor: "#F5B82E",
   },
   stateBtnText: {
     color: "#141108",
     fontSize: 14,
-    fontFamily: "Inter_700Bold",
+    fontFamily: "Inter_600SemiBold",
   },
   chips: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
   chip: {

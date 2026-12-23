@@ -85,10 +85,10 @@ export const ChatBlurBackdrop = React.memo(function ChatBlurBackdrop({
         />
       ) : Platform.OS === "android" && targetRef ? (
         <BlurView
-          intensity={Math.min(intensity, 72)}
+          intensity={Math.min(intensity, 88)}
           blurTarget={targetRef}
-          blurMethod="dimezisBlurView"
-          blurReductionFactor={2.5}
+          blurMethod="dimezisBlurViewSdk31Plus"
+          blurReductionFactor={4.0}
           tint={isLight ? "light" : "dark"}
           style={StyleSheet.absoluteFill}
         />

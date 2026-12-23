@@ -3,7 +3,7 @@ import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
 import type { fetchHomeEventPage } from "@/services/eventApi";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Haptics from "expo-haptics";
+import * as Haptics from "@/utils/haptics";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,

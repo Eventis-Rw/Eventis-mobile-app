@@ -852,8 +852,8 @@ export default function LoveProfileDetailScreen() {
           <BlurView
             intensity={68}
             blurTarget={scrollBlurTarget}
-            blurMethod="dimezisBlurView"
-            blurReductionFactor={2.5}
+            blurMethod="dimezisBlurViewSdk31Plus"
+            blurReductionFactor={4.0}
             tint="dark"
             style={StyleSheet.absoluteFill}
           />
@@ -1028,8 +1028,8 @@ export default function LoveProfileDetailScreen() {
                   <BlurView
                     intensity={72}
                     blurTarget={scrollBlurTarget}
-                    blurMethod="dimezisBlurView"
-                    blurReductionFactor={2.5}
+                    blurMethod="dimezisBlurViewSdk31Plus"
+                    blurReductionFactor={4.0}
                     tint="dark"
                     style={StyleSheet.absoluteFill}
                   />

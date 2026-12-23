@@ -307,7 +307,7 @@ export default function ChatScreen() {
   };
 
   const totalUnread = useMemo(
-    () => chat.conversations.reduce((acc, curr) => acc + (curr.unreadCount || 0), 0),
+    () => chat.conversations.filter((curr) => (curr.unreadCount || 0) > 0).length,
     [chat.conversations],
   );
   const totalGroups = useMemo(
@@ -446,7 +446,7 @@ export default function ChatScreen() {
                 {totalUnread > 0 ? (
                   <View style={[styles.unreadCountBadge, { backgroundColor: colors.primary }]}>
                     <Text style={[styles.unreadCountBadgeText, { color: colors.primaryForeground }]}>
-                      {totalUnread > 9 ? "9+" : totalUnread}
+                      {totalUnread > 99 ? "99+" : totalUnread}
                     </Text>
                   </View>
                 ) : null}
@@ -541,7 +541,7 @@ export default function ChatScreen() {
             {(
               [
                 { key: "all", label: "All" },
-                { key: "unread", label: totalUnread > 0 ? `Unread (${totalUnread > 9 ? "9+" : totalUnread})` : "Unread" },
+                { key: "unread", label: totalUnread > 0 ? `Unread (${totalUnread > 99 ? "99+" : totalUnread})` : "Unread" },
                 { key: "groups", label: totalGroups > 0 ? `Groups (${totalGroups})` : "Groups" },
               ] as const
             ).map((tab) => {
@@ -841,6 +841,7 @@ export default function ChatScreen() {
         {/* Large Floating '+' New Chat / Group Button */}
         <Pressable
           onPress={() => setActionSheetOpen(true)}
+          hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="New chat or group"
           style={({ pressed }) => [
@@ -2017,8 +2018,8 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.36,
     shadowRadius: 12,
-    elevation: 10,
-    zIndex: 20,
+    elevation: 20,
+    zIndex: 30,
   },
   modalOverlay: {
     flex: 1,

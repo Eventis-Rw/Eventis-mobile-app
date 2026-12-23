@@ -117,3 +117,50 @@ test("paid organisers resume profile setup instead of starting another applicati
   assert.equal(getOrganiserDestination({ organiserApplication: { status: "PENDING_PAYMENT", manualPaymentId: "payment" } }, true), "/organiser/payments");
   assert.equal(getOrganiserDestination(null, true), "/organiser/application");
 });
+
+test("organiser application normalizer handles casing and envelope shapes", async () => {
+  const appService = load("services/organiserApplicationService.ts", {
+    "@/utils/apiClient": {
+      api: {
+        get: async () => ({
+          application: {
+            id: "app_1",
+            status: " approved ",
+            name: "Kigali Live",
+            description: "Live music events",
+            activities: "Concerts",
+            location: "Kigali",
+            website: null,
+            manualPaymentId: "pay_1",
+            submittedAt: "2026-12-23T00:00:00.000Z",
+            rejectionReason: null,
+          },
+        }),
+        post: async () => ({
+          id: "app_2",
+          status: "in_review",
+          name: "Kigali Arts",
+          description: "Art exhibitions",
+          activities: "Exhibitions",
+          location: "Kigali",
+        }),
+      },
+    },
+  });
+
+  const mine = await appService.getMyOrganiserApplication();
+  assert.equal(mine?.id, "app_1");
+  assert.equal(mine?.status, "APPROVED");
+
+  const created = await appService.createOrganiserApplication({
+    name: "Kigali Arts",
+    description: "Art exhibitions",
+    activities: "Exhibitions",
+    location: "Kigali",
+  });
+  assert.equal(created.id, "app_2");
+  assert.equal(created.status, "IN_REVIEW");
+
+  assert.equal(appService.normalizeOrganiserApplication({ application: null }), null);
+  assert.equal(appService.normalizeOrganiserApplication({ id: "bad", status: "UNKNOWN" }), null);
+});

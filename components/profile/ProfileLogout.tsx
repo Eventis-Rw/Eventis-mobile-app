@@ -44,7 +44,7 @@ export function ProfileLogout() {
 
   return (
     <View>
-      <SettingsGroup title="Account" footer={error ?? undefined} footerTone="error">
+      <SettingsGroup footer={error ?? undefined} footerTone="error">
         <SettingsRow icon="log-out-outline" label="Log out" destructive busy={busy}
           onPress={busy ? undefined : () => setConfirming(true)} />
       </SettingsGroup>

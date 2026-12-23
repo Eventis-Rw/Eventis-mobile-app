@@ -32,7 +32,7 @@ export const API_BASE = getApiBase();
  * this short means a genuinely unreachable server (e.g. mid-restart) is
  * detected and retried quickly instead of silently sitting on a loading
  * screen for a long time before the first retry even has a chance to run. */
-const REQUEST_TIMEOUT_MS = 8_000;
+const REQUEST_TIMEOUT_MS = 12_000;
 /** Uploads can be several MiB, so give media transfers more time. */
 const UPLOAD_TIMEOUT_MS = 90_000;
 /** Sending an OTP/code involves a synchronous, retried email-provider call server-side; give it room. */
@@ -342,15 +342,19 @@ async function fetchWithToken(
       signal: controller.signal,
     });
   } catch (error) {
-    if (__DEV__) {
+    const isCanceled =
+      error instanceof Error &&
+      (error.name === "AbortError" ||
+        /fetch request has been canceled|aborted/i.test(error.message));
+    if (__DEV__ && !isCanceled) {
       // Dev only: shows in the Metro terminal which call failed and why.
       console.warn(`[api] ${options.method ?? "GET"} ${API_BASE}${path} failed:`, error instanceof Error ? `${error.name}: ${error.message}` : error);
     }
-    if (retries > 0 && isNetworkFailure(error)) {
+    if (retries > 0 && (isNetworkFailure(error) || isCanceled)) {
       await delay(NETWORK_RETRY_DELAY_MS);
       return fetchWithToken(path, options, token, timeoutMs, retries - 1);
     }
-    if (error instanceof Error && error.name === "AbortError") {
+    if (isCanceled) {
       throw new Error("The server took too long to respond. Please try again.");
     }
     throw new Error("Can't reach the server. Check your internet connection and try again.");

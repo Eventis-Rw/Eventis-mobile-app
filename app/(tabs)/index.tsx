@@ -74,7 +74,7 @@ export default function HomeScreen() {
   const isDark = scheme === "dark";
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
-  const { user, isRestoringOrganiser } = useAuth();
+  const { user, isRestoringOrganiser, refreshOrganiserSubscription } = useAuth();
   const [headerAvatarFailed, setHeaderAvatarFailed] = useState(false);
   const headerAvatarUri = user?.avatarUrl || user?.organisation?.logoUrl;
 
@@ -309,13 +309,17 @@ export default function HomeScreen() {
     setRefreshing(true);
     let succeeded = false;
     try {
-      await Promise.all([refreshEvents(), user ? refreshStories() : Promise.resolve()]);
+      await Promise.all([
+        refreshEvents(),
+        user ? refreshStories() : Promise.resolve(),
+        user ? refreshOrganiserSubscription().catch(() => {}) : Promise.resolve(),
+      ]);
       succeeded = true;
     } finally {
       setRefreshing(false);
       if (succeeded) hapticRefreshDone();
     }
-  }, [refreshEvents, refreshStories, showChrome, user]);
+  }, [refreshEvents, refreshOrganiserSubscription, refreshStories, showChrome, user]);
 
   const handleLoadNewFeeds = useCallback(async () => {
     hapticRefreshStart();
@@ -332,8 +336,12 @@ export default function HomeScreen() {
         { pages: [cachedFreshPage], pageParams: [1] },
       );
     }
-    await Promise.all([refreshEvents(), user ? refreshStories() : Promise.resolve()]);
-  }, [queryClient, queryKey, refreshEvents, refreshStories, showChrome, user]);
+    await Promise.all([
+      refreshEvents(),
+      user ? refreshStories() : Promise.resolve(),
+      user ? refreshOrganiserSubscription().catch(() => {}) : Promise.resolve(),
+    ]);
+  }, [queryClient, queryKey, refreshEvents, refreshOrganiserSubscription, refreshStories, showChrome, user]);
 
   const handleFeedScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -472,11 +480,10 @@ export default function HomeScreen() {
     if (!showSkeletons && !currentEvents.length && selectedCategory === "All") {
       return (
         <StateMessage
-          icon="calendar-clear-outline"
-          title="No events yet"
-          text="New events will show up here as soon as they're published."
-          actionLabel="Refresh"
-          onAction={refreshEvents}
+          icon="sparkles-outline"
+          title="Great experiences are on the way"
+          text="No live events just yet — exciting concerts, hangouts, and moments are being curated for you. Check back soon!"
+          accent
         />
       );
     }
@@ -534,12 +541,13 @@ export default function HomeScreen() {
           </View>
         ) : !filtered.length ? (
           <StateMessage
-            icon="search-outline"
-            title={`No ${selectedCategory} events`}
-            text="Try another category or browse everything."
-            actionLabel="Show all events"
+            icon="sparkles-outline"
+            title={`No ${selectedCategory} events just yet`}
+            text={`Nothing in ${selectedCategory} right now — explore another vibe or browse all upcoming events.`}
+            actionLabel="Explore all events"
             onAction={() => selectCategory("All")}
             compact
+            accent
           />
         ) : null}
       </>
@@ -1025,29 +1033,47 @@ function StateMessage({
   actionLabel,
   onAction,
   compact = false,
+  accent = false,
 }: {
   icon: React.ComponentProps<typeof Ionicons>["name"];
   title: string;
   text: string;
-  actionLabel: string;
-  onAction: () => void;
+  actionLabel?: string;
+  onAction?: () => void;
   compact?: boolean;
+  accent?: boolean;
 }) {
   const colors = useColors();
   return (
     <View style={[styles.state, compact && styles.stateCompact]}>
-      <Ionicons name={icon} size={40} color={colors.border} />
+      <View
+        style={[
+          styles.stateIconBadge,
+          {
+            backgroundColor: accent ? `${colors.primary}18` : colors.card,
+            borderColor: accent ? `${colors.primary}38` : colors.border,
+          },
+        ]}
+      >
+        <Ionicons
+          name={icon}
+          size={30}
+          color={accent ? colors.primary : colors.mutedForeground}
+        />
+      </View>
       <Text style={[styles.stateTitle, { color: colors.foreground }]}>{title}</Text>
       <Text style={[styles.stateText, { color: colors.mutedForeground }]}>{text}</Text>
-      <Pressable
-        style={[styles.stateBtn, { backgroundColor: colors.primary }]}
-        onPress={onAction}
-        accessibilityRole="button"
-      >
-        <Text style={[styles.stateBtnText, { color: colors.primaryForeground }]}>
-          {actionLabel}
-        </Text>
-      </Pressable>
+      {actionLabel && onAction ? (
+        <Pressable
+          style={[styles.stateBtn, { backgroundColor: colors.primary }]}
+          onPress={onAction}
+          accessibilityRole="button"
+        >
+          <Text style={[styles.stateBtnText, { color: colors.primaryForeground }]}>
+            {actionLabel}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -1304,21 +1330,34 @@ const styles = StyleSheet.create({
   },
   state: {
     alignItems: "center",
-    paddingTop: 60,
-    paddingHorizontal: 20,
+    paddingTop: 64,
+    paddingBottom: 24,
+    paddingHorizontal: 28,
     gap: 12,
   },
   stateCompact: {
-    paddingTop: 24,
-    paddingBottom: 12,
+    paddingTop: 28,
+    paddingBottom: 16,
+  },
+  stateIconBadge: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
   },
   stateTitle: {
-    fontSize: 18,
-    fontFamily: "Inter_600SemiBold",
+    fontSize: 19,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.3,
     textAlign: "center",
   },
   stateText: {
     fontSize: 14,
+    lineHeight: 21,
+    maxWidth: 310,
     fontFamily: "Inter_400Regular",
     textAlign: "center",
   },

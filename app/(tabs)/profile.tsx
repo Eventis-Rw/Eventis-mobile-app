@@ -380,12 +380,12 @@ export default function ProfileScreen() {
 
         <View style={styles.tabBody}>
           {renderTab()}
-          <ProfileSection title="Event Operations">
+          <ProfileSection title="Operations">
             <ProfileCard>
               <ProfileNavRow
                 icon="scan-outline"
-                label="Door Scanner Mode"
-                sublabel="Join an event gate with a staff invite code or QR"
+                label="Door scanner"
+                sublabel="Join an event gate with a staff code or QR"
                 onPress={() => router.push("/scanner" as any)}
               />
             </ProfileCard>
@@ -400,11 +400,11 @@ export default function ProfileScreen() {
 const todayISO = () => localToday();
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#08080A" },
+  root: { flex: 1, backgroundColor: "#0A0A0D" },
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16 },
-  headerWrap: { paddingTop: 6, paddingBottom: 14 },
-  tabBody: { paddingTop: 18, gap: 22 },
+  headerWrap: { paddingTop: 4, paddingBottom: 12 },
+  tabBody: { paddingTop: 18, gap: 20 },
   centered: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 12 },
   centeredText: {
     color: "rgba(255, 255, 255, 0.6)",

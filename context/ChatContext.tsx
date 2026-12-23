@@ -1561,6 +1561,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       // Clear any typing/recording hint for the sender immediately when their message lands.
       if (payload.senderId) {
         const senderId = payload.senderId;
+        if (!fromSelf) {
+          const seenAt = new Date().toISOString();
+          setContacts((current) =>
+            current.map((c) =>
+              c.id === senderId ? { ...c, isOnline: true, lastSeenAt: seenAt } : c,
+            ),
+          );
+        }
         setActivityByConversation((current) => {
           const existing = current[conversationId];
           if (!existing?.some((item) => item.userId === senderId)) return current;
@@ -1718,6 +1726,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           nextKind = "typing";
         }
 
+        if (nextKind && actorId) {
+          const seenAt = new Date().toISOString();
+          setContacts((current) =>
+            current.map((c) =>
+              c.id === actorId ? { ...c, isOnline: true, lastSeenAt: seenAt } : c,
+            ),
+          );
+        }
+
         setActivityByConversation((current) => {
           const existing = current[conversationId] ?? [];
           const withoutActor = existing.filter((item) => item.userId !== actorId);
@@ -1762,6 +1779,25 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       client.on("chat:avatar:updated", () => {
         if (!cancelled) void refresh();
       });
+      client.on(
+        "chat:presence",
+        (payload: { userId?: string; isOnline?: boolean; lastSeenAt?: string | null }) => {
+          if (cancelled || !payload?.userId) return;
+          setContacts((current) =>
+            current.map((c) =>
+              c.id === payload.userId
+                ? {
+                    ...c,
+                    ...(typeof payload.isOnline === "boolean"
+                      ? { isOnline: payload.isOnline }
+                      : {}),
+                    ...(payload.lastSeenAt ? { lastSeenAt: payload.lastSeenAt } : {}),
+                  }
+                : c,
+            ),
+          );
+        },
+      );
       client.on("chat:contact:joined", (payload: IncomingContactJoined) => {
         if (cancelled || !payload.userId) return;
         if (seenContactJoined.current.has(payload.userId)) return;

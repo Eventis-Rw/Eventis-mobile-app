@@ -1328,7 +1328,7 @@ export function CallOverlay({
                   <BlurView
                     intensity={42}
                     tint="dark"
-                    experimentalBlurMethod="dimezisBlurView"
+                    blurMethod="dimezisBlurViewSdk31Plus"
                     style={StyleSheet.absoluteFill}
                   />
                   <Ionicons
@@ -1342,7 +1342,7 @@ export function CallOverlay({
                 <BlurView
                   intensity={42}
                   tint="dark"
-                  experimentalBlurMethod="dimezisBlurView"
+                  blurMethod="dimezisBlurViewSdk31Plus"
                   style={StyleSheet.absoluteFill}
                 />
                 <Ionicons
@@ -1817,7 +1817,7 @@ export function CallOverlay({
                 <BlurView
                   intensity={56}
                   tint="dark"
-                  experimentalBlurMethod="dimezisBlurView"
+                  blurMethod="dimezisBlurViewSdk31Plus"
                   style={StyleSheet.absoluteFill}
                 />
                 <View style={callStyles.groupGlassDockRow}>
@@ -2151,7 +2151,7 @@ export function CallOverlay({
               <BlurView
                 intensity={52}
                 tint="dark"
-                experimentalBlurMethod="dimezisBlurView"
+                blurMethod="dimezisBlurViewSdk31Plus"
                 style={StyleSheet.absoluteFill}
               />
               <Text style={callStyles.sharePromptTitle}>

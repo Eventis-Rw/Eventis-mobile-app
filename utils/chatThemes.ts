@@ -537,7 +537,7 @@ export interface ChatAppearanceSettings {
   wallpaperOpacity: number;
 }
 
-const APPEARANCE_STORAGE_KEY = "@eventis_chat_appearance_v1";
+const APPEARANCE_STORAGE_PREFIX = "@eventis_chat_appearance_v2:";
 
 const DEFAULT_APPEARANCE: ChatAppearanceSettings = {
   themeId: "default",
@@ -548,16 +548,26 @@ const DEFAULT_APPEARANCE: ChatAppearanceSettings = {
   wallpaperOpacity: 0.08,
 };
 
-function persistWallpaperFile(uri: string): string {
+function sanitizeUserScope(userId?: string | null): string | null {
+  const trimmed = typeof userId === "string" ? userId.trim() : "";
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function storageKeyForUser(userId: string): string {
+  return `${APPEARANCE_STORAGE_PREFIX}${userId}`;
+}
+
+function persistWallpaperFile(uri: string, userId: string | null): string {
   if (Platform.OS === "web" || /^(https?:|data:|blob:)/i.test(uri)) return uri;
   try {
     const src = new File(uri);
     if (!src.exists) return uri;
     const extMatch = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(uri);
     const ext = extMatch?.[1]?.toLowerCase() || "jpg";
+    const safeUser = (userId ?? "guest").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32);
     const dest = new File(
       Paths.document,
-      `eventis-chat-wallpaper-${Date.now()}.${ext}`,
+      `eventis-chat-wallpaper-${safeUser}-${Date.now()}.${ext}`,
     );
     if (dest.exists) dest.delete();
     src.copy(dest);
@@ -578,8 +588,9 @@ function removeWallpaperFileIfOwned(uri?: string | null): void {
   }
 }
 
+let activeUserId: string | null = null;
 let cachedAppearance: ChatAppearanceSettings = DEFAULT_APPEARANCE;
-let hydrated = false;
+let hydratedForUserId: string | null | undefined = undefined;
 const listeners = new Set<(next: ChatAppearanceSettings) => void>();
 
 function notify(next: ChatAppearanceSettings) {
@@ -591,10 +602,42 @@ export function getCachedChatAppearance(): ChatAppearanceSettings {
   return cachedAppearance;
 }
 
-export async function loadChatAppearance(): Promise<ChatAppearanceSettings> {
-  if (hydrated) return cachedAppearance;
+/**
+ * Binds chat theme & wallpaper preferences to the signed-in account.
+ * Calling with `null` (on logout) or a different `userId` (on account switch)
+ * immediately resets in-memory appearance to default so one account's theme
+ * never leaks onto another account, then hydrates that user's own preferences.
+ */
+export function setActiveChatAppearanceUser(userId: string | null): void {
+  const nextUid = sanitizeUserScope(userId);
+  if (nextUid === activeUserId && hydratedForUserId === nextUid) return;
+  activeUserId = nextUid;
+  hydratedForUserId = undefined;
+  notify(DEFAULT_APPEARANCE);
+  if (nextUid) {
+    void loadChatAppearance(nextUid);
+  } else {
+    hydratedForUserId = null;
+  }
+}
+
+export async function loadChatAppearance(
+  explicitUserId?: string | null,
+): Promise<ChatAppearanceSettings> {
+  const targetUserId =
+    explicitUserId !== undefined ? sanitizeUserScope(explicitUserId) : activeUserId;
+  if (!targetUserId) {
+    hydratedForUserId = null;
+    if (cachedAppearance !== DEFAULT_APPEARANCE) {
+      notify(DEFAULT_APPEARANCE);
+    }
+    return DEFAULT_APPEARANCE;
+  }
+  if (hydratedForUserId === targetUserId) return cachedAppearance;
   try {
-    const raw = await AsyncStorage.getItem(APPEARANCE_STORAGE_KEY);
+    const raw = await AsyncStorage.getItem(storageKeyForUser(targetUserId));
+    // Guard against a logout or account switch racing while AsyncStorage resolved.
+    if (activeUserId !== targetUserId) return cachedAppearance;
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ChatAppearanceSettings>;
       const validTheme = CHAT_THEMES.some((t) => t.id === parsed.themeId)
@@ -631,25 +674,31 @@ export async function loadChatAppearance(): Promise<ChatAppearanceSettings> {
         wallpaperDim: validDim,
         wallpaperOpacity: validOpacity,
       };
-      hydrated = true;
+      hydratedForUserId = targetUserId;
       notify(next);
       return next;
     }
   } catch {
     // Ignore corrupt local cache and fall back to default.
   }
-  hydrated = true;
+  if (activeUserId === targetUserId) {
+    hydratedForUserId = targetUserId;
+    notify(DEFAULT_APPEARANCE);
+  }
   return cachedAppearance;
 }
 
 export async function updateChatAppearance(
   patch: Partial<ChatAppearanceSettings>,
+  explicitUserId?: string | null,
 ): Promise<ChatAppearanceSettings> {
+  const targetUserId =
+    explicitUserId !== undefined ? sanitizeUserScope(explicitUserId) : activeUserId;
   const prevUri = cachedAppearance.customWallpaperUri;
   let resolvedPatch = patch;
   if (patch.customWallpaperUri !== undefined) {
     if (patch.customWallpaperUri) {
-      const savedUri = persistWallpaperFile(patch.customWallpaperUri);
+      const savedUri = persistWallpaperFile(patch.customWallpaperUri, targetUserId);
       if (prevUri && prevUri !== savedUri) {
         removeWallpaperFileIfOwned(prevUri);
       }
@@ -663,12 +712,14 @@ export async function updateChatAppearance(
     ...cachedAppearance,
     ...resolvedPatch,
   };
-  hydrated = true;
+  hydratedForUserId = targetUserId;
   notify(next);
-  try {
-    await AsyncStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Keep in-memory state even if storage write fails.
+  if (targetUserId) {
+    try {
+      await AsyncStorage.setItem(storageKeyForUser(targetUserId), JSON.stringify(next));
+    } catch {
+      // Keep in-memory state even if storage write fails.
+    }
   }
   return next;
 }
@@ -680,6 +731,7 @@ export function useChatAppearance() {
 
   useEffect(() => {
     listeners.add(setAppearance);
+    setAppearance(cachedAppearance);
     void loadChatAppearance();
     return () => {
       listeners.delete(setAppearance);

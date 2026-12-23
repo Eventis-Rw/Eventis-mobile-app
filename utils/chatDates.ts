@@ -1,6 +1,51 @@
+const WEEKDAYS_LONG = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+] as const;
+
+const WEEKDAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+const MONTHS_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+/** Deterministic 24-hour HH:MM time (avoids Android/Hermes "24:05" & locale wrapping). */
+export function formatChatTime(iso?: string): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+/** Compact "14 Nov" label without ICU/locale variance. */
+export function formatShortMonthDay(date: Date): string {
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getDate()} ${MONTHS_SHORT[date.getMonth()]}`;
+}
+
 /**
- * WhatsApp-style date formatting for chat day separators and conversation list rows:
- * - Today -> "Today" (or HH:MM in list)
+ * WhatsApp-style date formatting for chat day separators:
+ * - Today -> "Today"
  * - Yesterday -> "Yesterday"
  * - Within last 6 days -> weekday name (e.g. "Monday", "Saturday")
  * - Same year -> "14 Nov"
@@ -19,27 +64,21 @@ export function formatChatDayLabel(iso: string, now = new Date()): string {
   if (diffDays === 0) return "Today";
   if (diffDays === 1) return "Yesterday";
   if (diffDays > 1 && diffDays < 7) {
-    return date.toLocaleDateString("en-US", { weekday: "long" });
+    return WEEKDAYS_LONG[date.getDay()];
   }
   if (date.getFullYear() === now.getFullYear()) {
-    return date.toLocaleDateString("en-GB", {
-      day: "numeric",
-      month: "short",
-    });
+    return formatShortMonthDay(date);
   }
-  return date.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
+  return `${formatShortMonthDay(date)} ${date.getFullYear()}`;
 }
 
 /**
- * Formats the timestamp shown on the right side of a Chat List row:
+ * Compact, responsive timestamp shown on the right side of a Chat List row:
  * - Today -> "14:05"
  * - Yesterday -> "Yesterday"
- * - Within last 6 days -> "Monday"
- * - Older -> "14 Nov" or "14/11/2025"
+ * - Within last 6 days -> short weekday ("Mon", "Wed") so small phones never wrap/clip
+ * - Same year -> "14 Nov"
+ * - Earlier years -> "14/11/25"
  */
 export function formatChatListDate(iso?: string, now = new Date()): string {
   if (!iso) return "";
@@ -53,23 +92,16 @@ export function formatChatListDate(iso?: string, now = new Date()): string {
   );
 
   if (diffDays === 0) {
-    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
   }
   if (diffDays === 1) return "Yesterday";
   if (diffDays > 1 && diffDays < 7) {
-    return date.toLocaleDateString("en-US", { weekday: "long" });
+    return WEEKDAYS_SHORT[date.getDay()];
   }
   if (date.getFullYear() === now.getFullYear()) {
-    return date.toLocaleDateString("en-GB", {
-      day: "numeric",
-      month: "short",
-    });
+    return formatShortMonthDay(date);
   }
-  return date.toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "2-digit",
-  });
+  return `${pad2(date.getDate())}/${pad2(date.getMonth() + 1)}/${String(date.getFullYear()).slice(-2)}`;
 }
 
 const GROUP_NAME_PALETTE_LIGHT = [

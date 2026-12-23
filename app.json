@@ -89,7 +89,6 @@
         "backgroundColor": "#08080A"
       },
       "package": "com.eventis.app",
-      "googleServicesFile": "./google-services.json",
       "softwareKeyboardLayoutMode": "resize"
     },
     "web": {
@@ -134,7 +133,8 @@
         {
           "photosPermission": "Allow Eventis to show your recent photos in the chat attachment picker.",
           "savePhotosPermission": "Allow Eventis to save photos to your library.",
-          "isAccessMediaLocationEnabled": false
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": ["photo", "video"]
         }
       ],
       "expo-web-browser",
@@ -194,6 +194,7 @@
         "expo-build-properties",
         {
           "android": {
+            "usesCleartextTraffic": true,
             "extraProguardRules": "-dontwarn livekit.org.jni_zero.**\n-dontwarn org.webrtc.**\n-keep class livekit.org.jni_zero.** { *; }\n-keep class org.webrtc.** { *; }"
           }
         }
@@ -210,9 +211,9 @@
         }
       },
       "eas": {
-        "projectId": "34eae1dc-52be-4387-8b83-5a6df2d66711"
+        "projectId": "d86d5a96-b323-4524-b4ff-61eec1882d7f"
       }
     },
-    "owner": "flamanc"
+    "owner": "uwitonze"
   }
 }

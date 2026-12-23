@@ -142,7 +142,7 @@ function LoveTabIcon({
             ]}
           >
             <Text style={styles.tabBadgeText}>
-              {badgeCount > 9 ? "9+" : badgeCount}
+              {badgeCount > 99 ? "99+" : badgeCount}
             </Text>
           </View>
         ) : showDot ? (

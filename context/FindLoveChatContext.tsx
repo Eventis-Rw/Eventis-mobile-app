@@ -821,7 +821,10 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
   const totalUnread = useMemo(
     () =>
       Object.entries(threads).reduce(
-        (sum, [profileId, thread]) => (pendingChatIds.has(profileId) ? sum : sum + countUnread(thread)),
+        (sum, [profileId, thread]) =>
+          pendingChatIds.has(profileId)
+            ? sum
+            : sum + (countUnread(thread) > 0 ? 1 : 0),
         0,
       ),
     [threads, pendingChatIds],

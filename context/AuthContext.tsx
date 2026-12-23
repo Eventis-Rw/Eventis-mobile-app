@@ -11,6 +11,7 @@ import { AppState } from "react-native";
 
 import { unregisterDevicePush } from "@/services/devicePush";
 import { signOutGoogleSession } from "@/services/socialAuth";
+import { setActiveChatAppearanceUser } from "@/utils/chatThemes";
 import { appendLocalFile } from "@/utils/formDataFile";
 import { DEMO_AUTH, type LoginInput, type SignupInput } from "@/constants/auth";
 import { getAppleCredential, getGoogleCredential } from "@/services/socialAuth";
@@ -328,17 +329,61 @@ function normaliseOrganisationState(user: User): User {
 
 async function hydrateOrganiserState(user: User): Promise<User> {
   if (!USE_ORGANISER_API || user.isDemo) return user;
-  const [remote, subscriptions, organiserApplication] = await Promise.all([fetchMyOrganisations(), fetchMyOrganiserSubscriptions(), getMyOrganiserApplication()]);
-  const organiserSubscription = activeOrganiserSubscription(subscriptions);
+  const [orgsRes, subsRes, appRes] = await Promise.allSettled([
+    fetchMyOrganisations(),
+    fetchMyOrganiserSubscriptions(),
+    getMyOrganiserApplication(),
+  ]);
+
+  if (
+    orgsRes.status === "rejected" &&
+    subsRes.status === "rejected" &&
+    appRes.status === "rejected"
+  ) {
+    throw orgsRes.reason;
+  }
+
+  const organisations =
+    orgsRes.status === "fulfilled" ? orgsRes.value.organisations : getOrganisations(user);
+  const activeOrganisationId =
+    orgsRes.status === "fulfilled"
+      ? orgsRes.value.activeOrganisationId ?? user.activeOrganisationId
+      : user.activeOrganisationId;
+  const organiserSubscription =
+    subsRes.status === "fulfilled"
+      ? activeOrganiserSubscription(subsRes.value)
+      : user.organiserSubscription;
+
+  let organiserApplication =
+    appRes.status === "fulfilled" ? appRes.value : user.organiserApplication;
+
+  // If the application endpoint transiently failed, don't let a stale cached
+  // IN_REVIEW / PENDING_PAYMENT keep blocking a user the server already promoted
+  // to organizer_owner with a live organisation.
+  if (
+    appRes.status === "rejected" &&
+    organisations.length > 0 &&
+    user.serverRoles?.includes("organizer_owner") &&
+    (organiserApplication?.status === "IN_REVIEW" ||
+      organiserApplication?.status === "PENDING_PAYMENT")
+  ) {
+    organiserApplication = null;
+  }
+
   return normaliseOrganisationState({
     ...user,
-    organisations: remote.organisations,
+    organisations,
     organisation: undefined,
-    activeOrganisationId: remote.activeOrganisationId ?? user.activeOrganisationId,
+    activeOrganisationId,
     organiserSubscription,
     organiserApplication,
-    isBusinessAccount: remote.organisations.length > 0,
-    accountType: remote.organisations.length > 0 ? "business" : organiserSubscription ? "individual" : user.accountType,
+    isBusinessAccount: organisations.length > 0,
+    accountType:
+      organisations.length > 0
+        ? "business"
+        : organiserSubscription
+        ? "individual"
+        : user.accountType,
     businessName: undefined,
     businessWebsite: undefined,
   });
@@ -432,6 +477,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setHasCompletedOnboarding(true);
     setUser(normalisedUser);
   }, []);
+
+  useEffect(() => {
+    setActiveChatAppearanceUser(user?.id ?? null);
+  }, [user?.id]);
 
   useEffect(() => {
     const current = userRef.current;
@@ -835,7 +884,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const sync = async () => {
       const current = userRef.current;
       if (!current || current.isDemo || !USE_ORGANISER_API) return;
-      const revision = userRevision.current;
       const generation = getSessionGeneration();
       const token = await getToken();
       if (!token || token.startsWith("demo_token_")) return;
@@ -845,9 +893,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const next = await hydrateOrganiserState(mapApiUser(remote, current));
       const latest = userRef.current;
       if (generation !== getSessionGeneration() || latest?.id !== current.id) return;
-      if (revision !== userRevision.current &&
-          JSON.stringify({ ...latest, savedEvents: current.savedEvents }) !== JSON.stringify(current)) return;
-      const updated = { ...next, savedEvents: latest.savedEvents };
+      // Always merge authoritative server organiser/role fields onto latest so
+      // concurrent profile/bookmark updates never discard a fresh approval.
+      const updated = normaliseOrganisationState({
+        ...latest,
+        organisations: next.organisations,
+        organisation: next.organisation,
+        activeOrganisationId: next.activeOrganisationId,
+        organiserSubscription: next.organiserSubscription,
+        organiserApplication: next.organiserApplication,
+        isBusinessAccount: next.isBusinessAccount,
+        accountType: next.accountType,
+        serverRoles: next.serverRoles,
+        businessName: next.businessName,
+        businessWebsite: next.businessWebsite,
+      });
       if (JSON.stringify(updated) !== JSON.stringify(latest)) await persistUser(updated);
     };
     const checking = userRef.current?.id;

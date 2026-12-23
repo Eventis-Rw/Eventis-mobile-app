@@ -263,8 +263,8 @@ export default function HomeScreen() {
           <BlurView
             intensity={64}
             blurTarget={feedBlurTarget}
-            blurMethod="dimezisBlurView"
-            blurReductionFactor={2.5}
+            blurMethod="dimezisBlurViewSdk31Plus"
+            blurReductionFactor={4.0}
             tint="dark"
             style={StyleSheet.absoluteFill}
           />

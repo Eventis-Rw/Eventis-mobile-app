@@ -96,8 +96,16 @@ export const ChatListRow = React.memo(function ChatListRow({
               />
             </View>
           )}
-          {contact.isOnline && !isGroup && !contact.blocked ? (
-            <View style={[styles.onlineDot, { borderColor: colors.background }]} />
+          {!isGroup && !contact.blocked ? (
+            <View
+              style={[
+                styles.onlineDot,
+                {
+                  backgroundColor: contact.isOnline ? "#22C55E" : "#EF4444",
+                  borderColor: colors.background,
+                },
+              ]}
+            />
           ) : null}
         </View>
 
@@ -105,6 +113,7 @@ export const ChatListRow = React.memo(function ChatListRow({
           <View style={styles.line}>
             <Text
               numberOfLines={1}
+              ellipsizeMode="tail"
               style={[
                 styles.name,
                 {
@@ -117,6 +126,8 @@ export const ChatListRow = React.memo(function ChatListRow({
             </Text>
             {label ? (
               <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.2}
                 style={[
                   styles.time,
                   {
@@ -200,8 +211,12 @@ export const ChatListRow = React.memo(function ChatListRow({
             ) : null}
             {isUnread ? (
               <View style={[styles.badge, { backgroundColor: colors.primary }]}>
-                <Text style={[styles.count, { color: colors.primaryForeground }]}>
-                  {unreadCount > 9 ? "9+" : unreadCount}
+                <Text
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.2}
+                  style={[styles.count, { color: colors.primaryForeground }]}
+                >
+                  {unreadCount > 99 ? "99+" : unreadCount}
                 </Text>
               </View>
             ) : null}
@@ -279,12 +294,19 @@ const styles = StyleSheet.create({
     paddingRight: 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  line: { flexDirection: "row", alignItems: "center", gap: 6 },
-  name: { flex: 1, fontSize: 16 },
-  time: { fontSize: 12 },
+  line: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 },
+  name: { flex: 1, minWidth: 0, flexShrink: 1, fontSize: 16 },
+  time: {
+    fontSize: 12,
+    lineHeight: 16,
+    flexShrink: 0,
+    textAlign: "right",
+    fontVariant: ["tabular-nums"],
+    includeFontPadding: false,
+  },
   statusIcon: { marginRight: 2 },
   muteIcon: { marginLeft: 2 },
-  subtitle: { flex: 1, fontSize: 14, lineHeight: 19 },
+  subtitle: { flex: 1, minWidth: 0, fontSize: 14, lineHeight: 19 },
   badge: {
     minWidth: 20,
     height: 20,
@@ -293,8 +315,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     marginLeft: 6,
+    flexShrink: 0,
   },
-  count: { color: "#141108", fontSize: 11, fontFamily: "Inter_700Bold" },
+  count: {
+    color: "#141108",
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    includeFontPadding: false,
+  },
   action: {
     minWidth: 68,
     minHeight: 34,
