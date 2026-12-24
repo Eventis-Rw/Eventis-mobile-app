@@ -90,23 +90,18 @@ export default function SecurityScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: colors.background }]}
-      behavior="padding"
-      automaticOffset={Platform.OS !== "web"}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      automaticOffset={Platform.OS === "ios"}
     >
       <ProfileSubHeader title="Security" />
       <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]} keyboardShouldPersistTaps="handled">
-        <SettingsGroup title="Sign-in" footer="Contact support to change your sign-in email.">
+        <SettingsGroup title="Sign-in">
           <SettingsRow icon="mail-outline" label="Email" sublabel={user.email} />
           <SettingsRow
             icon="phone-portrait-outline"
             label="Phone"
-            sublabel={user.phone ?? "No phone number"}
-            badge={user.isPhoneVerified ? { text: "Verified", tone: "success" } : { text: "Verify", tone: "primary" }}
-            onPress={
-              user.isPhoneVerified
-                ? undefined
-                : () => router.push({ pathname: "/verify-phone", params: { purpose: "settings" } } as any)
-            }
+            sublabel={user.phone ?? "Not added"}
+            onPress={() => router.push("/profile/edit" as any)}
           />
         </SettingsGroup>
 

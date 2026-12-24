@@ -163,7 +163,10 @@ export default function OrganiserEventsScreen() {
       <FlatList
         data={visibleRows}
         keyExtractor={({ event }) => event.id}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          visibleRows.length === 0 && styles.contentEmpty,
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         refreshControl={
@@ -264,23 +267,14 @@ export default function OrganiserEventsScreen() {
         }
         ListEmptyComponent={
           isLoading && !hasLoaded ? (
-            <View style={styles.state}>
+            <View style={styles.emptyCentered}>
               <ActivityIndicator color={palette.accent} />
               <Text style={[styles.stateText, { color: palette.muted }]}>Loading events…</Text>
             </View>
           ) : hasFilters && events.length > 0 ? (
-            <View
-              style={[
-                styles.emptyCard,
-                { backgroundColor: palette.surface, borderColor: palette.line },
-              ]}
-            >
-              <View style={[styles.emptyIconWrap, { backgroundColor: palette.surfaceRaised }]}>
-                <Ionicons name="search-outline" size={24} color={palette.muted} />
-              </View>
-              <Text style={[styles.emptyTitle, { color: palette.text }]}>No matching events</Text>
-              <Text style={[styles.emptyText, { color: palette.muted }]}>
-                Try another keyword or switch back to All events.
+            <View style={styles.emptyCentered}>
+              <Text style={[styles.emptyLine, { color: palette.muted }]}>
+                No matching events found.
               </Text>
               <Pressable
                 onPress={() => {
@@ -288,39 +282,29 @@ export default function OrganiserEventsScreen() {
                   setFilter("all");
                 }}
                 accessibilityRole="button"
-                style={[styles.emptyBtn, { backgroundColor: palette.blueSoft }]}
+                style={({ pressed }) => [
+                  styles.emptyBtn,
+                  { backgroundColor: palette.blueSoft, opacity: pressed ? 0.8 : 1 },
+                ]}
               >
-                <Text style={[styles.emptyBtnText, { color: palette.blue }]}>Reset filters</Text>
+                <Text style={[styles.emptyBtnText, { color: palette.blue }]}>Reset</Text>
               </Pressable>
             </View>
           ) : (
-            <View
-              style={[
-                styles.emptyCard,
-                { backgroundColor: palette.surface, borderColor: palette.line },
-              ]}
-            >
-              <View style={[styles.emptyIconWrap, { backgroundColor: palette.blueSoft }]}>
-                <Ionicons
-                  name={error ? "cloud-offline-outline" : "calendar-outline"}
-                  size={26}
-                  color={palette.blue}
-                />
-              </View>
-              <Text style={[styles.emptyTitle, { color: palette.text }]}>
-                {error ? "Couldn't load your events" : "Create your first event"}
-              </Text>
-              <Text style={[styles.emptyText, { color: palette.muted }]}>
-                {error ??
-                  "Add the date, venue and public details. Your event will appear here once published."}
+            <View style={styles.emptyCentered}>
+              <Text style={[styles.emptyLine, { color: palette.muted }]}>
+                {error ?? "No events yet. Create your first event!"}
               </Text>
               <Pressable
                 onPress={error ? () => void handleRefresh() : create}
                 accessibilityRole="button"
-                style={[styles.emptyBtn, { backgroundColor: palette.blue }]}
+                style={({ pressed }) => [
+                  styles.emptyBtn,
+                  { backgroundColor: palette.blue, opacity: pressed ? 0.85 : 1 },
+                ]}
               >
                 <Text style={[styles.emptyBtnText, { color: palette.onBlue }]}>
-                  {error ? "Try again" : "Post event"}
+                  {error ? "Retry" : "Create"}
                 </Text>
               </Pressable>
             </View>
@@ -605,6 +589,7 @@ function EventWorkspaceCard({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   content: { paddingHorizontal: 18, paddingTop: 14, paddingBottom: 118, gap: 14 },
+  contentEmpty: { flexGrow: 1 },
   headerBlock: { gap: 10 },
   searchRow: {
     flexDirection: "row",
@@ -671,46 +656,31 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: "Inter_500Medium",
   },
-  emptyCard: {
-    marginTop: 12,
-    borderRadius: 22,
-    borderWidth: 1,
-    paddingHorizontal: 24,
-    paddingVertical: 30,
-    alignItems: "center",
-    gap: 10,
-  },
-  emptyIconWrap: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+  emptyCentered: {
+    flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 2,
+    paddingHorizontal: 20,
+    paddingBottom: 48,
+    gap: 14,
   },
-  emptyTitle: {
-    fontSize: 17,
-    fontFamily: "Inter_700Bold",
+  emptyLine: {
+    fontSize: 14.5,
+    lineHeight: 20,
+    fontFamily: "Inter_500Medium",
     textAlign: "center",
-  },
-  emptyText: {
-    fontSize: 13,
-    lineHeight: 19,
-    fontFamily: "Inter_400Regular",
-    textAlign: "center",
-    maxWidth: 280,
   },
   emptyBtn: {
-    marginTop: 4,
-    height: 40,
+    height: 44,
+    minWidth: 132,
     borderRadius: 999,
-    paddingHorizontal: 20,
+    paddingHorizontal: 24,
     alignItems: "center",
     justifyContent: "center",
   },
   emptyBtnText: {
-    fontSize: 13.5,
-    fontFamily: "Inter_600SemiBold",
+    fontSize: 14.5,
+    fontFamily: "Inter_700Bold",
   },
   card: {
     borderRadius: 22,

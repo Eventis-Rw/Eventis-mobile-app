@@ -1,5 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Asset } from "expo-asset";
+import { CameraView, useCameraPermissions, type CameraType } from "expo-camera";
+import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "@/utils/haptics";
 import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
@@ -11,6 +13,7 @@ import {
   Image,
   Keyboard,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -22,10 +25,17 @@ import {
   type ImageSourcePropType,
 } from "react-native";
 
-import { KeyboardStickyView } from "@/components/KeyboardCompat";
 import { CoverImageCropper } from "@/components/media/CoverImageCropper";
-import { PortalScreenHeader } from "@/components/PortalScreenHeader";
-import { STORY_BACKGROUNDS, StoryCanvas, type StoryOverlay } from "@/components/StoryCanvas";
+import {
+  getStoryTextVisuals,
+  resolveStoryFont,
+  resolveStoryHighlight,
+  STORY_BACKGROUNDS,
+  StoryCanvas,
+  type StoryFont,
+  type StoryHighlight,
+  type StoryOverlay,
+} from "@/components/StoryCanvas";
 import { StoryVideo } from "@/components/StoryVideo";
 import { StoryAvatar } from "@/components/StoryAvatar";
 import { useAuth } from "@/context/AuthContext";
@@ -41,20 +51,19 @@ import {
 } from "@/services/statusService";
 import { publishLocalStories, type PublishedStory, type StoryDraft } from "@/services/storyService";
 
-const StoryFooter = Platform.OS === "web" ? View : KeyboardStickyView;
 const MAX_LAYERS = 8;
 const MAX_ITEMS = 10;
 const TEXT_COLORS = [
   "#FFFFFF",
   "#08111F",
+  "#F5B82E",
   "#FF2D55",
-  "#70BDF5",
-  "#FACC15",
-  "#22C55E",
   "#EC4899",
   "#A855F7",
+  "#38BDF8",
+  "#22C55E",
   "#FF9500",
-  "#00C6FF",
+  "#FACC15",
 ];
 const STICKER_ITEMS = [
   // Interactive Badges
@@ -96,33 +105,14 @@ const STICKER_ITEMS = [
   { label: "🎤", type: "emojis" },
 ] as const;
 
-const STICKERS = STICKER_ITEMS.map((item) => item.label);
-const TEXT_STYLES = ["bold", "classic", "label"] as const;
-const STYLE_LABEL: Record<StoryOverlay["style"], string> = {
-  bold: "Bold",
-  classic: "Classic",
-  label: "Pill",
-};
-const TEMPLATES = [
-  {
-    id: "fiesta",
-    title: "Friday energy",
-    image: require("../../assets/images/friday-fiesta.jpeg"),
-    message: "Your Friday plans, sorted. 🔥",
-  },
-  {
-    id: "grill",
-    title: "Live moments",
-    image: require("../../assets/images/grill-and-chill.jpeg"),
-    message: "Good music. Great company. ✨",
-  },
-  {
-    id: "rewind",
-    title: "What's happening",
-    image: require("../../assets/images/thursday-rewind.jpeg"),
-    message: "Something good is on the way. 🎶",
-  },
-] as const;
+const STORY_FONTS: { id: StoryFont; label: string }[] = [
+  { id: "modern", label: "Modern" },
+  { id: "classic", label: "Classic" },
+  { id: "neon", label: "Neon" },
+  { id: "typewriter", label: "Typewriter" },
+  { id: "strong", label: "Strong" },
+];
+const HIGHLIGHT_CYCLE: StoryHighlight[] = ["none", "solid", "soft"];
 
 const OVER = { text: "#FFFFFF", accent: "#70BDF5", danger: "#FF6B6B" };
 type Palette = ReturnType<typeof useOrganiserPalette>;
@@ -240,6 +230,10 @@ export default function CreateStoryScreen() {
   const { addPublishedStory, openStories } = useStories();
   const { width, height } = useWindowDimensions();
   const textInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const cameraRef = useRef<ComponentRef<typeof CameraView>>(null);
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [facing, setFacing] = useState<CameraType>("back");
+  const [capturing, setCapturing] = useState(false);
   const nextId = useRef(0);
   const publishLock = useRef(false);
 
@@ -248,18 +242,17 @@ export default function CreateStoryScreen() {
   const [selectedId, setSelectedId] = useState<string>();
   const [editingTextId, setEditingTextId] = useState<string>();
   const [stickersOpen, setStickersOpen] = useState(false);
-  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [picking, setPicking] = useState(false);
   const [publishing, setPublishing] = useState(false);
-  const [published, setPublished] = useState(false);
   const [error, setError] = useState<string>();
-  const [footerHeight, setFooterHeight] = useState(130);
   const [flashOn, setFlashOn] = useState(false);
-  const [activeStudioMode, setActiveStudioMode] = useState<"TYPE" | "STORY" | "TEMPLATES">("STORY");
+  const [activeStudioMode, setActiveStudioMode] = useState<"TYPE" | "STORY">("STORY");
   const [activeStickerTab, setActiveStickerTab] = useState<"ALL" | "INTERACTIVE" | "VIBES" | "EMOJIS">("ALL");
   const [draggingLayer, setDraggingLayer] = useState(false);
   const [dragOverTrash, setDragOverTrash] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [mediaResetCount, setMediaResetCount] = useState(0);
   const [cropTarget, setCropTarget] = useState<
     | { mode: "add"; fileName?: string; mimeType?: string; source: { uri: string; width: number; height: number } }
     | { mode: "edit"; draftIndex: number; source: { uri: string; width: number; height: number } }
@@ -274,8 +267,58 @@ export default function CreateStoryScreen() {
   const selected = current?.overlays.find((layer) => layer.id === selectedId);
   const editingLayer = current?.overlays.find((layer) => layer.id === editingTextId);
   const canPublish = editing && drafts.some((draft) => !isEmpty(draft)) && !publishing && !picking;
-  const topBar = insets.top + 58;
-  const canvasWidth = Math.max(160, Math.min(width - 16, ((height - topBar - footerHeight - 8) * 9) / 16));
+  const isWideDesktop = Platform.OS === "web" && width > 540;
+  const desktopCanvasWidth = isWideDesktop ? Math.min(width - 24, height * (9 / 16)) : undefined;
+
+  // Keep Instagram text editor colors & font bar perched cleanly above the keyboard
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(e.endCoordinates?.height ?? 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  // Real Instagram draggable vertical font-size slider on the left edge
+  const editingLayerRef = useRef(editingLayer);
+  editingLayerRef.current = editingLayer;
+  const sliderStartSizeRef = useRef(28);
+  const fontSliderResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => {
+          sliderStartSizeRef.current = editingLayerRef.current?.size ?? 28;
+        },
+        onPanResponderMove: (_, gesture) => {
+          const layer = editingLayerRef.current;
+          if (!layer) return;
+          const next = Math.round(
+            Math.max(16, Math.min(54, sliderStartSizeRef.current - gesture.dy * 0.22)),
+          );
+          updateLayer(layer.id, { size: next });
+        },
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  // Request camera permission smoothly when entering the live camera studio on native
+  useEffect(() => {
+    if (Platform.OS === "web" || editing) return;
+    if (cameraPermission && !cameraPermission.granted && cameraPermission.canAskAgain) {
+      void requestCameraPermission().catch(() => {});
+    }
+  }, [cameraPermission, editing, requestCameraPermission]);
 
   const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${++nextId.current}`;
   const haptic = () => {
@@ -413,13 +456,28 @@ export default function CreateStoryScreen() {
     haptic();
   };
 
+  const cycleTextBackground = () => {
+    if (!current) return;
+    const next = (current.backgroundIndex + 1) % STORY_BACKGROUNDS.length;
+    const previousForeground = STORY_BACKGROUNDS[current.backgroundIndex].foreground;
+    updateCurrent((draft) => ({
+      backgroundIndex: next,
+      overlays: draft.overlays.map((layer) =>
+        layer.kind === "text" && layer.color === previousForeground
+          ? { ...layer, color: STORY_BACKGROUNDS[next].foreground }
+          : layer,
+      ),
+    }));
+    haptic();
+  };
+
   const startTextStory = () => {
     const id = newId("layer");
     setDrafts([
       {
         key: newId("item"),
         backgroundIndex: 0,
-        fit: "contain",
+        fit: "cover",
         caption: "",
         overlays: [
           {
@@ -427,10 +485,13 @@ export default function CreateStoryScreen() {
             text: "",
             kind: "text",
             x: 0.5,
-            y: 0.5,
+            y: 0.48,
             color: STORY_BACKGROUNDS[0].foreground,
             style: "bold",
+            font: "modern",
+            highlight: "none",
             size: 34,
+            align: "center",
           },
         ],
       },
@@ -438,35 +499,6 @@ export default function CreateStoryScreen() {
     setIndex(0);
     setSelectedId(id);
     setEditingTextId(id);
-    setError(undefined);
-    haptic();
-  };
-
-  const useTemplate = (template: (typeof TEMPLATES)[number]) => {
-    setDrafts([
-      {
-        key: newId("item"),
-        image: template.image,
-        backgroundIndex: 0,
-        fit: "cover",
-        caption: "",
-        overlays: [
-          {
-            id: newId("layer"),
-            kind: "text",
-            text: template.message,
-            x: 0.5,
-            y: 0.83,
-            color: "#FFFFFF",
-            style: "label",
-            size: 21,
-          },
-        ],
-      },
-    ]);
-    setIndex(0);
-    setSelectedId(undefined);
-    setTemplatesOpen(false);
     setError(undefined);
     haptic();
   };
@@ -505,21 +537,6 @@ export default function CreateStoryScreen() {
         : await ImagePicker.launchImageLibraryAsync(options);
       if (result.canceled || !result.assets.length) return;
       const pickedAssets = result.assets.slice(0, room);
-      // For a single photo (camera or gallery), open the 9:16 story image cropper immediately.
-      if (pickedAssets.length === 1 && pickedAssets[0].type !== "video") {
-        const asset = pickedAssets[0];
-        setCropTarget({
-          mode: "add",
-          fileName: asset.fileName ?? undefined,
-          mimeType: asset.mimeType ?? undefined,
-          source: {
-            uri: asset.uri,
-            width: asset.width ?? 0,
-            height: asset.height ?? 0,
-          },
-        });
-        return;
-      }
       const additions: Draft[] = pickedAssets.map((asset) => ({
         key: newId("item"),
         image: asset.type === "video" ? undefined : { uri: asset.uri },
@@ -527,7 +544,7 @@ export default function CreateStoryScreen() {
         mediaFileName: asset.fileName ?? undefined,
         mediaMimeType: asset.mimeType ?? undefined,
         backgroundIndex: 0,
-        fit: asset.width && asset.height && asset.height >= asset.width ? "cover" : "contain",
+        fit: "cover",
         overlays: [],
         caption: "",
       }));
@@ -545,6 +562,40 @@ export default function CreateStoryScreen() {
       );
     } finally {
       setPicking(false);
+    }
+  };
+
+  const captureFromLiveCamera = async () => {
+    if (capturing || picking || publishing) return;
+    if (Platform.OS === "web" || !cameraPermission?.granted || !cameraRef.current) {
+      await chooseMedia(true);
+      return;
+    }
+    setCapturing(true);
+    setError(undefined);
+    try {
+      const photo = await cameraRef.current.takePictureAsync({ quality: 0.88 });
+      if (!photo?.uri) return;
+      const nextDraft: Draft = {
+        key: newId("item"),
+        image: { uri: photo.uri },
+        mediaFileName: `story-${Date.now()}.jpg`,
+        mediaMimeType: "image/jpeg",
+        backgroundIndex: 0,
+        fit: "cover",
+        overlays: [],
+        caption: "",
+      };
+      const kept = drafts.filter((draft) => !isEmpty(draft));
+      setDrafts([...kept, nextDraft]);
+      setIndex(kept.length);
+      setSelectedId(undefined);
+      setEditingTextId(undefined);
+      haptic();
+    } catch {
+      await chooseMedia(true);
+    } finally {
+      setCapturing(false);
     }
   };
 
@@ -615,7 +666,10 @@ export default function CreateStoryScreen() {
         );
         publishedCount += 1;
       }
-      setPublished(true);
+      if (Platform.OS !== "web") {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
+      router.replace("/(tabs)");
     } catch (problem) {
       const message = describeStatusError(
         problem,
@@ -673,10 +727,6 @@ export default function CreateStoryScreen() {
       setStickersOpen(false);
       return true;
     }
-    if (templatesOpen) {
-      setTemplatesOpen(false);
-      return true;
-    }
     if (selectedId) {
       setSelectedId(undefined);
       return true;
@@ -693,48 +743,18 @@ export default function CreateStoryScreen() {
     return () => subscription.remove();
   }, []);
 
-  if (published)
-    return (
-      <View style={[styles.root, { backgroundColor: "#060912" }]}>
-        <PortalScreenHeader title="Story published" />
-        <View style={styles.doneWrap}>
-          <View style={styles.doneIconRing}>
-            <Ionicons name="checkmark-sharp" size={42} color="#F5B82E" />
-          </View>
-          <Text style={[styles.doneHeading, { color: "#FFFFFF" }]}>Your story is published!</Text>
-          <Text style={[styles.doneText, { color: "rgba(255,255,255,0.7)" }]}>
-            Shared with your followers for 24 hours. They can view it right at the top of their home feed.
-          </Text>
-          <Pressable
-            onPress={() => {
-              if (user) openStories(user.organisation?.id ?? user.id, true);
-            }}
-            accessibilityRole="button"
-            style={[styles.primaryButton, { backgroundColor: "#F5B82E" }]}
-          >
-            <Text style={styles.primaryText}>View your stories</Text>
-            <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
-          </Pressable>
-          <Pressable onPress={() => router.replace("/(tabs)")} accessibilityRole="button">
-            <Text style={[styles.linkText, { color: "#70BDF5" }]}>Back to home feed</Text>
-          </Pressable>
-        </View>
-      </View>
-    );
-
   const discardDialog = confirmDiscard ? (
     <View style={styles.dialogBackdrop}>
-      <View style={styles.dialog}>
-        <Text style={styles.dialogTitle}>Discard this story?</Text>
-        <Text style={styles.dialogText}>Your photos, text overlays, and stickers will be lost.</Text>
-        <View style={styles.dialogActions}>
-          <Pressable
-            onPress={() => setConfirmDiscard(false)}
-            accessibilityRole="button"
-            style={styles.dialogButton}
-          >
-            <Text style={styles.dialogButtonText}>Keep editing</Text>
-          </Pressable>
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        onPress={() => setConfirmDiscard(false)}
+        accessibilityLabel="Keep editing"
+      />
+      <View style={[styles.dialogSheet, { paddingBottom: Math.max(insets.bottom, 16) + 12 }]}>
+        <View style={styles.sheetHandle} />
+        <Text style={styles.dialogTitle}>Discard story?</Text>
+        <Text style={styles.dialogText}>Your edits won’t be saved.</Text>
+        <View style={styles.dialogActionsCol}>
           <Pressable
             onPress={() => {
               setConfirmDiscard(false);
@@ -744,9 +764,16 @@ export default function CreateStoryScreen() {
               setError(undefined);
             }}
             accessibilityRole="button"
-            style={styles.dialogButton}
+            style={({ pressed }) => [styles.dialogDestructiveBtn, pressed && { opacity: 0.85 }]}
           >
-            <Text style={[styles.dialogButtonText, { color: "#FF3B30" }]}>Discard</Text>
+            <Text style={styles.dialogDestructiveText}>Discard</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setConfirmDiscard(false)}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.dialogCancelBtn, pressed && { opacity: 0.8 }]}
+          >
+            <Text style={styles.dialogCancelText}>Keep editing</Text>
           </Pressable>
         </View>
       </View>
@@ -803,228 +830,169 @@ export default function CreateStoryScreen() {
   );
 
   /* ========================================================================= */
-  /* PHASE 1: INSTAGRAM STORY CAMERA & STUDIO VIEWPORT                         */
+  /* PHASE 1: INSTAGRAM FULL-SCREEN LIVE CAMERA                                */
   /* ========================================================================= */
   if (!editing || !current) {
+    const showLiveCamera = Platform.OS !== "web" && Boolean(cameraPermission?.granted);
+
     return (
       <View style={[styles.root, { backgroundColor: "#000000" }]}>
-        {/* Top Studio Controls */}
+        {/* Full-screen live camera viewfinder */}
+        {showLiveCamera ? (
+          <CameraView
+            ref={cameraRef}
+            style={StyleSheet.absoluteFill}
+            facing={facing}
+            flash={flashOn ? "on" : "off"}
+          />
+        ) : (
+          <LinearGradient
+            colors={["#16161C", "#09090D", "#000000"]}
+            style={styles.cameraFallback}
+          >
+            {Platform.OS !== "web" ? (
+              <Pressable
+                onPress={() => void requestCameraPermission()}
+                style={styles.cameraPermissionBtn}
+                accessibilityRole="button"
+              >
+                <Ionicons name="camera-outline" size={20} color="#141108" />
+                <Text style={styles.cameraPermissionText}>Allow camera</Text>
+              </Pressable>
+            ) : null}
+          </LinearGradient>
+        )}
+
+        {/* Soft top & bottom gradient scrims over live camera */}
+        <LinearGradient
+          pointerEvents="none"
+          colors={["rgba(0,0,0,0.58)", "rgba(0,0,0,0)"]}
+          style={[styles.scrimTop, { height: insets.top + 88 }]}
+        />
+        <LinearGradient
+          pointerEvents="none"
+          colors={["rgba(0,0,0,0)", "rgba(0,0,0,0.72)"]}
+          style={[styles.scrimBottom, { height: Math.max(insets.bottom, 16) + 172 }]}
+        />
+
+        {/* Floating Top Controls (Close | Flash) */}
         <View style={[styles.studioTopBar, { paddingTop: insets.top + 10 }]}>
           <Pressable
             onPress={requestClose}
             hitSlop={10}
             accessibilityRole="button"
-            accessibilityLabel="Close story studio"
+            accessibilityLabel="Close story camera"
             style={styles.studioIconBtn}
           >
             <Ionicons name="close" size={26} color="#FFFFFF" />
           </Pressable>
 
-          <View style={styles.studioTopRightTools}>
+          <Pressable
+            onPress={() => {
+              setFlashOn((prev) => !prev);
+              haptic();
+            }}
+            style={styles.studioIconBtn}
+            accessibilityRole="button"
+            accessibilityLabel={flashOn ? "Turn flash off" : "Turn flash on"}
+          >
+            <Ionicons
+              name={flashOn ? "flash" : "flash-off-outline"}
+              size={22}
+              color={flashOn ? "#F5B82E" : "#FFFFFF"}
+            />
+          </Pressable>
+        </View>
+
+        {/* Floating Left Creation Tool (Aa Create text story) */}
+        <View style={styles.studioLeftToolbar}>
+          <Pressable
+            onPress={startTextStory}
+            style={styles.studioSideTool}
+            accessibilityRole="button"
+            accessibilityLabel="Create text story"
+          >
+            <View style={styles.studioSideToolCircle}>
+              <Text style={styles.studioAaText}>Aa</Text>
+            </View>
+            <Text style={styles.studioSideToolLabel}>Create</Text>
+          </Pressable>
+        </View>
+
+        {/* Bottom Floating Shutter Dock + Mode Ribbon */}
+        <View style={[styles.studioBottomOverlay, { paddingBottom: Math.max(insets.bottom, 14) + 8 }]}>
+          {error ? (
+            <Text accessibilityLiveRegion="polite" style={styles.studioErrorText}>
+              {error}
+            </Text>
+          ) : null}
+
+          <View style={styles.studioBottomDock}>
+            {/* Gallery Picker Tile (Left) */}
+            <Pressable
+              onPress={() => void chooseMedia(false)}
+              disabled={picking}
+              accessibilityRole="button"
+              accessibilityLabel="Pick from gallery"
+              style={({ pressed }) => [styles.galleryTile, pressed && { opacity: 0.72 }]}
+            >
+              <View style={styles.galleryTileInner}>
+                <Ionicons name="images-outline" size={22} color="#FFFFFF" />
+              </View>
+            </Pressable>
+
+            {/* Central Instagram Shutter Button */}
+            <Pressable
+              onPress={() => void captureFromLiveCamera()}
+              disabled={picking || capturing}
+              accessibilityRole="button"
+              accessibilityLabel="Take photo"
+              style={({ pressed }) => [styles.igShutterOuter, pressed && { transform: [{ scale: 0.94 }] }]}
+            >
+              <View style={styles.igShutterInner}>
+                {picking || capturing ? (
+                  <ActivityIndicator color="#141108" size="small" />
+                ) : null}
+              </View>
+            </Pressable>
+
+            {/* Flip Camera (Right) */}
             <Pressable
               onPress={() => {
-                setFlashOn((prev) => !prev);
+                setFacing((prev) => (prev === "back" ? "front" : "back"));
                 haptic();
               }}
-              style={styles.studioIconBtn}
               accessibilityRole="button"
-              accessibilityLabel={flashOn ? "Turn flash off" : "Turn flash on"}
+              accessibilityLabel="Flip camera"
+              style={({ pressed }) => [styles.flipCircleBtn, pressed && { opacity: 0.72 }]}
             >
-              <Ionicons
-                name={flashOn ? "flash" : "flash-off-outline"}
-                size={22}
-                color={flashOn ? "#FACC15" : "#FFFFFF"}
-              />
-            </Pressable>
-            <Pressable
-              onPress={() => setTemplatesOpen(true)}
-              style={styles.studioIconBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Templates"
-            >
-              <Ionicons name="grid-outline" size={22} color="#FFFFFF" />
+              <Ionicons name="camera-reverse-outline" size={24} color="#FFFFFF" />
             </Pressable>
           </View>
-        </View>
 
-        {/* Viewfinder Main Body */}
-        <View style={styles.viewfinderContainer}>
-          {/* Viewfinder Framing Screen */}
-          <View style={styles.viewfinderFrame}>
-            <View style={styles.viewfinderVignette}>
-              {/* Corner framing brackets */}
-              <View style={[styles.viewfinderCorner, styles.cornerTL]} />
-              <View style={[styles.viewfinderCorner, styles.cornerTR]} />
-              <View style={[styles.viewfinderCorner, styles.cornerBL]} />
-              <View style={[styles.viewfinderCorner, styles.cornerBR]} />
-
-              <View style={styles.viewfinderCenterPrompt}>
-                <Ionicons name="camera-outline" size={54} color="rgba(255,255,255,0.4)" />
-                <Text style={styles.viewfinderPromptTitle}>Story Studio</Text>
-                <Text style={styles.viewfinderPromptSub}>
-                  Tap shutter to take photo or pick from gallery
-                </Text>
-              </View>
-            </View>
-
-            {/* Left Toolbar (Creation Modes: Create/Type, Boomerang, Templates) */}
-            <View style={styles.studioLeftToolbar}>
+          <View style={styles.modeRibbon}>
+            {(["TYPE", "STORY"] as const).map((mode) => (
               <Pressable
-                onPress={startTextStory}
-                style={styles.studioSideTool}
-                accessibilityRole="button"
-                accessibilityLabel="Create text story"
+                key={mode}
+                onPress={() => {
+                  setActiveStudioMode(mode);
+                  if (mode === "TYPE") startTextStory();
+                }}
+                style={styles.modeItem}
               >
-                <View style={styles.studioSideToolCircle}>
-                  <Text style={styles.studioAaText}>Aa</Text>
-                </View>
-                <Text style={styles.studioSideToolLabel}>Create</Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => setTemplatesOpen(true)}
-                style={styles.studioSideTool}
-                accessibilityRole="button"
-                accessibilityLabel="Story templates"
-              >
-                <View style={styles.studioSideToolCircle}>
-                  <Ionicons name="grid-outline" size={20} color="#FFFFFF" />
-                </View>
-                <Text style={styles.studioSideToolLabel}>Templates</Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => void chooseMedia(true)}
-                style={styles.studioSideTool}
-                accessibilityRole="button"
-                accessibilityLabel="Camera snapshot"
-              >
-                <View style={styles.studioSideToolCircle}>
-                  <Ionicons name="camera-reverse-outline" size={20} color="#FFFFFF" />
-                </View>
-                <Text style={styles.studioSideToolLabel}>Snap</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-
-        {error ? (
-          <Text accessibilityLiveRegion="polite" style={styles.studioErrorText}>
-            {error}
-          </Text>
-        ) : null}
-
-        {/* Bottom Shutter Dock */}
-        <View style={[styles.studioBottomDock, { paddingBottom: Math.max(insets.bottom, 16) + 10 }]}>
-          {/* Gallery Picker Tile (Left) */}
-          <Pressable
-            onPress={() => void chooseMedia()}
-            disabled={picking}
-            accessibilityRole="button"
-            accessibilityLabel="Pick from gallery"
-            style={({ pressed }) => [styles.galleryTile, pressed && { opacity: 0.7 }]}
-          >
-            <View style={styles.galleryTileInner}>
-              <Ionicons name="images-outline" size={22} color="#FFFFFF" />
-            </View>
-            <Text style={styles.dockSubLabel}>Gallery</Text>
-          </Pressable>
-
-          {/* Central Instagram Shutter Button */}
-          <Pressable
-            onPress={() => void chooseMedia(true)}
-            disabled={picking}
-            accessibilityRole="button"
-            accessibilityLabel="Shutter button, tap to take photo"
-            style={({ pressed }) => [styles.igShutterOuter, pressed && { transform: [{ scale: 0.94 }] }]}
-          >
-            <View style={styles.igShutterInner}>
-              {picking ? (
-                <ActivityIndicator color="#F5B82E" size="small" />
-              ) : (
-                <View style={styles.igShutterDot} />
-              )}
-            </View>
-          </Pressable>
-
-          {/* Camera Flip / Action (Right) */}
-          <Pressable
-            onPress={() => void chooseMedia(true)}
-            disabled={picking}
-            accessibilityRole="button"
-            accessibilityLabel="Switch camera"
-            style={({ pressed }) => [styles.flipBtn, pressed && { opacity: 0.7 }]}
-          >
-            <Ionicons name="camera-reverse-outline" size={26} color="#FFFFFF" />
-            <Text style={styles.dockSubLabel}>Camera</Text>
-          </Pressable>
-        </View>
-
-        {/* Mode Selector Ribbon (POST | STORY | REELS) */}
-        <View style={styles.modeRibbon}>
-          {(["TYPE", "STORY", "TEMPLATES"] as const).map((mode) => (
-            <Pressable
-              key={mode}
-              onPress={() => {
-                setActiveStudioMode(mode);
-                if (mode === "TYPE") startTextStory();
-                else if (mode === "TEMPLATES") setTemplatesOpen(true);
-              }}
-              style={styles.modeItem}
-            >
-              <Text
-                style={[
-                  styles.modeItemText,
-                  activeStudioMode === mode && styles.modeItemTextActive,
-                ]}
-              >
-                {mode}
-              </Text>
-              {activeStudioMode === mode ? <View style={styles.modeActiveDot} /> : null}
-            </Pressable>
-          ))}
-        </View>
-
-        {/* Templates Bottom Sheet Modal */}
-        <Modal
-          visible={templatesOpen}
-          transparent
-          animationType="slide"
-          onRequestClose={() => setTemplatesOpen(false)}
-        >
-          <Pressable
-            style={styles.sheetBackdrop}
-            onPress={() => setTemplatesOpen(false)}
-            accessibilityLabel="Close templates"
-          />
-          <View style={[styles.sheet, { paddingBottom: insets.bottom + 20 }]}>
-            <View style={styles.sheetHandle} />
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Story Templates</Text>
-              <Pressable onPress={() => setTemplatesOpen(false)} hitSlop={8}>
-                <Ionicons name="close" size={22} color={ink.text} />
-              </Pressable>
-            </View>
-            <View style={styles.templateGrid}>
-              {TEMPLATES.map((template) => (
-                <Pressable
-                  key={template.id}
-                  onPress={() => useTemplate(template)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Use ${template.title} template`}
-                  style={({ pressed }) => [styles.templateTile, { opacity: pressed ? 0.8 : 1 }]}
+                <Text
+                  style={[
+                    styles.modeItemText,
+                    activeStudioMode === mode && styles.modeItemTextActive,
+                  ]}
                 >
-                  <Image source={template.image} style={StyleSheet.absoluteFill} resizeMode="cover" />
-                  <View style={styles.templateShade}>
-                    <Text style={styles.templateTitle} numberOfLines={2}>
-                      {template.title}
-                    </Text>
-                  </View>
-                </Pressable>
-              ))}
-            </View>
+                  {mode}
+                </Text>
+                {activeStudioMode === mode ? <View style={styles.modeActiveDot} /> : null}
+              </Pressable>
+            ))}
           </View>
-        </Modal>
+        </View>
 
         {discardDialog}
         {storyCropperModal}
@@ -1047,20 +1015,17 @@ export default function CreateStoryScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: "#000000" }]}>
-      {/* 9:16 Portrait Canvas Stage */}
-      <View style={[styles.stage, { top: topBar, bottom: footerHeight }]}>
-        <Pressable
-          style={{ width: canvasWidth }}
-          onPress={() => {
-            setSelectedId(undefined);
-            Keyboard.dismiss();
-          }}
-          accessible={false}
-        >
+      {/* True Instagram Story Editor: large rounded-bottom full-width canvas above pure black share dock */}
+      <View style={[styles.igEditorFrame, { paddingTop: Platform.OS === "web" ? 0 : insets.top }]}>
+        <View style={isWideDesktop ? { width: desktopCanvasWidth, flex: 1, borderRadius: 20, overflow: "hidden" } : styles.igCanvasCard}>
           <StoryCanvas
             image={current.image}
             background={background.color}
             fit={current.fit}
+            fullScreen
+            interactiveMedia={!editingTextId && !publishing && mediaItem}
+            mediaTransformResetKey={mediaResetCount + index * 100}
+            hiddenLayerId={editingTextId}
             overlays={current.overlays}
             editable={!editingTextId && !publishing}
             selectedId={selectedId}
@@ -1082,136 +1047,136 @@ export default function CreateStoryScreen() {
               const layer = current.overlays.find((item) => item.id === id);
               if (layer?.kind === "text") openTextEditor(id);
             }}
+            onTapCanvas={() => {
+              if (selectedId) {
+                setSelectedId(undefined);
+                return;
+              }
+              if (!editingTextId && !publishing) {
+                openTextEditor();
+              }
+            }}
             onMove={(id, x, y) => updateLayer(id, { x, y })}
             onDragChange={handleDragChange}
           />
-        </Pressable>
 
-        {/* Instagram Drag-to-Delete Trash Bin */}
-        {draggingLayer ? (
-          <Animated.View
+          {/* Soft top gradient for crisp floating Instagram tools */}
+          <LinearGradient
             pointerEvents="none"
-            style={[
-              styles.igTrashBin,
-              {
-                transform: [{ scale: trashScale }],
-                backgroundColor: dragOverTrash ? "#FF3B30" : "rgba(30, 41, 59, 0.92)",
-                borderColor: dragOverTrash ? "#FF453A" : "rgba(255, 255, 255, 0.3)",
-              },
-            ]}
-          >
-            <Ionicons name="trash" size={24} color="#FFFFFF" />
-            <Text style={styles.igTrashLabel}>
-              {dragOverTrash ? "Release to delete" : "Drag here to delete"}
-            </Text>
-          </Animated.View>
-        ) : null}
-      </View>
-
-      {/* Instagram Top Floating Action Toolbar */}
-      <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
-        <RoundIcon
-          icon="chevron-back"
-          label={drafts.length > 1 ? "Discard stories" : "Discard story"}
-          onPress={requestClose}
-          disabled={publishing}
-        />
-
-        <View style={styles.topTools}>
-          {selected ? (
-            <RoundIcon
-              icon="trash-outline"
-              label="Remove selected layer"
-              color="#FF3B30"
-              onPress={() => removeLayer(selected.id)}
-              disabled={publishing}
-            />
-          ) : null}
-
-          {currentImageUri && !current.videoUri ? (
-            <RoundIcon
-              icon="crop-outline"
-              label="Crop photo"
-              onPress={() => {
-                setCropTarget({
-                  mode: "edit",
-                  draftIndex: Math.min(index, drafts.length - 1),
-                  source: { uri: currentImageUri, width: 0, height: 0 },
-                });
-              }}
-              disabled={publishing}
-            />
-          ) : null}
-
-          {mediaItem ? (
-            <RoundIcon
-              icon={current.fit === "cover" ? "contract-outline" : "expand-outline"}
-              label={current.fit === "cover" ? "Fit photo" : "Fill screen"}
-              onPress={() => {
-                updateCurrent({ fit: current.fit === "cover" ? "contain" : "cover" });
-                haptic();
-              }}
-              disabled={publishing}
-            />
-          ) : null}
-
-          {/* Stickers Icon */}
-          <RoundIcon
-            icon="happy-outline"
-            label="Add sticker"
-            onPress={() => {
-              Keyboard.dismiss();
-              setStickersOpen(true);
-            }}
-            disabled={publishing}
+            colors={["rgba(0,0,0,0.48)", "rgba(0,0,0,0)"]}
+            style={[styles.scrimTop, { height: 78 }]}
           />
 
-          {/* Text Tool (Aa) */}
-          <RoundIcon
-            icon="text"
-            label="Add text"
-            onPress={() => openTextEditor()}
-            disabled={publishing}
-          />
+          {/* Instagram Top Floating Action Toolbar */}
+          {!editingLayer ? (
+            <View style={styles.igCanvasTopBar}>
+              <RoundIcon
+                icon="chevron-back"
+                label={drafts.length > 1 ? "Discard stories" : "Discard story"}
+                onPress={requestClose}
+                disabled={publishing}
+              />
 
-          {/* Background Palette */}
-          {backgroundVisible ? (
-            <RoundIcon
-              icon="color-palette-outline"
-              label={`Background colour: ${background.name}. Tap to change`}
-              onPress={() => {
-                const next = (current.backgroundIndex + 1) % STORY_BACKGROUNDS.length;
-                const previousForeground = STORY_BACKGROUNDS[current.backgroundIndex].foreground;
-                updateCurrent((draft) => ({
-                  backgroundIndex: next,
-                  overlays: draft.overlays.map((layer) =>
-                    layer.kind === "text" && layer.color === previousForeground
-                      ? { ...layer, color: STORY_BACKGROUNDS[next].foreground }
-                      : layer,
-                  ),
-                }));
-                haptic();
-              }}
-              disabled={publishing}
-            />
+              <View style={styles.topTools}>
+                {selected ? (
+                  <RoundIcon
+                    icon="trash-outline"
+                    label="Remove selected layer"
+                    color="#FF3B30"
+                    onPress={() => removeLayer(selected.id)}
+                    disabled={publishing}
+                  />
+                ) : null}
+
+                {/* Authentic Instagram Aa Text Tool */}
+                <Pressable
+                  onPress={() => openTextEditor()}
+                  disabled={publishing}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add text"
+                  style={({ pressed }) => [
+                    styles.igToolCircle,
+                    { opacity: publishing ? 0.35 : pressed ? 0.72 : 1 },
+                  ]}
+                >
+                  <Text style={styles.igAaIconText}>Aa</Text>
+                </Pressable>
+
+                {/* Stickers Icon */}
+                <RoundIcon
+                  icon="happy-outline"
+                  label="Add sticker"
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setStickersOpen(true);
+                  }}
+                  disabled={publishing}
+                />
+
+                {/* Fit / Fill toggle (resets pinch/zoom cleanly too) or Background Color for text stories */}
+                {mediaItem ? (
+                  <RoundIcon
+                    icon={current.fit === "cover" ? "contract-outline" : "expand-outline"}
+                    label={current.fit === "cover" ? "Fit photo" : "Fill screen"}
+                    onPress={() => {
+                      updateCurrent({ fit: current.fit === "cover" ? "contain" : "cover" });
+                      setMediaResetCount((n) => n + 1);
+                      haptic();
+                    }}
+                    disabled={publishing}
+                  />
+                ) : (
+                  <Pressable
+                    onPress={cycleTextBackground}
+                    disabled={publishing}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Background: ${background.name}. Tap to switch`}
+                    style={({ pressed }) => [
+                      styles.igGradientOrbBtn,
+                      { opacity: publishing ? 0.35 : pressed ? 0.72 : 1 },
+                    ]}
+                  >
+                    <LinearGradient
+                      colors={background.gradient}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={styles.igGradientOrbFill}
+                    />
+                  </Pressable>
+                )}
+              </View>
+            </View>
+          ) : null}
+
+          {/* Instagram Drag-to-Delete Trash Bin (cleanly inside canvas, never under bottom bar) */}
+          {draggingLayer ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.igTrashBin,
+                {
+                  transform: [{ scale: trashScale }],
+                  backgroundColor: dragOverTrash ? "#FF3B30" : "rgba(18, 18, 22, 0.88)",
+                  borderColor: dragOverTrash ? "#FF453A" : "rgba(255, 255, 255, 0.32)",
+                },
+              ]}
+            >
+              <Ionicons name="trash" size={22} color="#FFFFFF" />
+            </Animated.View>
           ) : null}
         </View>
-      </View>
 
-      {/* Instagram Bottom Action Bar (Your Story Pill + Send Button) */}
-      <StoryFooter offset={{ closed: 0, opened: insets.bottom }} style={styles.footerWrap}>
-        <View
-          onLayout={(event) => setFooterHeight(event.nativeEvent.layout.height)}
-          style={[styles.footer, { paddingBottom: Math.max(14, insets.bottom + 8) }]}
-        >
+        {/* Clean Pure-Black Instagram Bottom Share Dock (below canvas, never covers photo) */}
+        <View style={[styles.igBottomDock, { paddingBottom: Math.max(12, insets.bottom + 6) }]}>
           {error ? (
             <Text accessibilityLiveRegion="polite" style={styles.editorError}>
               {error}
             </Text>
           ) : null}
 
-          {/* Multi-story carousel slide thumbnails */}
-          {drafts.length > 1 || mediaItem ? (
+          {drafts.length > 1 ? (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -1231,7 +1196,7 @@ export default function CreateStoryScreen() {
                     style={[
                       styles.thumb,
                       {
-                        borderColor: active ? "#F5B82E" : "transparent",
+                        borderColor: active ? "#F5B82E" : "rgba(255,255,255,0.28)",
                         backgroundColor: STORY_BACKGROUNDS[draft.backgroundIndex].color,
                       },
                     ]}
@@ -1243,24 +1208,22 @@ export default function CreateStoryScreen() {
                         {draft.overlays.find((l) => l.kind === "text")?.text || "Text"}
                       </Text>
                     )}
-                    {drafts.length > 1 ? (
-                      <Pressable
-                        onPress={() => removeItem(i)}
-                        hitSlop={6}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Remove story ${i + 1}`}
-                        style={styles.thumbRemove}
-                      >
-                        <Ionicons name="close" size={12} color="#FFFFFF" />
-                      </Pressable>
-                    ) : null}
+                    <Pressable
+                      onPress={() => removeItem(i)}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove story ${i + 1}`}
+                      style={styles.thumbRemove}
+                    >
+                      <Ionicons name="close" size={12} color="#FFFFFF" />
+                    </Pressable>
                   </Pressable>
                 );
               })}
 
               {drafts.length < MAX_ITEMS ? (
                 <Pressable
-                  onPress={() => void chooseMedia()}
+                  onPress={() => void chooseMedia(false)}
                   disabled={picking || publishing}
                   accessibilityRole="button"
                   accessibilityLabel="Add another photo or video"
@@ -1272,31 +1235,7 @@ export default function CreateStoryScreen() {
             </ScrollView>
           ) : null}
 
-          {/* Caption Input Pill (Optional single-line caption under story) */}
-          <View style={styles.captionRow}>
-            <View style={styles.captionBox}>
-              <Ionicons name="chatbubble-outline" size={17} color="rgba(255,255,255,0.6)" />
-              <TextInput
-                value={current.caption}
-                onChangeText={(caption) => updateCurrent({ caption })}
-                placeholder="Add a caption..."
-                placeholderTextColor="rgba(255,255,255,0.5)"
-                maxLength={300}
-                style={styles.captionInput}
-                editable={!publishing}
-                returnKeyType="done"
-              />
-              {current.caption.trim().length > 0 && (
-                <Pressable onPress={() => updateCurrent({ caption: "" })} hitSlop={6}>
-                  <Ionicons name="close-circle" size={16} color="rgba(255,255,255,0.5)" />
-                </Pressable>
-              )}
-            </View>
-          </View>
-
-          {/* Instagram Sharing Row: "Your Story" Pill + "Close Friends" Pill + Circular Next Arrow */}
           <View style={styles.igShareBarRow}>
-            {/* "Your Story" Action Pill */}
             <Pressable
               onPress={() => void share()}
               disabled={!canPublish}
@@ -1305,43 +1244,30 @@ export default function CreateStoryScreen() {
               style={({ pressed }) => [
                 styles.igYourStoryPill,
                 (!canPublish || publishing) && { opacity: 0.5 },
-                pressed && { opacity: 0.8 },
+                pressed && { opacity: 0.82 },
               ]}
             >
               <StoryAvatar
                 name={user?.organisation?.name ?? user?.username ?? "You"}
                 uri={user?.organisation?.logoUrl ?? user?.avatarUrl}
-                size={34}
+                size={30}
                 add={false}
               />
-              <View style={styles.igStoryPillInfo}>
-                <Text style={styles.igStoryPillTitle} numberOfLines={1}>Your story</Text>
-                <Text style={styles.igStoryPillSub}>Share</Text>
-              </View>
+              <Text style={styles.igStoryPillTitle} numberOfLines={1}>Your story</Text>
             </Pressable>
 
-            {/* "Close Friends" Action Pill */}
-            <Pressable
-              onPress={() => void share()}
-              disabled={!canPublish}
-              accessibilityRole="button"
-              accessibilityLabel="Share to close friends"
-              style={({ pressed }) => [
-                styles.igCloseFriendsPill,
-                (!canPublish || publishing) && { opacity: 0.5 },
-                pressed && { opacity: 0.8 },
-              ]}
-            >
-              <View style={styles.igCloseFriendsIcon}>
-                <Ionicons name="star" size={17} color="#FFFFFF" />
-              </View>
-              <View style={styles.igStoryPillInfo}>
-                <Text style={styles.igStoryPillTitle} numberOfLines={1}>Close Friends</Text>
-                <Text style={[styles.igStoryPillSub, { color: "#10D876" }]}>Share</Text>
-              </View>
-            </Pressable>
+            {drafts.length < MAX_ITEMS ? (
+              <Pressable
+                onPress={() => void chooseMedia(false)}
+                disabled={picking || publishing}
+                accessibilityRole="button"
+                accessibilityLabel="Add another photo or video"
+                style={({ pressed }) => [styles.addMoreCircle, pressed && { opacity: 0.78 }]}
+              >
+                <Ionicons name="images-outline" size={20} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
 
-            {/* Circular Next / Send Button */}
             <Pressable
               onPress={() => void share()}
               disabled={!canPublish}
@@ -1351,13 +1277,13 @@ export default function CreateStoryScreen() {
               style={({ pressed }) => [
                 styles.igSendCircle,
                 (!canPublish || publishing) && { opacity: 0.5 },
-                pressed && { transform: [{ scale: 0.95 }] },
+                pressed && { transform: [{ scale: 0.94 }] },
               ]}
             >
               {publishing ? (
-                <ActivityIndicator color="#08111F" size="small" />
+                <ActivityIndicator color="#141108" size="small" />
               ) : (
-                <Ionicons name="arrow-forward" size={22} color="#08111F" />
+                <Ionicons name="arrow-forward" size={22} color="#141108" />
               )}
               {drafts.length > 1 && !publishing ? (
                 <View style={styles.sendBadge}>
@@ -1367,233 +1293,250 @@ export default function CreateStoryScreen() {
             </Pressable>
           </View>
         </View>
-      </StoryFooter>
+      </View>
 
-      {/* Instagram Fullscreen Story Typography Studio */}
-      {editingLayer ? (
-        <View style={styles.igTextEditorBackdrop}>
-          {/* Top Bar: Alignment, Highlight [A], Font Style, Done button */}
-          <View style={[styles.igTextEditorTopBar, { paddingTop: insets.top + 10 }]}>
-            <View style={styles.igTopLeftControls}>
-              {/* Text Alignment Button */}
-              <Pressable
-                onPress={() => {
-                  const currentAlign = editingLayer.align || "center";
-                  const nextAlign =
-                    currentAlign === "center" ? "left" : currentAlign === "left" ? "right" : "center";
-                  updateLayer(editingLayer.id, { align: nextAlign });
-                  haptic();
-                }}
-                style={styles.igTopIconBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Toggle alignment"
-              >
-                <Ionicons
-                  name={
-                    editingLayer.align === "left"
-                      ? "menu-outline"
-                      : editingLayer.align === "right"
-                      ? "reorder-four-outline"
-                      : "reorder-three-outline"
-                  }
-                  size={24}
-                  color="#FFFFFF"
-                />
-              </Pressable>
+      {/* Authentic Instagram Fullscreen Story Text Studio */}
+      {editingLayer ? (() => {
+        const activeFont = resolveStoryFont(editingLayer);
+        const activeHighlight = resolveStoryHighlight(editingLayer);
+        const liveTextStyle = getStoryTextVisuals(editingLayer);
+        const sliderPct = Math.max(0, Math.min(100, ((editingLayer.size - 16) / 38) * 100));
+        const isLightBg = !mediaItem && background.foreground === "#08111F";
 
-              {/* Instagram Highlight Pill Button [A] */}
-              <Pressable
-                onPress={() => {
-                  const nextStyle = editingLayer.style === "label" ? "bold" : "label";
-                  updateLayer(editingLayer.id, { style: nextStyle });
-                  haptic();
-                }}
-                style={[
-                  styles.igTopIconBtn,
-                  editingLayer.style === "label" && styles.igHighlightBtnActive,
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel="Toggle text highlight background"
-              >
-                <View
-                  style={[
-                    styles.igHighlightBadge,
-                    editingLayer.style === "label" && styles.igHighlightBadgeActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.igHighlightBadgeLetter,
-                      editingLayer.style === "label" && styles.igHighlightBadgeLetterActive,
-                    ]}
-                  >
-                    A
-                  </Text>
-                </View>
-              </Pressable>
-
-              {/* Font Quick Switcher */}
-              <Pressable
-                onPress={() => {
-                  const next = TEXT_STYLES[(TEXT_STYLES.indexOf(editingLayer.style) + 1) % TEXT_STYLES.length];
-                  updateLayer(editingLayer.id, { style: next });
-                  haptic();
-                }}
-                style={styles.igFontTagPill}
-                accessibilityRole="button"
-                accessibilityLabel="Change font style"
-              >
-                <Text style={styles.igFontTagPillText}>
-                  Aa · {STYLE_LABEL[editingLayer.style]}
-                </Text>
-              </Pressable>
-            </View>
-
-            {/* Done Button */}
-            <Pressable onPress={closeTextEditor} accessibilityRole="button" style={styles.igDoneBtn}>
-              <Text style={styles.igDoneBtnText}>Done</Text>
-            </Pressable>
-          </View>
-
-          {/* Left Vertical Font Size Slider */}
-          <View style={[styles.igSizeSliderCol, { top: insets.top + 76 }]}>
-            <Pressable
-              onPress={() => updateLayer(editingLayer.id, { size: Math.min(48, editingLayer.size + 4) })}
-              hitSlop={8}
-              style={styles.igSliderBtn}
-            >
-              <Ionicons name="add" size={16} color="#FFFFFF" />
-            </Pressable>
-
-            <View style={styles.igSliderTrack}>
-              <View
-                style={[
-                  styles.igSliderThumb,
-                  { bottom: `${Math.max(0, Math.min(100, ((editingLayer.size - 18) / 30) * 100))}%` },
-                ]}
-              />
-            </View>
-
-            <Pressable
-              onPress={() => updateLayer(editingLayer.id, { size: Math.max(18, editingLayer.size - 4) })}
-              hitSlop={8}
-              style={styles.igSliderBtn}
-            >
-              <Ionicons name="remove" size={16} color="#FFFFFF" />
-            </Pressable>
-          </View>
-
-          {/* Center Screen: The Live Text Input */}
-          <Pressable
-            style={styles.igCenterTypingStage}
-            onPress={() => textInputRef.current?.focus()}
-            accessible={false}
+        return (
+          <View
+            style={[
+              styles.igTextEditorBackdrop,
+              !mediaItem && { backgroundColor: "transparent" },
+            ]}
           >
-            <TextInput
-              ref={textInputRef}
-              value={editingLayer.text}
-              onChangeText={(text) => updateLayer(editingLayer.id, { text })}
-              placeholder="Type something..."
-              placeholderTextColor="rgba(255,255,255,0.45)"
-              multiline
-              maxLength={250}
-              textAlign={editingLayer.align || "center"}
-              accessibilityLabel="Story text"
-              returnKeyType="done"
-              blurOnSubmit={false}
-              onSubmitEditing={closeTextEditor}
-              onKeyPress={(e) => {
-                if (Platform.OS === "web" && (e.nativeEvent as any)?.key === "Escape") {
-                  closeTextEditor();
-                }
-              }}
-              style={[
-                styles.igCenterTypingInput,
-                {
-                  color:
-                    editingLayer.style === "label" && (editingLayer.color === "#08111F" || editingLayer.color === "#FFFFFF")
-                      ? "#08111F"
-                      : editingLayer.color,
-                  fontSize: editingLayer.size,
-                  lineHeight: editingLayer.size * 1.25,
-                  textAlign: editingLayer.align || "center",
-                  fontFamily: editingLayer.style === "classic" ? "Inter_500Medium" : "Inter_700Bold",
-                  backgroundColor:
-                    editingLayer.style === "label"
-                      ? editingLayer.color === "#08111F" || editingLayer.color === "#FFFFFF"
-                        ? "#FFFFFF"
-                        : "#08111F"
-                      : "transparent",
-                },
-                editingLayer.style === "label"
-                  ? styles.igLabelPillBox
-                  : styles.igShadowTextBox,
-              ]}
-            />
-          </Pressable>
+            {/* Top Bar: Alignment | [A] Highlight | (Gradient Orb for text stories) | Done */}
+            <View style={[styles.igTextEditorTopBar, { paddingTop: insets.top + 10 }]}>
+              <View style={styles.igEditorTopLeft}>
+                <Pressable
+                  onPress={() => {
+                    const cur = editingLayer.align || "center";
+                    const next = cur === "center" ? "left" : cur === "left" ? "right" : "center";
+                    updateLayer(editingLayer.id, { align: next });
+                    haptic();
+                  }}
+                  style={styles.igTopIconBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Toggle alignment"
+                >
+                  <Ionicons
+                    name={
+                      editingLayer.align === "left"
+                        ? "menu-outline"
+                        : editingLayer.align === "right"
+                        ? "reorder-four-outline"
+                        : "reorder-three-outline"
+                    }
+                    size={22}
+                    color="#FFFFFF"
+                  />
+                </Pressable>
 
-          {/* Bottom Dock (Directly Above Keyboard): Colors + Font Carousel */}
-          <View style={[styles.igTypingBottomDock, { paddingBottom: Math.max(insets.bottom, 14) + 12 }]}>
-            {/* Color Palette Row */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.igColorPaletteRow}
-              keyboardShouldPersistTaps="handled"
-            >
-              {TEXT_COLORS.map((color) => {
-                const isSelected = editingLayer.color === color;
-                return (
-                  <Pressable
-                    key={color}
-                    onPress={() => {
-                      updateLayer(editingLayer.id, { color });
-                      haptic();
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Text colour ${color}`}
+                {/* Highlight Box Toggle [A]: None -> Solid -> Soft */}
+                <Pressable
+                  onPress={() => {
+                    const nextHighlight =
+                      HIGHLIGHT_CYCLE[(HIGHLIGHT_CYCLE.indexOf(activeHighlight) + 1) % HIGHLIGHT_CYCLE.length];
+                    updateLayer(editingLayer.id, {
+                      highlight: nextHighlight,
+                      style: nextHighlight === "solid" ? "label" : activeFont === "classic" ? "classic" : "bold",
+                    });
+                    haptic();
+                  }}
+                  style={[
+                    styles.igTopIconBtn,
+                    activeHighlight === "solid" && styles.igHighlightBtnActive,
+                    activeHighlight === "soft" && styles.igHighlightBtnSoft,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cycle text highlight style"
+                >
+                  <View
                     style={[
-                      styles.igColorDotWrap,
-                      isSelected && styles.igColorDotWrapSelected,
-                    ]}
-                  >
-                    <View style={[styles.igColorDotCircle, { backgroundColor: color }]} />
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            {/* Font Style Pills Row */}
-            <View style={styles.igFontStyleRow}>
-              {TEXT_STYLES.map((styleKey) => {
-                const isActive = editingLayer.style === styleKey;
-                return (
-                  <Pressable
-                    key={styleKey}
-                    onPress={() => {
-                      updateLayer(editingLayer.id, { style: styleKey });
-                      haptic();
-                    }}
-                    style={[
-                      styles.igFontStylePill,
-                      isActive && styles.igFontStylePillActive,
+                      styles.igHighlightBadge,
+                      activeHighlight === "solid" && styles.igHighlightBadgeActive,
                     ]}
                   >
                     <Text
                       style={[
-                        styles.igFontStylePillText,
-                        isActive && styles.igFontStylePillTextActive,
+                        styles.igHighlightBadgeLetter,
+                        activeHighlight === "solid" && { color: "#FFFFFF" },
                       ]}
                     >
-                      {STYLE_LABEL[styleKey]}
+                      A
                     </Text>
+                  </View>
+                </Pressable>
+
+                {/* Live Instagram Gradient Swatch Orb (for text-only stories) */}
+                {!mediaItem ? (
+                  <Pressable
+                    onPress={cycleTextBackground}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Background: ${background.name}. Tap to change`}
+                    style={({ pressed }) => [
+                      styles.igGradientOrbBtn,
+                      pressed && { transform: [{ scale: 0.92 }] },
+                    ]}
+                  >
+                    <LinearGradient
+                      colors={background.gradient}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={styles.igGradientOrbFill}
+                    />
                   </Pressable>
-                );
-              })}
+                ) : null}
+              </View>
+
+              {/* Clean Instagram-style Done button */}
+              <Pressable onPress={closeTextEditor} accessibilityRole="button" hitSlop={10} style={styles.igDoneTextBtn}>
+                <Text style={[styles.igDoneTextLabel, isLightBg && { color: "#08111F" }]}>Done</Text>
+              </Pressable>
+            </View>
+
+            {/* Draggable Instagram Left Vertical Font-Size Slider */}
+            <View
+              {...fontSliderResponder.panHandlers}
+              style={[styles.igSliderTouchArea, { top: insets.top + 92 }]}
+              accessibilityLabel="Drag vertically to resize text"
+            >
+              <View style={[styles.igSliderTrack, isLightBg && { backgroundColor: "rgba(8, 17, 31, 0.2)" }]}>
+                <View style={[styles.igSliderFill, isLightBg && { backgroundColor: "#08111F" }, { height: `${sliderPct}%` }]} />
+                <View style={[styles.igSliderThumb, isLightBg && { backgroundColor: "#08111F" }, { bottom: `${sliderPct}%` }]} />
+              </View>
+            </View>
+
+            {/* Center Stage: Live Instagram Typography (tap outside to finish) */}
+            <Pressable
+              style={styles.igCenterTypingStage}
+              onPress={closeTextEditor}
+              accessible={false}
+            >
+              <TextInput
+                ref={textInputRef}
+                value={editingLayer.text}
+                onChangeText={(text) => updateLayer(editingLayer.id, { text })}
+                placeholder="Tap to type"
+                placeholderTextColor={isLightBg ? "rgba(8,17,31,0.34)" : "rgba(255,255,255,0.48)"}
+                selectionColor="#F5B82E"
+                multiline
+                maxLength={250}
+                textAlign={editingLayer.align || "center"}
+                accessibilityLabel="Story text"
+                blurOnSubmit={false}
+                onKeyPress={(e) => {
+                  if (Platform.OS === "web" && (e.nativeEvent as any)?.key === "Escape") {
+                    closeTextEditor();
+                  }
+                }}
+                style={[styles.igCenterTypingInput, liveTextStyle]}
+              />
+            </Pressable>
+
+            {/* Bottom Dock (Right Above Keyboard): Instagram Color Swatches + 5 Font Styles */}
+            <View
+              style={[
+                styles.igTypingBottomDock,
+                {
+                  paddingBottom:
+                    keyboardHeight > 0
+                      ? (Platform.OS === "ios" ? keyboardHeight + 10 : 12)
+                      : Math.max(insets.bottom, 14) + 12,
+                },
+              ]}
+            >
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.igColorPaletteRow}
+                keyboardShouldPersistTaps="always"
+              >
+                {TEXT_COLORS.map((color) => {
+                  const isSelected = editingLayer.color.toUpperCase() === color.toUpperCase();
+                  return (
+                    <Pressable
+                      key={color}
+                      onPress={() => {
+                        updateLayer(editingLayer.id, { color });
+                        haptic();
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Text colour ${color}`}
+                      style={[
+                        styles.igColorDotWrap,
+                        isSelected && styles.igColorDotWrapSelected,
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.igColorDotCircle,
+                          {
+                            backgroundColor: color,
+                            borderColor: "#FFFFFF",
+                            borderWidth: 1.5,
+                          },
+                        ]}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.igFontStyleRow}
+                keyboardShouldPersistTaps="always"
+              >
+                {STORY_FONTS.map((f) => {
+                  const isActive = activeFont === f.id;
+                  return (
+                    <Pressable
+                      key={f.id}
+                      onPress={() => {
+                        updateLayer(editingLayer.id, {
+                          font: f.id,
+                          style:
+                            activeHighlight === "solid"
+                              ? "label"
+                              : f.id === "classic"
+                              ? "classic"
+                              : "bold",
+                        });
+                        haptic();
+                      }}
+                      style={[
+                        styles.igFontStylePill,
+                        isActive && styles.igFontStylePillActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.igFontStylePillText,
+                          f.id === "classic" && { fontFamily: Platform.OS === "ios" ? "Georgia" : "serif" },
+                          f.id === "typewriter" && { fontFamily: Platform.OS === "ios" ? "Courier" : "monospace" },
+                          f.id === "neon" && { fontStyle: "italic" },
+                          f.id === "strong" && { fontFamily: "Inter_800ExtraBold", textTransform: "uppercase" },
+                          isActive && styles.igFontStylePillTextActive,
+                        ]}
+                      >
+                        {f.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
             </View>
           </View>
-        </View>
-      ) : null}
+        );
+      })() : null}
 
       {/* Instagram Sticker Sheet */}
       <Modal
@@ -1694,71 +1637,74 @@ function createStyles(INK: Ink) {
     root: { flex: 1 },
 
     // Instagram Studio Camera Viewport
+    cameraFallback: {
+      ...StyleSheet.absoluteFill,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    cameraPermissionBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 20,
+      height: 44,
+      borderRadius: 999,
+      backgroundColor: "#F5B82E",
+    },
+    cameraPermissionText: {
+      color: "#141108",
+      fontSize: 14.5,
+      fontFamily: "Inter_700Bold",
+    },
+    scrimTop: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+    },
+    scrimBottom: {
+      position: "absolute",
+      bottom: 0,
+      left: 0,
+      right: 0,
+    },
     studioTopBar: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
       paddingHorizontal: 16,
       paddingBottom: 8,
-    },
-    studioTopRightTools: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 12,
+      zIndex: 10,
     },
     studioIconBtn: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
-      backgroundColor: "rgba(255,255,255,0.14)",
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: "rgba(0,0,0,0.42)",
       alignItems: "center",
       justifyContent: "center",
     },
-    viewfinderContainer: {
-      flex: 1,
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-    },
-    viewfinderFrame: {
-      flex: 1,
-      borderRadius: 28,
-      overflow: "hidden",
-      backgroundColor: "#111420",
-      borderWidth: 1,
-      borderColor: "rgba(255,255,255,0.12)",
-      justifyContent: "center",
-      alignItems: "center",
-    },
-    viewfinderVignette: {
-      ...StyleSheet.absoluteFill,
-      justifyContent: "center",
-      alignItems: "center",
-    },
-    viewfinderCorner: {
+    studioBottomOverlay: {
       position: "absolute",
-      width: 24,
-      height: 24,
-      borderColor: "rgba(255,255,255,0.5)",
+      bottom: 0,
+      left: 0,
+      right: 0,
+      gap: 14,
+      zIndex: 10,
     },
-    cornerTL: { top: 18, left: 18, borderTopWidth: 2, borderLeftWidth: 2 },
-    cornerTR: { top: 18, right: 18, borderTopWidth: 2, borderRightWidth: 2 },
-    cornerBL: { bottom: 18, left: 18, borderBottomWidth: 2, borderLeftWidth: 2 },
-    cornerBR: { bottom: 18, right: 18, borderBottomWidth: 2, borderRightWidth: 2 },
-    viewfinderCenterPrompt: {
+    flipCircleBtn: {
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      backgroundColor: "rgba(0,0,0,0.46)",
+      borderWidth: 1,
+      borderColor: "rgba(255,255,255,0.22)",
       alignItems: "center",
-      gap: 10,
-      paddingHorizontal: 24,
-    },
-    viewfinderPromptTitle: {
-      color: "#FFFFFF",
-      fontSize: 20,
-      fontFamily: "Inter_700Bold",
-    },
-    viewfinderPromptSub: {
-      color: "rgba(255,255,255,0.6)",
-      fontSize: 13,
-      textAlign: "center",
-      fontFamily: "Inter_400Regular",
+      justifyContent: "center",
     },
 
     // Left Creation Sidebar Toolbar
@@ -1887,23 +1833,48 @@ function createStyles(INK: Ink) {
       marginTop: 2,
     },
 
-    // Editor Styles
-    stage: {
-      position: "absolute",
-      left: 0,
-      right: 0,
-      alignItems: "center",
-      justifyContent: "center",
+    // Instagram Story Editor Frame (rounded-bottom canvas over pure black dock)
+    igEditorFrame: {
+      flex: 1,
+      backgroundColor: "#000000",
     },
-    topBar: {
+    igCanvasCard: {
+      flex: 1,
+      width: "100%",
+      borderRadius: 18,
+      overflow: "hidden",
+      backgroundColor: "#080B10",
+    },
+    igCanvasTopBar: {
       position: "absolute",
-      top: 0,
+      top: 12,
       left: 0,
       right: 0,
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
-      paddingHorizontal: 16,
+      paddingHorizontal: 14,
+      zIndex: 10,
+    },
+    igToolCircle: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: "rgba(0,0,0,0.48)",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    igAaIconText: {
+      color: "#FFFFFF",
+      fontSize: 17,
+      fontFamily: "Inter_800ExtraBold",
+      letterSpacing: -0.5,
+    },
+    igBottomDock: {
+      backgroundColor: "#000000",
+      paddingHorizontal: 14,
+      paddingTop: 10,
+      gap: 10,
     },
     topTools: {
       flexDirection: "row",
@@ -1916,21 +1887,13 @@ function createStyles(INK: Ink) {
       alignItems: "center",
       justifyContent: "center",
     },
-    footerWrap: {
-      position: "absolute",
-      left: 0,
-      right: 0,
-      bottom: 0,
-    },
-    footer: {
-      backgroundColor: "rgba(6, 9, 18, 0.96)",
-      paddingTop: 10,
-      paddingHorizontal: 14,
-      gap: 10,
-      borderTopLeftRadius: 24,
-      borderTopRightRadius: 24,
-      borderTopWidth: 1,
-      borderColor: "rgba(255,255,255,0.12)",
+    addMoreCircle: {
+      width: 46,
+      height: 46,
+      borderRadius: 23,
+      backgroundColor: "rgba(255,255,255,0.12)",
+      alignItems: "center",
+      justifyContent: "center",
     },
     editorError: {
       color: "#FF3B30",
@@ -2008,60 +1971,30 @@ function createStyles(INK: Ink) {
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
-      paddingTop: 4,
-      gap: 12,
+      gap: 10,
     },
     igYourStoryPill: {
       flex: 1,
-      height: 50,
-      borderRadius: 25,
-      backgroundColor: "rgba(255,255,255,0.12)",
+      height: 48,
+      borderRadius: 24,
+      backgroundColor: "rgba(0,0,0,0.52)",
       flexDirection: "row",
       alignItems: "center",
       paddingHorizontal: 10,
-      gap: 8,
+      gap: 10,
       borderWidth: 1,
-      borderColor: "rgba(255,255,255,0.18)",
-    },
-    igCloseFriendsPill: {
-      flex: 1,
-      height: 50,
-      borderRadius: 25,
-      backgroundColor: "rgba(16, 216, 118, 0.12)",
-      flexDirection: "row",
-      alignItems: "center",
-      paddingHorizontal: 10,
-      gap: 8,
-      borderWidth: 1,
-      borderColor: "rgba(16, 216, 118, 0.35)",
-    },
-    igCloseFriendsIcon: {
-      width: 34,
-      height: 34,
-      borderRadius: 17,
-      backgroundColor: "#10D876",
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    igStoryPillInfo: {
-      flex: 1,
-      justifyContent: "center",
+      borderColor: "rgba(255,255,255,0.22)",
     },
     igStoryPillTitle: {
       color: "#FFFFFF",
       fontSize: 14,
-      fontFamily: "Inter_700Bold",
-    },
-    igStoryPillSub: {
-      color: "rgba(255,255,255,0.65)",
-      fontSize: 11,
-      fontFamily: "Inter_400Regular",
+      fontFamily: "Inter_600SemiBold",
     },
     igSendCircle: {
-      width: 50,
-      height: 50,
-      borderRadius: 25,
-      backgroundColor: "#FFFFFF",
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      backgroundColor: "#F5B82E",
       alignItems: "center",
       justifyContent: "center",
     },
@@ -2086,7 +2019,7 @@ function createStyles(INK: Ink) {
     // Instagram Typography Studio
     igTextEditorBackdrop: {
       ...StyleSheet.absoluteFill,
-      backgroundColor: "rgba(0, 0, 0, 0.76)",
+      backgroundColor: "rgba(0, 0, 0, 0.44)",
       zIndex: 99,
       justifyContent: "space-between",
     },
@@ -2096,26 +2029,45 @@ function createStyles(INK: Ink) {
       justifyContent: "space-between",
       paddingHorizontal: 16,
     },
-    igTopLeftControls: {
+    igEditorTopLeft: {
       flexDirection: "row",
       alignItems: "center",
-      gap: 12,
+      gap: 10,
+    },
+    igGradientOrbBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      borderWidth: 2,
+      borderColor: "#FFFFFF",
+      padding: 2,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: "rgba(0,0,0,0.22)",
+    },
+    igGradientOrbFill: {
+      width: "100%",
+      height: "100%",
+      borderRadius: 14,
     },
     igTopIconBtn: {
       width: 40,
       height: 40,
       borderRadius: 20,
-      backgroundColor: "rgba(255, 255, 255, 0.18)",
+      backgroundColor: "rgba(0, 0, 0, 0.36)",
       alignItems: "center",
       justifyContent: "center",
     },
     igHighlightBtnActive: {
       backgroundColor: "#FFFFFF",
     },
+    igHighlightBtnSoft: {
+      backgroundColor: "rgba(255, 255, 255, 0.28)",
+    },
     igHighlightBadge: {
       width: 22,
       height: 22,
-      borderRadius: 4,
+      borderRadius: 5,
       borderWidth: 1.5,
       borderColor: "#FFFFFF",
       alignItems: "center",
@@ -2130,66 +2082,51 @@ function createStyles(INK: Ink) {
       fontSize: 13,
       fontFamily: "Inter_800ExtraBold",
     },
-    igHighlightBadgeLetterActive: {
-      color: "#FFFFFF",
-    },
-    igFontTagPill: {
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderRadius: 16,
-      backgroundColor: "rgba(255, 255, 255, 0.16)",
-    },
-    igFontTagPillText: {
-      color: "#FFFFFF",
-      fontSize: 13,
-      fontFamily: "Inter_600SemiBold",
-    },
-    igDoneBtn: {
-      paddingHorizontal: 18,
+    igDoneTextBtn: {
+      paddingHorizontal: 8,
       paddingVertical: 8,
-      borderRadius: 20,
-      backgroundColor: "#FFFFFF",
     },
-    igDoneBtnText: {
-      color: "#08111F",
-      fontSize: 14,
+    igDoneTextLabel: {
+      color: "#FFFFFF",
+      fontSize: 16,
       fontFamily: "Inter_700Bold",
     },
 
-    // Vertical Font Size Slider
-    igSizeSliderCol: {
+    // Draggable Left Vertical Font-Size Slider
+    igSliderTouchArea: {
       position: "absolute",
-      left: 14,
-      alignItems: "center",
-      gap: 6,
-      zIndex: 10,
-    },
-    igSliderBtn: {
-      width: 28,
-      height: 28,
-      borderRadius: 14,
-      backgroundColor: "rgba(255, 255, 255, 0.22)",
+      left: 6,
+      width: 38,
+      height: 180,
       alignItems: "center",
       justifyContent: "center",
+      zIndex: 10,
     },
     igSliderTrack: {
       width: 4,
-      height: 110,
+      height: 148,
       borderRadius: 2,
-      backgroundColor: "rgba(255, 255, 255, 0.3)",
+      backgroundColor: "rgba(255, 255, 255, 0.34)",
       position: "relative",
+      justifyContent: "flex-end",
+    },
+    igSliderFill: {
+      width: "100%",
+      backgroundColor: "#FFFFFF",
+      borderRadius: 2,
     },
     igSliderThumb: {
       position: "absolute",
-      left: -6,
-      width: 16,
-      height: 16,
-      borderRadius: 8,
+      left: -8,
+      marginBottom: -10,
+      width: 20,
+      height: 20,
+      borderRadius: 10,
       backgroundColor: "#FFFFFF",
       shadowColor: "#000",
       shadowOffset: { width: 0, height: 1 },
-      shadowOpacity: 0.3,
-      shadowRadius: 2,
+      shadowOpacity: 0.4,
+      shadowRadius: 3,
     },
 
     // Center Typing Stage
@@ -2248,8 +2185,9 @@ function createStyles(INK: Ink) {
     },
     igFontStyleRow: {
       flexDirection: "row",
-      justifyContent: "center",
-      gap: 10,
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 4,
       paddingVertical: 2,
     },
     igFontStylePill: {
@@ -2279,24 +2217,13 @@ function createStyles(INK: Ink) {
       position: "absolute",
       bottom: 24,
       alignSelf: "center",
-      minWidth: 70,
-      paddingHorizontal: 14,
-      height: 60,
-      borderRadius: 30,
+      width: 52,
+      height: 52,
+      borderRadius: 26,
       alignItems: "center",
       justifyContent: "center",
-      gap: 3,
       borderWidth: 1.5,
       zIndex: 50,
-      shadowColor: "#000",
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.45,
-      shadowRadius: 10,
-    },
-    igTrashLabel: {
-      color: "#FFFFFF",
-      fontSize: 10.5,
-      fontFamily: "Inter_600SemiBold",
     },
 
     // Stickers
@@ -2429,49 +2356,65 @@ function createStyles(INK: Ink) {
       fontFamily: "Inter_600SemiBold",
     },
 
-    // Discard dialog
+    // Discard bottom sheet
     dialogBackdrop: {
       ...StyleSheet.absoluteFill,
-      backgroundColor: "rgba(0,0,0,0.65)",
-      alignItems: "center",
-      justifyContent: "center",
-      padding: 28,
+      backgroundColor: "rgba(0,0,0,0.58)",
+      justifyContent: "flex-end",
       zIndex: 999,
     },
-    dialog: {
+    dialogSheet: {
       width: "100%",
-      maxWidth: 340,
-      backgroundColor: "#182032",
-      borderRadius: 22,
-      padding: 22,
-      gap: 10,
-      borderWidth: 1,
-      borderColor: "rgba(255,255,255,0.15)",
+      backgroundColor: "#121216",
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: "rgba(255,255,255,0.12)",
+      paddingHorizontal: 20,
+      paddingTop: 10,
+      gap: 8,
     },
     dialogTitle: {
       color: "#FFFFFF",
       fontSize: 18,
       fontFamily: "Inter_700Bold",
+      textAlign: "center",
+      marginTop: 6,
     },
     dialogText: {
-      color: "rgba(255,255,255,0.7)",
-      fontSize: 14,
-      lineHeight: 20,
+      color: "rgba(255,255,255,0.56)",
+      fontSize: 13.5,
+      lineHeight: 19,
       fontFamily: "Inter_400Regular",
+      textAlign: "center",
+      marginBottom: 8,
     },
-    dialogActions: {
-      flexDirection: "row",
-      justifyContent: "flex-end",
+    dialogActionsCol: {
       gap: 10,
-      marginTop: 8,
     },
-    dialogButton: {
-      minHeight: 44,
-      paddingHorizontal: 14,
+    dialogDestructiveBtn: {
+      height: 48,
+      borderRadius: 24,
+      backgroundColor: "rgba(255, 59, 48, 0.16)",
+      borderWidth: 1,
+      borderColor: "rgba(255, 59, 48, 0.35)",
+      alignItems: "center",
       justifyContent: "center",
     },
-    dialogButtonText: {
-      color: "#F5B82E",
+    dialogDestructiveText: {
+      color: "#FF453A",
+      fontSize: 15,
+      fontFamily: "Inter_700Bold",
+    },
+    dialogCancelBtn: {
+      height: 48,
+      borderRadius: 24,
+      backgroundColor: "rgba(255,255,255,0.08)",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    dialogCancelText: {
+      color: "#FFFFFF",
       fontSize: 15,
       fontFamily: "Inter_600SemiBold",
     },

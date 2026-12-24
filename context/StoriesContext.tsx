@@ -3,9 +3,9 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState, Platform } from "react-native";
 import { useAuth } from "@/context/AuthContext";
 import { StoryViewer } from "@/components/StoryViewer";
-import { buildStorySession } from "@/utils/storyPlayback";
+import { buildStorySession, buildStorySessionForStory } from "@/utils/storyPlayback";
 import { deleteStatus, fetchStatusStories, recordStatusView } from "@/services/statusService";
-import { deleteLocalStory, getStoryFeed, getViewedStories, groupStories, persistStoryView, storyKey, subscribeStories,
+import { deleteLocalStory, getStoryFeed, getViewedStories, groupStories, isStoryAvailable, persistStoryView, storyKey, subscribeStories,
   type PublishedStory, type StoryCollection, type ViewedStories } from "@/services/storyService";
 import { ApiError, getToken } from "@/utils/apiClient";
 
@@ -13,6 +13,8 @@ type Session = NonNullable<ReturnType<typeof buildStorySession>>;
 type StoriesState = {
   collections: StoryCollection[]; loading: boolean; error: string | null; viewerOpen: boolean;
   openStories: (collectionId: string, ownOnly?: boolean) => void;
+  openStoryById: (storyId: string) => boolean;
+  findActiveStory: (storyId: string) => PublishedStory | undefined;
   addPublishedStory: (story: PublishedStory) => void;
   refresh: () => Promise<void>;
 };
@@ -149,6 +151,25 @@ function StoriesScope({ children, viewerId, ownId }: { children: React.ReactNode
     setNow(Date.now());
     setSession(buildStorySession(groupStories(items, viewed, ownId), collectionId, viewed, ownOnly));
   }, [items, viewed, ownId]);
+  const findActiveStory = useCallback((storyId: string) => {
+    if (!storyId) return undefined;
+    const currentNow = Date.now();
+    for (const group of collections) {
+      const match = group.items.find((story) => story.id === storyId);
+      if (match && isStoryAvailable(match, currentNow)) return match;
+    }
+    return undefined;
+  }, [collections]);
+  const openStoryById = useCallback((storyId: string) => {
+    if (!storyId) return false;
+    const currentNow = Date.now();
+    const activeGroups = groupStories(items, viewed, ownId, currentNow);
+    const nextSession = buildStorySessionForStory(activeGroups, storyId);
+    setNow(currentNow);
+    if (!nextSession) return false;
+    setSession(nextSession);
+    return true;
+  }, [items, viewed, ownId]);
   const close = useCallback(() => setSession(null), []);
   const remove = useCallback(async (story: PublishedStory) => {
     if (story.ownerId !== ownId) throw new Error("You can only delete your own stories.");
@@ -171,7 +192,20 @@ function StoriesScope({ children, viewerId, ownId }: { children: React.ReactNode
     setItems((previous) => previous.filter((item) => storyKey(item) !== storyKey(story)));
   }, [ownId, refresh]);
   const viewerOpen = session !== null;
-  const value = useMemo(() => ({ collections, loading, error, refresh, addPublishedStory, openStories, viewerOpen }), [collections, loading, error, refresh, addPublishedStory, openStories, viewerOpen]);
+  const value = useMemo(
+    () => ({
+      collections,
+      loading,
+      error,
+      refresh,
+      addPublishedStory,
+      openStories,
+      openStoryById,
+      findActiveStory,
+      viewerOpen,
+    }),
+    [collections, loading, error, refresh, addPublishedStory, openStories, openStoryById, findActiveStory, viewerOpen],
+  );
   return (
     <StoriesContext.Provider value={value}>
       {children}

@@ -140,8 +140,8 @@ export default function OrganisationSetupScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: palette.canvas }]}
-      behavior="padding"
-      automaticOffset={Platform.OS !== "web"}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      automaticOffset={Platform.OS === "ios"}
     >
       <OrganiserAtmosphere />
       <OrganiserFlowHeader title="Organisation setup" step={3} canGoBack={!submitting} />

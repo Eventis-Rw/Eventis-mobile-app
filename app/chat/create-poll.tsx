@@ -85,8 +85,8 @@ export default function CreatePollScreen() {
   return (
     <KeyboardAvoidingView
       style={{ flex: 1 }}
-      behavior="padding"
-      automaticOffset={Platform.OS !== "web"}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      automaticOffset={Platform.OS === "ios"}
     >
       <View style={[styles.root, { backgroundColor: colors.background }]}>
         <View style={[styles.workspace, { paddingTop: insets.top + 4 }]}>

@@ -71,6 +71,7 @@ export default function ChatScreen() {
   const [titleFocused, setTitleFocused] = useState(false);
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
   const [searchGroupQuery, setSearchGroupQuery] = useState("");
+  const [inviteCodeInput, setInviteCodeInput] = useState("");
   const [groupBusy, setGroupBusy] = useState(false);
   const [groupModalError, setGroupModalError] = useState<string | null>(null);
   const [joinSuccessNotice, setJoinSuccessNotice] = useState<string | null>(null);
@@ -249,6 +250,41 @@ export default function ChatScreen() {
     resetCreateGroupForm();
     setGroupTitle(name);
     setCreateGroupOpen(true);
+  };
+
+  const handleJoinByInviteCode = async () => {
+    const code = inviteCodeInput.trim();
+    if (!code) {
+      setGroupModalError("Enter an invite code first.");
+      return;
+    }
+    setGroupBusy(true);
+    setGroupModalError(null);
+    setJoinSuccessNotice(null);
+    try {
+      const convo = await chat.joinGroupByInviteCode(code);
+      if (convo.myStatus === "PENDING_APPROVAL") {
+        setInviteCodeInput("");
+        setJoinSuccessNotice(`Your request to join "${convo.title || "the group"}" was sent for approval.`);
+        return;
+      }
+      setJoinGroupOpen(false);
+      setInviteCodeInput("");
+      setSearchGroupQuery("");
+      setJoinSuccessNotice(null);
+      setTimeout(() => {
+        router.push({
+          pathname: "/chat/[id]",
+          params: { id: convo.id },
+        });
+      }, 100);
+    } catch (err) {
+      setGroupModalError(
+        err instanceof Error ? err.message : "Could not join with that invite code.",
+      );
+    } finally {
+      setGroupBusy(false);
+    }
   };
 
   const handleJoinGroup = async (group: ChatGroupSummary) => {
@@ -687,6 +723,11 @@ export default function ChatScreen() {
           <FlatList
             data={conversations}
             keyExtractor={(item) => item.id}
+            initialNumToRender={12}
+            maxToRenderPerBatch={8}
+            updateCellsBatchingPeriod={50}
+            windowSize={7}
+            removeClippedSubviews={Platform.OS === "android"}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
@@ -1517,8 +1558,8 @@ export default function ChatScreen() {
         onRequestClose={() => setJoinGroupOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior="padding"
-          automaticOffset={Platform.OS !== "web"}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          automaticOffset={Platform.OS === "ios"}
           style={styles.modalOverlay}
         >
           <Pressable
@@ -1532,8 +1573,67 @@ export default function ChatScreen() {
               Explore & Join Groups
             </Text>
             <Text style={[styles.modalSubDesc, { color: colors.mutedForeground }]}>
-              Search for groups by name, team, or event and join directly.
+              Enter an invite code or search public groups to join.
             </Text>
+
+            <View style={styles.inviteCodeRow}>
+              <View
+                style={[
+                  styles.inviteCodeBox,
+                  {
+                    backgroundColor: colors.input,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Ionicons name="key-outline" size={16} color={colors.mutedForeground} />
+                <TextInput
+                  value={inviteCodeInput}
+                  onChangeText={(text) => {
+                    setInviteCodeInput(text);
+                    if (groupModalError) setGroupModalError(null);
+                  }}
+                  placeholder="Paste invite code"
+                  placeholderTextColor={colors.mutedForeground}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="go"
+                  onSubmitEditing={() => void handleJoinByInviteCode()}
+                  style={[styles.modalSearchInput, { color: colors.foreground }]}
+                />
+              </View>
+              <Pressable
+                onPress={() => void handleJoinByInviteCode()}
+                disabled={groupBusy || !inviteCodeInput.trim()}
+                accessibilityRole="button"
+                accessibilityLabel="Join group by invite code"
+                style={[
+                  styles.inviteJoinBtn,
+                  {
+                    backgroundColor: inviteCodeInput.trim()
+                      ? colors.primary
+                      : colors.secondary,
+                    opacity: groupBusy ? 0.65 : 1,
+                  },
+                ]}
+              >
+                {groupBusy && inviteCodeInput.trim() ? (
+                  <ActivityIndicator size="small" color={colors.primaryForeground} />
+                ) : (
+                  <Text
+                    style={{
+                      color: inviteCodeInput.trim()
+                        ? colors.primaryForeground
+                        : colors.mutedForeground,
+                      fontFamily: "Inter_700Bold",
+                      fontSize: 13.5,
+                    }}
+                  >
+                    Join
+                  </Text>
+                )}
+              </Pressable>
+            </View>
 
             <View
               style={[
@@ -1548,10 +1648,9 @@ export default function ChatScreen() {
               <TextInput
                 value={searchGroupQuery}
                 onChangeText={setSearchGroupQuery}
-                placeholder="Search group name (e.g. Chelsea, Arsenal, Tech)..."
+                placeholder="Search public groups..."
                 placeholderTextColor={colors.mutedForeground}
                 style={[styles.modalSearchInput, { color: colors.foreground }]}
-                autoFocus
               />
               {searchGroupQuery ? (
                 <Pressable onPress={() => setSearchGroupQuery("")} hitSlop={8}>
@@ -2475,6 +2574,29 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
     marginTop: 6,
     marginBottom: 2,
+  },
+  inviteCodeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 10,
+  },
+  inviteCodeBox: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+  },
+  inviteJoinBtn: {
+    height: 44,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
   },
   modalBtnRow: {
     flexDirection: "row",

@@ -144,10 +144,10 @@ export function EventisHeader({
 
   const translucentBg =
     Platform.OS === "ios"
-      ? "rgba(8, 8, 10, 0.36)"
+      ? "rgba(8, 8, 10, 0.90)"
       : Platform.OS === "web"
-        ? "rgba(8, 8, 10, 0.62)"
-        : "rgba(8, 8, 10, 0.72)";
+        ? "rgba(8, 8, 10, 0.92)"
+        : "#08080A";
 
   return (
     <View

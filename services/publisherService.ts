@@ -66,18 +66,26 @@ export interface PublisherEventInput {
   rsvpEnabled?: boolean;
   /** Optional host approval gate for registrations. */
   requiresApproval?: boolean;
+  /** Optional entry notes / dress code / age limit shown on Event Details. */
+  instructions?: string;
 }
 
 export const EVENT_TITLE_MAX = 90;
 export const EVENT_DESCRIPTION_MAX = 2000;
 
-export function validateEventInput(input: PublisherEventInput, today = localDate(new Date())): string | null {
+export function validateEventInput(
+  input: PublisherEventInput,
+  today = localDate(new Date()),
+  options?: { allowPastDate?: boolean },
+): string | null {
   if (!input.image.trim()) return "Add an event image.";
   if (!input.title.trim()) return "Add an event title.";
+  if (input.title.trim().length < 4) return "Keep the title at least 4 characters.";
   if (input.title.trim().length > EVENT_TITLE_MAX) return `Keep the title under ${EVENT_TITLE_MAX} characters.`;
   if (!input.description.trim()) return "Add a description.";
   if (input.description.length > EVENT_DESCRIPTION_MAX) return "The description is too long.";
-  if (!input.category) return "Choose a category.";
+  if (!input.category.trim()) return "Choose or enter a category.";
+  if (input.category.trim().length > 60) return "Keep the category under 60 characters.";
   if (!input.location.trim()) return "Add the venue or location.";
   if (input.latitude !== undefined && (input.latitude < -90 || input.latitude > 90)) return "Choose a valid venue location.";
   if (input.longitude !== undefined && (input.longitude < -180 || input.longitude > 180)) return "Choose a valid venue location.";
@@ -85,8 +93,8 @@ export function validateEventInput(input: PublisherEventInput, today = localDate
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || Number.isNaN(new Date(input.date).getTime()) || new Date(input.date).toISOString().slice(0, 10) !== input.date) {
     return "Enter the date as YYYY-MM-DD.";
   }
-  if (input.date < today) return "The event date can't be in the past.";
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time)) return "Enter the time as HH:MM, e.g. 18:30.";
+  if (!options?.allowPastDate && input.date < today) return "The event date can't be in the past.";
+  if (!/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(input.time)) return "Enter the time as HH:MM, e.g. 18:30.";
   const endDate = input.endDate?.trim() || "";
   const endTime = input.endTime?.trim() || "";
   if (endDate) {
@@ -95,10 +103,10 @@ export function validateEventInput(input: PublisherEventInput, today = localDate
     }
     if (endDate < input.date) return "The end date can't be before the start date.";
   }
-  if (endTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(endTime)) {
+  if (endTime && !/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(endTime)) {
     return "Enter the end time as HH:MM, e.g. 23:00.";
   }
-  if (endTime && (!endDate || endDate === input.date) && endTime === input.time) {
+  if (endTime && (!endDate || endDate === input.date) && endTime.slice(0, 5) === input.time.slice(0, 5)) {
     return "The end time must be different from the start time.";
   }
   if (!Number.isInteger(input.capacity) || input.capacity < 0) return "Enter a valid capacity, or leave it blank.";
@@ -241,7 +249,7 @@ function toEventFields(input: PublisherEventInput) {
     image: input.image.trim(),
     title: input.title.trim(),
     description: input.description.trim(),
-    category: input.category,
+    category: input.category.trim(),
     location: input.location.trim(),
     city: input.location.split(",").pop()?.trim() || input.location.trim(),
     date: input.date,
@@ -252,6 +260,9 @@ function toEventFields(input: PublisherEventInput) {
     isPaid: input.isPaid,
     capacity: input.capacity,
     organizerWebsite: input.isPaid ? input.websiteUrl?.trim() : undefined,
+    instructions: input.instructions?.trim()
+      ? input.instructions.trim().split(/\r?\n/).filter(Boolean)
+      : undefined,
   };
 }
 
@@ -338,8 +349,9 @@ export async function updatePublisherEvent(
   userId: string,
   eventId: string,
   input: PublisherEventInput,
+  options?: { allowPastDate?: boolean },
 ): Promise<PublisherEvent> {
-  const problem = validateEventInput(input);
+  const problem = validateEventInput(input, undefined, options);
   if (problem) throw new Error(problem);
   if (USE_EVENTS_API) {
     return toPublisherEvent(await updateApiEvent(eventId, input));

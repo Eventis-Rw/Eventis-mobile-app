@@ -150,10 +150,14 @@ export default function DiscoveryPreferencesScreen() {
     body = (
       <>
         <View style={styles.section}>
-          <Text style={[styles.title, { color: colors.foreground }]}>Categories you like</Text>
-          <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-            We'll recommend these first and, if you turn it on, tell you when new ones are published.
-          </Text>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={[styles.title, { color: colors.foreground }]}>Categories</Text>
+            {categories.length ? (
+              <Pressable onPress={() => setCategories([])} disabled={saving} hitSlop={6} accessibilityRole="button">
+                <Text style={[styles.link, { color: colors.primary }]}>Clear</Text>
+              </Pressable>
+            ) : null}
+          </View>
           <View style={styles.chips}>
             {options.map((category) => {
               const selected = categories.includes(category);
@@ -172,28 +176,33 @@ export default function DiscoveryPreferencesScreen() {
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: selected }}
                 >
-                  {selected ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
-                  <Text style={[styles.chipText, { color: selected ? "#FFFFFF" : colors.foreground }]}>{category}</Text>
+                  <Text style={[styles.chipText, { color: selected ? "#141108" : colors.foreground }]}>{category}</Text>
                 </Pressable>
               );
             })}
           </View>
-          {categories.length ? (
-            <Pressable onPress={() => setCategories([])} disabled={saving} hitSlop={6} accessibilityRole="button">
-              <Text style={[styles.link, { color: colors.primary }]}>Clear all</Text>
-            </Pressable>
-          ) : null}
         </View>
 
         <View style={styles.section}>
-          <Text style={[styles.title, { color: colors.foreground }]}>Preferred location</Text>
-          <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-            Where you usually go out. Used for "Events near you" when location access is off.
-          </Text>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={[styles.title, { color: colors.foreground }]}>City</Text>
+            {Platform.OS !== "web" ? (
+              <Pressable
+                onPress={detectLocation}
+                disabled={locating || saving}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityState={{ busy: locating }}
+              >
+                <Text style={[styles.link, { color: colors.primary }]}>
+                  {locating ? "Locating…" : "Use current"}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
           <FormField
-            label="City or area"
-            icon="location-outline"
-            placeholder="e.g. Kigali, Rwanda"
+            label=""
+            placeholder="Kigali, Rwanda"
             value={location}
             onChangeText={(text) => {
               setLocation(text);
@@ -203,31 +212,11 @@ export default function DiscoveryPreferencesScreen() {
             error={locationError}
             editable={!saving}
           />
-          {Platform.OS !== "web" ? (
-            <Pressable
-              onPress={detectLocation}
-              disabled={locating || saving}
-              style={({ pressed }) => [styles.locateBtn, { borderColor: colors.border, opacity: pressed || locating ? 0.7 : 1 }]}
-              accessibilityRole="button"
-              accessibilityState={{ busy: locating }}
-            >
-              {locating ? (
-                <ActivityIndicator size="small" color={colors.primary} />
-              ) : (
-                <Ionicons name="navigate-outline" size={16} color={colors.primary} />
-              )}
-              <Text style={[styles.locateText, { color: colors.primary }]}>Use my current location</Text>
-            </Pressable>
-          ) : null}
           {locateError ? <InlineError message={locateError} /> : null}
         </View>
 
         {LOCATION_EVENT_NOTIFICATIONS_ENABLED && Platform.OS !== "web" ? (
           <View style={styles.section}>
-            <Text style={[styles.title, { color: colors.foreground }]}>Nearby event alerts</Text>
-            <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-              Get an alert when you are near an event you may like. Location checks are infrequent to reduce battery use.
-            </Text>
             <Pressable
               onPress={toggleNearbyEventAlerts}
               style={({ pressed }) => [styles.locateBtn, { borderColor: colors.border, opacity: pressed ? 0.7 : 1 }]}
@@ -267,8 +256,8 @@ export default function DiscoveryPreferencesScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: colors.background }]}
-      behavior="padding"
-      automaticOffset={Platform.OS !== "web"}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      automaticOffset={Platform.OS === "ios"}
     >
       <ProfileSubHeader title="Discovery preferences" />
       <ScrollView
@@ -299,6 +288,7 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   content: { padding: 16, gap: 26 },
   section: { gap: 10 },
+  sectionHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   title: { fontSize: 16, fontFamily: "Inter_700Bold" },
   hint: { fontSize: 13, lineHeight: 18, fontFamily: "Inter_400Regular" },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

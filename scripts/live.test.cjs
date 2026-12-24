@@ -47,16 +47,14 @@ test('capacity queues FIFO, duplicate joins do not duplicate queue; cancel relea
   state = reduceLive(state, people[3], { type: 'start', draft }, now + 3);
   assert.equal(activeRooms(state, now + 3).length, 5); assert.equal(state.queue[0].person.id, people[4].id);
 });
-test('requests deduplicate, only host accepts, max four guests enforced', () => {
+test('requests deduplicate, only host accepts, unlimited guests can join', () => {
   const f = fixture();
   f.run(viewer, { type: 'request' }); f.run(viewer, { type: 'request' }); assert.equal(f.room.requests.length, 1);
   assert.throws(() => f.run(viewer, { type: 'accept', person: viewer }), /Only the host/);
   f.run(host, { type: 'accept', person: viewer });
-  for (let i = 0; i < 3; i++) { const p = { id: `guest${i}`, name: 'Guest' }; f.run(p, { type: 'join' }); f.run(p, { type: 'request' }); f.run(host, { type: 'accept', person: p }); }
-  const fifth = { id: 'fifth', name: 'Fifth' }; f.run(fifth, { type: 'join' });
-  assert.throws(() => f.run(fifth, { type: 'request' }), /four guest/);
-  assert.equal(f.room.guests.length, 4);
-  f.run(host, { type: 'remove', person: viewer }); assert.equal(f.room.guests.length, 3);
+  for (let i = 0; i < 4; i++) { const p = { id: `guest${i}`, name: 'Guest' }; f.run(p, { type: 'join' }); f.run(p, { type: 'request' }); f.run(host, { type: 'accept', person: p }); }
+  assert.equal(f.room.guests.length, 5);
+  f.run(host, { type: 'remove', person: viewer }); assert.equal(f.room.guests.length, 4);
 });
 test('invitations require consent; leave clears seat, request and invitation', () => {
   const f = fixture(); f.run(host, { type: 'invite', person: viewer }); assert.equal(f.room.guests.length, 0);

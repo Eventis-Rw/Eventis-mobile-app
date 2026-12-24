@@ -22,6 +22,43 @@ export interface MapPinCoords {
   longitude: number;
 }
 
+function tileUrlsFor(zoom: number, tx: number, ty: number): string[] {
+  const sub = ["a", "b", "c", "d"][(tx + ty) & 3];
+  return [
+    `https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png`,
+    `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${zoom}/${tx}/${ty}@2x.png`,
+    `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${zoom}/${ty}/${tx}`,
+  ];
+}
+
+function PreviewMapTile({
+  urls,
+  left,
+  top,
+}: {
+  urls: string[];
+  left: number;
+  top: number;
+}) {
+  const [providerIdx, setProviderIdx] = useState(0);
+  const uri = urls[Math.min(providerIdx, urls.length - 1)];
+  return (
+    <Image
+      source={{
+        uri,
+        headers: uri.includes("openstreetmap.org")
+          ? { "User-Agent": "EventisMobile/1.0 (https://eventis.rw)" }
+          : undefined,
+      }}
+      onError={() => {
+        setProviderIdx((idx) => (idx + 1 < urls.length ? idx + 1 : idx));
+      }}
+      style={[styles.tile, { left, top }]}
+      resizeMode="cover"
+    />
+  );
+}
+
 function latLngToTileGrid(lat: number, lng: number, zoom: number) {
   const n = 2 ** zoom;
   const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
@@ -35,14 +72,14 @@ function latLngToTileGrid(lat: number, lng: number, zoom: number) {
   const fracX = exactX - centerX;
   const fracY = exactY - centerY;
 
-  const tiles: { key: string; uri: string; col: number; row: number }[] = [];
+  const tiles: { key: string; urls: string[]; col: number; row: number }[] = [];
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
       const tx = (((centerX + dx) % n) + n) % n;
       const ty = Math.max(0, Math.min(n - 1, centerY + dy));
       tiles.push({
         key: `${zoom}-${ty}-${tx}`,
-        uri: `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${zoom}/${ty}/${tx}`,
+        urls: tileUrlsFor(zoom, tx, ty),
         col: dx + 1,
         row: dy + 1,
       });
@@ -101,7 +138,7 @@ export function LocationMapPreview({
   mutedColor,
 }: LocationMapPreviewProps) {
   const [mapWidth, setMapWidth] = useState(320);
-  const [zoom, setZoom] = useState(16);
+  const [zoom, setZoom] = useState(15);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const coordsRef = useRef(coords);
   const zoomRef = useRef(zoom);
@@ -173,13 +210,11 @@ export function LocationMapPreview({
       >
         <View style={[styles.tileGrid, { left: gridLeft, top: gridTop }]}>
           {tileData.tiles.map((tile) => (
-            <Image
+            <PreviewMapTile
               key={tile.key}
-              source={{ uri: tile.uri }}
-              style={[
-                styles.tile,
-                { left: tile.col * TILE_SIZE, top: tile.row * TILE_SIZE },
-              ]}
+              urls={tile.urls}
+              left={tile.col * TILE_SIZE}
+              top={tile.row * TILE_SIZE}
             />
           ))}
         </View>

@@ -453,14 +453,25 @@ export async function updatePublisherProfile(
 // Saved organisers
 // ---------------------------------------------------------------------------
 
+function isUnsupportedEndpointError(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 501);
+}
+
 // INTEGRATION POINT: GET /api/v1/users/me/saved-organisers -> { organisers: SavedOrganiser[] }
 export async function fetchSavedOrganisers(userId: string): Promise<SavedOrganiser[]> {
   if (!USE_PROFILE_API) {
     await wait(DEMO_LATENCY_MS);
     return readLocal<SavedOrganiser[]>(userId, "saved-organisers", []);
   }
-  const resp = await api.get<{ organisers: SavedOrganiser[] }>("/api/v1/users/me/saved-organisers");
-  return resp.organisers;
+  try {
+    const resp = await api.get<{ organisers: SavedOrganiser[] }>("/api/v1/users/me/saved-organisers");
+    return Array.isArray(resp?.organisers) ? resp.organisers : [];
+  } catch (err) {
+    if (isUnsupportedEndpointError(err)) {
+      return readLocal<SavedOrganiser[]>(userId, "saved-organisers", []);
+    }
+    throw err;
+  }
 }
 
 // INTEGRATION POINT: PUT /api/v1/users/me/saved-organisers/:id -> { organiser: SavedOrganiser }
@@ -468,35 +479,56 @@ export async function saveOrganiser(
   userId: string,
   organiser: Omit<SavedOrganiser, "savedAt">,
 ): Promise<SavedOrganiser> {
-  if (!USE_PROFILE_API) {
-    await wait(DEMO_LATENCY_MS);
+  const saveLocally = async () => {
     const current = await readLocal<SavedOrganiser[]>(userId, "saved-organisers", []);
     const existing = current.find((o) => o.id === organiser.id);
     if (existing) return existing;
     const saved: SavedOrganiser = { ...organiser, savedAt: new Date().toISOString() };
     await writeLocal(userId, "saved-organisers", [saved, ...current]);
     return saved;
+  };
+  if (!USE_PROFILE_API) {
+    await wait(DEMO_LATENCY_MS);
+    return saveLocally();
   }
-  const resp = await api.put<{ organiser: SavedOrganiser }>(
-    `/api/v1/users/me/saved-organisers/${encodeURIComponent(organiser.id)}`,
-    organiser,
-  );
-  return resp.organiser;
+  try {
+    const resp = await api.put<{ organiser: SavedOrganiser }>(
+      `/api/v1/users/me/saved-organisers/${encodeURIComponent(organiser.id)}`,
+      organiser,
+    );
+    return resp.organiser;
+  } catch (err) {
+    if (isUnsupportedEndpointError(err)) {
+      return saveLocally();
+    }
+    throw err;
+  }
 }
 
 // INTEGRATION POINT: DELETE /api/v1/users/me/saved-organisers/:id
 export async function removeSavedOrganiser(userId: string, organiserId: string): Promise<void> {
-  if (!USE_PROFILE_API) {
-    await wait(DEMO_LATENCY_MS);
+  const removeLocally = async () => {
     const current = await readLocal<SavedOrganiser[]>(userId, "saved-organisers", []);
     await writeLocal(
       userId,
       "saved-organisers",
       current.filter((o) => o.id !== organiserId),
     );
+  };
+  if (!USE_PROFILE_API) {
+    await wait(DEMO_LATENCY_MS);
+    await removeLocally();
     return;
   }
-  await api.delete(`/api/v1/users/me/saved-organisers/${encodeURIComponent(organiserId)}`);
+  try {
+    await api.delete(`/api/v1/users/me/saved-organisers/${encodeURIComponent(organiserId)}`);
+  } catch (err) {
+    if (isUnsupportedEndpointError(err)) {
+      await removeLocally();
+      return;
+    }
+    throw err;
+  }
 }
 
 // ---------------------------------------------------------------------------

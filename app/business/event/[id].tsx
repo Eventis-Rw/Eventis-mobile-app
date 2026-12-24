@@ -472,8 +472,8 @@ export default function ManageEventScreen() {
 
       <KeyboardAvoidingView
         style={styles.kav}
-        behavior="padding"
-        automaticOffset={Platform.OS !== "web"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        automaticOffset={Platform.OS === "ios"}
       >
         <ScrollView
           showsVerticalScrollIndicator={false}

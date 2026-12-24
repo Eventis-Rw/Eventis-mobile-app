@@ -20,14 +20,16 @@ const VIEW_ONCE_CAPTURE_KEY = "eventis-view-once-media";
 export function useViewOnceScreenProtection(
   active: boolean,
   onScreenshotAttempt?: () => void,
-): { isObscured: boolean } {
+): { isObscured: boolean; isProtected: boolean } {
   const [isObscured, setIsObscured] = useState(false);
+  const [isProtected, setIsProtected] = useState(Platform.OS === "web");
   const onAttemptRef = useRef(onScreenshotAttempt);
   onAttemptRef.current = onScreenshotAttempt;
 
   useEffect(() => {
     if (!active) {
       setIsObscured(false);
+      setIsProtected(Platform.OS === "web");
       return;
     }
 
@@ -35,6 +37,7 @@ export function useViewOnceScreenProtection(
     let screenshotSub: { remove: () => void } | null = null;
 
     if (Platform.OS !== "web") {
+      setIsProtected(false);
       void (async () => {
         try {
           await ScreenCapture.preventScreenCaptureAsync(VIEW_ONCE_CAPTURE_KEY);
@@ -45,6 +48,7 @@ export function useViewOnceScreenProtection(
           void ScreenCapture.allowScreenCaptureAsync(VIEW_ONCE_CAPTURE_KEY).catch(() => {});
           return;
         }
+        setIsProtected(true);
         try {
           screenshotSub = ScreenCapture.addScreenshotListener(() => {
             setIsObscured(true);
@@ -54,6 +58,8 @@ export function useViewOnceScreenProtection(
           // Listener optional on platforms that don't expose it.
         }
       })();
+    } else {
+      setIsProtected(true);
     }
 
     const appStateSub = AppState.addEventListener("change", (nextState: AppStateStatus) => {
@@ -63,6 +69,7 @@ export function useViewOnceScreenProtection(
     return () => {
       cancelled = true;
       setIsObscured(false);
+      setIsProtected(Platform.OS === "web");
       appStateSub.remove();
       try {
         screenshotSub?.remove();
@@ -73,5 +80,5 @@ export function useViewOnceScreenProtection(
     };
   }, [active]);
 
-  return { isObscured };
+  return { isObscured, isProtected };
 }

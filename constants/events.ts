@@ -7,7 +7,8 @@ export type EventCategory =
   | "Tech"
   | "Art"
   | "Nightlife"
-  | "Community";
+  | "Community"
+  | (string & {});
 
 export interface Event {
   id: string;

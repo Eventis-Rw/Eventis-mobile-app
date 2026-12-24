@@ -66,7 +66,7 @@ export function LiveGiftPicker({ balance, recipient, enabled, busy, onSend, onRe
   enabled: boolean;
   busy: boolean;
   onSend: (gift: LiveGiftCatalogItem) => void;
-  onRecharge: () => void;
+  onRecharge?: () => void;
 }) {
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [gifts, setGifts] = useState<LiveGiftCatalogItem[] | null>(null);
@@ -95,7 +95,7 @@ export function LiveGiftPicker({ balance, recipient, enabled, busy, onSend, onRe
   const tap = (gift: LiveGiftCatalogItem) => {
     if (busy) return;
     if (balance < gift.coinCost) {
-      onRecharge();
+      onRecharge?.();
       return;
     }
     setSendingId(gift.id);

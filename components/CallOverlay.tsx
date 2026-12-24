@@ -578,7 +578,11 @@ export function CallOverlay({
           : "Calling…"
         : connected
           ? isGroup
-            ? `${groupParticipants.length} in call`
+            ? groupParticipants.length <= 1
+              ? invitedContacts.length > 0
+                ? "Ringing…"
+                : "Calling group…"
+              : `${groupParticipants.length} in call`
             : "Connected"
           : "Connecting…";
 

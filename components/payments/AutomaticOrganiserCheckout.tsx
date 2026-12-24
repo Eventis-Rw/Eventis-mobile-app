@@ -287,6 +287,60 @@ export function AutomaticOrganiserCheckout() {
         }
       />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+        {!currentSub &&
+        (step === "plan" || step === "phone") &&
+        user?.organiserApplication?.status === "PENDING_PAYMENT" ? (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 12,
+              paddingHorizontal: 14,
+              paddingVertical: 12,
+              borderRadius: 16,
+              backgroundColor: palette.surface,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: palette.line,
+              marginBottom: 12,
+            }}
+          >
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text
+                numberOfLines={1}
+                style={{ color: palette.text, fontSize: 14, fontFamily: "Inter_600SemiBold" }}
+              >
+                {user.organiserApplication.name}
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={{ color: palette.muted, fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 2 }}
+              >
+                {user.organiserApplication.location || "Organiser application"}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => router.push("/organiser/application" as any)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Edit application details"
+              style={({ pressed }) => ({
+                paddingHorizontal: 14,
+                height: 34,
+                borderRadius: 999,
+                backgroundColor: palette.surfaceRaised,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: palette.line,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.78 : 1,
+              })}
+            >
+              <Text style={{ color: palette.text, fontSize: 12.5, fontFamily: "Inter_600SemiBold" }}>
+                Edit
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
         {step === "plan" ? (
           <PlanStep
             plans={plans}

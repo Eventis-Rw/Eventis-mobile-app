@@ -67,3 +67,15 @@ export async function createOrganiserApplication(input: OrganiserApplicationInpu
   }
   return normalized;
 }
+
+export async function updateMyOrganiserApplication(input: OrganiserApplicationInput): Promise<OrganiserApplication> {
+  const result = await api.patch<OrganiserApplication | { application: OrganiserApplication }>(
+    "/api/v1/me/organiser-application",
+    input,
+  );
+  const normalized = normalizeOrganiserApplication(result);
+  if (!normalized) {
+    throw new Error("The organiser application response was incomplete. Please try again.");
+  }
+  return normalized;
+}

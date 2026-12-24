@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
@@ -58,23 +58,44 @@ function summariseDiscovery(categories: string[], location?: string) {
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ section?: string }>();
   const { user, isAuthenticated } = useAuth();
   const capabilities = useAccountCapabilities();
   const { hasOrganiserAccess, openOrganiserFlow } = useOrganiserAccess();
   const discovery = useDiscoveryPreferences();
   const notifications = useNotificationPreferences();
   const [hapticsEnabled, setHapticsEnabled] = useHapticsEnabled();
-  const [section, setSection] = useState<SettingsSection>("root");
+  const initialSection: SettingsSection =
+    params.section === "notifications" ||
+    params.section === "privacy" ||
+    params.section === "organiser" ||
+    params.section === "support"
+      ? params.section
+      : "root";
+  const [section, setSection] = useState<SettingsSection>(initialSection);
+
+  useEffect(() => {
+    if (
+      params.section === "notifications" ||
+      params.section === "privacy" ||
+      params.section === "organiser" ||
+      params.section === "support"
+    ) {
+      setSection(params.section);
+    } else if (!params.section) {
+      setSection("root");
+    }
+  }, [params.section]);
 
   const handleBack = () => {
-    if (section !== "root") {
+    if (section !== "root" && !params.section) {
       setSection("root");
       return;
     }
     if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace("/" as any);
+      router.replace("/(tabs)/profile" as any);
     }
   };
 
@@ -220,11 +241,6 @@ export default function SettingsScreen() {
       return (
         <>
           <PrivacySecuritySettings capabilities={capabilities} />
-          <VerificationSettings
-            user={user}
-            capabilities={capabilities}
-            businessStatus={capabilities.businessVerification}
-          />
           <AccountActions />
         </>
       );
@@ -265,14 +281,6 @@ export default function SettingsScreen() {
               />
             ) : null}
           </SettingsGroup>
-
-          {capabilities.settings.businessVerification ? (
-            <VerificationSettings
-              user={user}
-              capabilities={capabilities}
-              businessStatus={capabilities.businessVerification}
-            />
-          ) : null}
         </>
       );
     }
@@ -288,25 +296,12 @@ export default function SettingsScreen() {
             label="Edit profile"
             onPress={() => router.push("/profile/edit" as any)}
           />
-          {showOrganiserHub ? (
-            <SettingsRow
-              icon="briefcase-outline"
-              label="Organiser tools"
-              sublabel={
-                hasOrganiserAccess
-                  ? subscriptionSublabel(user.organiserSubscription)
-                  : "Portal, team & verification"
-              }
-              onPress={() => setSection("organiser")}
-            />
-          ) : (
-            <SettingsRow
-              icon="megaphone-outline"
-              iconColor="#F5B82E"
-              label="Become an organiser"
-              onPress={() => openOrganiserFlow()}
-            />
-          )}
+          <SettingsRow
+            icon="scan-outline"
+            label="Door scanner"
+            sublabel="Join an event gate with a staff code or QR"
+            onPress={() => router.push("/scanner" as any)}
+          />
           <SettingsRow
             icon="share-social-outline"
             label="Invite friends"

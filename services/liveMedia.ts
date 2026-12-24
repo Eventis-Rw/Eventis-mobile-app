@@ -1,5 +1,5 @@
 import Constants, { ExecutionEnvironment } from "expo-constants";
-import { NativeModules, Platform } from "react-native";
+import { NativeModules, PermissionsAndroid, Platform, type Permission } from "react-native";
 import type { Room } from "livekit-client";
 
 let registered = false;
@@ -12,9 +12,34 @@ export function mediaUnavailableReason(): string | null {
   }
   return null;
 }
-export async function prepareLiveMedia() {
+
+export async function requestLiveMediaPermissions(
+  mode: "video" | "voice" = "video",
+): Promise<{ microphone: boolean; camera: boolean }> {
+  if (Platform.OS !== "android") {
+    return { microphone: true, camera: true };
+  }
+  const perms: Permission[] = [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
+  if (mode === "video") {
+    perms.push(PermissionsAndroid.PERMISSIONS.CAMERA);
+  }
+  const results = await PermissionsAndroid.requestMultiple(perms);
+  const microphone =
+    results[PermissionsAndroid.PERMISSIONS.RECORD_AUDIO] ===
+    PermissionsAndroid.RESULTS.GRANTED;
+  const camera =
+    mode === "voice" ||
+    results[PermissionsAndroid.PERMISSIONS.CAMERA] ===
+      PermissionsAndroid.RESULTS.GRANTED;
+  return { microphone, camera };
+}
+
+export async function prepareLiveMedia(mode: "video" | "voice" = "video") {
   const unavailable = mediaUnavailableReason();
   if (unavailable) throw new Error(unavailable);
+  if (Platform.OS === "android") {
+    await requestLiveMediaPermissions(mode).catch(() => {});
+  }
   const sdk = require("@livekit/react-native") as typeof import("@livekit/react-native");
   if (!registered) { sdk.registerGlobals(); registered = true; }
   await sdk.AudioSession.startAudioSession();

@@ -116,6 +116,44 @@ export async function persistStoryView(viewerId: string, story: PublishedStory) 
     await AsyncStorage.setItem(viewedKey(viewerId), JSON.stringify(viewed));
   });
 }
+
+const likedKey = (viewerId: string) => `@eventis_story_likes_v1:${viewerId}`;
+const likedMemory = new Map<string, Record<string, number>>();
+
+export function isStoryLikedCached(viewerId: string, story: Pick<PublishedStory, "ownerId" | "id">): boolean {
+  const cached = likedMemory.get(viewerId);
+  if (!cached) return false;
+  const expiresAt = cached[storyKey(story)];
+  return typeof expiresAt === "number" && expiresAt > Date.now();
+}
+
+export async function getLikedStories(viewerId: string): Promise<Record<string, number>> {
+  const raw = await AsyncStorage.getItem(likedKey(viewerId));
+  let data: Record<string, number>;
+  try { data = JSON.parse(raw ?? "{}"); } catch { return {}; }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return {};
+  const active = Object.fromEntries(
+    Object.entries(data).filter(([, expiresAt]) => typeof expiresAt === "number" && expiresAt > Date.now()),
+  );
+  likedMemory.set(viewerId, active);
+  return active;
+}
+
+export async function persistStoryLike(viewerId: string, story: PublishedStory, liked: boolean) {
+  const sKey = storyKey(story);
+  const nextMem = { ...(likedMemory.get(viewerId) ?? {}) };
+  if (liked) nextMem[sKey] = story.expiresAt;
+  else delete nextMem[sKey];
+  likedMemory.set(viewerId, nextMem);
+
+  return serialized(async () => {
+    const current = await getLikedStories(viewerId);
+    if (liked) current[sKey] = story.expiresAt;
+    else delete current[sKey];
+    likedMemory.set(viewerId, current);
+    await AsyncStorage.setItem(likedKey(viewerId), JSON.stringify(current));
+  });
+}
 /** Give demo stories real, stable lifetimes instead of recreating them on every mount. */
 export async function getDemoStoriesCreatedAt(): Promise<number> {
   return serialized(async () => {

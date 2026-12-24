@@ -148,8 +148,8 @@ export default function EditOrganisationScreen() {
 
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior="padding"
-        automaticOffset={Platform.OS !== "web"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        automaticOffset={Platform.OS === "ios"}
       >
         <ScrollView
           ref={scrollRef}

@@ -432,7 +432,7 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
     }, 5000);
     void (async () => {
       try {
-        await prepareLiveMedia();
+        await prepareLiveMedia(isHost ? session.mode : "voice");
         mediaPrepared = true;
         if (disposed) {
           await disconnect();
@@ -529,13 +529,29 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
             mediaErrors.push(`Microphone: ${messageOf(e)}`);
           }
           // Camera permission is independent: a denied microphone must not prevent video.
-          try {
-            if (!disposed && !backgrounded && session.mode === "video")
+          // On Android Camera2, expo-camera preview can take a moment to release hardware,
+          // so retry once after a short delay if the first open fails.
+          if (!disposed && !backgrounded && session.mode === "video") {
+            try {
               await rtc.localParticipant.setCameraEnabled(true, {
                 facingMode: facing.current,
               });
-          } catch (e) {
-            mediaErrors.push(`Camera: ${messageOf(e)}`);
+            } catch (firstErr) {
+              if (!disposed && !backgrounded && Platform.OS === "android") {
+                await new Promise((resolve) => setTimeout(resolve, 450));
+                try {
+                  if (!disposed && !backgrounded) {
+                    await rtc.localParticipant.setCameraEnabled(true, {
+                      facingMode: facing.current,
+                    });
+                  }
+                } catch (retryErr) {
+                  mediaErrors.push(`Camera: ${messageOf(retryErr)}`);
+                }
+              } else {
+                mediaErrors.push(`Camera: ${messageOf(firstErr)}`);
+              }
+            }
           }
           if (mediaErrors.length)
             fail(

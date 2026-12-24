@@ -1,5 +1,5 @@
 /** Local Live simulator. These client-side checks never authorize a real broadcast; wallets are credited only after a confirmed payment. */
-export const LIVE_LIMITS = { rooms: 5, guests: 4, durationMs: 30 * 60_000, dailySessions: 1, dailyGiftCoins: 50_000 } as const;
+export const LIVE_LIMITS = { rooms: 5, guests: Number.MAX_SAFE_INTEGER, durationMs: 30 * 60_000, dailySessions: 1, dailyGiftCoins: 50_000 } as const;
 export const LIVE_STARTING_COINS = 500;
 export const LIVE_GIFTS = [
   { id: "rose", name: "Rose", emoji: "🌹", coins: 1 },
@@ -212,19 +212,16 @@ export function reduceLive(previous: LiveState, actor: LivePerson, action: LiveA
       room.messages.push({ id: id(), person: actor, text: action.text.trim(), at: now, kind: "chat" }); break;
     case "request":
       ensure(!host && !room.guests.some(p => p.id === actor.id), "You are already on stage.");
-      ensure(room.guests.length < LIVE_LIMITS.guests, "All four guest seats are occupied.");
       if (!room.requests.some(p => p.id === actor.id)) room.requests.push(actor); break;
     case "cancelRequest": room.requests = room.requests.filter(p => p.id !== actor.id); break;
     case "invite":
       ensure(action.person.id !== actor.id && room.audience.some(p => p.id === action.person.id), "Invite someone currently in the room.");
       ensure(!room.guests.some(p => p.id === action.person.id) && !room.blockedIds.includes(action.person.id), "This viewer cannot be invited.");
-      ensure(room.guests.length < LIVE_LIMITS.guests, "All four guest seats are occupied.");
       if (!room.invitations.some(p => p.id === action.person.id)) room.invitations.push(action.person); break;
     case "accept": case "acceptInvite": {
       const person = action.type === "accept" ? action.person : actor;
       ensure((action.type === "accept" ? room.requests : room.invitations).some(p => p.id === person.id), "This request is no longer available.");
       ensure(room.audience.some(p => p.id === person.id) && !room.blockedIds.includes(person.id), "This viewer has left the room.");
-      ensure(room.guests.length < LIVE_LIMITS.guests, "All four guest seats are occupied.");
       if (!room.guests.some(p => p.id === person.id)) {
         room.guests.push(person);
         room.messages.push({ id: id(), person, text: `${person.name} is now co-hosting`, at: now, kind: "system" });

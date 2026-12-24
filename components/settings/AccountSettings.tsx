@@ -29,12 +29,11 @@ const ACCOUNT_LABEL: Record<AccountType, string> = {
   business: "Business",
 };
 
-/** Signed-in identity row; opens profile. */
+/** Signed-in personal identity row; opens profile. */
 export function AccountSummary({ user, accountType }: { user: User; accountType: AccountType }) {
   const router = useRouter();
-  const isBusiness = accountType === "business" && !!user.organisation;
-  const name = isBusiness ? user.organisation!.name : user.username;
-  const image = isBusiness ? user.organisation!.logoUrl || user.avatarUrl : user.avatarUrl;
+  const name = user.username;
+  const image = user.avatarUrl;
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {

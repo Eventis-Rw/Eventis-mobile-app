@@ -1,5 +1,79 @@
+import { useEffect, useState } from "react";
 import { Image } from "react-native";
 import { api } from "@/utils/apiClient";
+
+/**
+ * Optional local override from `.env` (`EXPO_PUBLIC_USE_LIVE_PAYMENTS_API`).
+ * Runtime flags from the backend admin dashboard (`/api/v1/live/config`) are
+ * always the primary source of truth so admins can toggle Coins and Virtual
+ * Gifting ON/OFF live without rebuilding the mobile app.
+ */
+export const LIVE_MONETIZATION_ENV_ENABLED =
+  process.env.EXPO_PUBLIC_USE_LIVE_PAYMENTS_API === "true";
+
+export type LiveFeatureFlags = {
+  coinsEnabled: boolean;
+  giftsEnabled: boolean;
+  liveEnabled?: boolean;
+};
+
+let featureFlagsCache: { at: number; value: Promise<LiveFeatureFlags> } | null = null;
+
+export function getLiveFeatureFlags(): Promise<LiveFeatureFlags> {
+  const now = Date.now();
+  if (!featureFlagsCache || now - featureFlagsCache.at > CATALOG_CACHE_TTL_MS) {
+    const value = api
+      .get<
+        Partial<LiveFeatureFlags> & {
+          coins_enabled?: boolean;
+          gifts_enabled?: boolean;
+          live_enabled?: boolean;
+        }
+      >("/api/v1/live/config")
+      .then((res) => ({
+        coinsEnabled: Boolean(res.coinsEnabled ?? res.coins_enabled ?? false),
+        giftsEnabled: Boolean(res.giftsEnabled ?? res.gifts_enabled ?? false),
+        liveEnabled: res.liveEnabled ?? res.live_enabled ?? true,
+      }))
+      .catch(async () => {
+        if (!LIVE_MONETIZATION_ENV_ENABLED) {
+          return { coinsEnabled: false, giftsEnabled: false, liveEnabled: true };
+        }
+        try {
+          const pkg = await getLiveCoinPackages();
+          return {
+            coinsEnabled: Boolean(pkg.purchaseEnabled),
+            giftsEnabled: Boolean(pkg.purchaseEnabled),
+            liveEnabled: true,
+          };
+        } catch {
+          return { coinsEnabled: false, giftsEnabled: false, liveEnabled: true };
+        }
+      });
+    featureFlagsCache = { at: now, value };
+  }
+  return featureFlagsCache.value;
+}
+
+export function useLiveFeatureFlags(): LiveFeatureFlags {
+  const [flags, setFlags] = useState<LiveFeatureFlags>(() => ({
+    coinsEnabled: false,
+    giftsEnabled: false,
+    liveEnabled: true,
+  }));
+
+  useEffect(() => {
+    let active = true;
+    void getLiveFeatureFlags().then((next) => {
+      if (active) setFlags(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return flags;
+}
 
 export type LiveCoinCatalogPackage = {
   id: string;

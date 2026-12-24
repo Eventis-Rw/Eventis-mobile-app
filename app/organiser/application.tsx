@@ -1,7 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
-import * as Clipboard from "expo-clipboard";
-import * as Location from "expo-location";
 import { Redirect, useRouter } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -27,12 +25,15 @@ import { useAuth } from "@/context/AuthContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { getOrganiserStep } from "@/hooks/useOrganiserAccess";
 import { useOrganiserPalette } from "@/hooks/useOrganiserPalette";
-import { createOrganiserApplication } from "@/services/organiserApplicationService";
+import {
+  createOrganiserApplication,
+  updateMyOrganiserApplication,
+} from "@/services/organiserApplicationService";
 import { describeError, USE_ORGANISER_API } from "@/services/organiserService";
+import { ApiError } from "@/utils/apiClient";
 import {
   fetchPlaceSuggestions,
   formatPlaceSuggestion,
-  placeSuggestionIcon,
   type PlaceSuggestion,
 } from "@/services/placeSuggestions";
 
@@ -50,14 +51,14 @@ const EVENT_CATEGORIES = [
   "Other",
 ];
 
-const QUICK_LOCATIONS = [
+const QUICK_CITIES = [
   "Kigali, Rwanda",
-  "Gasabo, Kigali",
-  "Kicukiro, Kigali",
-  "Nyarugenge, Kigali",
   "Musanze, Rwanda",
   "Rubavu, Rwanda",
+  "Huye, Rwanda",
 ];
+
+type HostType = "individual" | "organisation";
 
 export default function OrganiserApplicationScreen() {
   const router = useRouter();
@@ -66,51 +67,76 @@ export default function OrganiserApplicationScreen() {
   const { user, isLoading, refreshOrganiserSubscription } = useAuth();
 
   const draftStorageKey = `@eventis_organiser_app_draft_${user?.id ?? "guest"}`;
+  const existingPending =
+    user?.organiserApplication?.status === "PENDING_PAYMENT"
+      ? user.organiserApplication
+      : null;
 
-  const [values, setValues] = useState<OrganisationFormValues>(() => organisationFormValues());
+  const parseActivities = (raw: string) => {
+    if (!raw) return { cats: [] as string[], other: "" };
+    const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+    const known = parts.filter((p) => EVENT_CATEGORIES.includes(p));
+    const unknown = parts.filter((p) => !EVENT_CATEGORIES.includes(p));
+    return {
+      cats: unknown.length > 0 ? [...known, "Other"] : known,
+      other: unknown.join(", "),
+    };
+  };
+
+  const [values, setValues] = useState<OrganisationFormValues>(() =>
+    existingPending
+      ? organisationFormValues({
+          name: existingPending.name,
+          description: existingPending.description,
+          activities: existingPending.activities,
+          location: existingPending.location,
+          website: existingPending.website ?? "",
+        })
+      : organisationFormValues(),
+  );
+  const [hostType, setHostType] = useState<HostType>("individual");
+  const isIndividual = hostType === "individual";
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ manualPaymentId: string | null } | null>(null);
   const [focusedField, setFocusedField] = useState<string | null>(null);
+  const hydratedPendingIdRef = useRef<string | null>(existingPending?.id ?? null);
 
-  // Category multi-selection state
-  const [selectedCategories, setSelectedCategories] = useState<string[]>(() => {
-    if (!values.activities) return [];
-    const parts = values.activities.split(",").map((s) => s.trim()).filter(Boolean);
-    const known = parts.filter((p) => EVENT_CATEGORIES.includes(p));
-    const unknown = parts.filter((p) => !EVENT_CATEGORIES.includes(p));
-    if (unknown.length > 0) {
-      return [...known, "Other"];
-    }
-    return known;
-  });
+  const [selectedCategories, setSelectedCategories] = useState<string[]>(
+    () => parseActivities(values.activities).cats,
+  );
+  const [otherCategory, setOtherCategory] = useState<string>(
+    () => parseActivities(values.activities).other,
+  );
 
-  const [otherCategory, setOtherCategory] = useState<string>(() => {
-    if (!values.activities) return "";
-    const parts = values.activities.split(",").map((s) => s.trim()).filter(Boolean);
-    const unknown = parts.filter((p) => !EVENT_CATEGORIES.includes(p));
-    return unknown.join(", ");
-  });
-
-  // Location suggestions and coordinates state
   const [locationSuggestions, setLocationSuggestions] = useState<PlaceSuggestion[]>([]);
   const [searchingLocation, setSearchingLocation] = useState(false);
   const [showLocationDropdown, setShowLocationDropdown] = useState(false);
-  const [locating, setLocating] = useState(false);
-  const [copiedCoordsNotice, setCopiedCoordsNotice] = useState<string | null>(null);
   const locationDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const locationAbortRef = useRef<AbortController | null>(null);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const mutedPlaceholder = palette.dark
-    ? "rgba(255, 255, 255, 0.32)"
-    : "rgba(0, 0, 0, 0.32)";
-
   const errors = validateOrganisation(values);
 
-  // Autosave: Restore draft on initial mount
   useEffect(() => {
+    if (!existingPending || hydratedPendingIdRef.current === existingPending.id) return;
+    hydratedPendingIdRef.current = existingPending.id;
+    const nextValues = organisationFormValues({
+      name: existingPending.name,
+      description: existingPending.description,
+      activities: existingPending.activities,
+      location: existingPending.location,
+      website: existingPending.website ?? "",
+    });
+    setValues(nextValues);
+    const parsed = parseActivities(nextValues.activities);
+    setSelectedCategories(parsed.cats);
+    setOtherCategory(parsed.other);
+  }, [existingPending]);
+
+  useEffect(() => {
+    if (existingPending) return;
     let isMounted = true;
     (async () => {
       try {
@@ -125,6 +151,9 @@ export default function OrganiserApplicationScreen() {
             location: draft.location ?? prev.location,
             website: draft.website ?? prev.website,
           }));
+          if (draft.hostType === "individual" || draft.hostType === "organisation") {
+            setHostType(draft.hostType);
+          }
           if (Array.isArray(draft.selectedCategories)) {
             setSelectedCategories(draft.selectedCategories);
           }
@@ -139,15 +168,15 @@ export default function OrganiserApplicationScreen() {
     return () => {
       isMounted = false;
     };
-  }, [draftStorageKey]);
+  }, [draftStorageKey, existingPending]);
 
-  // Autosave: Persist fields whenever values, categories, or otherCategory change
   useEffect(() => {
     if (created) return;
     if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
     autosaveTimerRef.current = setTimeout(() => {
       const draft = {
         ...values,
+        hostType,
         selectedCategories,
         otherCategory,
       };
@@ -157,7 +186,7 @@ export default function OrganiserApplicationScreen() {
     return () => {
       if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
     };
-  }, [values, selectedCategories, otherCategory, created, draftStorageKey]);
+  }, [values, hostType, selectedCategories, otherCategory, created, draftStorageKey]);
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -183,6 +212,9 @@ export default function OrganiserApplicationScreen() {
   };
 
   const toggleCategory = (cat: string) => {
+    if (Platform.OS !== "web") {
+      Haptics.selectionAsync().catch(() => {});
+    }
     setSelectedCategories((prev) => {
       const next = prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat];
       syncActivities(next, otherCategory);
@@ -226,62 +258,6 @@ export default function OrganiserApplicationScreen() {
     setShowLocationDropdown(false);
   };
 
-  // Detect GPS coordinates, copy full coordinates to clipboard, and format location
-  const detectCurrentLocation = async () => {
-    setLocating(true);
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== "granted") {
-        return;
-      }
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-      });
-
-      const lat = position.coords.latitude.toFixed(6);
-      const lng = position.coords.longitude.toFixed(6);
-      const fullCoords = `${lat}, ${lng}`;
-
-      // Copy exact coordinates to clipboard
-      await Clipboard.setStringAsync(fullCoords);
-      setCopiedCoordsNotice(`Coordinates copied: ${fullCoords}`);
-      setTimeout(() => setCopiedCoordsNotice(null), 4000);
-
-      // Reverse geocode to add district/city context alongside coordinates
-      let resolved = fullCoords;
-      try {
-        const geocode = await Location.reverseGeocodeAsync({
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-        });
-        if (geocode && geocode.length > 0) {
-          const place = geocode[0];
-          const parts = [
-            place.district || place.street || place.name,
-            place.city || place.subregion,
-            place.country || "Rwanda",
-          ].filter((p): p is string => Boolean(p && !p.match(/^[0-9]+$/)));
-          const placeName = Array.from(new Set(parts)).join(", ");
-          if (placeName) {
-            resolved = `${placeName} (${fullCoords})`;
-          }
-        }
-      } catch {
-        // Fallback to coordinates
-      }
-
-      updateField("location", resolved.slice(0, LIMITS.location));
-      setShowLocationDropdown(false);
-      if (Platform.OS !== "web") {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      }
-    } catch {
-      // Graceful error fallback
-    } finally {
-      setLocating(false);
-    }
-  };
-
   const submit = async () => {
     setSubmitted(true);
     if (Object.keys(errors).length) {
@@ -295,7 +271,37 @@ export default function OrganiserApplicationScreen() {
     try {
       const { logoUri: _logo, ...input } = toOrganisationInput(values);
       let application = created;
-      if (!application) {
+
+      if (existingPending) {
+        const unchanged =
+          input.name === existingPending.name &&
+          input.description === existingPending.description &&
+          input.activities === existingPending.activities &&
+          input.location === existingPending.location &&
+          (input.website ?? "") === (existingPending.website ?? "");
+
+        if (unchanged) {
+          router.replace(
+            (existingPending.manualPaymentId ? "/organiser/payments" : "/organiser/subscribe") as never,
+          );
+          return;
+        }
+
+        if (user?.isDemo || !USE_ORGANISER_API) {
+          application = { manualPaymentId: existingPending.manualPaymentId };
+        } else {
+          try {
+            application = await updateMyOrganiserApplication(input);
+          } catch (apiErr) {
+            if (apiErr instanceof ApiError && apiErr.status === 404) {
+              throw new Error(
+                "Saving edits after submission requires the latest server update. You can still continue to payment.",
+              );
+            }
+            throw apiErr;
+          }
+        }
+      } else if (!application) {
         try {
           application = await createOrganiserApplication(input);
         } catch (apiErr) {
@@ -307,8 +313,6 @@ export default function OrganiserApplicationScreen() {
         }
       }
       setCreated(application);
-
-      // Successfully submitted: clear draft
       AsyncStorage.removeItem(draftStorageKey).catch(() => {});
 
       await refreshOrganiserSubscription();
@@ -316,14 +320,14 @@ export default function OrganiserApplicationScreen() {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
       router.replace(
-        (application?.manualPaymentId ? "/organiser/payments" : "/organiser/subscribe") as never
+        (application?.manualPaymentId ? "/organiser/payments" : "/organiser/subscribe") as never,
       );
     } catch (err) {
       if (Platform.OS !== "web") {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
       }
       setError(
-        describeError(err, "Could not submit your application. Please check your details and try again.")
+        describeError(err, "Could not submit your application. Please check your details and try again."),
       );
     } finally {
       setBusy(false);
@@ -344,7 +348,7 @@ export default function OrganiserApplicationScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: palette.canvas }]}>
-      {/* Clean Home-styled Top Header with Chevron Back */}
+      {/* Minimal Header */}
       <View
         style={[
           styles.header,
@@ -358,480 +362,298 @@ export default function OrganiserApplicationScreen() {
         <View style={styles.headerRow}>
           <Pressable
             onPress={handleBack}
-            style={({ pressed }) => [
-              styles.backBtn,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.line,
-              },
-              pressed && { backgroundColor: palette.surfaceRaised },
-            ]}
+            style={({ pressed }) => [styles.backBtn, { opacity: pressed ? 0.6 : 1 }]}
             accessibilityRole="button"
             accessibilityLabel="Go back"
-            hitSlop={8}
+            hitSlop={10}
           >
-            <Ionicons name="chevron-back" size={20} color={palette.text} />
+            <Ionicons name="chevron-back" size={24} color={palette.text} />
           </Pressable>
 
-          <Text style={[styles.headerTitle, { color: palette.text }]}>Application</Text>
+          <Text style={[styles.headerTitle, { color: palette.text }]}>
+            {existingPending ? "Edit details" : "Become an organiser"}
+          </Text>
 
           <View style={styles.headerSpacer} />
+        </View>
+
+        {/* Clean underline switcher: Individual vs Organisation */}
+        <View style={styles.tabRow}>
+          {(
+            [
+              { id: "individual", label: "Individual" },
+              { id: "organisation", label: "Organisation" },
+            ] as const
+          ).map((tab) => {
+            const active = hostType === tab.id;
+            return (
+              <Pressable
+                key={tab.id}
+                onPress={() => {
+                  if (hostType === tab.id) return;
+                  setHostType(tab.id);
+                  if (Platform.OS !== "web") {
+                    Haptics.selectionAsync().catch(() => {});
+                  }
+                }}
+                style={styles.tabBtn}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+              >
+                <Text
+                  style={[
+                    styles.tabText,
+                    {
+                      color: active ? palette.text : palette.muted,
+                      fontFamily: active ? "Inter_700Bold" : "Inter_500Medium",
+                    },
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+                <View
+                  style={[
+                    styles.tabIndicator,
+                    { backgroundColor: active ? palette.blue : "transparent" },
+                  ]}
+                />
+              </Pressable>
+            );
+          })}
         </View>
       </View>
 
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior="padding"
-        automaticOffset={Platform.OS !== "web"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        automaticOffset={Platform.OS === "ios"}
       >
         <ScrollView
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: Math.max(insets.bottom, 16) + 24 },
+            { paddingBottom: Math.max(insets.bottom, 20) + 28 },
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* Header intro seamlessly on the canvas */}
-          <View style={styles.introHeader}>
-            <Text style={[styles.heading, { color: palette.text }]}>
-              Tell us about your organization
+          {/* Name */}
+          <View style={[styles.fieldBlock, { borderBottomColor: focusedField === "name" ? palette.blue : palette.line }]}>
+            <Text style={[styles.label, { color: palette.muted }]}>
+              {isIndividual ? "Host or stage name" : "Organisation name"}
             </Text>
-            <Text style={[styles.subheading, { color: palette.muted }]}>
-              Basic details to set up your organizer profile and event pages.
-            </Text>
+            <TextInput
+              value={values.name}
+              onChangeText={(t) => updateField("name", t)}
+              onFocus={() => setFocusedField("name")}
+              onBlur={() => setFocusedField(null)}
+              placeholder={isIndividual ? "Dj eventis" : "Kigali Jazz Collective"}
+              placeholderTextColor={palette.placeholder}
+              maxLength={LIMITS.name}
+              style={[styles.titleInput, { color: palette.text }]}
+              accessibilityLabel={isIndividual ? "Host or stage name" : "Organisation name"}
+            />
+            {submitted && errors.name ? (
+              <Text style={[styles.fieldError, { color: palette.danger }]}>{errors.name}</Text>
+            ) : null}
           </View>
 
-          {/* Form fields directly sharing the page background (no outer div / box) */}
-          <View style={styles.fieldsContainer}>
-            {/* Organization Name */}
-            <View style={styles.fieldItem}>
-              <Text style={[styles.fieldLabel, { color: palette.text }]}>
-                Organization name <Text style={{ color: palette.blue }}>*</Text>
-              </Text>
-              <View
-                style={[
-                  styles.inputContainer,
-                  {
-                    backgroundColor: palette.surface,
-                    borderColor:
-                      submitted && errors.name
-                        ? palette.danger
-                        : focusedField === "name"
-                        ? palette.blue
-                        : palette.line,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="business-outline"
-                  size={17}
-                  color={focusedField === "name" ? palette.blue : mutedPlaceholder}
-                  style={styles.fieldLeadingIcon}
-                />
-                <TextInput
-                  value={values.name}
-                  onChangeText={(t) => updateField("name", t)}
-                  onFocus={() => setFocusedField("name")}
-                  onBlur={() => setFocusedField(null)}
-                  placeholder="e.g. Kigali Jazz Collective"
-                  placeholderTextColor={mutedPlaceholder}
-                  maxLength={LIMITS.name}
-                  style={[styles.textInput, { color: palette.text }]}
-                  accessibilityLabel="Organization name"
-                />
-              </View>
-              {submitted && errors.name ? (
-                <Text style={[styles.fieldError, { color: palette.danger }]}>
-                  {errors.name}
-                </Text>
-              ) : null}
-            </View>
-
-            {/* Event Categories Multi-Select Chips */}
-            <View style={styles.fieldItem}>
-              <Text style={[styles.fieldLabel, { color: palette.text }]}>
-                What kind of events do you host? <Text style={{ color: palette.blue }}>*</Text>
-              </Text>
-              <View style={styles.categoryWrap}>
-                {EVENT_CATEGORIES.map((cat) => {
-                  const isSelected = selectedCategories.includes(cat);
-                  return (
-                    <Pressable
-                      key={cat}
-                      onPress={() => toggleCategory(cat)}
-                      style={({ pressed }) => [
-                        styles.categoryChip,
-                        {
-                          backgroundColor: isSelected
-                            ? `${palette.blue}18`
-                            : palette.surface,
-                          borderColor: isSelected ? palette.blue : palette.line,
-                          opacity: pressed ? 0.8 : 1,
-                        },
-                      ]}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: isSelected }}
-                    >
-                      {isSelected && (
-                        <Ionicons
-                          name="checkmark"
-                          size={14}
-                          color={palette.blue}
-                          style={styles.chipCheckIcon}
-                        />
-                      )}
-                      <Text
-                        style={[
-                          styles.categoryChipText,
-                          {
-                            color: isSelected ? palette.blue : palette.text,
-                            fontFamily: isSelected ? "Inter_700Bold" : "Inter_500Medium",
-                          },
-                        ]}
-                      >
-                        {cat}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              {/* Other Category Custom Text Input */}
-              {selectedCategories.includes("Other") ? (
-                <View
-                  style={[
-                    styles.inputContainer,
-                    {
-                      backgroundColor: palette.surface,
-                      borderColor:
-                        focusedField === "otherCategory" ? palette.blue : palette.line,
-                      marginTop: 4,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="create-outline"
-                    size={17}
-                    color={
-                      focusedField === "otherCategory" ? palette.blue : mutedPlaceholder
-                    }
-                    style={styles.fieldLeadingIcon}
-                  />
-                  <TextInput
-                    value={otherCategory}
-                    onChangeText={handleOtherCategoryChange}
-                    onFocus={() => setFocusedField("otherCategory")}
-                    onBlur={() => setFocusedField(null)}
-                    placeholder="Specify your event category (e.g. Comedy, Gaming)..."
-                    placeholderTextColor={mutedPlaceholder}
-                    maxLength={60}
-                    style={[styles.textInput, { color: palette.text }]}
-                    accessibilityLabel="Specify other event category"
-                  />
-                </View>
-              ) : null}
-
-              {submitted && (!values.activities.trim() || errors.activities) ? (
-                <Text style={[styles.fieldError, { color: palette.danger }]}>
-                  {errors.activities || "Select at least one event category."}
-                </Text>
-              ) : null}
-            </View>
-
-            {/* Description */}
-            <View style={styles.fieldItem}>
-              <View style={styles.labelWithCounter}>
-                <Text style={[styles.fieldLabel, { color: palette.text }]}>
-                  About your organization <Text style={{ color: palette.blue }}>*</Text>
-                </Text>
-                <Text style={[styles.counterText, { color: palette.muted }]}>
-                  {values.description.length}/{LIMITS.description}
-                </Text>
-              </View>
-              <View
-                style={[
-                  styles.inputContainer,
-                  styles.textAreaContainer,
-                  {
-                    backgroundColor: palette.surface,
-                    borderColor:
-                      submitted && errors.description
-                        ? palette.danger
-                        : focusedField === "description"
-                        ? palette.blue
-                        : palette.line,
-                  },
-                ]}
-              >
-                <TextInput
-                  value={values.description}
-                  onChangeText={(t) => updateField("description", t)}
-                  onFocus={() => setFocusedField("description")}
-                  onBlur={() => setFocusedField(null)}
-                  placeholder="A brief bio of who you are and what attendees can expect..."
-                  placeholderTextColor={mutedPlaceholder}
-                  multiline
-                  numberOfLines={3}
-                  textAlignVertical="top"
-                  maxLength={LIMITS.description}
-                  style={[styles.textInput, styles.textArea, { color: palette.text }]}
-                  accessibilityLabel="About your organization"
-                />
-              </View>
-              {submitted && errors.description ? (
-                <Text style={[styles.fieldError, { color: palette.danger }]}>
-                  {errors.description}
-                </Text>
-              ) : null}
-            </View>
-
-            {/* Location with GPS Coordinates Detection & Real-time Suggestions */}
-            <View style={styles.fieldItem}>
-              <View style={styles.labelWithAction}>
-                <Text style={[styles.fieldLabel, { color: palette.text }]}>
-                  Location <Text style={{ color: palette.blue }}>*</Text>
-                </Text>
-                <Pressable
-                  onPress={detectCurrentLocation}
-                  disabled={locating}
-                  style={styles.gpsActionBtn}
-                  hitSlop={6}
-                  accessibilityRole="button"
-                  accessibilityLabel="Use current location and copy coordinates"
-                >
-                  {locating ? (
-                    <ActivityIndicator size="small" color={palette.blue} />
-                  ) : (
-                    <>
-                      <Ionicons name="navigate-outline" size={13} color={palette.blue} />
-                      <Text style={[styles.gpsActionText, { color: palette.blue }]}>
-                        Use current location
-                      </Text>
-                    </>
-                  )}
-                </Pressable>
-              </View>
-
-              <View
-                style={[
-                  styles.inputContainer,
-                  {
-                    backgroundColor: palette.surface,
-                    borderColor:
-                      submitted && errors.location
-                        ? palette.danger
-                        : focusedField === "location"
-                        ? palette.blue
-                        : palette.line,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="location-outline"
-                  size={17}
-                  color={focusedField === "location" ? palette.blue : mutedPlaceholder}
-                  style={styles.fieldLeadingIcon}
-                />
-                <TextInput
-                  value={values.location}
-                  onChangeText={handleLocationChange}
-                  onFocus={() => {
-                    setFocusedField("location");
-                    setShowLocationDropdown(true);
-                  }}
-                  onBlur={() => {
-                    setFocusedField(null);
-                    setTimeout(() => setShowLocationDropdown(false), 200);
-                  }}
-                  placeholder="Search city, district, venue, or coordinates..."
-                  placeholderTextColor={mutedPlaceholder}
-                  maxLength={LIMITS.location}
-                  style={[styles.textInput, { color: palette.text }]}
-                  accessibilityLabel="Location"
-                />
-                {searchingLocation ? (
-                  <ActivityIndicator size="small" color={palette.blue} />
-                ) : values.location ? (
+          {/* Categories */}
+          <View style={[styles.fieldBlock, { borderBottomColor: palette.line }]}>
+            <Text style={[styles.label, { color: palette.muted }]}>Categories</Text>
+            <View style={styles.chipWrap}>
+              {EVENT_CATEGORIES.map((cat) => {
+                const selected = selectedCategories.includes(cat);
+                return (
                   <Pressable
-                    onPress={() => updateField("location", "")}
-                    hitSlop={6}
-                    accessibilityRole="button"
-                    accessibilityLabel="Clear location"
+                    key={cat}
+                    onPress={() => toggleCategory(cat)}
+                    style={({ pressed }) => [
+                      styles.chip,
+                      {
+                        backgroundColor: selected ? palette.blue : palette.surface,
+                        borderColor: selected ? palette.blue : palette.line,
+                        opacity: pressed ? 0.8 : 1,
+                      },
+                    ]}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: selected }}
                   >
-                    <Ionicons name="close-circle" size={16} color={palette.muted} />
-                  </Pressable>
-                ) : null}
-              </View>
-
-              {/* Copied Coordinates Toast Banner */}
-              {copiedCoordsNotice ? (
-                <View
-                  style={[
-                    styles.copiedNotice,
-                    {
-                      backgroundColor: `${palette.blue}14`,
-                      borderColor: `${palette.blue}40`,
-                    },
-                  ]}
-                >
-                  <Ionicons name="copy-outline" size={13} color={palette.blue} />
-                  <Text style={[styles.copiedNoticeText, { color: palette.blue }]}>
-                    {copiedCoordsNotice}
-                  </Text>
-                </View>
-              ) : null}
-
-              {/* Quick suggestion chips (when input is short/focused) */}
-              {focusedField === "location" && (!values.location || values.location.length < 3) ? (
-                <View style={styles.quickLocationsWrap}>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.quickLocationsRow}
-                    keyboardShouldPersistTaps="handled"
-                  >
-                    {QUICK_LOCATIONS.map((loc) => (
-                      <Pressable
-                        key={loc}
-                        onPress={() => selectLocation(loc)}
-                        style={({ pressed }) => [
-                          styles.quickLocPill,
-                          {
-                            backgroundColor: palette.surface,
-                            borderColor: palette.line,
-                            opacity: pressed ? 0.75 : 1,
-                          },
-                        ]}
-                        accessibilityRole="button"
-                      >
-                        <Ionicons name="location-sharp" size={11} color={palette.blue} />
-                        <Text style={[styles.quickLocText, { color: palette.text }]}>{loc}</Text>
-                      </Pressable>
-                    ))}
-                  </ScrollView>
-                </View>
-              ) : null}
-
-              {/* Real-time place suggestions dropdown */}
-              {showLocationDropdown && locationSuggestions.length > 0 ? (
-                <View
-                  style={[
-                    styles.suggestionsDropdown,
-                    { backgroundColor: palette.surface, borderColor: palette.line },
-                  ]}
-                >
-                  {locationSuggestions.map((item, idx) => (
-                    <Pressable
-                      key={item.id}
-                      onPress={() => selectLocation(formatPlaceSuggestion(item))}
-                      style={({ pressed }) => [
-                        styles.suggestionItem,
+                    <Text
+                      style={[
+                        styles.chipText,
                         {
-                          borderBottomColor:
-                            idx < locationSuggestions.length - 1 ? palette.line : "transparent",
-                          backgroundColor: pressed ? palette.surfaceRaised : "transparent",
+                          color: selected ? palette.onBlue : palette.text,
+                          fontFamily: selected ? "Inter_700Bold" : "Inter_500Medium",
                         },
                       ]}
-                      accessibilityRole="button"
                     >
-                      <Ionicons
-                        name={placeSuggestionIcon(item.category) as any}
-                        size={16}
-                        color={palette.blue}
-                      />
-                      <View style={styles.suggestionTextCol}>
-                        <Text style={[styles.suggestionTitle, { color: palette.text }]} numberOfLines={1}>
-                          {item.label}
-                        </Text>
-                        {item.secondaryLabel ? (
-                          <Text
-                            style={[styles.suggestionSubtitle, { color: palette.muted }]}
-                            numberOfLines={1}
-                          >
-                            {item.secondaryLabel}
-                          </Text>
-                        ) : null}
-                      </View>
-                    </Pressable>
-                  ))}
-                </View>
-              ) : null}
-
-              {submitted && errors.location ? (
-                <Text style={[styles.fieldError, { color: palette.danger }]}>
-                  {errors.location}
-                </Text>
-              ) : null}
+                      {cat}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
 
-            {/* Website Only (No Social) */}
-            <View style={styles.fieldItem}>
-              <Text style={[styles.fieldLabel, { color: palette.text }]}>
-                Website{" "}
-                <Text style={{ color: palette.muted, fontFamily: "Inter_400Regular" }}>(optional)</Text>
+            {selectedCategories.includes("Other") ? (
+              <TextInput
+                value={otherCategory}
+                onChangeText={handleOtherCategoryChange}
+                onFocus={() => setFocusedField("otherCategory")}
+                onBlur={() => setFocusedField(null)}
+                placeholder="Type your category (e.g. Comedy)"
+                placeholderTextColor={palette.placeholder}
+                maxLength={60}
+                style={[styles.lineInput, styles.otherInput, { color: palette.text, borderBottomColor: focusedField === "otherCategory" ? palette.blue : palette.line }]}
+                accessibilityLabel="Other category"
+              />
+            ) : null}
+
+            {submitted && (!values.activities.trim() || errors.activities) ? (
+              <Text style={[styles.fieldError, { color: palette.danger }]}>
+                {errors.activities || "Pick at least one category."}
               </Text>
-              <View
-                style={[
-                  styles.inputContainer,
-                  {
-                    backgroundColor: palette.surface,
-                    borderColor:
-                      submitted && errors.website
-                        ? palette.danger
-                        : focusedField === "website"
-                        ? palette.blue
-                        : palette.line,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="globe-outline"
-                  size={17}
-                  color={focusedField === "website" ? palette.blue : mutedPlaceholder}
-                  style={styles.fieldLeadingIcon}
-                />
-                <TextInput
-                  value={values.website}
-                  onChangeText={(t) => updateField("website", t)}
-                  onFocus={() => setFocusedField("website")}
-                  onBlur={() => setFocusedField(null)}
-                  placeholder="https://yourwebsite.com"
-                  placeholderTextColor={mutedPlaceholder}
-                  keyboardType="url"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[styles.textInput, { color: palette.text }]}
-                  accessibilityLabel="Website"
-                />
-              </View>
-              {submitted && errors.website ? (
-                <Text style={[styles.fieldError, { color: palette.danger }]}>
-                  {errors.website}
-                </Text>
-              ) : null}
-            </View>
+            ) : null}
           </View>
 
-          {/* Error Banner */}
+          {/* Bio */}
+          <View style={[styles.fieldBlock, { borderBottomColor: focusedField === "description" ? palette.blue : palette.line }]}>
+            <Text style={[styles.label, { color: palette.muted }]}>Bio</Text>
+            <TextInput
+              value={values.description}
+              onChangeText={(t) => updateField("description", t)}
+              onFocus={() => setFocusedField("description")}
+              onBlur={() => setFocusedField(null)}
+              placeholder={
+                isIndividual
+                  ? "What you host and what guests can expect"
+                  : "What your organisation does and hosts"
+              }
+              placeholderTextColor={palette.placeholder}
+              multiline
+              textAlignVertical="top"
+              maxLength={LIMITS.description}
+              style={[styles.bioInput, { color: palette.text }]}
+              accessibilityLabel="Bio"
+            />
+            {submitted && errors.description ? (
+              <Text style={[styles.fieldError, { color: palette.danger }]}>{errors.description}</Text>
+            ) : null}
+          </View>
+
+          {/* City / Location */}
+          <View style={[styles.fieldBlock, { borderBottomColor: focusedField === "location" ? palette.blue : palette.line }]}>
+            <Text style={[styles.label, { color: palette.muted }]}>City</Text>
+            <View style={styles.inputRow}>
+              <TextInput
+                value={values.location}
+                onChangeText={handleLocationChange}
+                onFocus={() => {
+                  setFocusedField("location");
+                  setShowLocationDropdown(true);
+                }}
+                onBlur={() => {
+                  setFocusedField(null);
+                  setTimeout(() => setShowLocationDropdown(false), 180);
+                }}
+                placeholder="Kigali, Rwanda"
+                placeholderTextColor={palette.placeholder}
+                maxLength={LIMITS.location}
+                style={[styles.lineInput, styles.flex, { color: palette.text }]}
+                accessibilityLabel="City"
+              />
+              {searchingLocation ? (
+                <ActivityIndicator size="small" color={palette.blue} />
+              ) : values.location ? (
+                <Pressable onPress={() => updateField("location", "")} hitSlop={8}>
+                  <Ionicons name="close-circle" size={17} color={palette.placeholder} />
+                </Pressable>
+              ) : null}
+            </View>
+
+            {focusedField === "location" && !values.location.trim() ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.quickCityRow}
+                keyboardShouldPersistTaps="handled"
+              >
+                {QUICK_CITIES.map((city) => (
+                  <Pressable
+                    key={city}
+                    onPress={() => selectLocation(city)}
+                    style={({ pressed }) => [
+                      styles.quickCityPill,
+                      { backgroundColor: palette.surface, borderColor: palette.line, opacity: pressed ? 0.72 : 1 },
+                    ]}
+                  >
+                    <Text style={[styles.quickCityText, { color: palette.text }]}>{city}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : null}
+
+            {showLocationDropdown && locationSuggestions.length > 0 ? (
+              <View style={[styles.suggestionsList, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+                {locationSuggestions.map((item, idx) => (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => selectLocation(formatPlaceSuggestion(item))}
+                    style={({ pressed }) => [
+                      styles.suggestionRow,
+                      idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
+                      pressed && { opacity: 0.7 },
+                    ]}
+                  >
+                    <Text style={[styles.suggestionTitle, { color: palette.text }]} numberOfLines={1}>
+                      {item.label}
+                    </Text>
+                    {item.secondaryLabel ? (
+                      <Text style={[styles.suggestionSub, { color: palette.muted }]} numberOfLines={1}>
+                        {item.secondaryLabel}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+
+            {submitted && errors.location ? (
+              <Text style={[styles.fieldError, { color: palette.danger }]}>{errors.location}</Text>
+            ) : null}
+          </View>
+
+          {/* Optional Link */}
+          <View style={[styles.fieldBlock, { borderBottomColor: focusedField === "website" ? palette.blue : palette.line }]}>
+            <Text style={[styles.label, { color: palette.muted }]}>Link (optional)</Text>
+            <TextInput
+              value={values.website}
+              onChangeText={(t) => updateField("website", t)}
+              onFocus={() => setFocusedField("website")}
+              onBlur={() => setFocusedField(null)}
+              placeholder={isIndividual ? "instagram.com/handle or website" : "yourwebsite.com"}
+              placeholderTextColor={palette.placeholder}
+              keyboardType="url"
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[styles.lineInput, { color: palette.text }]}
+              accessibilityLabel="Link"
+            />
+            {submitted && errors.website ? (
+              <Text style={[styles.fieldError, { color: palette.danger }]}>{errors.website}</Text>
+            ) : null}
+          </View>
+
           {error ? (
-            <View
-              style={[
-                styles.errorCard,
-                { backgroundColor: `${palette.danger}18`, borderColor: palette.danger },
-              ]}
-            >
-              <Ionicons name="alert-circle-outline" size={17} color={palette.danger} />
+            <View style={[styles.errorRow, { backgroundColor: `${palette.danger}14`, borderColor: `${palette.danger}44` }]}>
+              <Ionicons name="alert-circle-outline" size={16} color={palette.danger} />
               <Text style={[styles.errorText, { color: palette.danger }]}>{error}</Text>
             </View>
           ) : null}
 
-          {/* Submit CTA Button labeled simply "Continue" */}
           <Pressable
             style={({ pressed }) => [
-              styles.button,
-              { backgroundColor: palette.blue },
-              pressed && styles.pressed,
+              styles.submitBtn,
+              { backgroundColor: palette.blue, opacity: busy ? 0.78 : pressed ? 0.88 : 1 },
             ]}
             onPress={() => void submit()}
             disabled={busy}
@@ -840,8 +662,8 @@ export default function OrganiserApplicationScreen() {
             {busy ? (
               <ActivityIndicator color={palette.onBlue} />
             ) : (
-              <Text style={[styles.buttonText, { color: palette.onBlue }]}>
-                {created ? "Retry and continue" : "Continue"}
+              <Text style={[styles.submitText, { color: palette.onBlue }]}>
+                {created ? "Retry" : existingPending ? "Save" : "Continue"}
               </Text>
             )}
           </Pressable>
@@ -852,239 +674,170 @@ export default function OrganiserApplicationScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  flex: {
-    flex: 1,
-  },
-  center: {
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  root: { flex: 1 },
+  flex: { flex: 1 },
+  center: { alignItems: "center", justifyContent: "center" },
   header: {
-    paddingHorizontal: 18,
-    paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingBottom: 10,
   },
   backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    borderWidth: 1,
+    width: 36,
+    height: 36,
     alignItems: "center",
     justifyContent: "center",
   },
   headerTitle: {
-    fontSize: 17,
+    fontSize: 16.5,
     fontFamily: "Inter_700Bold",
     letterSpacing: -0.2,
   },
-  headerSpacer: {
-    width: 40,
+  headerSpacer: { width: 36 },
+
+  tabRow: {
+    flexDirection: "row",
+    paddingHorizontal: 20,
+    gap: 24,
   },
+  tabBtn: {
+    paddingTop: 4,
+    paddingBottom: 10,
+    position: "relative",
+  },
+  tabText: {
+    fontSize: 14.5,
+  },
+  tabIndicator: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 2,
+    borderRadius: 1,
+  },
+
   scrollContent: {
-    padding: 20,
-    gap: 18,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    gap: 20,
   },
-  introHeader: {
-    gap: 4,
-    marginTop: 2,
+  fieldBlock: {
+    paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 8,
   },
-  heading: {
-    fontSize: 22,
-    lineHeight: 28,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: -0.4,
-  },
-  subheading: {
-    fontSize: 13.5,
-    lineHeight: 19,
-    fontFamily: "Inter_400Regular",
-  },
-  fieldsContainer: {
-    gap: 16,
-  },
-  fieldItem: {
-    gap: 6,
-  },
-  fieldLabel: {
-    fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
-  },
-  labelWithAction: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  gpsActionBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingVertical: 2,
-    paddingHorizontal: 4,
-  },
-  gpsActionText: {
-    fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
-  },
-  copiedNotice: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    marginTop: 2,
-  },
-  copiedNoticeText: {
-    fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
-  },
-  quickLocationsWrap: {
-    marginTop: 4,
-  },
-  quickLocationsRow: {
-    flexDirection: "row",
-    gap: 6,
-    paddingVertical: 2,
-  },
-  quickLocPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 14,
-    borderWidth: 1,
-  },
-  quickLocText: {
-    fontSize: 12,
+  label: {
+    fontSize: 12.5,
     fontFamily: "Inter_500Medium",
   },
-  suggestionsDropdown: {
-    borderRadius: 14,
-    borderWidth: 1,
-    overflow: "hidden",
-    marginTop: 4,
+  titleInput: {
+    fontSize: 18,
+    fontFamily: "Inter_600SemiBold",
+    paddingVertical: 2,
   },
-  suggestionItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
+  lineInput: {
+    fontSize: 15.5,
+    fontFamily: "Inter_400Regular",
+    paddingVertical: 2,
+  },
+  otherInput: {
+    marginTop: 6,
+    paddingBottom: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  suggestionTextCol: {
-    flex: 1,
-  },
-  suggestionTitle: {
-    fontSize: 13.5,
-    fontFamily: "Inter_600SemiBold",
-  },
-  suggestionSubtitle: {
-    fontSize: 11.5,
+  bioInput: {
+    fontSize: 15,
+    lineHeight: 22,
     fontFamily: "Inter_400Regular",
-    marginTop: 1,
+    minHeight: 72,
+    paddingTop: 0,
   },
-  categoryWrap: {
+  inputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  chipWrap: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
-    marginTop: 2,
+    paddingTop: 2,
   },
-  categoryChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 13,
+  chip: {
+    paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-  chipCheckIcon: {
-    marginRight: 4,
-  },
-  categoryChipText: {
+  chipText: {
     fontSize: 13,
   },
-  labelWithCounter: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+  quickCityRow: {
+    gap: 8,
+    paddingTop: 4,
   },
-  counterText: {
-    fontSize: 11.5,
+  quickCityPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  quickCityText: {
+    fontSize: 12.5,
     fontFamily: "Inter_500Medium",
   },
-  inputContainer: {
-    minHeight: 48,
-    borderRadius: 14,
-    borderWidth: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 13,
+  suggestionsList: {
+    marginTop: 6,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
   },
-  textAreaContainer: {
-    minHeight: 88,
-    alignItems: "flex-start",
+  suggestionRow: {
+    paddingHorizontal: 12,
     paddingVertical: 10,
+    gap: 2,
   },
-  fieldLeadingIcon: {
-    marginRight: 9,
-  },
-  textInput: {
-    flex: 1,
-    fontSize: 14.5,
+  suggestionTitle: {
+    fontSize: 14,
     fontFamily: "Inter_500Medium",
-    paddingVertical: 0,
   },
-  textArea: {
-    minHeight: 68,
-    lineHeight: 21,
-    paddingTop: 0,
+  suggestionSub: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
   },
   fieldError: {
-    fontSize: 11.5,
-    lineHeight: 15,
+    fontSize: 12,
     fontFamily: "Inter_500Medium",
-    marginTop: 1,
   },
-  errorCard: {
+  errorRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     padding: 12,
     borderRadius: 12,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   errorText: {
     flex: 1,
     fontSize: 12.5,
+    lineHeight: 18,
     fontFamily: "Inter_500Medium",
-    lineHeight: 17,
   },
-  button: {
-    minHeight: 50,
+  submitBtn: {
+    height: 50,
     borderRadius: 25,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 20,
-    marginTop: 6,
+    marginTop: 4,
   },
-  buttonText: {
+  submitText: {
     fontSize: 15,
     fontFamily: "Inter_700Bold",
-    textAlign: "center",
-  },
-  pressed: {
-    opacity: 0.9,
-    transform: [{ scale: 0.99 }],
   },
 });

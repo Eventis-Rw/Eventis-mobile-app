@@ -1,6 +1,20 @@
 import { Ionicons } from "@expo/vector-icons";
+import DateTimePicker, {
+  DateTimePickerAndroid,
+  type DateTimePickerEvent,
+} from "@react-native-community/datetimepicker";
+import * as Haptics from "@/utils/haptics";
 import React, { useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+
+import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useOrganiserPalette } from "@/hooks/useOrganiserPalette";
 import { localToday } from "@/utils/dates";
 
@@ -8,11 +22,41 @@ const pad = (n: number) => String(n).padStart(2, "0");
 
 type PickerMode = "date" | "time" | "endDate" | "endTime" | null;
 
+function isoToLocalDate(iso: string, fallback = new Date()): Date {
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return fallback;
+  return new Date(y, m - 1, d, 12, 0, 0, 0);
+}
+
+function dateToIso(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function timeToDate(hhmm: string, defaultHour: number): Date {
+  const [h, m] = hhmm.split(":").map(Number);
+  const dt = new Date();
+  dt.setHours(
+    Number.isFinite(h) ? h : defaultHour,
+    Number.isFinite(m) ? m : 0,
+    0,
+    0,
+  );
+  return dt;
+}
+
+function dateToTime(d: Date): string {
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function formatDisplayDate(value: string) {
   if (!value) return "";
   const parsed = new Date(`${value}T12:00:00`);
   if (Number.isNaN(parsed.getTime())) return value.split("-").reverse().join("/");
-  return parsed.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return parsed.toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 }
 
 function formatShortDate(value: string) {
@@ -20,6 +64,12 @@ function formatShortDate(value: string) {
   const parsed = new Date(`${value}T12:00:00`);
   if (Number.isNaN(parsed.getTime())) return value;
   return parsed.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+function tickHaptic() {
+  if (Platform.OS !== "web") {
+    void Haptics.selectionAsync();
+  }
 }
 
 export function EventScheduleFields({
@@ -42,51 +92,86 @@ export function EventScheduleFields({
   onEndTime?: (value: string) => void;
 }) {
   const p = useOrganiserPalette();
+  const insets = useAppSafeAreaInsets();
   const [mode, setMode] = useState<PickerMode>(null);
-  const [month, setMonth] = useState(() => new Date());
-  const [draftDate, setDraftDate] = useState("");
-  const [hour, setHour] = useState(19);
-  const [minute, setMinute] = useState(0);
-  const today = localToday();
-  const minDate = mode === "endDate" && date && date > today ? date : today;
-  const year = month.getFullYear();
-  const monthIndex = month.getMonth();
-  const offset = (new Date(year, monthIndex, 1).getDay() + 6) % 7;
-  const days = new Date(year, monthIndex + 1, 0).getDate();
+  const [iosDraft, setIosDraft] = useState<Date>(() => new Date());
+  const [webDraft, setWebDraft] = useState<string>("");
 
-  const isDateMode = mode === "date" || mode === "endDate";
+  const today = localToday();
   const showEndRow = Boolean(onEndTime || onEndDate);
   const isOvernight = Boolean(time && endTime && !endDate && endTime < time);
   const isMultiDay = Boolean(date && endDate && endDate > date);
 
-  const open = (next: Exclude<PickerMode, null>) => {
-    if (next === "date" || next === "endDate") {
-      const seed =
-        next === "endDate"
-          ? endDate || date || today
-          : date || today;
-      setDraftDate(seed);
-      const [y, m, d] = seed.split("-").map(Number);
-      if (y && m && d) setMonth(new Date(y, m - 1, d));
-    } else if (next === "time") {
-      const [h, min] = (time || "19:00").split(":").map(Number);
-      setHour(Number.isFinite(h) ? h : 19);
-      setMinute(Number.isFinite(min) ? min : 0);
-    } else {
-      if (endTime) {
-        const [h, min] = endTime.split(":").map(Number);
-        setHour(Number.isFinite(h) ? h : 22);
-        setMinute(Number.isFinite(min) ? min : 0);
-      } else if (time) {
-        const [h, min] = time.split(":").map(Number);
-        setHour(Number.isFinite(h) ? (h + 3) % 24 : 22);
-        setMinute(Number.isFinite(min) ? min : 0);
-      } else {
-        setHour(22);
-        setMinute(0);
-      }
+  const buildInitialDate = (target: Exclude<PickerMode, null>): Date => {
+    if (target === "date") {
+      return isoToLocalDate(date || today);
     }
-    setMode(next);
+    if (target === "endDate") {
+      return isoToLocalDate(endDate || date || today);
+    }
+    if (target === "time") {
+      return timeToDate(time, 19);
+    }
+    if (endTime) return timeToDate(endTime, 22);
+    if (time) {
+      const [h, m] = time.split(":").map(Number);
+      const nextH = Number.isFinite(h) ? (h + 3) % 24 : 22;
+      return timeToDate(`${pad(nextH)}:${pad(Number.isFinite(m) ? m : 0)}`, 22);
+    }
+    return timeToDate("", 22);
+  };
+
+  const getMinDateFor = (target: Exclude<PickerMode, null>): Date => {
+    const minIso = target === "endDate" && date && date > today ? date : today;
+    const dt = isoToLocalDate(minIso);
+    dt.setHours(0, 0, 0, 0);
+    return dt;
+  };
+
+  const commitValue = (target: Exclude<PickerMode, null>, picked: Date) => {
+    if (target === "date") {
+      onDate(dateToIso(picked));
+    } else if (target === "endDate") {
+      const iso = dateToIso(picked);
+      onEndDate?.(iso === date ? "" : iso);
+    } else if (target === "time") {
+      onTime(dateToTime(picked));
+    } else {
+      onEndTime?.(dateToTime(picked));
+    }
+  };
+
+  const open = (target: Exclude<PickerMode, null>) => {
+    tickHaptic();
+    const initial = buildInitialDate(target);
+
+    if (Platform.OS === "android") {
+      const isDate = target === "date" || target === "endDate";
+      DateTimePickerAndroid.open({
+        value: initial,
+        mode: isDate ? "date" : "time",
+        is24Hour: true,
+        ...(isDate ? { minimumDate: getMinDateFor(target) } : {}),
+        onChange: (event: DateTimePickerEvent, selected?: Date) => {
+          if (event.type === "set" && selected) {
+            tickHaptic();
+            commitValue(target, selected);
+          }
+        },
+      });
+      return;
+    }
+
+    if (Platform.OS === "web") {
+      setWebDraft(
+        target === "date" || target === "endDate"
+          ? dateToIso(initial)
+          : dateToTime(initial),
+      );
+    } else {
+      setIosDraft(initial);
+    }
+    setMode(target);
   };
 
   const renderField = ({
@@ -127,11 +212,11 @@ export function EventScheduleFields({
           <Ionicons
             name={isDate ? "calendar-outline" : "time-outline"}
             size={17}
-            color={displayValue || required ? p.blue : p.muted}
+            color={displayValue ? p.blue : p.placeholder}
           />
           <Text
             numberOfLines={1}
-            style={[styles.value, { color: displayValue ? p.text : p.muted }]}
+            style={[styles.value, { color: displayValue ? p.text : p.placeholder }]}
           >
             {displayValue || placeholder}
           </Text>
@@ -149,37 +234,29 @@ export function EventScheduleFields({
               <Ionicons name="close-circle" size={16} color={p.muted} />
             </Pressable>
           ) : (
-            <Ionicons name="chevron-down" size={14} color={p.muted} />
+            <Ionicons name="chevron-down" size={14} color={p.placeholder} />
           )}
         </Pressable>
       </View>
     );
   };
 
+  const isDateMode = mode === "date" || mode === "endDate";
   const modalTitle =
     mode === "date"
-      ? "Choose start date"
+      ? "Date"
       : mode === "endDate"
-        ? "Choose end date"
+        ? "End date"
         : mode === "time"
-          ? "Choose start time"
-          : "Choose end time";
-
-  const confirmLabel =
-    mode === "date"
-      ? "Confirm date"
-      : mode === "endDate"
-        ? "Confirm end date"
-        : mode === "time"
-          ? "Confirm start time"
-          : "Confirm end time";
+          ? "Start time"
+          : "End time";
 
   const scheduleSummary = isMultiDay
     ? endTime
-      ? `Multi-day · ends ${formatShortDate(endDate)} at ${endTime}`
-      : `Multi-day · runs through ${formatShortDate(endDate)}`
+      ? `Ends ${formatShortDate(endDate)} at ${endTime}`
+      : `Ends ${formatShortDate(endDate)}`
     : isOvernight
-      ? `Overnight · ends at ${endTime} the next day`
+      ? `Ends ${endTime} next day`
       : null;
 
   return (
@@ -231,171 +308,124 @@ export function EventScheduleFields({
         </View>
       ) : null}
 
-      <Modal
-        visible={mode !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setMode(null)}
-      >
-        <Pressable style={styles.backdrop} onPress={() => setMode(null)}>
-          <Pressable
-            onPress={(e) => e.stopPropagation()}
-            style={[styles.sheet, { backgroundColor: p.surface, borderColor: p.line }]}
-          >
-            <View style={styles.heading}>
-              <Text style={[styles.title, { color: p.text }]}>{modalTitle}</Text>
-              <Pressable
-                onPress={() => setMode(null)}
-                accessibilityRole="button"
-                accessibilityLabel="Close picker"
-                style={[styles.circleBtn, { backgroundColor: p.surfaceRaised }]}
-              >
-                <Ionicons name="close" size={18} color={p.text} />
-              </Pressable>
-            </View>
-
-            {isDateMode ? (
-              <>
-                <View style={styles.heading}>
-                  <Pressable
-                    onPress={() => setMonth(new Date(year, monthIndex - 1, 1))}
-                    accessibilityRole="button"
-                    accessibilityLabel="Previous month"
-                    style={[styles.circleBtn, { backgroundColor: p.surfaceRaised }]}
-                  >
-                    <Ionicons name="chevron-back" size={18} color={p.text} />
-                  </Pressable>
-                  <Text style={[styles.monthLabel, { color: p.text }]}>
-                    {month.toLocaleDateString("en-GB", { month: "long", year: "numeric" })}
-                  </Text>
-                  <Pressable
-                    onPress={() => setMonth(new Date(year, monthIndex + 1, 1))}
-                    accessibilityRole="button"
-                    accessibilityLabel="Next month"
-                    style={[styles.circleBtn, { backgroundColor: p.surfaceRaised }]}
-                  >
-                    <Ionicons name="chevron-forward" size={18} color={p.text} />
-                  </Pressable>
-                </View>
-
-                <View style={styles.calendar}>
-                  {["M", "T", "W", "T", "F", "S", "S"].map((day, i) => (
-                    <View key={`weekday-${i}`} style={styles.day}>
-                      <Text style={[styles.weekdayText, { color: p.muted }]}>{day}</Text>
-                    </View>
-                  ))}
-                  {Array.from({ length: offset + days }, (_, i) => {
-                    const day = i - offset + 1;
-                    if (day < 1) return <View key={i} style={styles.day} />;
-                    const value = `${year}-${pad(monthIndex + 1)}-${pad(day)}`;
-                    const disabled = value < minDate;
-                    const selected = draftDate === value;
-                    return (
-                      <Pressable
-                        key={i}
-                        disabled={disabled}
-                        onPress={() => setDraftDate(value)}
-                        accessibilityRole="button"
-                        accessibilityLabel={value}
-                        accessibilityState={{ disabled, selected }}
-                        style={[
-                          styles.day,
-                          {
-                            borderRadius: 999,
-                            backgroundColor: selected ? p.blue : "transparent",
-                            opacity: disabled ? 0.25 : 1,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.dayText,
-                            {
-                              color: selected ? p.onBlue : p.text,
-                              fontFamily: selected ? "Inter_700Bold" : "Inter_500Medium",
-                            },
-                          ]}
-                        >
-                          {day}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </>
-            ) : (
-              <>
-                <Text style={[styles.timePreview, { color: p.blue }]}>
-                  {pad(hour)}:{pad(minute)}
-                </Text>
-                <View style={styles.timeColumns}>
-                  {[
-                    { label: "Hour", count: 24, value: hour, set: setHour },
-                    { label: "Minute", count: 60, value: minute, set: setMinute },
-                  ].map((column) => (
-                    <View key={column.label} style={styles.timeColumn}>
-                      <Text style={[styles.colLabel, { color: p.muted }]}>{column.label}</Text>
-                      <ScrollView
-                        style={styles.timeScroll}
-                        showsVerticalScrollIndicator={false}
-                        contentOffset={{ x: 0, y: Math.max(0, column.value * 44 - 88) }}
-                      >
-                        {Array.from({ length: column.count }, (_, value) => {
-                          const selected = value === column.value;
-                          return (
-                            <Pressable
-                              key={value}
-                              onPress={() => column.set(value)}
-                              accessibilityRole="button"
-                              accessibilityLabel={`${column.label} ${pad(value)}`}
-                              accessibilityState={{ selected }}
-                              style={[
-                                styles.timeOption,
-                                { backgroundColor: selected ? p.blueSoft : "transparent" },
-                              ]}
-                            >
-                              <Text
-                                style={{
-                                  color: selected ? p.accent : p.text,
-                                  fontSize: 18,
-                                  fontFamily: selected ? "Inter_700Bold" : "Inter_400Regular",
-                                }}
-                              >
-                                {pad(value)}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </ScrollView>
-                    </View>
-                  ))}
-                </View>
-              </>
-            )}
-
+      {/* iOS native picker sheet & Web native input sheet (Android uses DateTimePickerAndroid directly) */}
+      {Platform.OS !== "android" && mode !== null ? (
+        <Modal
+          visible
+          transparent
+          animationType="slide"
+          onRequestClose={() => setMode(null)}
+        >
+          <View style={styles.backdrop}>
             <Pressable
-              onPress={() => {
-                if (mode === "date") onDate(draftDate);
-                else if (mode === "endDate") onEndDate?.(draftDate === date ? "" : draftDate);
-                else if (mode === "time") onTime(`${pad(hour)}:${pad(minute)}`);
-                else if (mode === "endTime") onEndTime?.(`${pad(hour)}:${pad(minute)}`);
-                setMode(null);
-              }}
-              disabled={isDateMode && draftDate < minDate}
-              accessibilityRole="button"
-              style={({ pressed }) => [
-                styles.done,
+              style={StyleSheet.absoluteFill}
+              onPress={() => setMode(null)}
+              accessibilityLabel="Close picker"
+            />
+
+            <View
+              style={[
+                styles.sheet,
                 {
-                  backgroundColor: p.blue,
-                  opacity: isDateMode && draftDate < minDate ? 0.4 : pressed ? 0.85 : 1,
+                  backgroundColor: p.surface,
+                  borderColor: p.line,
+                  paddingBottom: Math.max(insets.bottom, 16) + 8,
                 },
               ]}
             >
-              <Text style={[styles.doneText, { color: p.onBlue }]}>{confirmLabel}</Text>
-            </Pressable>
-          </Pressable>
-        </Pressable>
-      </Modal>
+              <View
+                style={[
+                  styles.grabber,
+                  {
+                    backgroundColor: p.dark
+                      ? "rgba(255,255,255,0.22)"
+                      : "rgba(15,23,42,0.16)",
+                  },
+                ]}
+              />
+
+              <View style={styles.headerRow}>
+                <Text style={[styles.title, { color: p.text }]}>{modalTitle}</Text>
+                <Pressable
+                  onPress={() => setMode(null)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close"
+                  style={[styles.circleBtn, { backgroundColor: p.surfaceRaised }]}
+                >
+                  <Ionicons name="close" size={18} color={p.text} />
+                </Pressable>
+              </View>
+
+              {Platform.OS === "ios" ? (
+                <View style={styles.iosPickerWrap}>
+                  <DateTimePicker
+                    value={iosDraft}
+                    mode={isDateMode ? "date" : "time"}
+                    display={isDateMode ? "inline" : "spinner"}
+                    minimumDate={isDateMode ? getMinDateFor(mode) : undefined}
+                    accentColor={p.blue}
+                    themeVariant={p.dark ? "dark" : "light"}
+                    onChange={(_event, selected) => {
+                      if (selected) setIosDraft(selected);
+                    }}
+                  />
+                </View>
+              ) : (
+                <View style={styles.webInputWrap}>
+                  {React.createElement("input", {
+                    type: isDateMode ? "date" : "time",
+                    value: webDraft,
+                    min: isDateMode
+                      ? mode === "endDate" && date && date > today
+                        ? date
+                        : today
+                      : undefined,
+                    onChange: (e: { target: { value: string } }) =>
+                      setWebDraft(e.target.value),
+                    style: {
+                      width: "100%",
+                      height: 48,
+                      borderRadius: 14,
+                      border: `1px solid ${p.line}`,
+                      backgroundColor: p.surfaceRaised,
+                      color: p.text,
+                      padding: "0 14px",
+                      fontSize: 16,
+                      boxSizing: "border-box",
+                    },
+                  })}
+                </View>
+              )}
+
+              <Pressable
+                onPress={() => {
+                  tickHaptic();
+                  if (Platform.OS === "web") {
+                    if (mode === "date" && webDraft) onDate(webDraft);
+                    else if (mode === "endDate") onEndDate?.(webDraft === date ? "" : webDraft);
+                    else if (mode === "time" && webDraft) onTime(webDraft);
+                    else if (mode === "endTime" && webDraft) onEndTime?.(webDraft);
+                  } else {
+                    commitValue(mode, iosDraft);
+                  }
+                  setMode(null);
+                }}
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.done,
+                  {
+                    backgroundColor: p.blue,
+                    opacity: pressed ? 0.86 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.doneText, { color: p.onBlue }]}>Done</Text>
+              </Pressable>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
     </View>
   );
 }
@@ -447,20 +477,26 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     flex: 1,
-    padding: 20,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "rgba(0,0,0,0.68)",
+    justifyContent: "flex-end",
+    backgroundColor: "rgba(0, 0, 0, 0.58)",
   },
   sheet: {
     width: "100%",
-    maxWidth: 400,
-    padding: 18,
-    borderRadius: 24,
-    borderWidth: 1,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 20,
+    paddingTop: 10,
     gap: 14,
   },
-  heading: {
+  grabber: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: "center",
+    marginBottom: 2,
+  },
+  headerRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -470,10 +506,6 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
     letterSpacing: -0.2,
   },
-  monthLabel: {
-    fontSize: 15,
-    fontFamily: "Inter_600SemiBold",
-  },
   circleBtn: {
     width: 34,
     height: 34,
@@ -481,61 +513,22 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  calendar: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-  },
-  weekdayText: {
-    fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
-  },
-  day: {
-    width: "14.2857%",
-    height: 40,
+  iosPickerWrap: {
     alignItems: "center",
     justifyContent: "center",
   },
-  dayText: {
-    fontSize: 14,
-  },
-  timePreview: {
-    fontSize: 34,
-    textAlign: "center",
-    fontFamily: "Inter_700Bold",
-    letterSpacing: -0.5,
-  },
-  timeColumns: {
-    flexDirection: "row",
-    gap: 14,
-  },
-  timeColumn: {
-    flex: 1,
-    gap: 6,
-  },
-  colLabel: {
-    fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
-    textAlign: "center",
-    textTransform: "uppercase",
-    letterSpacing: 0.6,
-  },
-  timeScroll: {
-    height: 200,
-  },
-  timeOption: {
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 999,
+  webInputWrap: {
+    paddingVertical: 6,
   },
   done: {
-    height: 46,
-    borderRadius: 999,
+    height: 52,
+    borderRadius: 26,
     alignItems: "center",
     justifyContent: "center",
+    marginTop: 2,
   },
   doneText: {
-    fontSize: 14.5,
+    fontSize: 15,
     fontFamily: "Inter_700Bold",
   },
 });

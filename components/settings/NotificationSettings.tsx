@@ -41,16 +41,6 @@ export function NotificationSettings({ capabilities }: { capabilities: AccountCa
       label: "Category updates",
       sublabel: "New events in your favourite categories",
     },
-    ...(capabilities.settings.savedOrganiserNotifications
-      ? [
-          {
-            key: "savedOrganiserUpdates" as const,
-            icon: "bookmark-outline" as const,
-            label: "Saved organisers",
-            sublabel: "New drops from organisers you follow",
-          },
-        ]
-      : []),
     {
       key: "promotional",
       icon: "megaphone-outline",

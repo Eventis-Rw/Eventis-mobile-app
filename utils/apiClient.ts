@@ -218,9 +218,12 @@ function humanizeValidationText(raw: string, fieldHint?: string): string {
     return "This service is temporarily unavailable. Please try again later.";
   }
 
-  if (lower.includes("too_small") || lower.includes("too small") || lower.includes("must contain at least") || lower.includes("is too short")) {
-    if (field.includes("title") || field.includes("name") || lower.includes("character") || lower.includes("string")) {
-      return "Group name must be at least 3 characters.";
+  if (lower.includes("too_small") || lower.includes("too small")) {
+    if (field === "title") {
+      return "Title is too short.";
+    }
+    if (field.includes("name") || lower.includes("character") || lower.includes("string")) {
+      return "Name must be at least 3 characters.";
     }
     if (field.includes("user") || field.includes("participant") || field.includes("member") || lower.includes("element") || lower.includes("array")) {
       return "Please select at least 1 member to create the group.";
@@ -228,7 +231,7 @@ function humanizeValidationText(raw: string, fieldHint?: string): string {
     if (field.includes("desc")) {
       return "Description is too short.";
     }
-    return "Input is too short. Please provide at least 3 characters or select members.";
+    return "One of the fields is too short.";
   }
   return text;
 }

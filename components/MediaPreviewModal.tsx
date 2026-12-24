@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -71,6 +71,8 @@ export function MediaPreviewModal({
   const [caption, setCaption] = useState(initialCaption);
   const [cropping, setCropping] = useState(false);
   const [viewOnce, setViewOnce] = useState(false);
+  const [viewOnceToast, setViewOnceToast] = useState(false);
+  const viewOnceToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasImages = items.some((item) => item.kind === "image");
 
   useEffect(() => {
@@ -78,8 +80,30 @@ export function MediaPreviewModal({
       setCaption(initialCaption);
       setActiveIndex(0);
       setViewOnce(false);
+      setViewOnceToast(false);
+      if (viewOnceToastTimer.current) clearTimeout(viewOnceToastTimer.current);
     }
   }, [visible, initialCaption]);
+
+  useEffect(() => {
+    return () => {
+      if (viewOnceToastTimer.current) clearTimeout(viewOnceToastTimer.current);
+    };
+  }, []);
+
+  const toggleViewOnce = () => {
+    setViewOnce((prev) => {
+      const next = !prev;
+      if (viewOnceToastTimer.current) clearTimeout(viewOnceToastTimer.current);
+      if (next) {
+        setViewOnceToast(true);
+        viewOnceToastTimer.current = setTimeout(() => setViewOnceToast(false), 1500);
+      } else {
+        setViewOnceToast(false);
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (activeIndex >= items.length && items.length > 0) {
@@ -239,16 +263,9 @@ export function MediaPreviewModal({
               ) : null}
             </ScrollView>
 
-            {viewOnce && hasImages ? (
-              <View style={styles.viewOnceBanner}>
-                <View style={styles.viewOnceMiniBadge}>
-                  <Text style={styles.viewOnceMiniText}>1</Text>
-                </View>
-                <Text style={styles.viewOnceBannerText}>
-                  {items.length > 1
-                    ? "Photos set to view once · Screenshots blocked"
-                    : "Photo set to view once · Screenshots blocked"}
-                </Text>
+            {viewOnceToast && viewOnce && hasImages ? (
+              <View pointerEvents="none" style={styles.viewOnceBanner}>
+                <Text style={styles.viewOnceBannerText}>View once</Text>
               </View>
             ) : null}
 
@@ -267,7 +284,7 @@ export function MediaPreviewModal({
               />
               {hasImages ? (
                 <Pressable
-                  onPress={() => setViewOnce((v) => !v)}
+                  onPress={toggleViewOnce}
                   disabled={sending}
                   hitSlop={6}
                   accessibilityRole="switch"
@@ -472,31 +489,13 @@ const styles = StyleSheet.create({
   },
   viewOnceBanner: {
     alignSelf: "center",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    paddingHorizontal: 13,
+    paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.42)",
-  },
-  viewOnceMiniBadge: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: "#F5B82E",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  viewOnceMiniText: {
-    color: "#141108",
-    fontSize: 11,
-    fontFamily: "Inter_700Bold",
+    backgroundColor: "rgba(18, 18, 22, 0.88)",
   },
   viewOnceBannerText: {
-    color: "#F5B82E",
+    color: "#FFFFFF",
     fontSize: 12.5,
     fontFamily: "Inter_600SemiBold",
   },

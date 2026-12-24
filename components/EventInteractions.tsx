@@ -354,10 +354,12 @@ export function EventInteractions({
   event,
   viewer,
   onCommentCount,
+  doubleTapLikeSignal = 0,
 }: {
   event: Event;
   viewer?: CommentViewerIdentity | null;
   onCommentCount?: (count: number) => void;
+  doubleTapLikeSignal?: number;
 }) {
   const { id: eventId, ownerId } = event;
   const userId = viewer?.id;
@@ -572,32 +574,49 @@ export function EventInteractions({
     });
   }, []);
 
+  const triggerLike = useCallback(
+    async (forceLikeOnly = false) => {
+      if (!requireAccount("like")) return;
+      if (busy) return;
+      if (forceLikeOnly && liked) return;
+      likeRevision.current += 1;
+      const wasLiked = liked;
+      const nextLiked = forceLikeOnly ? true : !wasLiked;
+      setLiked(nextLiked);
+      setLikes((count) => Math.max(0, count + (nextLiked ? 1 : -1)));
+      setBusy(true);
+      setError("");
+      if (Platform.OS !== "web") {
+        void Haptics.impactAsync?.(Haptics.ImpactFeedbackStyle?.Light)?.catch(() => {});
+      }
+      try {
+        const result = await setEventLike(eventId, nextLiked);
+        setLiked(result.liked);
+        setLikes(result.likeCount);
+        updateFeedCounts({ liked: result.liked, likeCount: result.likeCount });
+      } catch (cause) {
+        setLiked(wasLiked);
+        setLikes((count) => Math.max(0, count + (nextLiked ? -1 : 1)));
+        setError(cause instanceof Error ? `Like failed: ${cause.message}` : "Could not update your like. Try again.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, eventId, liked, requireAccount, updateFeedCounts],
+  );
+
   const onLike = async (pressEvent: GestureResponderEvent) => {
     pressEvent.stopPropagation();
-    if (!requireAccount("like")) return;
-    if (busy) return;
-    likeRevision.current += 1;
-    const wasLiked = liked;
-    setLiked(!wasLiked);
-    setLikes((count) => Math.max(0, count + (wasLiked ? -1 : 1)));
-    setBusy(true);
-    setError("");
-    if (Platform.OS !== "web") {
-      void Haptics.impactAsync?.(Haptics.ImpactFeedbackStyle?.Light)?.catch(() => {});
-    }
-    try {
-      const result = await setEventLike(eventId, !wasLiked);
-      setLiked(result.liked);
-      setLikes(result.likeCount);
-      updateFeedCounts({ liked: result.liked, likeCount: result.likeCount });
-    } catch (cause) {
-      setLiked(wasLiked);
-      setLikes((count) => Math.max(0, count + (wasLiked ? 1 : -1)));
-      setError(cause instanceof Error ? `Like failed: ${cause.message}` : "Could not update your like. Try again.");
-    } finally {
-      setBusy(false);
-    }
+    await triggerLike(false);
   };
+
+  const lastDoubleTapSignalRef = useRef(doubleTapLikeSignal);
+  useEffect(() => {
+    if (doubleTapLikeSignal > lastDoubleTapSignalRef.current) {
+      lastDoubleTapSignalRef.current = doubleTapLikeSignal;
+      void triggerLike(true);
+    }
+  }, [doubleTapLikeSignal, triggerLike]);
 
   const loadComments = useCallback(
     async (pageNumber: number, options?: { silent?: boolean; isRefresh?: boolean }) => {

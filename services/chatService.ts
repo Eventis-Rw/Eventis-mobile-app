@@ -85,6 +85,27 @@ export interface ChatGroupMember {
   role: GroupMemberRole;
   status: GroupMemberStatus;
   joinedAt: string;
+  isOnline?: boolean;
+  lastSeenAt?: string | null;
+}
+
+export type GroupEventAction =
+  | "member_added"
+  | "joined_by_code"
+  | "joined_group"
+  | "member_removed"
+  | "member_banned"
+  | "member_left"
+  | "role_promoted"
+  | "role_demoted"
+  | "ownership_transferred"
+  | "group_updated";
+
+export interface GroupEventInfo {
+  action: GroupEventAction;
+  actorName: string;
+  targetNames?: string[];
+  customText?: string;
 }
 
 export interface ChatGroupSummary {
@@ -173,7 +194,9 @@ export interface ChatMessage {
     ownerName?: string;
     storyText?: string;
     reaction?: string;
+    expiresAt?: number;
   };
+  groupEvent?: GroupEventInfo;
 }
 
 export interface SendMessageOptions {
@@ -192,6 +215,7 @@ export interface SendMessageOptions {
   attachmentHeight?: number;
   callInfo?: ChatMessage["callInfo"];
   storyReply?: ChatMessage["storyReply"];
+  groupEvent?: GroupEventInfo;
 }
 
 export function chatMessagePreview(
@@ -206,10 +230,47 @@ export function chatMessagePreview(
     | "attachmentMimeType"
     | "callInfo"
     | "storyReply"
+    | "groupEvent"
     | "poll"
     | "list"
   >,
 ) {
+  if (message.groupEvent) {
+    if (message.text?.trim()) return message.text.trim();
+    const actor = message.groupEvent.actorName || "Someone";
+    const targets = (message.groupEvent.targetNames ?? []).filter(Boolean);
+    const targetLabel =
+      targets.length === 0
+        ? "someone"
+        : targets.length === 1
+          ? targets[0]
+          : targets.length === 2
+            ? `${targets[0]} and ${targets[1]}`
+            : `${targets[0]}, ${targets[1]} and ${targets.length - 2} others`;
+    if (message.groupEvent.customText?.trim()) return message.groupEvent.customText.trim();
+    switch (message.groupEvent.action) {
+      case "member_added":
+        return `${actor} added ${targetLabel}`;
+      case "joined_by_code":
+        return `${actor} joined using the invite code`;
+      case "joined_group":
+        return `${actor} joined the group`;
+      case "member_removed":
+        return `${actor} removed ${targetLabel}`;
+      case "member_banned":
+        return `${actor} banned ${targetLabel} from the group`;
+      case "member_left":
+        return `${actor} left the group`;
+      case "role_promoted":
+        return `${actor} made ${targetLabel} an admin`;
+      case "role_demoted":
+        return `${actor} removed ${targetLabel} as admin`;
+      case "ownership_transferred":
+        return `${actor} made ${targetLabel} the group owner`;
+      default:
+        return `${actor} updated the group info`;
+    }
+  }
   if (message.callInfo?.status === "MISSED") {
     return message.callInfo.type === "VIDEO"
       ? "Missed video call"
@@ -236,6 +297,17 @@ export function chatMessagePreview(
   if (message.list) return `📋 ${message.list.title}`;
   if (message.text) {
     if (message.text.includes("[[eventis_view_once]]")) return "① Photo";
+    const callEnded = /\[eventis-call-ended:(VOICE|VIDEO):[a-zA-Z0-9_-]{6,96}(?::(\d+))?\]/.exec(message.text);
+    if (callEnded) {
+      const base = callEnded[1] === "VIDEO" ? "Group video call ended" : "Group voice call ended";
+      const dur = callEnded[2] ? parseInt(callEnded[2], 10) : 0;
+      if (dur > 0) {
+        const m = Math.floor(dur / 60);
+        const s = dur % 60;
+        return `${base} · ${m > 0 ? (s > 0 ? `${m}m ${s}s` : `${m}m`) : `${s}s`}`;
+      }
+      return base;
+    }
     const callInvite = /\[eventis-call:(VOICE|VIDEO):[a-zA-Z0-9_-]{6,96}\]/.exec(message.text);
     if (callInvite) {
       return callInvite[1] === "VIDEO" ? "🎥 Group video call" : "📞 Group voice call";
@@ -947,6 +1019,7 @@ export class MockChatService implements ChatService {
         role: conversation.myRole ?? "OWNER",
         status: "ACTIVE",
         joinedAt: conversation.lastMessageAt,
+        isOnline: true,
       },
       ...memberIds.map((id) => {
         const member = state.contacts.find((c) => c.id === id);
@@ -957,6 +1030,8 @@ export class MockChatService implements ChatService {
           role: "MEMBER" as const,
           status: "ACTIVE" as const,
           joinedAt: conversation.lastMessageAt,
+          isOnline: member?.isOnline ?? false,
+          lastSeenAt: member?.lastSeenAt ?? null,
         };
       }),
     ];
@@ -981,7 +1056,8 @@ export class MockChatService implements ChatService {
       !text.trim() &&
       !options?.imageUri &&
       !options?.audioUri &&
-      !options?.videoUri
+      !options?.videoUri &&
+      !options?.groupEvent
     )
       throw new Error("Enter a message.");
 

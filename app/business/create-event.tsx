@@ -5,7 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -75,6 +75,8 @@ import {
 } from "@/services/publisherService";
 
 const NON_ALL_CATEGORIES = CATEGORIES.filter((c) => c !== "All") as Exclude<EventCategory, "All">[];
+const OTHER_CATEGORY = "Other";
+const CATEGORY_CHIPS = [...NON_ALL_CATEGORIES, OTHER_CATEGORY] as const;
 
 interface FormState {
   image: string;
@@ -83,6 +85,7 @@ interface FormState {
   title: string;
   description: string;
   category: Exclude<EventCategory, "All"> | "";
+  customCategory: string;
   location: string;
   latitude?: number;
   longitude?: number;
@@ -99,6 +102,7 @@ interface FormState {
   seatingType: VenueSeatingType;
   rsvpEnabled: boolean;
   requiresApproval: boolean;
+  instructions: string;
   tiers: EditableTier[];
 }
 
@@ -137,6 +141,7 @@ const INITIAL: FormState = {
   title: "",
   description: "",
   category: "",
+  customCategory: "",
   location: "",
   radiusMeters: "250",
   date: "",
@@ -151,6 +156,7 @@ const INITIAL: FormState = {
   seatingType: "standard",
   rsvpEnabled: true,
   requiresApproval: false,
+  instructions: "",
   tiers: DEFAULT_EDITABLE_TIERS,
 };
 
@@ -181,6 +187,19 @@ function computeStartingPrice(form: FormState, venueLayout?: VenueLayout | null)
   return prices.length ? Math.min(...prices) : 0;
 }
 
+function normalizeShortTime(raw?: string | null): string {
+  const trimmed = raw?.trim() ?? "";
+  const match = trimmed.match(/^([01]\d|2[0-3]):([0-5]\d)/);
+  return match ? `${match[1]}:${match[2]}` : trimmed;
+}
+
+function resolveFormCategory(form: Pick<FormState, "category" | "customCategory">): string {
+  if (form.category === OTHER_CATEGORY) {
+    return form.customCategory.trim();
+  }
+  return form.category.trim();
+}
+
 function toInput(form: FormState, venueLayout?: VenueLayout | null): PublisherEventInput {
   return {
     image: form.image,
@@ -188,15 +207,15 @@ function toInput(form: FormState, venueLayout?: VenueLayout | null): PublisherEv
     imageFileName: form.imageFileName || undefined,
     title: form.title,
     description: form.description,
-    category: form.category as Exclude<EventCategory, "All">,
+    category: resolveFormCategory(form) as Exclude<EventCategory, "All">,
     location: form.location,
     latitude: form.latitude,
     longitude: form.longitude,
-    radiusMeters: Number(form.radiusMeters),
+    radiusMeters: form.radiusMeters.trim() ? Number(form.radiusMeters) : undefined,
     date: form.date,
-    time: form.time.trim(),
+    time: normalizeShortTime(form.time),
     endDate: form.endDate.trim(),
-    endTime: form.endTime.trim(),
+    endTime: normalizeShortTime(form.endTime),
     capacity: form.capacity.trim() ? Number(form.capacity) : 0,
     isPaid: form.isPaid,
     price: computeStartingPrice(form, venueLayout),
@@ -204,34 +223,41 @@ function toInput(form: FormState, venueLayout?: VenueLayout | null): PublisherEv
     ticketingMode: form.ticketingMode,
     rsvpEnabled: form.rsvpEnabled,
     requiresApproval: form.requiresApproval,
+    instructions: form.instructions.trim(),
   };
 }
 
 function toForm(event: PublisherEvent): FormState {
-  const hasExternal = Boolean(event.isPaid && event.organizerWebsite?.trim());
+  const rawCategory = event.category === "All" ? "" : event.category.trim();
+  const matchedPreset = NON_ALL_CATEGORIES.find(
+    (c) => c.toLowerCase() === rawCategory.toLowerCase(),
+  );
+  const isCustomCategory = Boolean(rawCategory && !matchedPreset);
   return {
     image: event.image,
     imageMimeType: "",
     imageFileName: "",
     title: event.title,
     description: event.description,
-    category: event.category === "All" ? "" : event.category,
+    category: matchedPreset ?? (isCustomCategory ? OTHER_CATEGORY : ""),
+    customCategory: isCustomCategory ? rawCategory : "",
     location: event.location,
     latitude: event.latitude,
     longitude: event.longitude,
     radiusMeters: event.radiusMeters ? String(event.radiusMeters) : "250",
     date: event.date,
-    time: event.time,
+    time: normalizeShortTime(event.time),
     endDate: event.endDate && event.endDate !== event.date ? event.endDate : "",
-    endTime: event.endTime ?? "",
+    endTime: normalizeShortTime(event.endTime),
     capacity: event.capacity ? String(event.capacity) : "",
     isPaid: event.isPaid,
     price: event.isPaid && event.price > 0 ? String(event.price) : "",
-    websiteUrl: event.organizerWebsite ?? "",
-    ticketingMode: event.ticketingMode ?? (hasExternal ? "external" : "in_app"),
+    websiteUrl: "",
+    ticketingMode: "in_app",
     seatingType: "standard",
     rsvpEnabled: event.rsvpEnabled ?? true,
     requiresApproval: event.requiresApproval ?? false,
+    instructions: (event.instructions ?? []).join("\n"),
     tiers: tiersToEditable(defaultPaidTiers(event.price > 0 ? event.price : 10000, event.currency || "RWF")),
   };
 }
@@ -242,6 +268,7 @@ function serializeComparable(form: FormState, venueLayout: VenueLayout | null): 
     title: form.title.trim(),
     description: form.description.trim(),
     category: form.category,
+    customCategory: form.category === OTHER_CATEGORY ? form.customCategory.trim() : "",
     location: form.location.trim(),
     latitude: form.latitude,
     longitude: form.longitude,
@@ -258,6 +285,7 @@ function serializeComparable(form: FormState, venueLayout: VenueLayout | null): 
     seatingType: form.seatingType,
     rsvpEnabled: form.rsvpEnabled,
     requiresApproval: form.requiresApproval,
+    instructions: form.instructions.trim(),
     tiers: form.tiers,
     venueLayout: venueLayout
       ? {
@@ -337,6 +365,9 @@ export default function CreateEventScreen() {
   const [loadingEvent, setLoadingEvent] = useState(!!editId);
   const [cropSource, setCropSource] = useState<{ uri: string; width: number; height: number } | null>(null);
   const [venueLayout, setVenueLayout] = useState<VenueLayout | null>(null);
+  const lastPickedDimsRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const hydratedEditKeyRef = useRef<string | null>(null);
+  const originalEventDateRef = useRef<string | null>(null);
 
   const noActivePackage =
     !editId &&
@@ -445,12 +476,16 @@ export default function CreateEventScreen() {
   }, [user?.id]);
 
   useEffect(() => {
-    if (!editId || !user) return;
+    if (!editId || !user?.id) return;
+    const key = `${user.id}:${editId}`;
+    if (hydratedEditKeyRef.current === key) return;
     let cancelled = false;
     fetchPublisherEvent(user.id, editId)
       .then(async (event) => {
         if (cancelled) return;
         if (event) {
+          hydratedEditKeyRef.current = key;
+          originalEventDateRef.current = event.date;
           const loaded = toForm(event);
           const savedCfg = await getEventTicketingConfig(event.id);
           const savedVenue = await getEventVenueLayout(event.id);
@@ -460,17 +495,18 @@ export default function CreateEventScreen() {
           }
           const inferredSeating: VenueSeatingType =
             savedCfg?.seatingType ?? (savedVenue ? "mixed" : "standard");
+          const paidSavedTiers =
+            savedCfg && savedCfg.tiers.length > 0 && event.isPaid
+              ? tiersToEditable(savedCfg.tiers)
+              : loaded.tiers;
           const hydrated: FormState = savedCfg
             ? {
                 ...loaded,
-                ticketingMode: savedCfg.mode,
+                ticketingMode: "in_app",
                 seatingType: inferredSeating,
                 rsvpEnabled: savedCfg.rsvpEnabled,
                 requiresApproval: savedCfg.requiresApproval,
-                tiers:
-                  savedCfg.tiers.length > 0 && event.isPaid
-                    ? tiersToEditable(savedCfg.tiers)
-                    : loaded.tiers,
+                tiers: paidSavedTiers.length > 0 ? paidSavedTiers : DEFAULT_EDITABLE_TIERS,
               }
             : { ...loaded, seatingType: inferredSeating };
           setForm(hydrated);
@@ -487,7 +523,7 @@ export default function CreateEventScreen() {
     return () => {
       cancelled = true;
     };
-  }, [editId, user]);
+  }, [editId, user?.id]);
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setError(null);
@@ -499,17 +535,7 @@ export default function CreateEventScreen() {
     return serializeComparable(form, venueLayout) !== initialSnapshot;
   }, [editId, form, venueLayout, initialSnapshot]);
 
-  const isValid = Boolean(
-    form.image.trim() &&
-      form.title.trim() &&
-      form.description.trim() &&
-      form.category &&
-      form.location.trim() &&
-      form.date.trim() &&
-      form.time.trim(),
-  );
-
-  const canSubmit = isValid && !submitting && (!editId || hasChanges);
+  const canSubmit = !submitting && (!editId || hasChanges);
 
   async function chooseEventImage(source: "library" | "camera") {
     if (pickingImage) return;
@@ -545,7 +571,17 @@ export default function CreateEventScreen() {
       const selected = result.canceled ? undefined : result.assets[0];
       if (selected) {
         setError(null);
-        setCropSource({ uri: selected.uri, width: selected.width, height: selected.height });
+        lastPickedDimsRef.current = {
+          width: selected.width ?? 0,
+          height: selected.height ?? 0,
+        };
+        setForm((current) => ({
+          ...current,
+          image: selected.uri,
+          imageMimeType: selected.mimeType ?? "",
+          imageFileName: selected.fileName ?? "",
+        }));
+        if (Platform.OS !== "web") void Haptics.selectionAsync();
       }
     } catch {
       setImageError(
@@ -612,7 +648,10 @@ export default function CreateEventScreen() {
       return;
     }
     const input = toInput(form, venueLayout);
-    const problem = validateEventInput(input);
+    const allowPastDate = Boolean(
+      editId && originalEventDateRef.current && form.date === originalEventDateRef.current,
+    );
+    const problem = validateEventInput(input, undefined, { allowPastDate });
     if (problem) {
       setError(problem);
       return;
@@ -635,7 +674,7 @@ export default function CreateEventScreen() {
     try {
       let savedEvent: PublisherEvent;
       if (editId) {
-        savedEvent = await updatePublisherEvent(user.id, editId, input);
+        savedEvent = await updatePublisherEvent(user.id, editId, input, { allowPastDate });
       } else {
         savedEvent = await createPublisherEvent(user.id, user.organisation?.name ?? user.username, {
           ...input,
@@ -776,8 +815,8 @@ export default function CreateEventScreen() {
       ) : (
         <KeyboardAvoidingView
           style={styles.kav}
-          behavior="padding"
-          automaticOffset={Platform.OS !== "web"}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          automaticOffset={Platform.OS === "ios"}
         >
           <ScrollView
             style={styles.scroll}
@@ -787,6 +826,7 @@ export default function CreateEventScreen() {
             ]}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
           >
             {/* Restored Draft Notice */}
             {!editId && draftRestored && hasDraftContent(form, venueLayout) ? (
@@ -883,7 +923,7 @@ export default function CreateEventScreen() {
                         onPress={() => chooseEventImage("library")}
                         disabled={pickingImage}
                         accessibilityRole="button"
-                        accessibilityLabel="Replace event image from gallery"
+                        accessibilityLabel="Replace event cover"
                         style={({ pressed }) => [
                           styles.coverGlassPill,
                           { opacity: pressed ? 0.78 : 1 },
@@ -893,19 +933,25 @@ export default function CreateEventScreen() {
                         <Text style={styles.coverGlassText}>Replace</Text>
                       </Pressable>
 
-                      {Platform.OS !== "web" ? (
+                      {/^(file|content|blob):/i.test(form.image) ? (
                         <Pressable
-                          onPress={() => chooseEventImage("camera")}
+                          onPress={() =>
+                            setCropSource({
+                              uri: form.image,
+                              width: lastPickedDimsRef.current.width,
+                              height: lastPickedDimsRef.current.height,
+                            })
+                          }
                           disabled={pickingImage}
                           accessibilityRole="button"
-                          accessibilityLabel="Take event image with camera"
+                          accessibilityLabel="Crop event cover"
                           style={({ pressed }) => [
                             styles.coverGlassPill,
                             { opacity: pressed ? 0.78 : 1 },
                           ]}
                         >
-                          <Ionicons name="camera-outline" size={15} color="#FFFFFF" />
-                          <Text style={styles.coverGlassText}>Camera</Text>
+                          <Ionicons name="crop-outline" size={15} color="#FFFFFF" />
+                          <Text style={styles.coverGlassText}>Crop</Text>
                         </Pressable>
                       ) : null}
                     </View>
@@ -929,54 +975,46 @@ export default function CreateEventScreen() {
                   onPress={() => chooseEventImage("library")}
                   disabled={pickingImage}
                   accessibilityRole="button"
-                  accessibilityLabel="Choose required event image"
+                  accessibilityLabel="Add cover photo"
                   style={({ pressed }) => [
                     styles.imageEmpty,
                     {
-                      backgroundColor: palette.surface,
+                      backgroundColor: palette.surfaceRaised,
                       borderColor: palette.line,
-                      opacity: pressed ? 0.8 : 1,
+                      opacity: pressed ? 0.82 : 1,
                     },
                   ]}
                 >
-                  <View style={[styles.imageEmptyIcon, { backgroundColor: palette.blueSoft }]}>
-                    {pickingImage ? (
-                      <ActivityIndicator color={palette.blue} />
-                    ) : (
-                      <Ionicons name="image-outline" size={26} color={palette.blue} />
-                    )}
-                  </View>
+                  {pickingImage ? (
+                    <ActivityIndicator color={palette.blue} />
+                  ) : (
+                    <Ionicons name="image-outline" size={26} color={palette.muted} />
+                  )}
                   <Text style={[styles.imageEmptyTitle, { color: palette.text }]}>
-                    Add event cover poster
+                    Add cover
                   </Text>
-                  <Text style={[styles.imageEmptyCopy, { color: palette.muted }]}>
-                    Tap to pick from gallery. 4:5 portrait looks crisp in the feed.
-                  </Text>
-                  <View style={styles.emptyUploadRow}>
-                    <View style={[styles.emptyUploadPill, { backgroundColor: palette.blue }]}>
-                      <Ionicons name="images-outline" size={14} color={palette.onBlue} />
-                      <Text style={[styles.emptyUploadPillText, { color: palette.onBlue }]}>Gallery</Text>
-                    </View>
-                    {Platform.OS !== "web" ? (
-                      <Pressable
-                        onPress={() => chooseEventImage("camera")}
-                        disabled={pickingImage}
-                        style={[
-                          styles.emptyUploadPill,
-                          {
-                            backgroundColor: palette.surfaceRaised,
-                            borderWidth: StyleSheet.hairlineWidth,
-                            borderColor: palette.line,
-                          },
-                        ]}
-                      >
-                        <Ionicons name="camera-outline" size={14} color={palette.text} />
-                        <Text style={[styles.emptyUploadPillText, { color: palette.text }]}>
-                          Camera
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
+                  {Platform.OS !== "web" ? (
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        void chooseEventImage("camera");
+                      }}
+                      disabled={pickingImage}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Take cover photo with camera"
+                      style={({ pressed }) => [
+                        styles.coverCornerCamera,
+                        {
+                          backgroundColor: palette.surface,
+                          borderColor: palette.line,
+                          opacity: pressed ? 0.75 : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons name="camera-outline" size={16} color={palette.text} />
+                    </Pressable>
+                  ) : null}
                 </Pressable>
               )}
 
@@ -987,25 +1025,20 @@ export default function CreateEventScreen() {
               ) : null}
             </View>
 
-            {/* Section 1: Event details */}
-            <View
-              style={[
-                styles.section,
-                { backgroundColor: palette.surface, borderColor: palette.line },
-              ]}
-            >
-              <SectionHeading icon="document-text-outline" title="Event details" palette={palette} />
+            {/* Section 1: Event details — clean open flow, no boxed cards */}
+            <View style={styles.sectionFirst}>
+              <SectionHeading icon="document-text-outline" title="Details" palette={palette} />
 
               <Field
-                label="Event title"
+                label="Title"
                 hint={`${form.title.length}/${EVENT_TITLE_MAX}`}
                 required
                 palette={palette}
               >
                 <TextInput
                   style={inputStyle}
-                  placeholder="e.g. Summer Jazz Night"
-                  placeholderTextColor={palette.muted}
+                  placeholder="e.g. Kigali Jazz Night"
+                  placeholderTextColor={palette.placeholder}
                   value={form.title}
                   maxLength={EVENT_TITLE_MAX}
                   onChangeText={(v) => set("title", v)}
@@ -1020,8 +1053,8 @@ export default function CreateEventScreen() {
               >
                 <TextInput
                   style={[inputStyle, styles.textarea]}
-                  placeholder="Tell attendees what to expect..."
-                  placeholderTextColor={palette.muted}
+                  placeholder="Lineup, highlights, or what guests can expect"
+                  placeholderTextColor={palette.placeholder}
                   value={form.description}
                   maxLength={EVENT_DESCRIPTION_MAX}
                   onChangeText={(v) => set("description", v)}
@@ -1031,9 +1064,23 @@ export default function CreateEventScreen() {
                 />
               </Field>
 
+              <Field label="Guest notes" hint="Optional" palette={palette}>
+                <TextInput
+                  style={[inputStyle, styles.notesTextarea]}
+                  placeholder="e.g. 18+ only, smart casual, doors open at 6 PM"
+                  placeholderTextColor={palette.placeholder}
+                  value={form.instructions}
+                  maxLength={400}
+                  onChangeText={(v) => set("instructions", v)}
+                  multiline
+                  numberOfLines={2}
+                  textAlignVertical="top"
+                />
+              </Field>
+
               <Field label="Category" required palette={palette}>
                 <View style={styles.catGrid}>
-                  {NON_ALL_CATEGORIES.map((cat) => {
+                  {CATEGORY_CHIPS.map((cat) => {
                     const selected = form.category === cat;
                     return (
                       <Pressable
@@ -1062,17 +1109,24 @@ export default function CreateEventScreen() {
                     );
                   })}
                 </View>
+
+                {form.category === OTHER_CATEGORY ? (
+                  <TextInput
+                    style={[inputStyle, { marginTop: 10 }]}
+                    placeholder="Type category (e.g. Comedy, Wedding, Fashion)"
+                    placeholderTextColor={palette.placeholder}
+                    value={form.customCategory}
+                    maxLength={60}
+                    autoCapitalize="words"
+                    onChangeText={(v) => set("customCategory", v)}
+                  />
+                ) : null}
               </Field>
             </View>
 
-            {/* Section 2: Schedule & venue */}
-            <View
-              style={[
-                styles.section,
-                { backgroundColor: palette.surface, borderColor: palette.line },
-              ]}
-            >
-              <SectionHeading icon="calendar-outline" title="Schedule & venue" palette={palette} />
+            {/* Section 2: Date & Venue */}
+            <View style={[styles.section, { borderTopColor: palette.line }]}>
+              <SectionHeading icon="calendar-outline" title="Date & venue" palette={palette} />
 
               <EventScheduleFields
                 date={form.date}
@@ -1092,7 +1146,7 @@ export default function CreateEventScreen() {
                 onEndTime={(value) => set("endTime", value)}
               />
 
-              <Field label="Venue / Address" required palette={palette}>
+              <Field label="Venue" required palette={palette}>
                 <LocationAutocompleteInput
                   value={form.location}
                   onChangeText={(v) => {
@@ -1106,39 +1160,9 @@ export default function CreateEventScreen() {
                       longitude: suggestion.longitude,
                     }));
                   }}
-                  placeholder="e.g. Kigali Convention Centre"
+                  placeholder="Search venue or address"
                   colors={colors}
                   showMapPreview
-                />
-                <Pressable
-                  onPress={() => void useCurrentLocation()}
-                  style={({ pressed }) => ({
-                    flexDirection: "row",
-                    alignItems: "center",
-                    alignSelf: "flex-start",
-                    gap: 6,
-                    marginTop: 8,
-                    opacity: pressed ? 0.7 : 1,
-                  })}
-                  accessibilityRole="button"
-                  accessibilityLabel="Use my current location"
-                >
-                  <Ionicons name="navigate-outline" size={16} color={palette.blue} />
-                  <Text style={{ color: palette.blue, fontFamily: "Inter_600SemiBold", fontSize: 13 }}>
-                    Use my current location
-                  </Text>
-                </Pressable>
-                <Text style={[styles.fieldHint, { color: palette.muted }]}>Choose a suggested venue so nearby event alerts can use its exact coordinates.</Text>
-              </Field>
-
-              <Field label="Nearby alert radius (meters)" hint="50–100000" palette={palette}>
-                <TextInput
-                  style={[styles.iconInputText, styles.radiusInput, { color: palette.text, backgroundColor: palette.surfaceRaised, borderColor: palette.line }]}
-                  value={form.radiusMeters}
-                  onChangeText={(value) => set("radiusMeters", value.replace(/[^0-9]/g, ""))}
-                  keyboardType="number-pad"
-                  placeholder="250"
-                  placeholderTextColor={palette.muted}
                 />
               </Field>
 
@@ -1149,11 +1173,11 @@ export default function CreateEventScreen() {
                     { backgroundColor: palette.surfaceRaised, borderColor: palette.line },
                   ]}
                 >
-                  <Ionicons name="people-outline" size={17} color={palette.muted} />
+                  <Ionicons name="people-outline" size={17} color={palette.placeholder} />
                   <TextInput
                     style={[styles.iconInputText, { color: palette.text }]}
-                    placeholder="e.g. 500"
-                    placeholderTextColor={palette.muted}
+                    placeholder="Unlimited"
+                    placeholderTextColor={palette.placeholder}
                     value={form.capacity}
                     onChangeText={(v) => set("capacity", v)}
                     keyboardType="number-pad"
@@ -1162,14 +1186,9 @@ export default function CreateEventScreen() {
               </Field>
             </View>
 
-            {/* Section 3: Admission & tickets */}
-            <View
-              style={[
-                styles.section,
-                { backgroundColor: palette.surface, borderColor: palette.line },
-              ]}
-            >
-              <SectionHeading icon="ticket-outline" title="Admission & tickets" palette={palette} />
+            {/* Section 3: Tickets */}
+            <View style={[styles.section, { borderTopColor: palette.line }]}>
+              <SectionHeading icon="ticket-outline" title="Tickets" palette={palette} />
 
               {/* Full-rounded segmented toggle */}
               <View
@@ -1181,15 +1200,35 @@ export default function CreateEventScreen() {
               >
                 {(
                   [
-                    { paid: false, title: "Free entry", icon: "people-outline" },
-                    { paid: true, title: "Paid entry", icon: "ticket-outline" },
+                    { paid: false, title: "Free", icon: "people-outline" },
+                    { paid: true, title: "Paid", icon: "ticket-outline" },
                   ] as const
                 ).map((option) => {
                   const selected = form.isPaid === option.paid;
                   return (
                     <Pressable
                       key={option.title}
-                      onPress={() => set("isPaid", option.paid)}
+                      onPress={() => {
+                        setError(null);
+                        setForm((f) => {
+                          if (!option.paid) {
+                            return { ...f, isPaid: false };
+                          }
+                          const hasPaidTier = f.tiers.some((t) => {
+                            const n = Number(t.price.replace(/[\s,]/g, ""));
+                            return Number.isFinite(n) && n > 0;
+                          });
+                          return {
+                            ...f,
+                            isPaid: true,
+                            ticketingMode: "in_app",
+                            tiers:
+                              f.tiers.length > 0 && hasPaidTier
+                                ? f.tiers
+                                : DEFAULT_EDITABLE_TIERS,
+                          };
+                        });
+                      }}
                       accessibilityRole="radio"
                       accessibilityState={{ checked: selected }}
                       style={[
@@ -1234,15 +1273,24 @@ export default function CreateEventScreen() {
 
               {form.isPaid && form.ticketingMode === "in_app" ? (
                 <View style={[styles.venueCard, { borderColor: palette.line }]}>
-                  <View style={styles.seatingHeaderRow}>
-                    <Ionicons name="map-outline" size={16} color="#F5B82E" />
-                    <Text style={[styles.venueCardTitle, { color: palette.text }]}>
-                      Seating & Venue Layout Mode
-                    </Text>
-                  </View>
+                  <Text style={[styles.label, { color: palette.text }]}>
+                    Seating
+                  </Text>
 
-                  <View style={styles.seatingModeGrid}>
-                    {SEATING_OPTIONS.map((opt) => {
+                  <View
+                    accessibilityRole="radiogroup"
+                    style={[
+                      styles.segmentedWrap,
+                      { backgroundColor: palette.surfaceRaised, borderColor: palette.line },
+                    ]}
+                  >
+                    {(
+                      [
+                        { value: "standard" as const, label: "Standard" },
+                        { value: "reserved" as const, label: "Reserved" },
+                        { value: "mixed" as const, label: "Mixed" },
+                      ]
+                    ).map((opt) => {
                       const active = form.seatingType === opt.value;
                       return (
                         <Pressable
@@ -1254,33 +1302,17 @@ export default function CreateEventScreen() {
                           accessibilityRole="radio"
                           accessibilityState={{ checked: active }}
                           style={[
-                            styles.seatingModeCard,
-                            {
-                              backgroundColor: active
-                                ? "rgba(245, 184, 46, 0.12)"
-                                : palette.surfaceRaised,
-                              borderColor: active ? "#F5B82E" : palette.line,
-                            },
+                            styles.segmentBtn,
+                            active && { backgroundColor: activePillBg },
                           ]}
                         >
-                          <Ionicons
-                            name={opt.icon}
-                            size={16}
-                            color={active ? "#F5B82E" : palette.muted}
-                          />
                           <Text
                             style={[
-                              styles.seatingModeTitle,
-                              { color: active ? "#FFFFFF" : palette.text },
+                              styles.segmentText,
+                              { color: active ? activePillText : palette.muted },
                             ]}
                           >
-                            {opt.title}
-                          </Text>
-                          <Text
-                            style={[styles.seatingModeSub, { color: palette.muted }]}
-                            numberOfLines={2}
-                          >
-                            {opt.subtitle}
+                            {opt.label}
                           </Text>
                         </Pressable>
                       );
@@ -1456,13 +1488,13 @@ export default function CreateEventScreen() {
                 >
                   {submitting
                     ? editId
-                      ? "Saving changes…"
+                      ? "Saving…"
                       : "Publishing…"
                     : editId
                     ? hasChanges
-                      ? "Save changes"
-                      : "No unsaved changes"
-                    : "Publish event"}
+                      ? "Save"
+                      : "Saved"
+                    : "Publish"}
                 </Text>
               </Pressable>
             </View>
@@ -1600,52 +1632,28 @@ const styles = StyleSheet.create({
   },
 
   imageEmpty: {
-    minHeight: 186,
+    height: 152,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 22,
-    borderWidth: 1,
-    borderStyle: "dashed",
-    padding: 20,
-    gap: 6,
-  },
-  imageEmptyIcon: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 4,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    position: "relative",
+    gap: 8,
   },
   imageEmptyTitle: {
-    fontSize: 16,
-    fontFamily: "Inter_700Bold",
-  },
-  imageEmptyCopy: {
-    textAlign: "center",
-    fontSize: 12.5,
-    lineHeight: 18,
-    fontFamily: "Inter_400Regular",
-    maxWidth: 260,
-  },
-  emptyUploadRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginTop: 8,
-  },
-  emptyUploadPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    height: 36,
-    paddingHorizontal: 14,
-    borderRadius: 999,
-  },
-  emptyUploadPillText: {
-    color: "#FFFFFF",
-    fontSize: 12.5,
+    fontSize: 14.5,
     fontFamily: "Inter_600SemiBold",
+  },
+  coverCornerCamera: {
+    position: "absolute",
+    right: 12,
+    bottom: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
   },
   imageError: {
     fontSize: 12,
@@ -1653,11 +1661,25 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
   },
 
+  sectionFirst: {
+    paddingTop: 4,
+    gap: 15,
+  },
   section: {
-    borderRadius: 22,
-    borderWidth: 1,
-    padding: 16,
-    gap: 14,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 22,
+    marginTop: 6,
+    gap: 15,
+  },
+  venueHelperRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 10,
+  },
+  advancedLinkText: {
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
   },
   sectionHeading: {
     flexDirection: "row",
@@ -1695,6 +1717,10 @@ const styles = StyleSheet.create({
   },
   textarea: {
     minHeight: 110,
+    paddingTop: 12,
+  },
+  notesTextarea: {
+    minHeight: 72,
     paddingTop: 12,
   },
   iconInput: {
@@ -1882,20 +1908,18 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   submitBtn: {
-    alignSelf: "center",
-    minWidth: 210,
-    paddingHorizontal: 32,
-    height: 50,
-    borderRadius: 999,
+    width: "100%",
+    height: 52,
+    borderRadius: 26,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
     shadowColor: "#000000",
-    shadowOpacity: 0.36,
-    shadowRadius: 16,
+    shadowOpacity: 0.30,
+    shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },
-    elevation: 10,
+    elevation: 8,
   },
   submitText: {
     fontSize: 15.5,

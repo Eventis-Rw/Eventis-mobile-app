@@ -12,41 +12,39 @@ import {
   View,
 } from "react-native";
 
-import { EventisHeader, EventisIconButton } from "@/components/EventisHeader";
+import { EventisHeader } from "@/components/EventisHeader";
 import { CustomerOverview, SavedEventsTab } from "@/components/profile/ProfileActivity";
-import { MyBookingsTab, MyReviewsTab, MyTicketsTab, SavedOrganisersTab } from "@/components/profile/CustomerTabs";
+import { MyBookingsTab, MyReviewsTab, MyTicketsTab } from "@/components/profile/CustomerTabs";
 import { ProfileHeader, type ProfileHeroStat } from "@/components/profile/ProfileHeader";
 import { ProfileLogout } from "@/components/profile/ProfileLogout";
-import { ProfileCard, ProfileNavRow, ProfileSection } from "@/components/profile/ProfileSection";
 import { ProfileTabBar, type ProfileTabItem } from "@/components/profile/ProfileTabBar";
-import {
-  AnalyticsTab,
-  EventManagementTab,
-  PublishedEventsTab,
-  PublisherOverviewTab,
-} from "@/components/profile/PublisherTabs";
-import { getEventTiming } from "@/constants/eventPresentation";
+import { SettingsGroup, SettingsRow, SettingsToggleRow } from "@/components/settings/SettingsPrimitives";
+import { APP_VERSION } from "@/components/settings/SupportSettings";
 import { useAuth } from "@/context/AuthContext";
 import { useAccountCapabilities } from "@/hooks/useAccountCapabilities";
+import { useDiscoveryPreferences } from "@/hooks/useDiscoveryPreferences";
 import { useMyReviews } from "@/hooks/useMyReviews";
+import { useNotificationPreferences } from "@/hooks/useNotificationPreferences";
 import { useOrganiserAccess } from "@/hooks/useOrganiserAccess";
 import { useProfileData } from "@/hooks/useProfileData";
-import { usePublisherEvents } from "@/hooks/usePublisherEvents";
-import { usePublisherInsights, usePublisherProfile } from "@/hooks/usePublisherInsights";
-import { useSavedOrganisers } from "@/hooks/useSavedOrganisers";
-import { hapticRefreshDone, hapticRefreshStart, hapticTick } from "@/utils/haptics";
-import type { ProfileTab } from "@/utils/accountCapabilities";
+import { updateDeviceNotificationPrefs } from "@/services/notificationEngine";
+import { hapticRefreshDone, hapticRefreshStart, hapticTick, useHapticsEnabled } from "@/utils/haptics";
 import { reviewableBookings } from "@/utils/customerProfile";
 import { localToday } from "@/utils/dates";
 
-type ScreenTab = ProfileTab | "saved";
+type ScreenTab = "overview" | "saved" | "settings" | "bookings" | "tickets" | "reviews";
 
-const PUBLISHER_TAB_LABELS: Partial<Record<ProfileTab, string>> = {
-  overview: "Overview",
-  published: "Events",
-  manage: "Manage",
-  analytics: "Insights",
-};
+function summariseDiscovery(categories: string[], location?: string) {
+  const parts = [
+    categories.length
+      ? categories.length <= 2
+        ? categories.join(", ")
+        : `${categories.slice(0, 2).join(", ")} +${categories.length - 2}`
+      : undefined,
+    location,
+  ];
+  return parts.filter(Boolean).join(" · ") || undefined;
+}
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -54,36 +52,25 @@ export default function ProfileScreen() {
   const { refreshOrganiserSubscription } = useAuth();
   const profile = useProfileData();
   const capabilities = useAccountCapabilities();
-  const { openOrganiserFlow } = useOrganiserAccess();
+  const { hasOrganiserAccess, openOrganiserFlow } = useOrganiserAccess();
+  const discovery = useDiscoveryPreferences();
+  const notifications = useNotificationPreferences();
+  const [hapticsEnabled, setHapticsEnabled] = useHapticsEnabled();
   const [refreshing, setRefreshing] = useState(false);
 
-  const isCustomer = !capabilities.isPublisher;
-  const savedOrganisers = useSavedOrganisers({ active: isCustomer });
-  const myReviews = useMyReviews({ active: isCustomer });
+  const isOrganiser = hasOrganiserAccess || capabilities.isPublisher;
+  const myReviews = useMyReviews({ active: true });
   const awaitingReview = useMemo(
     () => (myReviews.enabled ? reviewableBookings(profile.recentBookings, myReviews.reviews, todayISO()) : []),
     [myReviews.enabled, myReviews.reviews, profile.recentBookings],
   );
 
-  const { isPublisher } = capabilities;
-  const publisherEvents = usePublisherEvents({ active: isPublisher, listedEvents: profile.publishedEvents });
-  const publisherProfile = usePublisherProfile(isPublisher);
-
   const visibleTabs = useMemo<ProfileTabItem<ScreenTab>[]>(() => {
-    if (isPublisher) {
-      return capabilities.profileTabs.map((t) => ({
-        key: t.key,
-        label: PUBLISHER_TAB_LABELS[t.key] ?? t.label,
-      }));
-    }
-
     const tabs: ProfileTabItem<ScreenTab>[] = [
       { key: "overview", label: "Overview" },
       { key: "saved", label: "Saved" },
+      { key: "settings", label: "Settings" },
     ];
-    if (savedOrganisers.enabled) {
-      tabs.push({ key: "saved-organisers", label: "Organisers" });
-    }
     if (profile.recentBookings.length > 0 || params.tab === "bookings") {
       tabs.push({ key: "bookings", label: "Activity" });
     }
@@ -96,13 +83,10 @@ export default function ProfileScreen() {
     return tabs;
   }, [
     awaitingReview.length,
-    capabilities.profileTabs,
-    isPublisher,
     myReviews.reviews.length,
     params.tab,
     profile.recentBookings.length,
     profile.upcomingTickets.length,
-    savedOrganisers.enabled,
   ]);
 
   const resolveTab = useCallback(
@@ -115,12 +99,6 @@ export default function ProfileScreen() {
     setActiveTab((current) => resolveTab(params.tab ?? current));
   }, [params.tab, resolveTab]);
 
-  const ownEvents = useMemo(
-    () => publisherEvents.items.filter((m) => m.manageable).map((m) => m.event),
-    [publisherEvents.items],
-  );
-  const insights = usePublisherInsights(capabilities.canViewAnalytics && activeTab === "analytics", ownEvents);
-
   const selectTab = useCallback(
     (tab: ScreenTab) => {
       hapticTick();
@@ -130,41 +108,15 @@ export default function ProfileScreen() {
     [router],
   );
 
-  const selectCapabilityTab = useCallback(
-    (tab: ProfileTab) => {
-      selectTab(tab);
-    },
-    [selectTab],
-  );
-
-  const openSettings = () => router.push("/(tabs)/settings" as any);
+  const openSettings = () => selectTab("settings");
   const openEditProfile = () => router.push("/profile/edit" as any);
+  const openSettingsSection = (section: "notifications" | "privacy" | "organiser" | "support") =>
+    router.push({ pathname: "/(tabs)/settings", params: { section } } as any);
 
   const heroStats = useMemo<ProfileHeroStat[]>(() => {
-    if (isPublisher) {
-      const items = publisherEvents.items;
-      const publishedCount = items.filter((m) => m.status !== "paused").length;
-      const upcomingCount = items.filter(
-        (m) => m.status !== "paused" && getEventTiming(m.event).kind !== "ended",
-      ).length;
-      const attendeesCount = items.reduce((sum, m) => sum + m.event.attendees, 0);
-      return [
-        { label: "Published", value: publishedCount, onPress: () => selectTab("published") },
-        { label: "Upcoming", value: upcomingCount, onPress: () => selectTab("published") },
-        { label: "Attendees", value: attendeesCount },
-      ];
-    }
-
     const stats: ProfileHeroStat[] = [
-      { label: "Saved Events", value: profile.savedEvents.length, onPress: () => selectTab("saved") },
+      { label: "Saved", value: profile.savedEvents.length, onPress: () => selectTab("saved") },
     ];
-    if (savedOrganisers.enabled) {
-      stats.push({
-        label: "Organisers",
-        value: savedOrganisers.organisers.length,
-        onPress: () => selectTab("saved-organisers"),
-      });
-    }
     if (profile.upcomingTickets.length > 0) {
       stats.push({
         label: "Upcoming",
@@ -174,12 +126,8 @@ export default function ProfileScreen() {
     }
     return stats;
   }, [
-    isPublisher,
     profile.savedEvents.length,
     profile.upcomingTickets.length,
-    publisherEvents.items,
-    savedOrganisers.enabled,
-    savedOrganisers.organisers.length,
     selectTab,
   ]);
 
@@ -192,11 +140,7 @@ export default function ProfileScreen() {
         refreshOrganiserSubscription().catch(() => {}),
         profile.refresh(),
         capabilities.refreshVerification(),
-        savedOrganisers.refresh(),
         myReviews.refresh(),
-        publisherEvents.refresh(),
-        publisherProfile.refresh(),
-        insights.refresh(),
       ]);
       succeeded = true;
     } finally {
@@ -210,13 +154,6 @@ export default function ProfileScreen() {
       title="Profile"
       align="center"
       onBack={() => (router.canGoBack() ? router.back() : router.replace("/" as any))}
-      right={
-        <EventisIconButton
-          icon="settings-outline"
-          onPress={openSettings}
-          accessibilityLabel="Open settings"
-        />
-      }
     />
   );
 
@@ -264,46 +201,28 @@ export default function ProfileScreen() {
     );
   }
 
-  const { user, accountType } = profile;
+  const { user } = profile;
+  const showNotifications = capabilities.settings.notifications && notifications.enabled;
+  const showDiscovery = Boolean(capabilities.settings.discoveryPreferences && discovery.enabled);
+  const discoverySummary = discovery.isLoading
+    ? undefined
+    : summariseDiscovery(
+        discovery.preferences?.categories ?? [],
+        discovery.preferences?.location,
+      );
 
   const renderTab = () => {
     switch (activeTab) {
       case "overview":
-        return accountType !== "customer" ? (
-          <>
-            <PublisherOverviewTab
-              user={user}
-              accountType={accountType}
-              organisation={profile.organisation}
-              publisherProfile={publisherProfile.profile}
-              profileLoading={publisherProfile.isLoading}
-              profileError={publisherProfile.error}
-              onRetryProfile={() => void publisherProfile.refresh()}
-              events={publisherEvents}
-              canManage={capabilities.canManageEvents}
-              verification={capabilities.verification}
-              verificationStatus={capabilities.businessVerification}
-              canPublishPaidEvents={capabilities.canPublishPaidEvents}
-              paidEventsBlockedReason={capabilities.paidEventsBlockedReason}
-              onSelectTab={selectCapabilityTab}
-              onEditProfile={openEditProfile}
-            />
-            <ProfileSection title="Bookmarks">
-              <ProfileCard>
-                <ProfileNavRow
-                  icon="bookmark-outline"
-                  label="Saved events"
-                  sublabel={`${profile.savedEvents.length} saved`}
-                  onPress={() => router.push("/saved-events" as any)}
-                />
-              </ProfileCard>
-            </ProfileSection>
-          </>
-        ) : (
+        return (
           <CustomerOverview
             savedEvents={profile.savedEvents}
             upcomingTickets={profile.upcomingTickets}
             awaitingReviewCount={myReviews.isLoading ? 0 : awaitingReview.length}
+            isOrganiser={isOrganiser}
+            organisation={user.organisation}
+            discoverySummary={discoverySummary}
+            showDiscovery={showDiscovery}
             onOpenSavedTab={() => selectTab("saved")}
             onOpenOrganiser={openOrganiserFlow}
             onOpenReviews={awaitingReview.length > 0 ? () => selectTab("reviews") : undefined}
@@ -311,18 +230,57 @@ export default function ProfileScreen() {
         );
       case "saved":
         return <SavedEventsTab events={profile.savedEvents} />;
-      case "published":
-        return <PublishedEventsTab events={publisherEvents} canManage={capabilities.canManageEvents} />;
-      case "manage":
+      case "settings":
         return (
-          <EventManagementTab
-            events={publisherEvents}
-            isBusiness={accountType === "business"}
-            paidEventsBlockedReason={capabilities.paidEventsBlockedReason}
-          />
+          <>
+            <SettingsGroup title="Account">
+              <SettingsRow
+                icon="person-outline"
+                label="Edit profile"
+                onPress={openEditProfile}
+              />
+              <SettingsRow
+                icon="shield-checkmark-outline"
+                label="Privacy & security"
+                sublabel="Password, visibility & account"
+                onPress={() => openSettingsSection("privacy")}
+              />
+            </SettingsGroup>
+
+            <SettingsGroup title="Preferences">
+              <SettingsToggleRow
+                icon="phone-portrait-outline"
+                label="Haptic feedback"
+                sublabel="Vibration on taps and switches"
+                value={hapticsEnabled}
+                onChange={(next) => {
+                  setHapticsEnabled(next);
+                  void updateDeviceNotificationPrefs({ inAppHaptics: next });
+                  if (next) hapticTick();
+                }}
+              />
+              {showNotifications ? (
+                <SettingsRow
+                  icon="notifications-outline"
+                  label="Notifications"
+                  onPress={() => openSettingsSection("notifications")}
+                />
+              ) : null}
+            </SettingsGroup>
+
+            <SettingsGroup>
+              <SettingsRow
+                icon="help-circle-outline"
+                label="Help & legal"
+                sublabel="Support, policies & about"
+                onPress={() => openSettingsSection("support")}
+              />
+            </SettingsGroup>
+
+            <ProfileLogout />
+            <Text style={styles.version}>Eventis v{APP_VERSION}</Text>
+          </>
         );
-      case "analytics":
-        return <AnalyticsTab insights={insights} events={publisherEvents} />;
       case "bookings":
         return <MyBookingsTab bookings={profile.recentBookings} isLoading={profile.bookingsLoading} />;
       case "tickets":
@@ -333,8 +291,6 @@ export default function ProfileScreen() {
             isLoading={profile.bookingsLoading}
           />
         );
-      case "saved-organisers":
-        return <SavedOrganisersTab saved={savedOrganisers} events={profile.events} />;
       case "reviews":
         return (
           <MyReviewsTab reviews={myReviews} awaitingReview={awaitingReview} bookingsLoading={profile.bookingsLoading} />
@@ -364,15 +320,12 @@ export default function ProfileScreen() {
         <View style={styles.headerWrap}>
           <ProfileHeader
             user={user}
-            accountType={accountType}
-            organisation={profile.organisation}
-            location={profile.location}
-            verificationStatus={capabilities.businessVerification}
+            location={user.location}
             stats={heroStats}
             onEditProfile={openEditProfile}
             onOpenSettings={openSettings}
             onOpenOrganiser={openOrganiserFlow}
-            isPublisher={capabilities.isPublisher}
+            isOrganiser={isOrganiser}
           />
         </View>
 
@@ -380,17 +333,6 @@ export default function ProfileScreen() {
 
         <View style={styles.tabBody}>
           {renderTab()}
-          <ProfileSection title="Operations">
-            <ProfileCard>
-              <ProfileNavRow
-                icon="scan-outline"
-                label="Door scanner"
-                sublabel="Join an event gate with a staff code or QR"
-                onPress={() => router.push("/scanner" as any)}
-              />
-            </ProfileCard>
-          </ProfileSection>
-          <ProfileLogout />
         </View>
       </ScrollView>
     </View>
@@ -454,4 +396,11 @@ const styles = StyleSheet.create({
     borderColor: "rgba(245, 184, 46, 0.34)",
   },
   scannerGuestBtnText: { color: "#F5B82E", fontSize: 14, fontFamily: "Inter_700Bold" },
+  version: {
+    color: "rgba(255, 255, 255, 0.34)",
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    textAlign: "center",
+    marginTop: 2,
+  },
 });

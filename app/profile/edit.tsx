@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "@/utils/haptics";
 import { chooseProfilePhoto, ProfilePhotoCrop } from "@/components/profile/ProfilePhotoCrop";
 import { useNavigation, usePreventRemove, useRouter } from "expo-router";
-import React, { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { type ComponentRef, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -17,44 +17,20 @@ import {
 import { EventisHeader } from "@/components/EventisHeader";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
-import {
-  FormField,
-  OrganisationFields,
-  organisationFormValues,
-  toOrganisationInput,
-  validateOrganisation,
-  type OrganisationFormValues,
-} from "@/components/OrganisationForm";
+import { FormField } from "@/components/OrganisationForm";
 import { InlineError, SectionState } from "@/components/profile/ProfileSection";
 import { useAuth, type User } from "@/context/AuthContext";
-import { useEvents } from "@/context/EventsContext";
-import { useAccountCapabilities } from "@/hooks/useAccountCapabilities";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
-import { describeError } from "@/services/organiserService";
-import {
-  describeProfileError,
-  fetchPublisherProfile,
-  updatePublisherProfile,
-  type PublisherProfile,
-  type SocialPlatform,
-} from "@/services/profileService";
+import { useOrganiserAccess } from "@/hooks/useOrganiserAccess";
+import { describeProfileError } from "@/services/profileService";
 import {
   normalisePhone,
-  normaliseSocialLink,
-  normaliseWebsite,
   PROFILE_LIMITS,
   samePhone,
-  SOCIAL_PLATFORMS,
-  validateCategories,
-  validateEmail,
   validateMaxLength,
   validatePhone,
-  validateRegistrationNumber,
-  validateSocialLink,
-  validateTaxId,
   validateUsername,
-  validateWebsite,
 } from "@/utils/profileValidation";
 
 interface AccountValues {
@@ -65,78 +41,38 @@ interface AccountValues {
   avatarUri?: string;
 }
 
-interface PublicValues {
-  contactEmail: string;
-  contactPhone: string;
-  website: string;
-  categories: string[];
-  social: Record<SocialPlatform, string>;
-  legalName: string;
-  registrationNumber: string;
-  taxId: string;
-}
+type FieldKey = keyof AccountValues;
 
-interface FormValues {
-  account: AccountValues;
-  organisation: OrganisationFormValues;
-  logoUri?: string;
-  public: PublicValues;
-}
-
-type FieldKey = string;
-
-function initialValues(user: User, profile?: PublisherProfile): FormValues {
-  const social = Object.fromEntries(
-    SOCIAL_PLATFORMS.map((p) => [p.key, profile?.socialLinks[p.key] ?? ""]),
-  ) as Record<SocialPlatform, string>;
+function initialAccountValues(user: User): AccountValues {
   return {
-    account: {
-      username: user.username,
-      bio: user.bio ?? "",
-      location: user.location ?? "",
-      phone: user.phone ?? "",
-      avatarUri: user.avatarUrl,
-    },
-    organisation: organisationFormValues(user.organisation ?? { name: user.businessName, website: user.businessWebsite }),
-    logoUri: user.organisation?.logoUrl,
-    public: {
-      contactEmail: profile?.contactEmail ?? "",
-      contactPhone: profile?.contactPhone ?? "",
-      website: profile?.website ?? user.businessWebsite ?? "",
-      categories: profile?.categories ?? [],
-      social,
-      legalName: profile?.legalName ?? "",
-      registrationNumber: profile?.registrationNumber ?? "",
-      taxId: profile?.taxId ?? "",
-    },
+    username: user.username,
+    bio: user.bio ?? "",
+    location: user.location ?? "",
+    phone: user.phone ?? "",
+    avatarUri: user.avatarUrl,
   };
 }
 
 /**
- * Edit Profile. Fields depend on the account type:
- * - customers: photo, name, bio, location, phone
- * - individual posters: + public contact, website, categories, social links
- * - businesses: logo and organisation details instead of photo/bio/location,
- *   + public contact, categories, social links and legal identity
+ * Personal Edit Profile screen.
+ * Always edits the user's personal identity (photo, name, bio, location, phone).
+ * Organisation details are edited separately in the Organiser workspace.
  */
 export default function EditProfileScreen() {
   const colors = useColors();
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
   const navigation = useNavigation();
-  const { user, updateProfile, updateOrganisation } = useAuth();
-  const { categories: eventCategories } = useEvents(false);
-  const { accountType, isPublisher } = useAccountCapabilities();
-  const isBusiness = accountType === "business" && !!user?.organisation;
+  const { user, updateProfile } = useAuth();
+  const { hasOrganiserAccess } = useOrganiserAccess();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [allowLeave, setAllowLeave] = useState(false);
 
-  const [initial, setInitial] = useState<FormValues | undefined>(() =>
-    user && !isPublisher ? initialValues(user) : undefined,
+  const [initial, setInitial] = useState<AccountValues | undefined>(() =>
+    user ? initialAccountValues(user) : undefined,
   );
-  const [values, setValues] = useState<FormValues | undefined>(initial);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [touched, setTouched] = useState<Record<FieldKey, boolean>>({});
+  const [values, setValues] = useState<AccountValues | undefined>(initial);
+  const [touched, setTouched] = useState<Partial<Record<FieldKey, boolean>>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -147,86 +83,43 @@ export default function EditProfileScreen() {
 
   useEffect(() => {
     setAvatarLoadFailed(false);
-  }, [values?.account.avatarUri]);
-
-  const loadPublisherDetails = useCallback(async () => {
-    if (!user || !isPublisher) return;
-    setLoadError(null);
-    try {
-      const next = initialValues(user, await fetchPublisherProfile(user.id));
-      setInitial(next);
-      setValues(next);
-    } catch (err) {
-      setLoadError(describeProfileError(err, "We couldn't load your profile details."));
-    }
-    // Load once per account; later user updates come from this screen's own save.
-  }, [user?.id, isPublisher]);
+  }, [values?.avatarUri]);
 
   useEffect(() => {
-    void loadPublisherDetails();
-  }, [loadPublisherDetails]);
-
-  // Customers have nothing to fetch; seed the form once the user is known
-  // (on a reload or deep link, auth may still be loading on first render).
-  useEffect(() => {
-    if (user && !isPublisher && !initial) {
-      const next = initialValues(user);
+    if (user && !initial) {
+      const next = initialAccountValues(user);
       setInitial(next);
       setValues(next);
     }
-  }, [user, isPublisher, initial]);
-
-  const categoryOptions = useMemo(() => eventCategories.filter((c) => c !== "All"), [eventCategories]);
+  }, [user, initial]);
 
   const errors = useMemo(() => {
-    const e: Record<FieldKey, string | undefined> = {};
+    const e: Partial<Record<FieldKey, string>> = {};
     if (!values) return e;
-    const { account, public: pub } = values;
-    e.username = validateUsername(account.username);
-    // A number can be changed but not removed once set: it's used for sign-in and verification.
-    e.phone = validatePhone(account.phone, { required: !!user?.phone });
-    if (!isBusiness) {
-      e.bio = validateMaxLength(account.bio, PROFILE_LIMITS.bio);
-      e.location = validateMaxLength(account.location, PROFILE_LIMITS.location);
-    }
-    if (isBusiness) {
-      Object.entries(validateOrganisation(values.organisation)).forEach(([key, message]) => {
-        e[`organisation.${key}`] = message;
-      });
-    }
-    if (isPublisher) {
-      e.contactEmail = validateEmail(pub.contactEmail);
-      e.contactPhone = validatePhone(pub.contactPhone);
-      if (!isBusiness) e.website = validateWebsite(pub.website);
-      e.categories = validateCategories(pub.categories);
-      SOCIAL_PLATFORMS.forEach((p) => {
-        e[`social.${p.key}`] = validateSocialLink(p.key, pub.social[p.key]);
-      });
-    }
-    if (isBusiness) {
-      e.legalName = validateMaxLength(pub.legalName, PROFILE_LIMITS.legalName);
-      e.registrationNumber = validateRegistrationNumber(pub.registrationNumber);
-      e.taxId = validateTaxId(pub.taxId);
-    }
+    e.username = validateUsername(values.username);
+    e.phone = validatePhone(values.phone, { required: !!user?.phone });
+    e.bio = validateMaxLength(values.bio, PROFILE_LIMITS.bio);
+    e.location = validateMaxLength(values.location, PROFILE_LIMITS.location);
     return e;
-  }, [values, isBusiness, isPublisher, user?.phone]);
+  }, [values, user?.phone]);
 
   const errorCount = Object.values(errors).filter(Boolean).length;
   const errorFor = (key: FieldKey) => (submitAttempted || touched[key] ? errors[key] : undefined);
   const isDirty = !!values && JSON.stringify(values) !== JSON.stringify(initial);
 
-  // Ask before throwing away edits (back button, swipe or hardware back).
   usePreventRemove(isDirty && !saving && !allowLeave, (options) => {
     const repeat = "repeat" in options ? options.repeat : undefined;
-    setPendingLeave(() => typeof repeat === "function"
-      ? () => repeat()
-      : () => navigation.dispatch(options.data.action));
+    setPendingLeave(() =>
+      typeof repeat === "function"
+        ? () => repeat()
+        : () => navigation.dispatch(options.data.action),
+    );
   });
 
   if (!user) {
     return (
       <View style={[styles.root, { backgroundColor: colors.background }]}>
-        <Header title="Edit Profile" onBack={() => router.back()} />
+        <EventisHeader title="Edit Profile" align="center" onBack={() => router.back()} />
         <View style={styles.state}>
           <SectionState
             kind="empty"
@@ -244,37 +137,19 @@ export default function EditProfileScreen() {
   if (!values) {
     return (
       <View style={[styles.root, { backgroundColor: colors.background }]}>
-        <Header title="Edit Profile" onBack={() => router.back()} />
+        <EventisHeader title="Edit Profile" align="center" onBack={() => router.back()} />
         <View style={styles.state}>
-          {loadError ? (
-            <SectionState kind="error" message={loadError} onRetry={() => void loadPublisherDetails()} />
-          ) : (
-            <SectionState kind="loading" message="Loading your details…" />
-          )}
+          <SectionState kind="loading" message="Loading your profile…" />
         </View>
       </View>
     );
   }
 
-  const setAccount = (key: keyof AccountValues, value: string | undefined) => {
+  const setField = (key: FieldKey, value: string | undefined) => {
     setSaveError(null);
-    setValues((v) => v && { ...v, account: { ...v.account, [key]: value } });
+    setValues((v) => (v ? { ...v, [key]: value } : v));
   };
-  const setPublic = <K extends keyof PublicValues>(key: K, value: PublicValues[K]) => {
-    setSaveError(null);
-    setValues((v) => v && { ...v, public: { ...v.public, [key]: value } });
-  };
-  const setSocial = (platform: SocialPlatform, value: string) =>
-    setPublic("social", { ...values.public.social, [platform]: value });
   const touch = (key: FieldKey) => setTouched((t) => ({ ...t, [key]: true }));
-
-  const toggleCategory = (category: string) => {
-    const current = values.public.categories;
-    setPublic(
-      "categories",
-      current.includes(category) ? current.filter((c) => c !== category) : [...current, category],
-    );
-  };
 
   const pickPhoto = async () => {
     setPhotoError(null);
@@ -285,8 +160,8 @@ export default function EditProfileScreen() {
     }
   };
 
-  const phoneChanged = !samePhone(values.account.phone, user.phone);
-  const photoChanged = values.account.avatarUri !== initial?.account.avatarUri;
+  const phoneChanged = !samePhone(values.phone, user.phone);
+  const photoChanged = values.avatarUri !== initial?.avatarUri;
 
   const save = async () => {
     setSubmitAttempted(true);
@@ -301,87 +176,64 @@ export default function EditProfileScreen() {
     }
     setSaving(true);
     setSaveError(null);
-    const { account, public: pub } = values;
     try {
       await updateProfile({
-        username: account.username.trim(),
-        phone: normalisePhone(account.phone),
-        // Once phone is added or edited in profile, keep it confirmed
+        username: values.username.trim(),
+        phone: normalisePhone(values.phone),
         isPhoneVerified: true,
-        ...(photoChanged ? { avatarUrl: account.avatarUri } : {}),
-        ...(isBusiness
-          ? {}
-          : {
-              bio: account.bio.trim() || undefined,
-              location: account.location.trim() || undefined,
-            }),
+        bio: values.bio.trim() || undefined,
+        location: values.location.trim() || undefined,
+        ...(photoChanged ? { avatarUrl: values.avatarUri } : {}),
       });
-
-      if (isBusiness && JSON.stringify([values.organisation, values.logoUri]) !== JSON.stringify([initial?.organisation, initial?.logoUri])) {
-        await updateOrganisation(toOrganisationInput(values.organisation, values.logoUri));
-      }
-
-      if (isPublisher && JSON.stringify(pub) !== JSON.stringify(initial?.public)) {
-        const socialLinks = Object.fromEntries(
-          SOCIAL_PLATFORMS.map((p) => [p.key, normaliseSocialLink(p.key, pub.social[p.key])]).filter(([, url]) => url),
-        );
-        await updatePublisherProfile(user.id, {
-          contactEmail: pub.contactEmail.trim() || undefined,
-          contactPhone: normalisePhone(pub.contactPhone),
-          // Businesses keep their website on the organisation record.
-          website: isBusiness ? undefined : normaliseWebsite(pub.website),
-          categories: pub.categories,
-          socialLinks,
-          ...(isBusiness
-            ? {
-                legalName: pub.legalName.trim() || undefined,
-                registrationNumber: pub.registrationNumber.trim() || undefined,
-                taxId: pub.taxId.replace(/\s/g, "") || undefined,
-              }
-            : {}),
-        });
-      }
-
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setAllowLeave(true);
       router.back();
     } catch (err) {
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      setSaveError(
-        isBusiness
-          ? describeError(err, "We couldn't save all your changes. Please try again.")
-          : describeProfileError(err, "We couldn't save all your changes. Please try again."),
-      );
+      setSaveError(describeProfileError(err, "We couldn't save your changes. Please try again."));
       scrollRef.current?.scrollTo({ y: 0, animated: true });
     } finally {
       setSaving(false);
     }
   };
 
-  const accountField = (key: keyof AccountValues) => ({
-    value: (values.account[key] as string) ?? "",
-    onChangeText: (text: string) => setAccount(key, text),
-    onBlur: () => touch(key),
-    error: errorFor(key),
-    editable: !saving,
-  });
-  const publicField = (key: Exclude<keyof PublicValues, "categories" | "social">) => ({
-    value: values.public[key],
-    onChangeText: (text: string) => setPublic(key, text),
+  const fieldProps = (key: Exclude<FieldKey, "avatarUri">) => ({
+    value: values[key] ?? "",
+    onChangeText: (text: string) => setField(key, text),
     onBlur: () => touch(key),
     error: errorFor(key),
     editable: !saving,
   });
 
+  const hasOrg = Boolean(user.organisation || hasOrganiserAccess);
+  const openOrganisationEdit = () => {
+    if (user.organisation) {
+      router.push("/business/edit-organisation" as any);
+    } else {
+      router.push("/business/organisation" as any);
+    }
+  };
+
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: colors.background }]}
-      behavior="padding"
-      automaticOffset={Platform.OS !== "web"}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      automaticOffset={Platform.OS === "ios"}
     >
-      {cropPhoto && <ProfilePhotoCrop photo={cropPhoto} onCancel={() => setCropPhoto(undefined)} onSave={uri => { setAccount("avatarUri", uri); setCropPhoto(undefined); }} />}
-      <Header
+      {cropPhoto ? (
+        <ProfilePhotoCrop
+          photo={cropPhoto}
+          onCancel={() => setCropPhoto(undefined)}
+          onSave={(uri) => {
+            setField("avatarUri", uri);
+            setCropPhoto(undefined);
+          }}
+        />
+      ) : null}
+
+      <EventisHeader
         title="Edit Profile"
+        align="center"
         onBack={() => router.back()}
         right={
           <Pressable
@@ -391,7 +243,11 @@ export default function EditProfileScreen() {
             accessibilityRole="button"
             accessibilityState={{ busy: saving }}
           >
-            {saving ? <ActivityIndicator size="small" color={colors.primaryForeground} /> : <Text style={[styles.saveText, { color: colors.primaryForeground }]}>Save</Text>}
+            {saving ? (
+              <ActivityIndicator size="small" color={colors.primaryForeground} />
+            ) : (
+              <Text style={[styles.saveText, { color: colors.primaryForeground }]}>Save</Text>
+            )}
           </Pressable>
         }
       />
@@ -402,300 +258,132 @@ export default function EditProfileScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {saveError ? <Banner tone="error" message={saveError} /> : null}
+        {saveError ? <Banner message={saveError} /> : null}
         {submitAttempted && errorCount ? (
           <Banner
-            tone="error"
             message={`Fix ${errorCount === 1 ? "the highlighted field" : `${errorCount} highlighted fields`} to save.`}
           />
         ) : null}
 
-        {isBusiness ? (
-          <Section title="Business details" hint="Shown on your profile and events.">
-            <OrganisationFields
-              values={values.organisation}
-              onChange={(key, text) => {
-                setSaveError(null);
-                setValues((v) => v && { ...v, organisation: { ...v.organisation, [key]: text } });
-              }}
-              onBlur={(key) => touch(`organisation.${key}`)}
-              errorFor={(key) => errorFor(`organisation.${key}`)}
-              logoUri={values.logoUri}
-              onLogoChange={(uri) => setValues((v) => v && { ...v, logoUri: uri })}
-            />
-          </Section>
-        ) : (
-          <View style={styles.photoBlock}>
-            <Pressable
-              onPress={pickPhoto}
-              disabled={saving}
-              style={styles.avatarWrap}
-              accessibilityRole="button"
-              accessibilityLabel={values.account.avatarUri ? "Change profile photo" : "Add profile photo"}
-            >
-              <View style={[styles.avatar, { backgroundColor: colors.primary, borderColor: colors.border }]}>
-                {values.account.avatarUri && !avatarLoadFailed ? (
-                  <Image
-                    source={{ uri: values.account.avatarUri }}
-                    style={styles.avatarImg}
-                    resizeMode="cover"
-                    onError={() => setAvatarLoadFailed(true)}
-                  />
-                ) : (
-                  <Text style={[styles.avatarLetter, { color: colors.primaryForeground }]}>{(values.account.username || "U").charAt(0).toUpperCase()}</Text>
-                )}
-              </View>
-              <View style={[styles.cameraBadge, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Ionicons name="camera" size={14} color={colors.foreground} />
-              </View>
-            </Pressable>
-            <View style={styles.photoActions}>
-              <Pressable onPress={pickPhoto} disabled={saving} hitSlop={6} accessibilityRole="button">
-                <Text style={[styles.link, { color: colors.primary }]}>
-                  {values.account.avatarUri ? "Change photo" : "Add photo"}
+        <View style={styles.photoBlock}>
+          <Pressable
+            onPress={pickPhoto}
+            disabled={saving}
+            style={styles.avatarWrap}
+            accessibilityRole="button"
+            accessibilityLabel={values.avatarUri ? "Change profile photo" : "Add profile photo"}
+          >
+            <View style={[styles.avatar, { backgroundColor: colors.primary, borderColor: colors.border }]}>
+              {values.avatarUri && !avatarLoadFailed ? (
+                <Image
+                  source={{ uri: values.avatarUri }}
+                  style={styles.avatarImg}
+                  resizeMode="cover"
+                  onError={() => setAvatarLoadFailed(true)}
+                />
+              ) : (
+                <Text style={[styles.avatarLetter, { color: colors.primaryForeground }]}>
+                  {(values.username || "U").charAt(0).toUpperCase()}
                 </Text>
-              </Pressable>
-              {values.account.avatarUri ? (
-                <Pressable onPress={() => setAccount("avatarUri", undefined)} disabled={saving} hitSlop={6} accessibilityRole="button">
-                  <Text style={[styles.link, { color: colors.destructive }]}>Remove</Text>
-                </Pressable>
-              ) : null}
+              )}
             </View>
-            {photoChanged ? (
-              <View style={[styles.photoNotice, { backgroundColor: `${colors.primary}14` }]} accessibilityLiveRegion="polite">
-                <Ionicons name="information-circle" size={16} color={colors.primary} />
-                <Text style={[styles.photoNoticeText, { color: colors.foreground }]}>
-                  {values.account.avatarUri ? "New photo selected." : "Photo will be removed."} Tap Save changes to apply it.
-                </Text>
-              </View>
+            <View style={[styles.cameraBadge, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Ionicons name="camera" size={14} color={colors.foreground} />
+            </View>
+          </Pressable>
+          <View style={styles.photoActions}>
+            <Pressable onPress={pickPhoto} disabled={saving} hitSlop={6} accessibilityRole="button">
+              <Text style={[styles.link, { color: colors.primary }]}>
+                {values.avatarUri ? "Change photo" : "Add photo"}
+              </Text>
+            </Pressable>
+            {values.avatarUri ? (
+              <Pressable
+                onPress={() => setField("avatarUri", undefined)}
+                disabled={saving}
+                hitSlop={6}
+                accessibilityRole="button"
+              >
+                <Text style={[styles.link, { color: colors.destructive }]}>Remove</Text>
+              </Pressable>
             ) : null}
-            {photoError ? <InlineError message={photoError} /> : null}
           </View>
-        )}
+          {photoChanged ? (
+            <View style={[styles.photoNotice, { backgroundColor: `${colors.primary}14` }]} accessibilityLiveRegion="polite">
+              <Ionicons name="information-circle" size={16} color={colors.primary} />
+              <Text style={[styles.photoNoticeText, { color: colors.foreground }]}>
+                {values.avatarUri ? "New photo selected." : "Photo will be removed."} Tap Save to apply.
+              </Text>
+            </View>
+          ) : null}
+          {photoError ? <InlineError message={photoError} /> : null}
+        </View>
 
-        <Section title="Account" hint={isBusiness ? "The person who manages this business account." : undefined}>
-          <Card>
-            {isBusiness ? (
-              <View style={styles.personalPhotoRow}>
-                <Pressable
-                  onPress={pickPhoto}
-                  disabled={saving}
-                  style={({ pressed }) => [styles.personalAvatarWrap, { opacity: pressed ? 0.85 : 1 }]}
-                  accessibilityRole="button"
-                  accessibilityLabel={values.account.avatarUri ? "Change personal profile photo" : "Add personal profile photo"}
-                >
-                  <View style={[styles.personalAvatar, { backgroundColor: colors.primary, borderColor: colors.border }]}>
-                    {values.account.avatarUri && !avatarLoadFailed ? (
-                      <Image
-                        source={{ uri: values.account.avatarUri }}
-                        style={styles.personalAvatarImg}
-                        resizeMode="cover"
-                        onError={() => setAvatarLoadFailed(true)}
-                      />
-                    ) : (
-                      <Text style={[styles.personalAvatarLetter, { color: colors.primaryForeground }]}>
-                        {(values.account.username || "U").charAt(0).toUpperCase()}
-                      </Text>
-                    )}
-                  </View>
-                  <View style={[styles.personalCameraBadge, { backgroundColor: colors.primary, borderColor: "#151519" }]}>
-                    <Ionicons name="camera" size={11} color={colors.primaryForeground} />
-                  </View>
-                </Pressable>
-                <View style={styles.personalPhotoCopy}>
-                  <Text style={[styles.readOnlyLabel, { color: colors.foreground }]}>Your personal photo</Text>
-                  <Text style={[styles.sectionHint, { color: colors.mutedForeground, paddingHorizontal: 0 }]}>
-                    Shown on your chats, comments and account profile.
-                  </Text>
-                  <View style={styles.personalPhotoActions}>
-                    <Pressable
-                      onPress={pickPhoto}
-                      disabled={saving}
-                      style={[styles.personalPhotoPill, { backgroundColor: `${colors.primary}20` }]}
-                      accessibilityRole="button"
-                    >
-                      <Ionicons name="images-outline" size={13} color={colors.primary} />
-                      <Text style={[styles.personalPhotoPillText, { color: colors.primary }]}>
-                        {values.account.avatarUri ? "Change" : "Add photo"}
-                      </Text>
-                    </Pressable>
-                    {values.account.avatarUri ? (
-                      <Pressable
-                        onPress={() => setAccount("avatarUri", undefined)}
-                        disabled={saving}
-                        style={[styles.personalPhotoPill, { backgroundColor: `${colors.destructive}1A` }]}
-                        accessibilityRole="button"
-                      >
-                        <Ionicons name="trash-outline" size={13} color={colors.destructive} />
-                        <Text style={[styles.personalPhotoPillText, { color: colors.destructive }]}>Remove</Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                  {photoError ? <InlineError message={photoError} /> : null}
-                </View>
-              </View>
-            ) : null}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.mutedForeground }]}>PERSONAL</Text>
+          <View style={styles.card}>
             <FormField
-              label={isBusiness ? "Account holder name" : "Name"}
+              label="Name"
               required
               icon="person-outline"
               placeholder="How you appear on Eventis"
               maxLength={PROFILE_LIMITS.username}
               autoCapitalize="words"
-              {...accountField("username")}
+              {...fieldProps("username")}
             />
-            {!isBusiness ? (
-              <>
-                <FormField
-                  label="Bio"
-                  placeholder={isPublisher ? "What kind of events you host" : "A line about you (optional)"}
-                  multiline
-                  showCount
-                  maxLength={PROFILE_LIMITS.bio}
-                  {...accountField("bio")}
-                />
-                <FormField
-                  label="Location"
-                  icon="location-outline"
-                  placeholder="e.g. Kigali, Rwanda"
-                  maxLength={PROFILE_LIMITS.location}
-                  {...accountField("location")}
-                />
-              </>
-            ) : null}
+            <FormField
+              label="Bio"
+              placeholder="A line about you (optional)"
+              multiline
+              showCount
+              maxLength={PROFILE_LIMITS.bio}
+              {...fieldProps("bio")}
+            />
+            <FormField
+              label="Location"
+              icon="location-outline"
+              placeholder="e.g. Kigali, Rwanda"
+              maxLength={PROFILE_LIMITS.location}
+              {...fieldProps("location")}
+            />
             <FormField
               label="Phone number"
               icon="call-outline"
               placeholder="+250 788 123 456"
               keyboardType="phone-pad"
               maxLength={20}
-              {...accountField("phone")}
+              {...fieldProps("phone")}
             />
-            <PhoneStatus verified={user.isPhoneVerified && !phoneChanged} changed={phoneChanged && !!values.account.phone.trim()} />
-            <ReadOnlyRow icon="mail-outline" label="Sign-in email" value={user.email} hint="Contact support to change your sign-in email." />
-          </Card>
-        </Section>
+            <PhoneStatus
+              verified={user.isPhoneVerified && !phoneChanged}
+              changed={phoneChanged && !!values.phone.trim()}
+            />
+            <ReadOnlyRow
+              icon="mail-outline"
+              label="Sign-in email"
+              value={user.email}
+              hint="Contact support to change your sign-in email."
+            />
+          </View>
+        </View>
 
-        {isPublisher ? (
-          <Section title="Public contact" hint="Shown on your profile so attendees can reach you.">
-            <Card>
-              <FormField
-                label="Contact email"
-                icon="mail-outline"
-                placeholder={user.email}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoCorrect={false}
-                {...publicField("contactEmail")}
-              />
-              <FormField
-                label="Contact phone"
-                icon="call-outline"
-                placeholder="+250 788 123 456"
-                keyboardType="phone-pad"
-                maxLength={20}
-                {...publicField("contactPhone")}
-              />
-              {!isBusiness ? (
-                <FormField
-                  label="Website"
-                  icon="globe-outline"
-                  placeholder="https://yourwebsite.com"
-                  keyboardType="url"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  {...publicField("website")}
-                />
-              ) : null}
-            </Card>
-          </Section>
-        ) : null}
-
-        {isPublisher ? (
-          <Section
-            title="Event categories"
-            hint={`Pick up to ${PROFILE_LIMITS.categories} so customers know what you run.`}
+        {hasOrg ? (
+          <Pressable
+            onPress={openOrganisationEdit}
+            style={({ pressed }) => [styles.orgShortcut, { opacity: pressed ? 0.72 : 1 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Edit organisation details"
           >
-            <View style={styles.chips}>
-              {categoryOptions.map((category) => {
-                const selected = values.public.categories.includes(category);
-                return (
-                  <Pressable
-                    key={category}
-                    onPress={() => toggleCategory(category)}
-                    disabled={saving}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: selected ? colors.primary : colors.secondary,
-                        borderColor: selected ? colors.primary : colors.border,
-                      },
-                    ]}
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: selected }}
-                  >
-                    <Text style={[styles.chipText, { color: selected ? colors.primaryForeground : colors.foreground }]}>{category}</Text>
-                  </Pressable>
-                );
-              })}
+            <View style={styles.orgShortcutCopy}>
+              <Text style={styles.orgShortcutTitle}>Organisation</Text>
+              <Text style={styles.orgShortcutSub} numberOfLines={1}>
+                {user.organisation?.name
+                  ? `Edit ${user.organisation.name} in your organiser workspace`
+                  : "Manage your organisation in the organiser workspace"}
+              </Text>
             </View>
-            {errors.categories ? <InlineError message={errors.categories} /> : null}
-          </Section>
-        ) : null}
-
-        {isPublisher ? (
-          <Section title="Social media" hint="Optional. Paste a link or just your username.">
-            <Card>
-              {SOCIAL_PLATFORMS.map((p) => (
-                <FormField
-                  key={p.key}
-                  label={p.label}
-                  placeholder={p.key === "linkedin" ? "company-name or link" : "@username or link"}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                  value={values.public.social[p.key]}
-                  onChangeText={(text) => setSocial(p.key, text)}
-                  onBlur={() => touch(`social.${p.key}`)}
-                  error={errorFor(`social.${p.key}`)}
-                  editable={!saving}
-                />
-              ))}
-            </Card>
-          </Section>
-        ) : null}
-
-        {isBusiness ? (
-          <Section
-            title="Legal identity"
-            hint="Used for business verification and paid events. Only the last 3 digits of your TIN are shown."
-          >
-            <Card>
-              <FormField
-                label="Legal business name"
-                icon="business-outline"
-                placeholder="As registered with RDB"
-                maxLength={PROFILE_LIMITS.legalName}
-                {...publicField("legalName")}
-              />
-              <FormField
-                label="Registration number"
-                icon="document-text-outline"
-                placeholder="RDB company code"
-                autoCapitalize="characters"
-                maxLength={PROFILE_LIMITS.registrationNumber}
-                {...publicField("registrationNumber")}
-              />
-              <FormField
-                label="TIN"
-                icon="receipt-outline"
-                placeholder="9 digits"
-                keyboardType="number-pad"
-                maxLength={11}
-                {...publicField("taxId")}
-              />
-            </Card>
-          </Section>
+            <Ionicons name="chevron-forward" size={16} color="rgba(255, 255, 255, 0.36)" />
+          </Pressable>
         ) : null}
 
         <Pressable
@@ -708,7 +396,11 @@ export default function EditProfileScreen() {
           accessibilityRole="button"
           accessibilityState={{ busy: saving }}
         >
-          {saving ? <ActivityIndicator color={colors.primaryForeground} /> : <Text style={[styles.bottomSaveText, { color: colors.primaryForeground }]}>Save changes</Text>}
+          {saving ? (
+            <ActivityIndicator color={colors.primaryForeground} />
+          ) : (
+            <Text style={[styles.bottomSaveText, { color: colors.primaryForeground }]}>Save</Text>
+          )}
         </Pressable>
       </ScrollView>
 
@@ -730,28 +422,9 @@ export default function EditProfileScreen() {
   );
 }
 
-function Header({ title, onBack, right }: { title: string; onBack: () => void; right?: React.ReactNode }) {
-  return <EventisHeader title={title} align="center" onBack={onBack} right={right} />;
-}
-
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Banner({ message }: { message: string }) {
   const colors = useColors();
-  return (
-    <View style={styles.section}>
-      <Text style={[styles.sectionTitle, { color: colors.mutedForeground }]}>{title.toUpperCase()}</Text>
-      {hint ? <Text style={[styles.sectionHint, { color: colors.mutedForeground }]}>{hint}</Text> : null}
-      {children}
-    </View>
-  );
-}
-
-function Card({ children }: { children: React.ReactNode }) {
-  return <View style={[styles.card, { backgroundColor: "#151519", borderColor: "rgba(255, 255, 255, 0.09)" }]}>{children}</View>;
-}
-
-function Banner({ tone, message }: { tone: "error"; message: string }) {
-  const colors = useColors();
-  const color = tone === "error" ? colors.destructive : colors.primary;
+  const color = colors.destructive;
   return (
     <View
       style={[styles.banner, { backgroundColor: `${color}14`, borderColor: `${color}55` }]}
@@ -779,7 +452,17 @@ function PhoneStatus({ verified, changed }: { verified: boolean; changed: boolea
   );
 }
 
-function ReadOnlyRow({ icon, label, value, hint }: { icon: React.ComponentProps<typeof Ionicons>["name"]; label: string; value: string; hint: string }) {
+function ReadOnlyRow({
+  icon,
+  label,
+  value,
+  hint,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+  label: string;
+  value: string;
+  hint: string;
+}) {
   const colors = useColors();
   return (
     <View style={styles.readOnly}>
@@ -799,62 +482,31 @@ function ReadOnlyRow({ icon, label, value, hint }: { icon: React.ComponentProps<
 const styles = StyleSheet.create({
   root: { flex: 1 },
   state: { padding: 16 },
-  header: {
-    flexDirection: "row",
+  saveBtn: {
+    paddingHorizontal: 18,
+    minHeight: 38,
+    borderRadius: 999,
+    minWidth: 70,
     alignItems: "center",
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 12,
+    justifyContent: "center",
   },
-  iconBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  headerTitle: { flex: 1, fontSize: 18, fontFamily: "Inter_700Bold", textAlign: "center" },
-  headerRight: { minWidth: 72, alignItems: "flex-end" },
-  saveBtn: { paddingHorizontal: 18, minHeight: 38, borderRadius: 999, minWidth: 70, alignItems: "center", justifyContent: "center" },
   saveText: { color: "#141108", fontSize: 14, fontFamily: "Inter_700Bold" },
   content: { padding: 16, gap: 22 },
   banner: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 14, borderWidth: 1 },
   bannerText: { flex: 1, fontSize: 13, lineHeight: 18, fontFamily: "Inter_500Medium" },
   photoBlock: { alignItems: "center", gap: 10 },
   avatarWrap: { position: "relative", width: 96, height: 96 },
-  avatar: { width: 96, height: 96, borderRadius: 48, borderWidth: 1, alignItems: "center", justifyContent: "center", overflow: "hidden" },
-  avatarImg: { width: 96, height: 96, borderRadius: 48 },
-  avatarLetter: { color: "#141108", fontSize: 38, fontFamily: "Inter_700Bold" },
-  personalPhotoRow: { flexDirection: "row", alignItems: "center", gap: 14, paddingBottom: 4 },
-  personalAvatarWrap: { position: "relative", width: 64, height: 64, flexShrink: 0 },
-  personalAvatar: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+  avatar: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
   },
-  personalAvatarImg: { width: 64, height: 64, borderRadius: 32 },
-  personalAvatarLetter: { color: "#141108", fontSize: 24, fontFamily: "Inter_700Bold" },
-  personalCameraBadge: {
-    position: "absolute",
-    right: -2,
-    bottom: -2,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 2,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  personalPhotoCopy: { flex: 1, gap: 4 },
-  personalPhotoActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
-  personalPhotoPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    height: 30,
-    paddingHorizontal: 11,
-    borderRadius: 999,
-  },
-  personalPhotoPillText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
+  avatarImg: { width: 96, height: 96, borderRadius: 48 },
+  avatarLetter: { color: "#141108", fontSize: 38, fontFamily: "Inter_700Bold" },
   cameraBadge: {
     position: "absolute",
     right: 0,
@@ -873,10 +525,14 @@ const styles = StyleSheet.create({
   section: { gap: 8 },
   sectionTitle: { fontSize: 12, letterSpacing: 0.8, fontFamily: "Inter_600SemiBold", paddingHorizontal: 4 },
   sectionHint: { fontSize: 12, lineHeight: 17, fontFamily: "Inter_400Regular", paddingHorizontal: 4 },
-  card: { borderRadius: 22, borderWidth: 1, padding: 16, gap: 14 },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: { paddingHorizontal: 14, minHeight: 38, justifyContent: "center", borderRadius: 999, borderWidth: 1 },
-  chipText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  card: {
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 16,
+    gap: 14,
+    backgroundColor: "#151519",
+    borderColor: "rgba(255, 255, 255, 0.09)",
+  },
   phoneStatus: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: -8 },
   phoneStatusText: { flex: 1, fontSize: 12, lineHeight: 17, fontFamily: "Inter_500Medium" },
   readOnly: { gap: 6 },
@@ -891,6 +547,19 @@ const styles = StyleSheet.create({
     minHeight: 46,
   },
   readOnlyText: { flex: 1, fontSize: 15, fontFamily: "Inter_400Regular" },
+  orgShortcut: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.1)",
+  },
+  orgShortcutCopy: { flex: 1, minWidth: 0, gap: 2 },
+  orgShortcutTitle: { color: "#FFFFFF", fontSize: 14.5, fontFamily: "Inter_600SemiBold" },
+  orgShortcutSub: { color: "rgba(255, 255, 255, 0.5)", fontSize: 12.5, fontFamily: "Inter_400Regular" },
   bottomSave: { minHeight: 52, borderRadius: 999, alignItems: "center", justifyContent: "center", marginTop: 4 },
   bottomSaveText: { color: "#141108", fontSize: 15, fontFamily: "Inter_700Bold" },
 });
