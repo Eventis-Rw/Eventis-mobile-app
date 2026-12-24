@@ -256,6 +256,22 @@ function normalizeOverlays(value: unknown): StoryOverlay[] {
     const source = item as Record<string, unknown>;
     if (typeof source.text !== "string" || !source.text.trim()) return [];
     const style = source.style === "classic" || source.style === "label" ? source.style : "bold";
+    const font =
+      source.font === "modern" ||
+      source.font === "classic" ||
+      source.font === "neon" ||
+      source.font === "typewriter" ||
+      source.font === "strong"
+        ? source.font
+        : undefined;
+    const highlight =
+      source.highlight === "none" || source.highlight === "solid" || source.highlight === "soft"
+        ? source.highlight
+        : undefined;
+    const align =
+      source.align === "left" || source.align === "center" || source.align === "right"
+        ? source.align
+        : undefined;
     return [{
       id: typeof source.id === "string" && source.id ? source.id : `layer-${index}`,
       text: source.text,
@@ -264,6 +280,9 @@ function normalizeOverlays(value: unknown): StoryOverlay[] {
       y: numberInRange(source.y, 0.5, 0, 1),
       color: typeof source.color === "string" && source.color ? source.color : "#FFFFFF",
       style,
+      ...(font ? { font } : {}),
+      ...(highlight ? { highlight } : {}),
+      ...(align ? { align } : {}),
       size: numberInRange(source.size, 24, 1, 200),
     }];
   }).slice(0, MAX_OVERLAYS);

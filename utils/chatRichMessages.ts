@@ -13,8 +13,28 @@ export type RichStoryReply = NonNullable<ChatMessage["storyReply"]> & {
   storyText?: string;
 };
 
+export type GroupEventAction =
+  | "member_added"
+  | "joined_by_code"
+  | "joined_group"
+  | "member_removed"
+  | "member_banned"
+  | "member_left"
+  | "role_promoted"
+  | "role_demoted"
+  | "ownership_transferred"
+  | "group_updated";
+
+export type RichGroupEvent = {
+  action: GroupEventAction;
+  actorName: string;
+  targetNames?: string[];
+  customText?: string;
+};
+
 const STORY_TAG_REGEX = /\n?\[\[EVENTIS_STORY:([^\]]+)\]\]\s*$/;
 const CALL_TAG_REGEX = /\n?\[\[EVENTIS_CALL:(VOICE|VIDEO):(MISSED|ENDED|REJECTED|CANCELLED)(?::(\d+))?\]\]\s*$/;
+const GROUP_EVENT_TAG_REGEX = /\n?\[\[EVENTIS_GROUP_EVENT:([^\]]+)\]\]\s*$/;
 
 const B64_CHARS =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -84,8 +104,66 @@ export function encodeStoryReplyContent(
   if (storyReply.mediaUrl) compact.u = storyReply.mediaUrl;
   if (storyReply.reaction) compact.r = storyReply.reaction;
   if (storyReply.storyText) compact.s = storyReply.storyText.slice(0, 140);
+  if (typeof storyReply.expiresAt === "number" && Number.isFinite(storyReply.expiresAt)) {
+    compact.e = String(Math.round(storyReply.expiresAt));
+  }
   const encoded = encodeUtf8Base64Url(JSON.stringify(compact));
   return `${cleanText}\n[[EVENTIS_STORY:${encoded}]]`;
+}
+
+export function formatTargetList(names?: string[]): string {
+  const clean = (names ?? []).map((n) => n.trim()).filter(Boolean);
+  if (clean.length === 0) return "someone";
+  if (clean.length === 1) return clean[0];
+  if (clean.length === 2) return `${clean[0]} and ${clean[1]}`;
+  return `${clean[0]}, ${clean[1]} and ${clean.length - 2} other${clean.length - 2 === 1 ? "" : "s"}`;
+}
+
+export function formatGroupEventText(event: RichGroupEvent): string {
+  if (event.customText?.trim()) return event.customText.trim();
+  const actor = event.actorName?.trim() || "Someone";
+  const targets = formatTargetList(event.targetNames);
+  switch (event.action) {
+    case "member_added":
+      return `${actor} added ${targets}`;
+    case "joined_by_code":
+      return `${actor} joined using the invite code`;
+    case "joined_group":
+      return `${actor} joined the group`;
+    case "member_removed":
+      return `${actor} removed ${targets}`;
+    case "member_banned":
+      return `${actor} banned ${targets} from the group`;
+    case "member_left":
+      return `${actor} left the group`;
+    case "role_promoted":
+      return `${actor} made ${targets} an admin`;
+    case "role_demoted":
+      return `${actor} removed ${targets} as admin`;
+    case "ownership_transferred":
+      return `${actor} made ${targets} the group owner`;
+    case "group_updated":
+      return `${actor} updated the group info`;
+    default:
+      return `${actor} updated the group`;
+  }
+}
+
+/** Encodes a group membership/admin activity event so every participant sees it in the chat timeline. */
+export function encodeGroupEventContent(event: RichGroupEvent): string {
+  const humanText = formatGroupEventText(event);
+  const compact: Record<string, unknown> = {
+    a: event.action,
+    n: (event.actorName || "Someone").slice(0, 60),
+  };
+  if (event.targetNames && event.targetNames.length > 0) {
+    compact.t = event.targetNames.slice(0, 8).map((v) => v.slice(0, 60));
+  }
+  if (event.customText) {
+    compact.c = event.customText.slice(0, 140);
+  }
+  const encoded = encodeUtf8Base64Url(JSON.stringify(compact));
+  return `${humanText}\n[[EVENTIS_GROUP_EVENT:${encoded}]]`;
 }
 
 /** Encodes a voice/video call record into message content so missed, declined, and answered calls render like WhatsApp. */
@@ -110,13 +188,48 @@ export function encodeCallLogContent(callInfo: RichCallInfo): string {
   return `${humanText}\n[[EVENTIS_CALL:${callInfo.type}:${callInfo.status}${dur}]]`;
 }
 
-/** Extracts structured storyReply or callInfo metadata from raw server message content and returns clean display text. */
+/** Extracts structured storyReply, callInfo, or groupEvent metadata from raw server message content and returns clean display text. */
 export function parseRichMessageContent(raw: string | null | undefined): {
   text: string;
   storyReply?: RichStoryReply;
   callInfo?: RichCallInfo;
+  groupEvent?: RichGroupEvent;
 } {
   if (!raw) return { text: "" };
+
+  const groupEventMatch = GROUP_EVENT_TAG_REGEX.exec(raw);
+  if (groupEventMatch) {
+    const cleanText = raw.replace(GROUP_EVENT_TAG_REGEX, "").trim();
+    const decoded = decodeUtf8Base64Url(groupEventMatch[1]);
+    if (decoded) {
+      try {
+        const parsed = JSON.parse(decoded) as {
+          a?: string;
+          n?: string;
+          t?: unknown;
+          c?: string;
+        };
+        if (parsed && typeof parsed.a === "string") {
+          const targets = Array.isArray(parsed.t)
+            ? parsed.t.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+            : undefined;
+          const groupEvent: RichGroupEvent = {
+            action: parsed.a as GroupEventAction,
+            actorName: typeof parsed.n === "string" && parsed.n.trim() ? parsed.n.trim() : "Someone",
+            ...(targets && targets.length > 0 ? { targetNames: targets } : {}),
+            ...(typeof parsed.c === "string" && parsed.c.trim() ? { customText: parsed.c.trim() } : {}),
+          };
+          return {
+            text: formatGroupEventText(groupEvent),
+            groupEvent,
+          };
+        }
+      } catch {
+        // Ignore malformed tag.
+      }
+    }
+    return { text: cleanText };
+  }
 
   const storyMatch = STORY_TAG_REGEX.exec(raw);
   if (storyMatch) {
@@ -128,6 +241,7 @@ export function parseRichMessageContent(raw: string | null | undefined): {
         if (parsed && typeof parsed.i === "string") {
           const mediaType =
             parsed.t === "video" || parsed.t === "text" ? parsed.t : "image";
+          const parsedExpires = parsed.e ? Number(parsed.e) : NaN;
           return {
             text: cleanText,
             storyReply: {
@@ -137,6 +251,9 @@ export function parseRichMessageContent(raw: string | null | undefined): {
               ...(parsed.u ? { mediaUrl: parsed.u } : {}),
               ...(parsed.r ? { reaction: parsed.r } : {}),
               ...(parsed.s ? { storyText: parsed.s } : {}),
+              ...(Number.isFinite(parsedExpires) && parsedExpires > 0
+                ? { expiresAt: parsedExpires }
+                : {}),
             },
           };
         }
@@ -169,6 +286,9 @@ export function parseRichMessageContent(raw: string | null | undefined): {
 export function stripRichMessageTags(raw: string | null | undefined): string {
   if (!raw) return "";
   const parsed = parseRichMessageContent(raw);
+  if (parsed.groupEvent) {
+    return formatGroupEventText(parsed.groupEvent);
+  }
   if (parsed.storyReply) {
     if (parsed.storyReply.reaction && parsed.text === parsed.storyReply.reaction) {
       return `Reacted ${parsed.storyReply.reaction} to story`;

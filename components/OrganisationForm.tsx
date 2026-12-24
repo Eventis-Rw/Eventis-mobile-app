@@ -40,13 +40,13 @@ export function organisationFormValues(org?: Partial<Organisation>): Organisatio
 /** Organisation name/description limits mirror organizerApplication in @eventis/contracts. */
 export function validateOrganisation(v: OrganisationFormValues): OrganisationFormErrors {
   const errors: OrganisationFormErrors = {};
-  if (v.name.trim().length < 2) errors.name = "Enter your organisation's name (at least 2 characters).";
-  if (v.description.trim().length < 20) errors.description = "Describe your organisation in at least 20 characters.";
-  if (v.activities.trim().length < 3) errors.activities = "Tell attendees what your organisation does.";
-  if (v.location.trim().length < 2) errors.location = "Enter where your organisation is based.";
+  if (v.name.trim().length < 2) errors.name = "Enter a name (at least 2 characters).";
+  if (v.description.trim().length < 20) errors.description = "Add a short bio (at least 20 characters).";
+  if (v.activities.trim().length < 3) errors.activities = "Pick at least one category.";
+  if (v.location.trim().length < 2) errors.location = "Enter your city or location.";
   const website = v.website.trim();
   if (website && !/^(https?:\/\/)?([\w-]+\.)+[a-z]{2,}(\/\S*)?$/i.test(website)) {
-    errors.website = "Enter a valid website, e.g. https://example.com";
+    errors.website = "Enter a valid link, e.g. https://example.com";
   }
   return errors;
 }

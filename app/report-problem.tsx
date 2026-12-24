@@ -144,8 +144,8 @@ export default function ReportProblemScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.root, { backgroundColor: colors.background }]}
-      behavior="padding"
-      automaticOffset={Platform.OS !== "web"}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      automaticOffset={Platform.OS === "ios"}
     >
       <ProfileSubHeader title="Report a problem" />
       <ScrollView

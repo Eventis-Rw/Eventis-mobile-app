@@ -24,6 +24,18 @@ export function buildStorySession(collections: StoryCollection[], collectionId: 
   return { ids, index: previous.reduce((count, group) => count + group.items.length, 0) + Math.max(0, first) };
 }
 
+/** Open a specific active story directly (e.g. from a chat story reply), scoped to its creator's ring. */
+export function buildStorySessionForStory(collections: StoryCollection[], storyId: string) {
+  if (!storyId) return null;
+  for (const group of collections) {
+    const itemIndex = group.items.findIndex((story) => story.id === storyId);
+    if (itemIndex >= 0) {
+      return { ids: group.items.map(storyKey), index: itemIndex };
+    }
+  }
+  return null;
+}
+
 /** Skip removed/expired items while preserving the session's original positions. */
 export function resolveStoryIndex(ids: string[], available: Set<string>, start: number, direction: 1 | -1 = 1) {
   for (let index = start; index >= 0 && index < ids.length; index += direction) {

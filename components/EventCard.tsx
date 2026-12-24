@@ -23,7 +23,10 @@ import {
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
+  withSequence,
   withSpring,
+  withTiming,
 } from "react-native-reanimated";
 
 import { useAuth } from "@/context/AuthContext";
@@ -46,6 +49,18 @@ import {
 } from "@/components/icons/EventisActionIcons";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+let lastOpenedEventId: string | null = null;
+let lastOpenedEventAt = 0;
+
+function formatOrganizerHandle(name: string): string {
+  const cleaned = (name || "")
+    .trim()
+    .replace(/^@+/, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9._]+/g, "");
+  return `@${cleaned || "eventis"}`;
+}
 
 function parseCountdownTargetMs(date: string, time: string): number | null {
   const trimmedDate = (date || "").trim();
@@ -160,9 +175,74 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
     scale.value = withSpring(1, { damping: 15, stiffness: 300 });
   }, [scale]);
 
+  const [doubleTapLikeSignal, setDoubleTapLikeSignal] = useState(0);
+  const lastTapRef = useRef(0);
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const handlePress = useCallback(() => {
+    if (singleTapTimerRef.current) {
+      clearTimeout(singleTapTimerRef.current);
+      singleTapTimerRef.current = null;
+    }
+    const now = Date.now();
+    if (lastOpenedEventId === event.id && now - lastOpenedEventAt < 800) {
+      return;
+    }
+    lastOpenedEventId = event.id;
+    lastOpenedEventAt = now;
     router.push({ pathname: "/event/[id]", params: { id: event.id, source } });
   }, [router, event.id, source]);
+
+  const heartScale = useSharedValue(0);
+  const heartOpacity = useSharedValue(0);
+
+  useEffect(() => {
+    return () => {
+      if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+    };
+  }, []);
+
+  const heartBurstStyle = useAnimatedStyle(() => ({
+    opacity: heartOpacity.value,
+    transform: [{ scale: heartScale.value }],
+  }));
+
+  const triggerDoubleTapLike = useCallback(() => {
+    if (Platform.OS !== "web") {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    }
+    heartScale.value = 0.4;
+    heartOpacity.value = 1;
+    heartScale.value = withSequence(
+      withSpring(1.15, { damping: 10, stiffness: 260 }),
+      withTiming(1, { duration: 120 }),
+      withDelay(280, withTiming(0.85, { duration: 220 })),
+    );
+    heartOpacity.value = withSequence(
+      withTiming(1, { duration: 80 }),
+      withDelay(380, withTiming(0, { duration: 240 })),
+    );
+    setDoubleTapLikeSignal((n) => n + 1);
+  }, [heartOpacity, heartScale]);
+
+  const handleCardTap = useCallback(() => {
+    const now = Date.now();
+    if (now - lastTapRef.current < 260) {
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      lastTapRef.current = 0;
+      triggerDoubleTapLike();
+      return;
+    }
+    lastTapRef.current = now;
+    if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+    singleTapTimerRef.current = setTimeout(() => {
+      singleTapTimerRef.current = null;
+      handlePress();
+    }, 240);
+  }, [handlePress, triggerDoubleTapLike]);
 
   const handleSave = useCallback(
     async (e: any) => {
@@ -957,7 +1037,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
           },
           animatedStyle,
         ]}
-        onPress={handlePress}
+        onPress={handleCardTap}
         onPressIn={handlePressIn}
         onPressOut={handlePressOut}
       >
@@ -993,6 +1073,14 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
             style={StyleSheet.absoluteFill}
             pointerEvents="none"
           />
+
+          {/* Double-tap heart burst feedback */}
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.doubleTapHeartOverlay, heartBurstStyle]}
+          >
+            <Ionicons name="heart" size={86} color={colors.primary} />
+          </Animated.View>
 
           {/* Foreground overlay layer */}
           <View style={styles.posterOverlayLayer} pointerEvents="box-none">
@@ -1106,13 +1194,17 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
               </View>
             </View>
 
-            {/* Bottom Content Block: Location, Bold Title, Organizer + Price, Action Bar */}
+            {/* Bottom Content Block: Bold Title, Location directly under Title, @Organizer + Price, Action Bar */}
             <View style={styles.posterBottomContent}>
+              <Text style={styles.posterTitle} numberOfLines={2}>
+                {event.title}
+              </Text>
+
               <View style={styles.posterLocationRow}>
                 <Ionicons
                   name="location-outline"
-                  size={15}
-                  color="rgba(255, 255, 255, 0.92)"
+                  size={14}
+                  color="rgba(255, 255, 255, 0.84)"
                 />
                 <Text style={styles.posterLocationText} numberOfLines={1}>
                   {formatEventLocation(event)}
@@ -1123,10 +1215,6 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
                   </View>
                 ) : null}
               </View>
-
-              <Text style={styles.posterTitle} numberOfLines={2}>
-                {event.title}
-              </Text>
 
               <View style={styles.posterHostPriceRow}>
                 <View style={styles.posterHostGroup}>
@@ -1145,7 +1233,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
                     )}
                   </View>
                   <Text style={styles.posterHostName} numberOfLines={1}>
-                    {event.organizer}
+                    {formatOrganizerHandle(event.organizer)}
                   </Text>
                 </View>
 
@@ -1165,6 +1253,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
                           : event
                       }
                       viewer={user}
+                      doubleTapLikeSignal={doubleTapLikeSignal}
                     />
                   ) : null}
 
@@ -1955,7 +2044,8 @@ const styles = StyleSheet.create({
   posterLocationRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 5,
+    marginTop: -2,
   },
   posterLocationText: {
     flex: 1,
@@ -2807,5 +2897,15 @@ const styles = StyleSheet.create({
   insightsEngagementValue: {
     fontSize: 15,
     fontFamily: "Inter_700Bold",
+  },
+  doubleTapHeartOverlay: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 8,
   },
 });

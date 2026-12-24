@@ -3,25 +3,8 @@ import React, { useEffect, useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 
 import type { AccountType, User } from "@/context/AuthContext";
-import { useColors } from "@/hooks/useColors";
 import type { Organisation } from "@/services/organiserService";
 import type { BusinessVerificationStatus } from "@/services/profileService";
-
-const ACCOUNT_LABELS: Record<AccountType, string> = {
-  customer: "Personal",
-  individual: "Organiser",
-  business: "Business",
-};
-
-const VERIFICATION: Record<
-  BusinessVerificationStatus,
-  { label: string; colorKey: "success" | "warning" | "destructive" | "mutedForeground" }
-> = {
-  verified: { label: "Verified", colorKey: "success" },
-  pending: { label: "In review", colorKey: "warning" },
-  rejected: { label: "Declined", colorKey: "destructive" },
-  unverified: { label: "Unverified", colorKey: "mutedForeground" },
-};
 
 export interface ProfileHeroStat {
   label: string;
@@ -31,10 +14,9 @@ export interface ProfileHeroStat {
 
 interface ProfileHeaderProps {
   user: User;
-  accountType: AccountType;
+  accountType?: AccountType;
   organisation?: Organisation;
   location?: string;
-  /** Only shown for business accounts, from the actual verification record. */
   verificationStatus?: BusinessVerificationStatus;
   /** Compact metrics rendered inside the header. */
   stats?: ProfileHeroStat[];
@@ -42,6 +24,7 @@ interface ProfileHeaderProps {
   onOpenSettings?: () => void;
   onOpenOrganiser?: () => void;
   isPublisher?: boolean;
+  isOrganiser?: boolean;
 }
 
 /** Placeholder names given to phone sign-ups before they choose one. */
@@ -51,69 +34,46 @@ function isPlaceholderName(name: string) {
 
 export function ProfileHeader({
   user,
-  accountType,
-  organisation,
   location,
-  verificationStatus,
   stats,
   onEditProfile,
   onOpenOrganiser,
   isPublisher,
+  isOrganiser,
 }: ProfileHeaderProps) {
-  const colors = useColors();
-  const isBusiness = accountType === "business" && !!organisation;
-  const orgLogoUrl = organisation?.logoUrl;
   const personalAvatarUrl = user.avatarUrl;
-  const primaryImageUrl = isBusiness ? orgLogoUrl : personalAvatarUrl;
-
-  const [primaryFailed, setPrimaryFailed] = useState(false);
-  const [personalFailed, setPersonalFailed] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   useEffect(() => {
-    setPrimaryFailed(false);
-  }, [primaryImageUrl]);
-
-  useEffect(() => {
-    setPersonalFailed(false);
+    setAvatarFailed(false);
   }, [personalAvatarUrl]);
 
-  const showPrimaryImage = Boolean(primaryImageUrl && !primaryFailed);
-  const showPersonalImage = Boolean(personalAvatarUrl && !personalFailed);
-
-  const personalDisplayName = isPlaceholderName(user.username) ? "Eventis Member" : user.username;
-  const displayName = isBusiness ? organisation.name : personalDisplayName;
+  const showAvatar = Boolean(personalAvatarUrl && !avatarFailed);
+  const displayName = isPlaceholderName(user.username) ? "Eventis Member" : user.username;
   const looksLikeHandle = !/\s/.test(user.username) && !isPlaceholderName(user.username);
-  const handle = !isBusiness && looksLikeHandle ? `@${user.username}` : undefined;
-  const isVerifiedBusiness = isBusiness && verificationStatus === "verified";
-  const verificationBadge =
-    isBusiness && verificationStatus && verificationStatus !== "verified"
-      ? VERIFICATION[verificationStatus]
-      : undefined;
+  const handle = looksLikeHandle ? `@${user.username}` : undefined;
+  const hasWorkspace = Boolean(isOrganiser ?? isPublisher);
 
-  const subtitleParts = [
-    handle,
-    accountType !== "customer" ? ACCOUNT_LABELS[accountType] : undefined,
-    location,
-  ].filter(Boolean);
+  const subtitleParts = [handle, location].filter(Boolean);
 
   return (
     <View style={styles.heroWrap}>
-      {/* Clean circular avatar without glowing rings */}
+      {/* Personal avatar */}
       <Pressable
         onPress={onEditProfile}
         hitSlop={6}
         accessibilityRole="button"
-        accessibilityLabel={isBusiness ? "Change business logo or personal photo" : "Change profile photo"}
+        accessibilityLabel="Change profile photo"
         style={({ pressed }) => [styles.avatarWrap, { opacity: pressed ? 0.86 : 1 }]}
       >
         <View style={styles.avatar}>
-          {showPrimaryImage ? (
+          {showAvatar ? (
             <Image
-              source={{ uri: primaryImageUrl! }}
+              source={{ uri: personalAvatarUrl! }}
               style={styles.avatarImg}
               resizeMode="cover"
-              onError={() => setPrimaryFailed(true)}
-              accessibilityLabel={isBusiness ? `${displayName} logo` : "Profile photo"}
+              onError={() => setAvatarFailed(true)}
+              accessibilityLabel="Profile photo"
             />
           ) : (
             <Text style={styles.avatarLetter}>
@@ -127,33 +87,23 @@ export function ProfileHeader({
         </View>
       </Pressable>
 
-      {/* Clean Typography-Led Identity Block */}
+      {/* Personal identity block */}
       <View style={styles.identityBlock}>
         <View style={styles.nameRow}>
           <Text style={styles.name} numberOfLines={1}>
             {displayName}
           </Text>
-          {isVerifiedBusiness ? (
-            <Ionicons name="checkmark-circle" size={18} color="#F5B82E" />
-          ) : null}
         </View>
 
-        {subtitleParts.length > 0 || verificationBadge ? (
+        {subtitleParts.length > 0 ? (
           <View style={styles.subIdentityRow}>
-            {subtitleParts.length > 0 ? (
-              <Text style={styles.subtitleText} numberOfLines={1}>
-                {subtitleParts.join(" · ")}
-              </Text>
-            ) : null}
-            {verificationBadge ? (
-              <Text style={[styles.statusText, { color: colors[verificationBadge.colorKey] }]}>
-                {verificationBadge.label}
-              </Text>
-            ) : null}
+            <Text style={styles.subtitleText} numberOfLines={1}>
+              {subtitleParts.join(" · ")}
+            </Text>
           </View>
         ) : null}
 
-        {user.bio && !isBusiness ? (
+        {user.bio ? (
           <Text style={styles.bio} numberOfLines={3}>
             {user.bio}
           </Text>
@@ -180,40 +130,6 @@ export function ProfileHeader({
           </Pressable>
         )}
       </View>
-
-      {/* Business Account Owner Strip */}
-      {isBusiness ? (
-        <Pressable
-          onPress={onEditProfile}
-          accessibilityRole="button"
-          accessibilityLabel="Manage account owner profile photo"
-          style={({ pressed }) => [styles.ownerStrip, pressed && styles.ownerStripPressed]}
-        >
-          <View style={styles.ownerAvatar}>
-            {showPersonalImage ? (
-              <Image
-                source={{ uri: personalAvatarUrl! }}
-                style={styles.ownerAvatarImg}
-                resizeMode="cover"
-                onError={() => setPersonalFailed(true)}
-              />
-            ) : (
-              <Text style={styles.ownerAvatarLetter}>
-                {(personalDisplayName.trim().charAt(0) || "U").toUpperCase()}
-              </Text>
-            )}
-          </View>
-          <View style={styles.ownerCopy}>
-            <Text style={styles.ownerName} numberOfLines={1}>
-              {personalDisplayName}
-            </Text>
-            <Text style={styles.ownerSub} numberOfLines={1}>
-              {showPersonalImage ? "Account owner" : "Account owner · Add photo"}
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={15} color="rgba(255, 255, 255, 0.34)" />
-        </Pressable>
-      ) : null}
 
       {/* Clean Borderless Metrics Row */}
       {stats && stats.length > 0 ? (
@@ -262,10 +178,10 @@ export function ProfileHeader({
               { opacity: pressed ? 0.86 : 1 },
             ]}
             accessibilityRole="button"
-            accessibilityLabel={isPublisher ? "View Dashboard" : "Become an organizer"}
+            accessibilityLabel={hasWorkspace ? "Open my organisation" : "Become organiser"}
           >
             <Text style={styles.primaryBtnText} numberOfLines={1}>
-              {isPublisher ? "Organiser dashboard" : "Host an event"}
+              {hasWorkspace ? "My organisation" : "Become organiser"}
             </Text>
           </Pressable>
         ) : null}
@@ -354,10 +270,6 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     textAlign: "center",
   },
-  statusText: {
-    fontSize: 12.5,
-    fontFamily: "Inter_600SemiBold",
-  },
   bio: {
     color: "rgba(255, 255, 255, 0.78)",
     fontSize: 14,
@@ -388,58 +300,6 @@ const styles = StyleSheet.create({
     color: "#F5B82E",
     fontSize: 13,
     fontFamily: "Inter_500Medium",
-  },
-  ownerStrip: {
-    width: "100%",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    borderRadius: 14,
-    backgroundColor: "#141418",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.07)",
-  },
-  ownerStripPressed: {
-    backgroundColor: "#1B1B21",
-  },
-  ownerAvatar: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: "#23232B",
-    flexShrink: 0,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.12)",
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-  },
-  ownerAvatarImg: {
-    width: "100%",
-    height: "100%",
-    borderRadius: 17,
-  },
-  ownerAvatarLetter: {
-    color: "#FFFFFF",
-    fontSize: 13.5,
-    fontFamily: "Inter_600SemiBold",
-  },
-  ownerCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 1,
-  },
-  ownerName: {
-    color: "#FFFFFF",
-    fontSize: 13.5,
-    fontFamily: "Inter_600SemiBold",
-  },
-  ownerSub: {
-    color: "rgba(255, 255, 255, 0.48)",
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
   },
   metricsBar: {
     width: "100%",

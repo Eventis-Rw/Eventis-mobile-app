@@ -11,10 +11,64 @@ interface Coords {
   lng: number;
 }
 
-const TILE_SIZE = 256;
-const MAP_HEIGHT = 186;
-const ZOOM = 16;
+const TILE_SIZE = 224;
+const MAP_HEIGHT = 220;
+const DEFAULT_ZOOM = 17;
 const BRAND_INK = "#141108";
+
+const NON_PHYSICAL_LOCATION_RE =
+  /^(online|virtual|remote|livestream|live stream|zoom|google meet|microsoft teams|tba|tbd|to be announced|coming soon)$/i;
+
+function isMappableVenue(location: string): boolean {
+  const trimmed = location.trim();
+  if (trimmed.length < 3) return false;
+  if (NON_PHYSICAL_LOCATION_RE.test(trimmed)) return false;
+  if (/^https?:\/\//i.test(trimmed)) return false;
+  return true;
+}
+
+/**
+ * Pure native street tiles — zero buttons, zero footer chrome.
+ * Primary: OpenStreetMap Standard (shows full local roads, buildings, hotels,
+ * stadiums & nearby places in Kigali/Rwanda).
+ * Automatic fallback: CartoDB Voyager @2x -> ArcGIS World Street Map.
+ */
+function tileUrlsFor(zoom: number, tx: number, ty: number): string[] {
+  const sub = ["a", "b", "c", "d"][(tx + ty) & 3];
+  return [
+    `https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png`,
+    `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${zoom}/${tx}/${ty}@2x.png`,
+    `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${zoom}/${ty}/${tx}`,
+  ];
+}
+
+function StreetMapTile({
+  urls,
+  left,
+  top,
+}: {
+  urls: string[];
+  left: number;
+  top: number;
+}) {
+  const [providerIdx, setProviderIdx] = useState(0);
+  const uri = urls[Math.min(providerIdx, urls.length - 1)];
+  return (
+    <Image
+      source={{
+        uri,
+        headers: uri.includes("openstreetmap.org")
+          ? { "User-Agent": "EventisMobile/1.0 (https://eventis.rw)" }
+          : undefined,
+      }}
+      onError={() => {
+        setProviderIdx((idx) => (idx + 1 < urls.length ? idx + 1 : idx));
+      }}
+      style={[styles.tile, { left, top }]}
+      resizeMode="cover"
+    />
+  );
+}
 
 const geocodeCache = new Map<string, Coords | null>();
 
@@ -28,7 +82,7 @@ async function resolveVenueCoords(
   signal: AbortSignal,
 ): Promise<Coords | null> {
   const trimmedLocation = location.trim();
-  if (trimmedLocation.length < 3) return null;
+  if (!isMappableVenue(trimmedLocation)) return null;
 
   const key = cacheKeyOf(trimmedLocation, city);
   if (geocodeCache.has(key)) {
@@ -36,13 +90,21 @@ async function resolveVenueCoords(
   }
 
   const trimmedCity = city?.trim() ?? "";
+  const primarySegment = trimmedLocation.split(/[,·\-–(]/)[0]?.trim() ?? "";
   const candidates = Array.from(
     new Set(
       [
-        trimmedCity && !trimmedLocation.toLowerCase().includes(trimmedCity.toLowerCase())
+        trimmedCity &&
+        !trimmedLocation.toLowerCase().includes(trimmedCity.toLowerCase())
           ? `${trimmedLocation}, ${trimmedCity}`
           : trimmedLocation,
         trimmedLocation,
+        primarySegment && trimmedCity && primarySegment !== trimmedLocation
+          ? `${primarySegment}, ${trimmedCity}`
+          : "",
+        primarySegment && primarySegment !== trimmedLocation
+          ? primarySegment
+          : "",
       ].filter((v) => v.length >= 3),
     ),
   );
@@ -71,7 +133,12 @@ async function resolveVenueCoords(
   return null;
 }
 
-function latLngToStreetTileGrid(lat: number, lng: number, zoom: number) {
+function latLngToStreetTileGrid(
+  lat: number,
+  lng: number,
+  zoom: number,
+  halfCols = 1,
+) {
   const n = 2 ** zoom;
   const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
   const latRad = (clampedLat * Math.PI) / 180;
@@ -84,22 +151,20 @@ function latLngToStreetTileGrid(lat: number, lng: number, zoom: number) {
   const fracX = exactX - centerX;
   const fracY = exactY - centerY;
 
-  const tiles: { key: string; uri: string; col: number; row: number }[] = [];
+  const tiles: { key: string; urls: string[]; col: number; row: number }[] = [];
   for (let dy = -1; dy <= 1; dy++) {
-    for (let dx = -1; dx <= 1; dx++) {
+    for (let dx = -halfCols; dx <= halfCols; dx++) {
       const tx = ((centerX + dx) % n + n) % n;
       const ty = Math.max(0, Math.min(n - 1, centerY + dy));
-      // Keyless ArcGIS World Street Map (note {z}/{y}/{x} order) — clean Apple-Maps-like
-      // light roads, highway shields & nearby places with zero API key or desktop chrome.
       tiles.push({
         key: `${zoom}-${ty}-${tx}`,
-        uri: `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${zoom}/${ty}/${tx}`,
-        col: dx + 1,
+        urls: tileUrlsFor(zoom, tx, ty),
+        col: dx + halfCols,
         row: dy + 1,
       });
     }
   }
-  return { tiles, fracX, fracY };
+  return { tiles, fracX, fracY, halfCols, cols: halfCols * 2 + 1 };
 }
 
 export function EventLocationMapCard({
@@ -139,9 +204,13 @@ export function EventLocationMapCard({
     return () => controller.abort();
   }, [location, city]);
 
+  const halfCols = Math.max(1, Math.ceil(cardWidth / (2 * TILE_SIZE)));
   const tileData = useMemo(
-    () => (coords ? latLngToStreetTileGrid(coords.lat, coords.lng, ZOOM) : null),
-    [coords],
+    () =>
+      coords
+        ? latLngToStreetTileGrid(coords.lat, coords.lng, DEFAULT_ZOOM, halfCols)
+        : null,
+    [coords, halfCols],
   );
 
   const trimmedLocation = location.trim();
@@ -161,7 +230,7 @@ export function EventLocationMapCard({
     onPress();
   };
   const gridLeft = tileData
-    ? Math.round(cardWidth / 2 - (1 + tileData.fracX) * TILE_SIZE)
+    ? Math.round(cardWidth / 2 - (tileData.halfCols + tileData.fracX) * TILE_SIZE)
     : 0;
   const gridTop = tileData
     ? Math.round(MAP_HEIGHT / 2 - (1 + tileData.fracY) * TILE_SIZE)
@@ -215,7 +284,7 @@ export function EventLocationMapCard({
         ) : null}
       </Pressable>
 
-      {/* Clean Apple-Maps-style rounded map card with nearby places & centered pin (hidden if invalid) */}
+      {/* Clean rounded map card showing nearby places & exact venue pin — zero buttons or footer chrome */}
       {hasValidMap && tileData ? (
         <Animated.View entering={Platform.OS !== "web" ? FadeIn.duration(260) : undefined}>
           <Pressable
@@ -231,7 +300,7 @@ export function EventLocationMapCard({
               pressed && { opacity: 0.92, transform: [{ scale: 0.992 }] },
             ]}
           >
-            {/* 3x3 clean street map tile grid centered precisely on venue */}
+            {/* 3x3 native street map tiles centered precisely on the venue */}
             <View
               pointerEvents="none"
               style={[
@@ -239,28 +308,22 @@ export function EventLocationMapCard({
                 {
                   left: gridLeft,
                   top: gridTop,
-                  width: TILE_SIZE * 3,
+                  width: TILE_SIZE * tileData.cols,
                   height: TILE_SIZE * 3,
                 },
               ]}
             >
               {tileData.tiles.map((tile) => (
-                <Image
+                <StreetMapTile
                   key={tile.key}
-                  source={{ uri: tile.uri }}
-                  style={[
-                    styles.tile,
-                    {
-                      left: tile.col * TILE_SIZE,
-                      top: tile.row * TILE_SIZE,
-                    },
-                  ]}
-                  resizeMode="cover"
+                  urls={tile.urls}
+                  left={tile.col * TILE_SIZE}
+                  top={tile.row * TILE_SIZE}
                 />
               ))}
             </View>
 
-            {/* Centered white-ringed pin + bold venue label directly beneath (matches reference) */}
+            {/* Centered white-ringed pin + crisp venue label directly beneath */}
             <View pointerEvents="none" style={styles.pinOverlay}>
               <View style={styles.pinWrap}>
                 <View style={styles.pinOuterRing}>
@@ -335,7 +398,7 @@ const styles = StyleSheet.create({
     height: MAP_HEIGHT,
     borderRadius: 18,
     overflow: "hidden",
-    backgroundColor: "#EEF0EA",
+    backgroundColor: "#E8ECE6",
     position: "relative",
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: "rgba(255, 255, 255, 0.22)",

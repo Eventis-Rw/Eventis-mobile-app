@@ -170,14 +170,18 @@ export function SavedOrganisersTab({ saved, events }: { saved: SavedOrganisersSt
     body = <SectionState kind="error" message={saved.error} onRetry={() => void saved.refresh()} />;
   } else if (!saved.organisers.length) {
     body = (
-      <SectionState
-        kind="empty"
-        icon="bookmark-outline"
-        title="No saved organisers yet"
-        message="Tap Save organiser on an event page to keep the hosts you like in one place."
-        actionLabel="Discover events"
-        onAction={discover}
-      />
+      <View style={styles.emptySimple}>
+        <Text style={styles.emptySimpleText}>
+          No saved organisers yet. Tap Save on any event host to keep them here.
+        </Text>
+        <Pressable
+          onPress={discover}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.emptySimpleBtn, { opacity: pressed ? 0.84 : 1 }]}
+        >
+          <Text style={styles.emptySimpleBtnText}>Explore</Text>
+        </Pressable>
+      </View>
     );
   } else {
     body = (
@@ -470,4 +474,30 @@ const styles = StyleSheet.create({
   reviewActions: { flexDirection: "row", gap: 18, marginTop: 4 },
   textAction: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32 },
   textActionLabel: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  emptySimple: {
+    alignItems: "center",
+    paddingVertical: 22,
+    paddingHorizontal: 12,
+    gap: 14,
+  },
+  emptySimpleText: {
+    color: "rgba(255, 255, 255, 0.56)",
+    fontSize: 14,
+    lineHeight: 20,
+    fontFamily: "Inter_400Regular",
+    textAlign: "center",
+  },
+  emptySimpleBtn: {
+    height: 40,
+    paddingHorizontal: 22,
+    borderRadius: 999,
+    backgroundColor: "#F5B82E",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptySimpleBtnText: {
+    color: "#141108",
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+  },
 });

@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import React from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View } from "react-native";
 
@@ -97,6 +97,8 @@ export function SettingsRow({
           <EventisShareIcon size={19} color={tint} />
         ) : icon === "bookmark" || icon === "bookmark-outline" ? (
           <EventisSaveIcon saved={icon === "bookmark"} size={19} color={tint} />
+        ) : icon === "log-out-outline" || icon === "log-out" ? (
+          <MaterialIcons name="logout" size={20} color={tint} />
         ) : (
           <Ionicons name={icon} size={20} color={tint} />
         )}

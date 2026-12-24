@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import * as Haptics from "@/utils/haptics";
 import { LinearGradient } from "expo-linear-gradient";
@@ -22,7 +22,7 @@ import { OrganiserAvatar } from "@/components/profile/CustomerTabs";
 import { SectionState } from "@/components/profile/ProfileSection";
 import { getEventImage } from "@/constants/eventImages";
 import { getEventTiming } from "@/constants/eventPresentation";
-import { getAccountType, useAuth } from "@/context/AuthContext";
+import { useAuth } from "@/context/AuthContext";
 import { useEvents } from "@/context/EventsContext";
 import { useStories } from "@/context/StoriesContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
@@ -49,7 +49,7 @@ export default function OrganiserProfileScreen() {
   const { user, isAuthenticated } = useAuth();
   const { events, isLoading: eventsLoading, error: eventsError, refreshEvents } = useEvents();
   const { collections } = useStories();
-  const saved = useSavedOrganisers({ active: getAccountType(user) === "customer" });
+  const saved = useSavedOrganisers({ active: false });
   const [saveError, setSaveError] = useState<string | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [activeTab, setActiveTab] = useState<HostTab>("upcoming");
@@ -212,9 +212,12 @@ export default function OrganiserProfileScreen() {
             )}
           </View>
 
-          <Text style={styles.name} accessibilityRole="header" numberOfLines={2}>
-            {name}
-          </Text>
+          <View style={styles.nameRow}>
+            <Text style={styles.name} accessibilityRole="header" numberOfLines={2}>
+              {name}
+            </Text>
+            <MaterialIcons name="verified" size={19} color={colors.primary} />
+          </View>
 
           {location || categories.length > 0 ? (
             <Text style={styles.meta} numberOfLines={1}>
@@ -246,52 +249,9 @@ export default function OrganiserProfileScreen() {
             </View>
           ) : null}
 
-          {/* Clean action pills */}
-          <View style={styles.actionsRow}>
-            {saved.enabled || !isAuthenticated ? (
-              <Pressable
-                onPress={toggleSave}
-                disabled={isPending}
-                style={({ pressed }) => [
-                  styles.actionPill,
-                  isSaved
-                    ? {
-                        backgroundColor: "rgba(245, 184, 46, 0.14)",
-                        borderWidth: 1,
-                        borderColor: `${colors.primary}66`,
-                      }
-                    : { backgroundColor: colors.primary },
-                  { opacity: pressed || isPending ? 0.82 : 1 },
-                ]}
-                accessibilityRole="button"
-                accessibilityState={{ selected: isSaved, busy: isPending }}
-                accessibilityLabel={isSaved ? `Remove ${name} from saved hosts` : `Save ${name}`}
-              >
-                {isPending ? (
-                  <ActivityIndicator
-                    size="small"
-                    color={isSaved ? colors.primary : colors.primaryForeground}
-                  />
-                ) : (
-                  <EventisSaveIcon
-                    saved={isSaved}
-                    size={17}
-                    color={isSaved ? colors.primary : colors.primaryForeground}
-                    checkColor={colors.primaryForeground}
-                  />
-                )}
-                <Text
-                  style={[
-                    styles.actionPillText,
-                    { color: isSaved ? colors.primary : colors.primaryForeground },
-                  ]}
-                >
-                  {isSaved ? "Saved" : "Save host"}
-                </Text>
-              </Pressable>
-            ) : null}
-
-            {website ? (
+          {/* Optional website action */}
+          {website ? (
+            <View style={styles.actionsRow}>
               <Pressable
                 onPress={openWebsite}
                 style={({ pressed }) => [
@@ -305,8 +265,8 @@ export default function OrganiserProfileScreen() {
                 <Ionicons name="globe-outline" size={16} color="#FFFFFF" />
                 <Text style={styles.secondaryPillText}>Website</Text>
               </Pressable>
-            ) : null}
-          </View>
+            </View>
+          ) : null}
 
           {saveError ? (
             <Text style={styles.error} accessibilityLiveRegion="polite">
@@ -485,6 +445,13 @@ const styles = StyleSheet.create({
     width: 84,
     height: 84,
     borderRadius: 42,
+  },
+  nameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    maxWidth: "100%",
   },
   name: {
     color: "#FFFFFF",

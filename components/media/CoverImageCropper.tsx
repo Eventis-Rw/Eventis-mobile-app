@@ -259,7 +259,7 @@ export function CoverImageCropper({
               {processing ? (
                 <ActivityIndicator color={activeAccent} />
               ) : (
-                <Text style={[styles.headerAction, { color: activeAccent, fontFamily: "Inter_700Bold" }]}>Use Photo</Text>
+                <Text style={[styles.headerAction, { color: activeAccent, fontFamily: "Inter_700Bold" }]}>Done</Text>
               )}
             </Pressable>
           </View>

@@ -2,7 +2,12 @@ import { RoomEvent, Track, type RemoteTrack, type Room } from "livekit-client";
 export function mediaUnavailableReason(): string | null {
   return typeof window !== "undefined" && !window.isSecureContext ? "Open Eventis over HTTPS to use your camera and microphone." : null;
 }
-export async function prepareLiveMedia() {
+export async function requestLiveMediaPermissions(
+  _mode: "video" | "voice" = "video",
+): Promise<{ microphone: boolean; camera: boolean }> {
+  return { microphone: true, camera: true };
+}
+export async function prepareLiveMedia(_mode: "video" | "voice" = "video") {
   const error = mediaUnavailableReason(); if (error) throw new Error(error);
 }
 export async function stopLiveMedia() {}

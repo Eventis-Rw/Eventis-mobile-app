@@ -1,3 +1,4 @@
+import { MaterialIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useIsFocused } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -166,7 +167,7 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
               <Text numberOfLines={1} style={styles.heroHostName}>
                 {card.host.name}
               </Text>
-              <BootstrapIcon name="check-circle-fill" size={14} color="#F5B82E" />
+              <MaterialIcons name="verified" size={14} color="#F5B82E" />
             </View>
             <Text style={styles.heroHostTag}>
               {card.eventName ?? "Live Broadcast"}
@@ -274,7 +275,7 @@ function LiveGridCard({ card }: { card: LiveStreamCardData }) {
           <Text numberOfLines={1} style={styles.gridHostName}>
             {card.host.name}
           </Text>
-          <BootstrapIcon name="check-circle-fill" size={12} color="#F5B82E" />
+          <MaterialIcons name="verified" size={12} color="#F5B82E" />
         </View>
 
         <Text numberOfLines={2} style={styles.gridTitle}>
@@ -346,6 +347,8 @@ export function LiveDiscovery({
   const featuredCard = liveStreams[0];
   const gridCards = liveStreams.slice(1);
 
+  const isEmpty = !liveLoading && !liveError && liveStreams.length === 0;
+
   return (
     <View style={styles.root}>
       {focused ? <StatusBar style="light" /> : null}
@@ -381,9 +384,10 @@ export function LiveDiscovery({
         }
         contentContainerStyle={[
           styles.content,
+          isEmpty && styles.contentEmpty,
           {
             paddingTop: insets.top + 16,
-            paddingBottom: 110 + tabHeight,
+            paddingBottom: isEmpty ? tabHeight + 24 : 110 + tabHeight,
           },
         ]}
       >
@@ -404,24 +408,26 @@ export function LiveDiscovery({
           </View>
 
           <View style={styles.headerRightGroup}>
-            {/* Coins Wallet Pill */}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Coin wallet: ${coinBalance} coins. Tap to recharge.`}
-              onPress={onWallet}
-              style={({ pressed }) => [
-                styles.walletPill,
-                { opacity: pressed ? 0.75 : 1 },
-              ]}
-            >
-              <CoinIcon size={16} />
-              <Text style={styles.walletBalanceText}>
-                {coinBalance.toLocaleString("en-US")}
-              </Text>
-              <View style={styles.walletAddCircle}>
-                <Text style={{ color: "#141108", fontSize: 13, fontWeight: "800", lineHeight: 15 }}>+</Text>
-              </View>
-            </Pressable>
+            {/* Coins Wallet Pill (shown only when Live coins are enabled) */}
+            {onWallet ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Coin wallet: ${coinBalance} coins. Tap to recharge.`}
+                onPress={onWallet}
+                style={({ pressed }) => [
+                  styles.walletPill,
+                  { opacity: pressed ? 0.75 : 1 },
+                ]}
+              >
+                <CoinIcon size={16} />
+                <Text style={styles.walletBalanceText}>
+                  {coinBalance.toLocaleString("en-US")}
+                </Text>
+                <View style={styles.walletAddCircle}>
+                  <Text style={{ color: "#141108", fontSize: 13, fontWeight: "800", lineHeight: 15 }}>+</Text>
+                </View>
+              </Pressable>
+            ) : null}
 
             {/* Refresh button */}
             {onRefresh ? (
@@ -454,38 +460,39 @@ export function LiveDiscovery({
           </View>
         ) : null}
 
-        {/* Empty state when no real broadcasts are live */}
-        {!liveLoading && !liveError && liveStreams.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <View style={styles.emptyIconCircle}>
-              <BootstrapIcon name="broadcast" size={28} color="#F5B82E" />
-            </View>
-            <Text style={styles.emptyTitle}>
-              No one is live right now
+        {/* Centered empty state when no real broadcasts are live */}
+        {isEmpty ? (
+          <View style={styles.emptyCentered}>
+            <Text
+              style={styles.emptyLineText}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.82}
+            >
+              No one is live yet. Be the first to go live!
             </Text>
-            <Text style={styles.emptySubtitle}>
-              When creators or event organisers go live, their broadcasts will appear here in real time.
-            </Text>
-            {onRefresh ? (
-              <Pressable
-                onPress={onRefresh}
-                accessibilityRole="button"
-                accessibilityLabel="Refresh live broadcasts"
-                style={({ pressed }) => [
-                  styles.emptyRefreshBtn,
-                  { opacity: pressed ? 0.75 : 1 },
-                ]}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Start your own live broadcast"
+              onPress={onHost}
+              style={({ pressed }) => [
+                styles.floatingGoLive,
+                {
+                  opacity: pressed ? 0.88 : 1,
+                  transform: [{ scale: pressed ? 0.96 : 1 }],
+                },
+              ]}
+            >
+              <LinearGradient
+                colors={["#FDE047", "#F5B82E"]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.floatingGoLiveGradient}
               >
-                <BootstrapIcon
-                  name="arrow-repeat"
-                  size={14}
-                  color="#F5B82E"
-                />
-                <Text style={styles.emptyRefreshText}>
-                  Refresh
-                </Text>
-              </Pressable>
-            ) : null}
+                <BootstrapIcon name="broadcast" size={19} color="#141108" />
+                <Text style={styles.floatingGoLiveText}>Go Live</Text>
+              </LinearGradient>
+            </Pressable>
           </View>
         ) : null}
 
@@ -523,34 +530,36 @@ export function LiveDiscovery({
         ) : null}
       </ScrollView>
 
-      {/* Floating Eventis Gold "Go Live" Button */}
-      <View
-        pointerEvents="box-none"
-        style={[styles.floatingDock, { bottom: tabHeight + 14 }]}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Start your own live broadcast"
-          onPress={onHost}
-          style={({ pressed }) => [
-            styles.floatingGoLive,
-            {
-              opacity: pressed ? 0.88 : 1,
-              transform: [{ scale: pressed ? 0.96 : 1 }],
-            },
-          ]}
+      {/* Floating Eventis Gold "Go Live" Button when broadcasts are visible */}
+      {!isEmpty ? (
+        <View
+          pointerEvents="box-none"
+          style={[styles.floatingDock, { bottom: tabHeight + 14 }]}
         >
-          <LinearGradient
-            colors={["#FDE047", "#F5B82E"]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={styles.floatingGoLiveGradient}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Start your own live broadcast"
+            onPress={onHost}
+            style={({ pressed }) => [
+              styles.floatingGoLive,
+              {
+                opacity: pressed ? 0.88 : 1,
+                transform: [{ scale: pressed ? 0.96 : 1 }],
+              },
+            ]}
           >
-            <BootstrapIcon name="broadcast" size={19} color="#141108" />
-            <Text style={styles.floatingGoLiveText}>Go Live</Text>
-          </LinearGradient>
-        </Pressable>
-      </View>
+            <LinearGradient
+              colors={["#FDE047", "#F5B82E"]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.floatingGoLiveGradient}
+            >
+              <BootstrapIcon name="broadcast" size={19} color="#141108" />
+              <Text style={styles.floatingGoLiveText}>Go Live</Text>
+            </LinearGradient>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -566,6 +575,16 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     paddingHorizontal: 16,
     gap: 18,
+  },
+  contentEmpty: {
+    flexGrow: 1,
+  },
+  emptyCentered: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 18,
+    paddingBottom: 32,
   },
   // Top Header
   header: {
@@ -961,9 +980,10 @@ const styles = StyleSheet.create({
   // Floating "Go Live"
   floatingDock: {
     position: "absolute",
-    left: 0,
-    right: 0,
+    left: 16,
+    right: 16,
     alignItems: "center",
+    gap: 10,
   },
   floatingGoLive: {
     borderRadius: 999,
@@ -1003,59 +1023,11 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontFamily: "Inter_700Bold",
   },
-  emptyCard: {
-    marginTop: 28,
-    paddingHorizontal: 24,
-    paddingVertical: 36,
-    borderRadius: 24,
-    backgroundColor: "#151519",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.09)",
-    alignItems: "center",
-    gap: 12,
-  },
-  emptyIconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: "rgba(245, 184, 46, 0.13)",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.28)",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 4,
-  },
-  emptyTitle: {
-    color: "#FFFFFF",
-    fontSize: 18,
-    fontFamily: "Inter_700Bold",
-    textAlign: "center",
-    letterSpacing: -0.3,
-  },
-  emptySubtitle: {
-    color: "#9CA3AF",
+  emptyLineText: {
+    color: "rgba(255, 255, 255, 0.56)",
     fontSize: 13.5,
-    lineHeight: 20,
-    fontFamily: "Inter_400Regular",
+    fontFamily: "Inter_500Medium",
     textAlign: "center",
-    maxWidth: 300,
-  },
-  emptyRefreshBtn: {
-    marginTop: 6,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    paddingHorizontal: 18,
-    height: 38,
-    borderRadius: 999,
-    backgroundColor: "rgba(255, 255, 255, 0.07)",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.12)",
-  },
-  emptyRefreshText: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
+    letterSpacing: -0.1,
   },
 });

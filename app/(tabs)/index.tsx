@@ -76,7 +76,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const { user, isRestoringOrganiser, refreshOrganiserSubscription } = useAuth();
   const [headerAvatarFailed, setHeaderAvatarFailed] = useState(false);
-  const headerAvatarUri = user?.avatarUrl || user?.organisation?.logoUrl;
+  const headerAvatarUri = user?.avatarUrl;
 
   useEffect(() => {
     setHeaderAvatarFailed(false);
@@ -128,7 +128,7 @@ export default function HomeScreen() {
     }
     if (organiserStep === "ready") {
       return {
-        label: "Studio",
+        label: "Organiser",
         icon: "grid-outline" as const,
         bg: "rgba(245, 184, 46, 0.14)",
         border: "rgba(245, 184, 46, 0.36)",
@@ -587,8 +587,8 @@ export default function HomeScreen() {
             paddingTop: insets.top + 8,
             backgroundColor:
               Platform.OS === "ios"
-                ? "transparent"
-                : "rgba(8, 8, 10, 0.90)",
+                ? "rgba(8, 8, 10, 0.94)"
+                : "#08080A",
             borderBottomColor: "rgba(255, 255, 255, 0.08)",
             ...(Platform.OS === "web"
               ? ({ backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)" } as any)

@@ -83,20 +83,20 @@ export default function BecomeOrganiserScreen() {
   };
 
   const ctaLabel = isRestoringOrganiser
-    ? "Checking access…"
+    ? "Checking…"
     : application?.status === "IN_REVIEW"
-    ? "Application in review"
+    ? "In review"
     : application?.status === "PENDING_PAYMENT"
     ? application.manualPaymentId
-      ? "Track payment verification"
-      : "Continue to payment"
+      ? "Payments"
+      : "Continue"
     : application?.status === "REJECTED"
-    ? "Apply again"
+    ? "Reapply"
     : step === "ready"
-    ? "Open organiser workspace"
+    ? "Open"
     : step === "setup"
-    ? "Continue profile setup"
-    : "Get started";
+    ? "Continue"
+    : "Start";
 
   return (
     <View style={[styles.root, { backgroundColor: palette.canvas }]}>
@@ -277,10 +277,10 @@ export default function BecomeOrganiserScreen() {
         {/* Text Block */}
         <Animated.View entering={enter(60)} style={styles.textBlock}>
           <Text style={[styles.title, { color: palette.text }]}>
-            Give every event a place to grow.
+            Host on Eventis
           </Text>
           <Text style={[styles.subtitle, { color: palette.muted }]}>
-            Publish event pages, share live stories, and manage attendees from one focused workspace.
+            Events, tickets, and live sessions in one place.
           </Text>
         </Animated.View>
 
@@ -315,6 +315,19 @@ export default function BecomeOrganiserScreen() {
               {ctaLabel}
             </Text>
           </Pressable>
+
+          {application?.status === "PENDING_PAYMENT" ? (
+            <Pressable
+              onPress={() => router.push("/organiser/application" as any)}
+              style={styles.secondaryBtn}
+              accessibilityRole="button"
+              hitSlop={8}
+            >
+              <Text style={[styles.secondaryBtnText, { color: palette.blue }]}>
+                Edit details
+              </Text>
+            </Pressable>
+          ) : null}
 
           {step !== "ready" ? (
             <Pressable

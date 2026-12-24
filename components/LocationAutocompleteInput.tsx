@@ -200,11 +200,11 @@ export function LocationAutocompleteInput({
   return (
     <View>
       <View style={[styles.inputRow, { backgroundColor: colors.input, borderColor: colors.border }]}>
-        <Ionicons name="location-outline" size={18} color={colors.mutedForeground} />
+        <Ionicons name="location-outline" size={18} color={colors.placeholder} />
         <TextInput
           style={[styles.inputText, { color: colors.foreground }]}
           placeholder={placeholder}
-          placeholderTextColor={colors.mutedForeground}
+          placeholderTextColor={colors.placeholder}
           value={value}
           onChangeText={(next) => {
             setPinnedCoords(null);

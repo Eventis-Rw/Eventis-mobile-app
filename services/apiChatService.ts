@@ -24,6 +24,7 @@ import {
 } from "@/utils/chatLists";
 import {
   encodeCallLogContent,
+  encodeGroupEventContent,
   encodeStoryReplyContent,
   parseRichMessageContent,
   stripRichMessageTags,
@@ -736,15 +737,29 @@ export class ApiChatService implements ChatService {
       `/api/v1/chat/conversations/${conversationId}`,
     );
     const members = result.participants
-      .filter((participant) => participant.status !== "REMOVED")
-      .map((participant) => ({
-        userId: participant.userId,
-        name: displayName(participant.profile, "Eventis user"),
-        avatarUrl: participant.profile?.avatarUrl ?? undefined,
-        role: participant.role as GroupMemberRole,
-        status: participant.status as ChatGroupMember["status"],
-        joinedAt: participant.joinedAt,
-      }));
+      .filter((participant) => participant.status !== "REMOVED" && participant.status !== "LEFT")
+      .map((participant) => {
+        const pProfile = participant.profile || (participant as any).user;
+        const avatarUrl =
+          extractAvatarFromProfile(pProfile) ||
+          extractAvatarFromProfile(participant) ||
+          undefined;
+        const lastSeenAt = this.pickLatestIso(
+          participant.lastSeenAt,
+          participant.lastReadAt,
+          participant.isOnline ? new Date().toISOString() : null,
+        );
+        return {
+          userId: participant.userId,
+          name: displayName(pProfile, "Eventis user"),
+          avatarUrl,
+          role: participant.role as GroupMemberRole,
+          status: participant.status as ChatGroupMember["status"],
+          joinedAt: participant.joinedAt,
+          isOnline: participant.isOnline ?? false,
+          lastSeenAt,
+        };
+      });
     return { conversation: this.mapConversation(result), members };
   }
 
@@ -823,7 +838,9 @@ export class ApiChatService implements ChatService {
       return this.mapMessage(message, mediaUri);
     }
     let wireContent = text.trim();
-    if (options?.storyReply) {
+    if (options?.groupEvent) {
+      wireContent = encodeGroupEventContent(options.groupEvent);
+    } else if (options?.storyReply) {
       wireContent = encodeStoryReplyContent(wireContent, {
         storyId: options.storyReply.storyId || "story",
         mediaUrl: options.storyReply.mediaUrl,
@@ -831,6 +848,7 @@ export class ApiChatService implements ChatService {
         ownerName: options.storyReply.ownerName || "Story",
         storyText: options.storyReply.storyText,
         reaction: options.storyReply.reaction,
+        expiresAt: options.storyReply.expiresAt,
       });
     } else if (options?.callInfo) {
       wireContent = encodeCallLogContent(options.callInfo);
@@ -1739,6 +1757,20 @@ export class ApiChatService implements ChatService {
     };
   }
 
+  private pickLatestIso(...values: (string | null | undefined)[]): string | null {
+    let best: string | null = null;
+    let bestMs = -Infinity;
+    for (const val of values) {
+      if (!val) continue;
+      const ms = Date.parse(val);
+      if (Number.isFinite(ms) && ms > bestMs) {
+        bestMs = ms;
+        best = val;
+      }
+    }
+    return best;
+  }
+
   private mapConversation(conversation: ApiConversation): ChatConversation {
     const contact = this.contactForConversation(conversation);
     this.contacts.set(contact.id, contact);
@@ -1754,19 +1786,26 @@ export class ApiChatService implements ChatService {
       if (participant.userId) {
         const pProfile = participant.profile || (participant as any).user;
         const pAvatar = extractAvatarFromProfile(pProfile) || extractAvatarFromProfile(participant);
-        const pLastSeen =
-          participant.lastSeenAt ??
-          participant.lastReadAt ??
-          (conversation.lastMessage?.senderId === participant.userId
+        const pLastSeen = this.pickLatestIso(
+          participant.lastSeenAt,
+          participant.lastReadAt,
+          conversation.lastMessage?.senderId === participant.userId
             ? conversation.lastMessage.createdAt
-            : null);
+            : null,
+          participant.isOnline ? new Date().toISOString() : null,
+        );
         const existing = this.contacts.get(participant.userId);
         if (existing) {
           if (!existing.avatarUrl && pAvatar) existing.avatarUrl = pAvatar;
+          const wasOnline = existing.isOnline;
           if (participant.isOnline !== undefined) existing.isOnline = participant.isOnline;
-          if (pLastSeen && (!existing.lastSeenAt || pLastSeen > existing.lastSeenAt)) {
-            existing.lastSeenAt = pLastSeen;
-          }
+          const transitionedOffline = wasOnline && participant.isOnline === false;
+          const mergedLastSeen = this.pickLatestIso(
+            existing.lastSeenAt,
+            pLastSeen,
+            transitionedOffline ? new Date().toISOString() : null,
+          );
+          if (mergedLastSeen) existing.lastSeenAt = mergedLastSeen;
         } else {
           this.contacts.set(participant.userId, {
             id: participant.userId,
@@ -1837,15 +1876,17 @@ export class ApiChatService implements ChatService {
     const alias = profile ? this.aliasByUserId.get(profile.id) : undefined;
     const id = peer?.userId ?? `conversation:${conversation.id}`;
     const peerAvatar = extractAvatarFromProfile(profile) || extractAvatarFromProfile(peer) || resolveAvatarUrl((peer as any)?.avatarUrl);
-    const peerLastSeen =
-      peer?.lastSeenAt ??
-      peer?.lastReadAt ??
-      (conversation.lastMessage?.senderId === id
+    const existingContact = this.contacts.get(id);
+    const transitionedOffline = Boolean(existingContact?.isOnline && peer?.isOnline === false);
+    const peerLastSeen = this.pickLatestIso(
+      peer?.lastSeenAt,
+      peer?.lastReadAt,
+      conversation.lastMessage?.senderId === id
         ? conversation.lastMessage.createdAt
-        : null) ??
-      conversation.lastMessage?.createdAt ??
-      conversation.updatedAt ??
-      null;
+        : null,
+      existingContact?.lastSeenAt,
+      peer?.isOnline || transitionedOffline ? new Date().toISOString() : null,
+    );
     return {
       id,
       name: displayName(profile, conversation.title ?? "Eventis user"),
@@ -1976,8 +2017,20 @@ export class ApiChatService implements ChatService {
     const senderName = displayName(sender, senderContact?.name || "");
 
     const rich = isDeleted
-      ? { text: "", storyReply: undefined, callInfo: undefined }
+      ? { text: "", storyReply: undefined, callInfo: undefined, groupEvent: undefined }
       : parseRichMessageContent(message.content);
+
+    const resolvedGroupEvent =
+      !isDeleted
+        ? rich.groupEvent ??
+          (String(message.type || "").toUpperCase() === "SYSTEM" && rich.text
+            ? {
+                action: "group_updated" as const,
+                actorName: senderName || "",
+                customText: rich.text,
+              }
+            : undefined)
+        : undefined;
 
     const resolvedStoryReply = !isDeleted
       ? rich.storyReply ?? message.storyReply
@@ -2000,6 +2053,7 @@ export class ApiChatService implements ChatService {
       ...(!isDeleted && message.forwardedFromId ? { forwarded: true } : {}),
       ...(resolvedStoryReply ? { storyReply: resolvedStoryReply } : {}),
       ...(rich.callInfo ? { callInfo: rich.callInfo } : {}),
+      ...(resolvedGroupEvent ? { groupEvent: resolvedGroupEvent } : {}),
       ...(!isDeleted && reply
         ? {
             replyTo: {

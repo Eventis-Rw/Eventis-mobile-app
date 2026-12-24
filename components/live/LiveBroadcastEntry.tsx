@@ -38,7 +38,7 @@ import {
   type BroadcastSession,
 } from "@/services/liveBroadcastProtocol";
 import { LiveMediaControls } from "./LiveMediaControls";
-import { mediaUnavailableReason } from "@/services/liveMedia";
+import { mediaUnavailableReason, requestLiveMediaPermissions } from "@/services/liveMedia";
 import {
   liveBalance,
   reduceLive,
@@ -46,7 +46,12 @@ import {
   type LivePerson,
   type LiveState,
 } from "@/services/liveState";
-import { getLiveWallet, preloadLiveGifts, sendLiveGift } from "@/services/liveCoinsService";
+import {
+  getLiveWallet,
+  preloadLiveGifts,
+  sendLiveGift,
+  useLiveFeatureFlags,
+} from "@/services/liveCoinsService";
 import {
   getHostAccess,
   submitHostRequest,
@@ -101,8 +106,6 @@ export function LiveBroadcastEntry({
   const [eventPicker, setEventPicker] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [chatEnabled, setChatEnabled] = useState(true);
-  const [beautyActive, setBeautyActive] = useState(false);
-  const [flashActive, setFlashActive] = useState(false);
   const [queue, setQueue] = useState<LiveQueueTicket | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -137,6 +140,10 @@ export function LiveBroadcastEntry({
 
   useEffect(() => {
     if (!initialSession) refreshHostAccess();
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active" && !initialSession) refreshHostAccess();
+    });
+    return () => sub.remove();
   }, [initialSession]);
 
   // While a request is pending, poll so the Go LIVE button enables itself the
@@ -264,6 +271,10 @@ export function LiveBroadcastEntry({
 
   const start = async () => {
     if (lock.current) return;
+    if (unavailable) {
+      setError(unavailable);
+      return;
+    }
     lock.current = true;
     setBusy(true);
     setError("");
@@ -272,6 +283,22 @@ export function LiveBroadcastEntry({
     const broadcastTitle =
       title.trim() || `${person.name}'s Live Stream`;
     try {
+      const perms = await requestLiveMediaPermissions(mode);
+      if (!perms.microphone) {
+        setError("Allow microphone access in Android permissions to go live.");
+        return;
+      }
+      if (mode === "video" && !perms.camera) {
+        setError("Allow camera access to start a video Live, or switch to Audio mode.");
+        return;
+      }
+
+      // Let Android Camera2 finish releasing expo-camera preview hardware
+      // before WebRTC/LiveKit opens the camera stream.
+      if (Platform.OS === "android" && mode === "video") {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+
       linked = event
         ? {
             id: event.id,
@@ -356,8 +383,8 @@ export function LiveBroadcastEntry({
     setFacing((f) => (f === "back" ? "front" : "back"));
   };
 
-  const ineligible = hostAccess !== null && !hostAccess.eligible;
-  const canGoLive = !busy && countdown === null && !ineligible;
+  const isRevoked = hostAccess?.request?.status === "REVOKED";
+  const canGoLive = !busy && countdown === null && !isRevoked && !unavailable;
 
   return (
     <Modal
@@ -397,13 +424,15 @@ export function LiveBroadcastEntry({
           {/* Full Screen Live Viewfinder or Audio Canvas */}
           {!queue ? (
             <View style={StyleSheet.absoluteFill}>
-              {mode === "video" ? (
+              {mode === "video" && !busy && countdown !== 0 ? (
                 <LiveCameraPreview
                   immersive
                   facing={facing}
                   onFlip={flip}
                   onReadyChange={setCameraReady}
                 />
+              ) : mode === "video" ? (
+                <View style={[entry.voiceCanvas, { backgroundColor: "#08080A" }]} />
               ) : (
                 <LinearGradient
                   colors={["#211A0C", "#0F0F13", "#08080A"]}
@@ -411,15 +440,18 @@ export function LiveBroadcastEntry({
                 >
                   <View style={entry.voiceHaloOuter}>
                     <View style={entry.voiceHaloInner}>
-                      <LiveAvatar person={person} size={110} />
+                      <LiveAvatar person={person} size={104} />
                     </View>
                   </View>
-                  <Text style={entry.voiceName}>{person.name}</Text>
-                  <View style={entry.voiceWaveRow}>
-                    <BootstrapIcon name="soundwave" size={32} color="#F5B82E" />
+                  <Text style={entry.voiceName} numberOfLines={1}>
+                    {person.name}
+                  </Text>
+                  <View style={entry.voiceRolePill}>
+                    <BootstrapIcon name="soundwave" size={13} color="#F5B82E" />
+                    <Text style={entry.voiceRoleText}>Audio Live</Text>
                   </View>
-                  <Text style={entry.voiceHint}>
-                    Voice Stage · Camera is off. Voice is live when you start.
+                  <Text style={entry.voiceHint} numberOfLines={2}>
+                    {title.trim() || "Your microphone goes live when you start."}
                   </Text>
                 </LinearGradient>
               )}
@@ -597,34 +629,59 @@ export function LiveBroadcastEntry({
                     { paddingBottom: Math.max(insets.bottom, 22) },
                   ]}
                 >
+                  {/* Optional Live Title Input */}
+                  <View style={entry.titleInputWrap}>
+                    <BootstrapIcon
+                      name={mode === "voice" ? "soundwave" : "broadcast"}
+                      size={15}
+                      color="#F5B82E"
+                    />
+                    <TextInput
+                      value={title}
+                      onChangeText={setTitle}
+                      placeholder={
+                        mode === "voice"
+                          ? "Add a topic for your Audio Live…"
+                          : "Add a title for your Live…"
+                      }
+                      placeholderTextColor="rgba(255, 255, 255, 0.52)"
+                      maxLength={80}
+                      returnKeyType="done"
+                      style={entry.titleInput}
+                      accessibilityLabel="Live broadcast title"
+                    />
+                  </View>
+
                   {/* Quick Studio Tools Row */}
                   <View style={entry.quickToolsRow}>
-                    {/* Link Event Pill */}
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Link an event to this Live"
-                      onPress={() => setEventPicker(true)}
-                      style={({ pressed }) => [
-                        entry.pillTool,
-                        event && entry.pillToolActive,
-                        { opacity: pressed ? 0.75 : 1 },
-                      ]}
-                    >
-                      <BootstrapIcon
-                        name="calendar-event"
-                        size={15}
-                        color={event ? "#FFD84D" : "#FFFFFF"}
-                      />
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          entry.pillToolText,
-                          event && entry.pillToolTextActive,
+                    {/* Link Event Pill (only when user has published events) */}
+                    {events.length > 0 ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Link an event to this Live"
+                        onPress={() => setEventPicker(true)}
+                        style={({ pressed }) => [
+                          entry.pillTool,
+                          event && entry.pillToolActive,
+                          { opacity: pressed ? 0.75 : 1 },
                         ]}
                       >
-                        {event ? event.title : "Link Event"}
-                      </Text>
-                    </Pressable>
+                        <BootstrapIcon
+                          name="calendar-event"
+                          size={15}
+                          color={event ? "#FFD84D" : "#FFFFFF"}
+                        />
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            entry.pillToolText,
+                            event && entry.pillToolTextActive,
+                          ]}
+                        >
+                          {event ? event.title : "Link Event"}
+                        </Text>
+                      </Pressable>
+                    ) : null}
 
                     {/* Comments Toggle */}
                     <Pressable
@@ -651,88 +708,34 @@ export function LiveBroadcastEntry({
                         {chatEnabled ? "Chat On" : "Chat Off"}
                       </Text>
                     </Pressable>
-
-                    {/* Beauty Enhancer */}
-                    {mode === "video" ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Toggle beauty enhancer"
-                        onPress={() => setBeautyActive((v) => !v)}
-                        style={({ pressed }) => [
-                          entry.pillTool,
-                          beautyActive && entry.pillToolActive,
-                          { opacity: pressed ? 0.75 : 1 },
-                        ]}
-                      >
-                        <BootstrapIcon
-                          name="magic"
-                          size={15}
-                          color={beautyActive ? "#F5B82E" : "#FFFFFF"}
-                        />
-                        <Text
-                          style={[
-                            entry.pillToolText,
-                            beautyActive && entry.pillToolTextActive,
-                          ]}
-                        >
-                          {beautyActive ? "Enhance On" : "Enhance"}
-                        </Text>
-                      </Pressable>
-                    ) : null}
                   </View>
 
-                  {/* Errors if any */}
-                  {error ? (
+                  {/* Errors or WebRTC build notice if any */}
+                  {error || unavailable ? (
                     <View style={entry.errorBanner}>
                       <BootstrapIcon name="info-circle" size={16} color="#FF6B8B" />
-                      <Text style={entry.errorBannerText}>{error}</Text>
+                      <Text style={entry.errorBannerText}>{error || unavailable}</Text>
                     </View>
                   ) : null}
 
-                  {/* Request-to-go-live access state */}
-                  {ineligible ? (
+                  {/* Only show an access card if an admin explicitly paused this account */}
+                  {isRevoked ? (
                     <View style={entry.accessCard}>
-                      {hostAccess?.request?.status === "PENDING" ? (
-                        <>
-                          <Text style={entry.accessTitle}>Your request is under review</Text>
-                          <Text style={entry.accessBody}>
-                            Submitted {new Date(hostAccess.request.createdAt).toLocaleDateString()}. We'll notify you once it's reviewed.
-                          </Text>
-                        </>
-                      ) : hostAccess?.request?.status === "REJECTED" ? (
-                        <>
-                          <Text style={entry.accessTitle}>Request not approved</Text>
-                          {hostAccess.request.adminNote ? (
-                            <Text style={entry.accessBody}>{hostAccess.request.adminNote}</Text>
-                          ) : null}
-                          {hostAccess.canRequest ? (
-                            <Pressable
-                              accessibilityRole="button"
-                              onPress={() => setRequestModalOpen(true)}
-                              style={entry.accessBtn}
-                            >
-                              <Text style={entry.accessBtnText}>Request again</Text>
-                            </Pressable>
-                          ) : (
-                            <Text style={entry.accessBody}>
-                              {hostAccess.cooldownUntil
-                                ? `You can request again after ${new Date(hostAccess.cooldownUntil).toLocaleDateString()}.`
-                                : "You can request again soon."}
-                            </Text>
-                          )}
-                        </>
-                      ) : hostAccess?.canRequest ? (
+                      <Text style={entry.accessTitle}>Live access paused</Text>
+                      <Text style={entry.accessBody}>
+                        {hostAccess?.request?.adminNote ||
+                          "Your Live hosting access was paused by an administrator."}
+                      </Text>
+                      {hostAccess?.canRequest ? (
                         <Pressable
                           accessibilityRole="button"
                           onPress={() => setRequestModalOpen(true)}
                           style={entry.accessBtn}
                         >
-                          <Text style={entry.accessBtnText}>Request access to go live</Text>
+                          <Text style={entry.accessBtnText}>Request access again</Text>
                         </Pressable>
                       ) : null}
                     </View>
-                  ) : hostAccess?.eligible && hostAccess.via === "admin_approved" ? (
-                    <Text style={entry.approvedNote}>Approved by Eventis</Text>
                   ) : null}
 
                   {toast ? (
@@ -767,7 +770,7 @@ export function LiveBroadcastEntry({
                         <BootstrapIcon name="broadcast" size={22} color="#141108" />
                       )}
                       <Text style={entry.goLiveText}>
-                        {busy ? "Connecting…" : "Go LIVE"}
+                        {busy ? "Connecting…" : "Start Live"}
                       </Text>
                     </LinearGradient>
                   </Pressable>
@@ -903,16 +906,16 @@ export function LiveBroadcastEntry({
           {/* Guidelines & Safety Sheet */}
           {rulesOpen ? (
             <LiveSheet
-              title="Studio Guidelines"
+              title="Before you go live"
               onClose={() => setRulesOpen(false)}
             >
               <View style={{ gap: 14 }}>
                 <View style={entry.guidelineRow}>
                   <BootstrapIcon name="shield-check" size={20} color="#22C55E" />
                   <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={entry.guidelineTitle}>Safe & Respectful Community</Text>
+                    <Text style={entry.guidelineTitle}>Keep it respectful</Text>
                     <Text style={entry.guidelineBody}>
-                      Keep broadcasts positive and adhere to community guidelines.
+                      No harassment, hate speech, or harmful content during your Live.
                     </Text>
                   </View>
                 </View>
@@ -920,19 +923,21 @@ export function LiveBroadcastEntry({
                 <View style={entry.guidelineRow}>
                   <BootstrapIcon name="people-fill" size={20} color="#F5B82E" />
                   <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={entry.guidelineTitle}>Co-Hosting with Guests</Text>
+                    <Text style={entry.guidelineTitle}>Invite anyone on stage</Text>
                     <Text style={entry.guidelineBody}>
-                      Up to 4 guests can request to join you on camera or microphone.
+                      {mode === "voice"
+                        ? "Let listeners join you on the mic anytime."
+                        : "Bring viewers on camera or mic whenever you want."}
                     </Text>
                   </View>
                 </View>
 
                 <View style={entry.guidelineRow}>
-                  <BootstrapIcon name="camera-video-fill" size={20} color="#F5B700" />
+                  <BootstrapIcon name="sliders" size={20} color="#F5B82E" />
                   <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={entry.guidelineTitle}>HD Quality</Text>
+                    <Text style={entry.guidelineTitle}>You control your room</Text>
                     <Text style={entry.guidelineBody}>
-                      High-definition audio and video streaming powered by WebRTC.
+                      Mute mics, turn off chat, remove guests, or end the Live at any time.
                     </Text>
                   </View>
                 </View>
@@ -988,17 +993,18 @@ function ConnectedBroadcast({
   const live = useLiveBroadcast(session, name);
   const [notice, setNotice] = useState("");
   const [realBalance, setRealBalance] = useState(0);
+  const { coinsEnabled, giftsEnabled } = useLiveFeatureFlags();
   const insets = useAppSafeAreaInsets();
   const own = { ...session.profile, id: session.identity, name };
 
-  // Warm the gift catalog + its images as soon as the room opens, so the gift
-  // tray is instant the first time it's tapped instead of loading from scratch.
+  // Warm the gift catalog + its images only when gifting is enabled.
   useEffect(() => {
+    if (!giftsEnabled) return;
     preloadLiveGifts();
-  }, []);
+  }, [giftsEnabled]);
 
   useEffect(() => {
-    if (session.sample) return;
+    if (session.sample || !coinsEnabled) return;
     let active = true;
     getLiveWallet()
       .then((w) => {
@@ -1008,7 +1014,7 @@ function ConnectedBroadcast({
     return () => {
       active = false;
     };
-  }, [session.sample]);
+  }, [coinsEnabled, session.sample]);
 
   useEffect(() => {
     if (closeSignal && !live.ready) onClose();
@@ -1060,8 +1066,12 @@ function ConnectedBroadcast({
   ): Promise<LiveState> => {
     if (!wallet || !session.profile)
       return live.act(actor, action);
-    if (action.type === "topUp") return wallet.act(session.profile, action);
+    if (action.type === "topUp") {
+      if (!coinsEnabled) throw new Error("Coins are currently disabled.");
+      return wallet.act(session.profile, action);
+    }
     if (action.type !== "gift") return live.act(actor, action);
+    if (!giftsEnabled) throw new Error("Virtual gifting is currently disabled.");
     if (live.approvedGuest)
       throw new Error("Leave the stage before sending gifts.");
 
@@ -1109,8 +1119,10 @@ function ConnectedBroadcast({
       <LiveRoomView
         room={{
           ...live.model,
-          giftsEnabled: live.model.giftsEnabled !== false,
+          giftsEnabled: giftsEnabled && live.model.giftsEnabled !== false,
         }}
+        coinsEnabled={coinsEnabled}
+        giftsFeatureEnabled={giftsEnabled}
         person={own}
         state={state}
         now={live.now}
@@ -1282,18 +1294,19 @@ const entry = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    paddingBottom: 160,
-    gap: 16,
+    paddingBottom: 210,
+    paddingHorizontal: 24,
+    gap: 12,
   },
   voiceHaloOuter: {
-    padding: 16,
+    padding: 14,
     borderRadius: 120,
     backgroundColor: "rgba(245, 184, 46, 0.08)",
     borderWidth: 1,
     borderColor: "rgba(245, 184, 46, 0.24)",
   },
   voiceHaloInner: {
-    padding: 8,
+    padding: 7,
     borderRadius: 100,
     backgroundColor: "rgba(245, 184, 46, 0.14)",
   },
@@ -1302,13 +1315,28 @@ const entry = StyleSheet.create({
     fontSize: 22,
     fontFamily: "Inter_700Bold",
     letterSpacing: -0.3,
+    marginTop: 4,
   },
-  voiceWaveRow: {
-    marginVertical: 4,
+  voiceRolePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.34)",
+  },
+  voiceRoleText: {
+    color: "#F5B82E",
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
   },
   voiceHint: {
-    color: "#A29EBA",
-    fontSize: 12.5,
+    color: "rgba(255, 255, 255, 0.68)",
+    fontSize: 13.5,
+    lineHeight: 19,
     fontFamily: "Inter_400Regular",
     textAlign: "center",
     maxWidth: 280,
@@ -1522,5 +1550,23 @@ const entry = StyleSheet.create({
     borderRadius: 14,
     padding: 12,
     textAlignVertical: "top",
+  },
+  titleInputWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "rgba(18, 18, 22, 0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    height: 46,
+  },
+  titleInput: {
+    flex: 1,
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontFamily: "Inter_500Medium",
+    paddingVertical: 0,
   },
 });

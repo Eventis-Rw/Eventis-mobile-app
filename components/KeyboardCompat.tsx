@@ -92,7 +92,7 @@ function FallbackKeyboardAvoidingView({
   return (
     <RNKeyboardAvoidingView
       {...(props as KeyboardAvoidingViewProps)}
-      behavior={Platform.OS === "ios" ? behavior ?? "padding" : behavior ?? "height"}
+      behavior={Platform.OS === "ios" ? behavior ?? "padding" : behavior}
       keyboardVerticalOffset={resolvedOffset}
       onLayout={(event) => {
         if (automaticOffset && Platform.OS === "ios") {

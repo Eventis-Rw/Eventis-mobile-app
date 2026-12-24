@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Animated,
@@ -40,6 +40,7 @@ import { LiveCommentsPanel } from "./LiveCommentsPanel";
 import {
   getLiveRoomRevenuePolicy,
   getRoomGiftRevenue,
+  LIVE_MONETIZATION_ENV_ENABLED,
   setLiveRoomRevenuePolicy,
   type LiveRoomRevenue,
   type LiveRoomRevenuePolicy,
@@ -68,6 +69,10 @@ type Props = {
    * so the gift tray can reflect it immediately — without this, a purchased coin only
    * shows up after leaving and re-entering the room (which refetches the wallet fresh). */
   onBalanceChange?: (balance: number) => void;
+  /** Whether coin purchasing / recharge UI is enabled (defaults to env flag). */
+  coinsEnabled?: boolean;
+  /** Whether virtual gifting & gift revenue UI is enabled (defaults to env flag). */
+  giftsFeatureEnabled?: boolean;
   broadcast?: {
     stage: (actions: LiveStageActions) => React.ReactNode;
     controls: React.ReactNode;
@@ -116,6 +121,8 @@ export function LiveRoomView({
   act,
   onClose,
   onBalanceChange,
+  coinsEnabled = LIVE_MONETIZATION_ENV_ENABLED,
+  giftsFeatureEnabled = LIVE_MONETIZATION_ENV_ENABLED,
   broadcast,
 }: Props) {
   const insets = useAppSafeAreaInsets();
@@ -155,7 +162,7 @@ export function LiveRoomView({
     if (closeSignal) setPanel("leave");
   }, [closeSignal]);
   useEffect(() => {
-    if (panel !== "revenue" || !broadcast) return;
+    if (!giftsFeatureEnabled || panel !== "revenue" || !broadcast) return;
     let cancelled = false;
     setRevenueLoading(true);
     setRevenueError("");
@@ -173,12 +180,12 @@ export function LiveRoomView({
     return () => {
       cancelled = true;
     };
-  }, [panel, broadcast, room.id]);
+  }, [giftsFeatureEnabled, panel, broadcast, room.id]);
   // Fetched when the host opens their settings panel (to show/change the policy),
   // and when someone invited to the stage needs to see the arrangement before
   // accepting — both read the same per-room policy, which only real broadcasts have.
   useEffect(() => {
-    if (!broadcast || !((panel === "settings" && host) || invited)) return;
+    if (!giftsFeatureEnabled || !broadcast || !((panel === "settings" && host) || invited)) return;
     let cancelled = false;
     getLiveRoomRevenuePolicy(room.id)
       .then((p) => {
@@ -188,7 +195,7 @@ export function LiveRoomView({
     return () => {
       cancelled = true;
     };
-  }, [panel, broadcast, host, invited, room.id]);
+  }, [giftsFeatureEnabled, panel, broadcast, host, invited, room.id]);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -276,7 +283,9 @@ export function LiveRoomView({
           <View style={s.card}>
             <Text style={s.label}>
               {room.reactions} reactions
-              {broadcast ? "" : ` · ${received.toLocaleString("en-US")} coins in gifts`}
+              {broadcast || !giftsFeatureEnabled
+                ? ""
+                : ` · ${received.toLocaleString("en-US")} coins in gifts`}
             </Text>
           </View>
         ) : null}
@@ -310,7 +319,7 @@ export function LiveRoomView({
     ownId: person.id, isHost: host,
     onLike: like,
     emptyLabel: host ? "Invite guest" : requested ? "Cancel request" : "Request to join",
-    emptyDisabled: busy || guest || (!host && room.guests.length >= 4),
+    emptyDisabled: busy || guest,
     onMember: p => setPanel(p.id === person.id && !host ? "stage" : "people"),
     onEmpty: () => {
       if (host) setPanel("people");
@@ -358,9 +367,12 @@ export function LiveRoomView({
               <LiveAvatar person={room.host} size={28} />
             </LiveSpeakingAvatar>
             <View style={{ flex: 1, gap: 3 }}>
-              <Text numberOfLines={1} style={ui.hostName}>
-                {room.host.name}
-              </Text>
+              <View style={ui.hostNameRow}>
+                <Text numberOfLines={1} style={ui.hostName}>
+                  {room.host.name}
+                </Text>
+                <MaterialIcons name="verified" size={13} color="#F5B82E" />
+              </View>
               <View style={ui.hostMeta}>
                 <View style={ui.liveBadge}>
                   <View style={ui.liveDot} />
@@ -418,10 +430,10 @@ export function LiveRoomView({
         {sharedStage && !typing ? <View style={ui.stageHeading}>
           <Text numberOfLines={1} style={immersiveStage ? [ui.roomTitle, { flex: 1 }] : ui.stageMeta}>{immersiveStage ? room.title : `Audio Live · ${room.guests.length + 1} on stage`}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={host ? "Manage guests" : guest ? "Your stage controls" : stageActions.emptyLabel}
-            disabled={busy || (!host && !guest && room.guests.length >= 4)}
+            disabled={busy}
             onPress={() => host ? setPanel("people") : guest ? setPanel("stage") : stageActions.onEmpty()} style={ui.joinChip}>
             <Ionicons name={guest ? "options-outline" : "people-outline"} size={14} color={c.blue} />
-            <Text style={ui.joinText}>{host ? "Guests" : guest ? "My controls" : room.guests.length >= 4 ? "Stage full" : requested ? "Requested · Cancel" : "Join Live"}</Text>
+            <Text style={ui.joinText}>{host ? "Guests" : guest ? "My controls" : requested ? "Requested · Cancel" : "Join Live"}</Text>
           </Pressable>
         </View> : null}
         {!immersiveStage && broadcast && (host || broadcast.onStage) ? <View style={ui.publisherControls}>
@@ -517,7 +529,7 @@ export function LiveRoomView({
                 <Text style={ui.commentText}>
                   You’re invited to join the stage
                 </Text>
-                {broadcast && revenuePolicy ? (
+                {giftsFeatureEnabled && broadcast && revenuePolicy ? (
                   <Text style={ui.commentText}>
                     {revenuePolicy.share_with_co_hosts
                       ? "This host shares gift revenue with co-hosts."
@@ -647,7 +659,7 @@ export function LiveRoomView({
                   label={host ? "Host controls" : "Live options"}
                   onPress={() => setPanel("settings")}
                 />
-                {room.giftsEnabled !== false && !host ? (
+                {giftsFeatureEnabled && room.giftsEnabled !== false && !host ? (
                   <LiveOverlayAction
                     name="gift-outline"
                     label="Send a gift"
@@ -785,7 +797,7 @@ export function LiveRoomView({
           {panel === "people" ? (
             <>
               <Text style={s.body}>
-                {room.guests.length} of 4 guest seats occupied. Invitations need
+                {room.guests.length} {room.guests.length === 1 ? "guest" : "guests"} on stage. Invitations need
                 the viewer’s acceptance.
               </Text>
               {!broadcast && !host ? (
@@ -809,7 +821,7 @@ export function LiveRoomView({
                         <LiveButton
                           compact
                           label="Accept"
-                          disabled={busy || room.guests.length >= 4}
+                          disabled={busy}
                           onPress={() =>
                             void run({
                               type: "accept",
@@ -864,8 +876,7 @@ export function LiveRoomView({
                               : "Invite"
                         }
                         disabled={
-                          busy || room.invitations.some((g) => g.id === p.id) ||
-                          (!room.guests.some(g => g.id === p.id) && room.guests.length >= 4)
+                          busy || room.invitations.some((g) => g.id === p.id)
                         }
                         onPress={() =>
                           void run({
@@ -940,13 +951,13 @@ export function LiveRoomView({
               onModerate={(action) => void run(action)}
             />
           ) : null}
-          {panel === "gifts" ? (
+          {panel === "gifts" && giftsFeatureEnabled ? (
             <LiveGiftPicker
               balance={liveBalance(state, person.id)}
               recipient={room.host.name}
               enabled={room.giftsEnabled}
               busy={busy}
-              onRecharge={() => setPanel("recharge")}
+              onRecharge={coinsEnabled ? () => setPanel("recharge") : undefined}
               onSend={(gift) =>
                 void run({
                   type: "gift",
@@ -960,10 +971,10 @@ export function LiveRoomView({
               }
             />
           ) : null}
-          {panel === "recharge" ? (
+          {panel === "recharge" && coinsEnabled ? (
             <LiveRecharge
               balance={liveBalance(state, person.id)}
-              onDone={() => setPanel("gifts")}
+              onDone={() => setPanel(giftsFeatureEnabled ? "gifts" : null)}
               onBalanceChange={onBalanceChange}
             />
           ) : null}
@@ -1067,7 +1078,7 @@ export function LiveRoomView({
                 setPanel(null);
                 share();
               }} />
-              {broadcast && (host || guest) ? (
+              {giftsFeatureEnabled && broadcast && (host || guest) ? (
                 <LiveButton
                   secondary
                   icon="pie-chart-outline"
@@ -1099,7 +1110,7 @@ export function LiveRoomView({
                       })
                     }
                   />
-                  {!broadcast ? (
+                  {giftsFeatureEnabled && !broadcast ? (
                     <LiveButton
                       secondary
                       label={room.giftsEnabled ? "Pause gifts" : "Enable gifts"}
@@ -1119,7 +1130,7 @@ export function LiveRoomView({
                     label={`Guest requests (${room.requests.length})`}
                     onPress={() => setPanel("people")}
                   />
-                  {broadcast ? (
+                  {giftsFeatureEnabled && broadcast ? (
                     <LiveButton
                       secondary
                       label={
@@ -1323,7 +1334,8 @@ const ui = StyleSheet.create({
     paddingRight: 12,
     borderRadius: 28,
   },
-  hostName: { color: "#FFF", fontFamily: "Inter_600SemiBold", fontSize: 13 },
+  hostNameRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  hostName: { color: "#FFF", fontFamily: "Inter_600SemiBold", fontSize: 13, flexShrink: 1 },
   hostMeta: { flexDirection: "row", alignItems: "center", gap: 6 },
   liveBadge: {
     backgroundColor: c.red,

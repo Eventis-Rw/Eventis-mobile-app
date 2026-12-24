@@ -394,6 +394,16 @@ export async function getEventTicketingConfig(
   return all[eventId] ?? null;
 }
 
+const TIER_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function normalizeOptionalDateIso(raw?: string): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
 export async function saveEventTicketingConfig(
   config: EventTicketingConfig,
 ): Promise<EventTicketingConfig> {
@@ -436,17 +446,16 @@ export async function saveEventTicketingConfig(
         rsvp_enabled: config.rsvpEnabled,
         currency: config.tiers[0]?.currency || "RWF",
         tiers: config.tiers.map((t) => ({
-          ...(t.id ? { id: t.id } : {}),
-          name: t.name,
-          description: t.description ?? null,
+          ...(t.id && TIER_UUID_RE.test(t.id) ? { id: t.id } : {}),
+          name: t.name.trim() || "Regular",
+          description: t.description?.trim() ? t.description.trim() : null,
           price_minor: String(Math.max(0, Math.round(t.price || 0))),
           currency: t.currency || "RWF",
-          capacity: t.capacity && t.capacity > 0 ? t.capacity : null,
-          per_order_max: t.perOrderMax ?? 10,
-          category_preset: t.categoryPreset ?? null,
-          color: t.color ?? null,
-          sales_start_at: t.salesStartAt ?? null,
-          sales_end_at: t.salesEndAt ?? null,
+          capacity: t.capacity && t.capacity > 0 ? Math.round(t.capacity) : null,
+          per_order_max: Math.max(1, Math.min(50, Math.round(t.perOrderMax ?? 10))),
+          category_preset: t.categoryPreset || "regular",
+          sales_start_at: normalizeOptionalDateIso(t.salesStartAt),
+          sales_end_at: normalizeOptionalDateIso(t.salesEndAt),
           available: t.available ?? true,
         })),
       });
@@ -480,7 +489,19 @@ export async function saveEventTicketingConfig(
           updatedAt: res.ticketing.updated_at || next.updatedAt,
         };
       }
-    } catch {}
+    } catch (err) {
+      // Surface real validation/permission errors (e.g. lowering capacity below sold count)
+      // instead of silently pretending the ticket tiers saved.
+      if (
+        err &&
+        typeof err === "object" &&
+        "status" in err &&
+        typeof (err as { status?: unknown }).status === "number" &&
+        [400, 403, 409, 422].includes((err as { status: number }).status)
+      ) {
+        throw err;
+      }
+    }
   }
 
   const all = await readAllConfigs();

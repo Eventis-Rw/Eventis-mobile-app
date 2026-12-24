@@ -28,14 +28,26 @@ function formatSec(durationSec?: number) {
   return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, "0")}`;
 }
 
+export interface FeaturedDrawerAction {
+  label: string;
+  subtitle: string;
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+  iconBg: string;
+  iconColor?: string;
+  onPress: () => void;
+}
+
 /**
  * WhatsApp-style inline attachment drawer docked below the chat composer:
+ * - Optional featured hero cards on top (e.g. Poll & List in group chats).
  * - Displays attachment shortcuts in a clean column/row grid (no horizontal scroll).
  * - Shows recent saved photos/videos underneath (multi-select up to 8).
  */
 export function WhatsAppAttachmentDrawer({
   visible,
   actions,
+  featuredActions,
+  hubAction,
   maxSelection = 8,
   allowVideos = true,
   accentColor,
@@ -46,6 +58,8 @@ export function WhatsAppAttachmentDrawer({
 }: {
   visible: boolean;
   actions: ChatAction[];
+  featuredActions?: FeaturedDrawerAction[];
+  hubAction?: { label: string; count: number; onPress: () => void };
   maxSelection?: number;
   allowVideos?: boolean;
   accentColor?: string;
@@ -183,6 +197,104 @@ export function WhatsAppAttachmentDrawer({
         },
       ]}
     >
+      {/* 0. Featured Group Tools Hero Cards (Poll & List) */}
+      {featuredActions && featuredActions.length > 0 ? (
+        <View style={styles.featuredSection}>
+          <View style={styles.featuredRow}>
+            {featuredActions.map((item, idx) => (
+              <Pressable
+                key={`${item.label}-${idx}`}
+                onPress={() => {
+                  onClose();
+                  item.onPress();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`${item.label}. ${item.subtitle}`}
+                style={({ pressed }) => [
+                  styles.featuredCard,
+                  {
+                    backgroundColor: colors.isDark
+                      ? "rgba(255, 255, 255, 0.06)"
+                      : "rgba(15, 23, 42, 0.05)",
+                    borderColor: colors.isDark
+                      ? "rgba(255, 255, 255, 0.11)"
+                      : "rgba(15, 23, 42, 0.09)",
+                    opacity: pressed ? 0.78 : 1,
+                    transform: [{ scale: pressed ? 0.97 : 1 }],
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.featuredIconCircle,
+                    { backgroundColor: item.iconBg },
+                  ]}
+                >
+                  <Ionicons
+                    name={item.icon}
+                    size={20}
+                    color={item.iconColor ?? "#FFFFFF"}
+                  />
+                </View>
+                <View style={styles.featuredCopy}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.featuredTitle, { color: colors.foreground }]}
+                  >
+                    {item.label}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.featuredSub,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    {item.subtitle}
+                  </Text>
+                </View>
+              </Pressable>
+            ))}
+          </View>
+
+          {hubAction && hubAction.count > 0 ? (
+            <Pressable
+              onPress={() => {
+                onClose();
+                hubAction.onPress();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`${hubAction.label} (${hubAction.count})`}
+              style={({ pressed }) => [
+                styles.hubRow,
+                {
+                  backgroundColor: colors.isDark
+                    ? "rgba(245, 184, 46, 0.10)"
+                    : "rgba(245, 184, 46, 0.12)",
+                  borderColor: "rgba(245, 184, 46, 0.28)",
+                  opacity: pressed ? 0.78 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="layers-outline" size={16} color={accent} />
+              <Text
+                numberOfLines={1}
+                style={[styles.hubRowText, { color: colors.foreground }]}
+              >
+                {hubAction.label} · {hubAction.count}
+              </Text>
+              <Ionicons
+                name="chevron-forward"
+                size={15}
+                color={colors.mutedForeground}
+              />
+            </Pressable>
+          ) : null}
+
+          <View style={[styles.divider, { backgroundColor: colors.border, marginHorizontal: 0 }]} />
+        </View>
+      ) : null}
+
       {/* 1. Attachment Shortcuts Grid (columns & rows, no horizontal scroll) */}
       <View style={styles.shortcutGrid}>
         {actions.map((action, index) => (
@@ -198,7 +310,7 @@ export function WhatsAppAttachmentDrawer({
               styles.shortcutItem,
               {
                 width:
-                  actions.length <= 3
+                  actions.length <= 5
                     ? (`${100 / Math.max(actions.length, 1)}%` as `${number}%`)
                     : actions.length === 6
                       ? "33.33%"
@@ -544,6 +656,60 @@ const styles = StyleSheet.create({
   divider: {
     height: StyleSheet.hairlineWidth,
     marginHorizontal: 12,
+  },
+  featuredSection: {
+    paddingHorizontal: 14,
+    paddingTop: 2,
+    gap: 10,
+  },
+  featuredRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  featuredCard: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  featuredIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  featuredCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  featuredTitle: {
+    fontSize: 14.5,
+    fontFamily: "Inter_700Bold",
+  },
+  featuredSub: {
+    fontSize: 11.5,
+    fontFamily: "Inter_400Regular",
+  },
+  hubRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  hubRowText: {
+    flex: 1,
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
   },
   shortcutGrid: {
     flexDirection: "row",

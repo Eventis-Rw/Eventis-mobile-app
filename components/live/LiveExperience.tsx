@@ -7,10 +7,15 @@ import { useTheme } from "@/context/ThemeContext";
 import { useLiveDemo } from "@/hooks/useLiveDemo";
 import { useLiveDirectory } from "@/hooks/useLiveDirectory";
 import { useOrganiserEvents } from "@/hooks/useOrganiserEvents";
-import { getLiveWallet } from "@/services/liveCoinsService";
+import { getLiveWallet, useLiveFeatureFlags } from "@/services/liveCoinsService";
 import { LiveBroadcastEntry } from "./LiveBroadcastEntry";
 import { LiveEarnings, LiveRecharge, LiveWithdraw } from "./LiveCoins";
 import { LiveDiscovery } from "./LiveDiscovery";
+import {
+  LivePreviewModal,
+  LivePreviewPicker,
+  type LivePreviewPreset,
+} from "./LivePreviewModal";
 import { liveColors as c, liveStyles as s } from "./LivePrimitives";
 import { LiveWatchEntry } from "./LiveWatchEntry";
 
@@ -24,11 +29,15 @@ export default function LiveScreen() {
   const [watchId, setWatchId] = useState<string | null>(null);
   const [walletOpen, setWalletOpen] = useState(false);
   const [walletTab, setWalletTab] = useState<"recharge" | "withdraw" | "earnings">("recharge");
+  const [previewPickerOpen, setPreviewPickerOpen] = useState(false);
+  const [previewPreset, setPreviewPreset] = useState<LivePreviewPreset | null>(null);
 
   const demo = useLiveDemo(user?.id ?? "guest");
+  const { coinsEnabled } = useLiveFeatureFlags();
   const [balance, setBalance] = useState(0);
 
   useEffect(() => {
+    if (!coinsEnabled) return;
     let active = true;
     getLiveWallet()
       .then((wallet) => {
@@ -38,7 +47,7 @@ export default function LiveScreen() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [coinsEnabled]);
 
   if (!user) {
     return (
@@ -80,11 +89,50 @@ export default function LiveScreen() {
         liveError={shared.error}
         onRefresh={() => void shared.refresh()}
         onWatch={(room) => setWatchId(room.id)}
-        onWallet={() => {
-          setWalletTab("recharge");
-          setWalletOpen(true);
-        }}
-      />
+        onWallet={
+          coinsEnabled
+            ? () => {
+                setWalletTab("recharge");
+                setWalletOpen(true);
+              }
+            : undefined
+        }
+      >
+        {__DEV__ ? (
+          <Pressable
+            onPress={() => setPreviewPickerOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Preview Live UI mock"
+            style={({ pressed }) => [
+              modalStyles.previewBtn,
+              { opacity: pressed ? 0.72 : 1 },
+            ]}
+          >
+            <Ionicons name="eye-outline" size={14} color="#F5B82E" />
+            <Text style={modalStyles.previewBtnText}>Preview Host &amp; Viewer UI</Text>
+          </Pressable>
+        ) : null}
+      </LiveDiscovery>
+
+      {__DEV__ ? (
+        <LivePreviewPicker
+          visible={previewPickerOpen}
+          onClose={() => setPreviewPickerOpen(false)}
+          onSelect={(preset) => {
+            setPreviewPickerOpen(false);
+            setPreviewPreset(preset);
+          }}
+        />
+      ) : null}
+
+      {__DEV__ && previewPreset ? (
+        <LivePreviewModal
+          key={`${previewPreset.mode}-${previewPreset.role}`}
+          preset={previewPreset}
+          person={person}
+          onClose={() => setPreviewPreset(null)}
+        />
+      ) : null}
 
       {hosting ? (
         <LiveBroadcastEntry
@@ -104,7 +152,8 @@ export default function LiveScreen() {
         />
       ) : null}
 
-      {/* Coin Recharge Modal */}
+      {/* Coin Recharge Modal (only mounted when Live coins are enabled) */}
+      {coinsEnabled ? (
       <Modal
         visible={walletOpen}
         animationType="slide"
@@ -213,6 +262,7 @@ export default function LiveScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+      ) : null}
     </>
   );
 }
@@ -283,5 +333,23 @@ const modalStyles = StyleSheet.create({
   tabText: {
     fontSize: 13,
     fontFamily: "Inter_700Bold",
+  },
+  previewBtn: {
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: "rgba(245, 184, 46, 0.10)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.30)",
+    marginBottom: 8,
+  },
+  previewBtnText: {
+    color: "#F5B82E",
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
   },
 });

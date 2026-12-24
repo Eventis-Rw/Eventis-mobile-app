@@ -168,17 +168,17 @@ export function TicketTierBuilder({
     (p) => !existingNames.has(p.name.toLowerCase()),
   );
 
-  // Free event RSVP controls (instant QR pass — zero manual approval overhead)
+  // Free event RSVP controls (instant QR pass — clean open row, no outer card)
   if (!isPaid) {
     return (
       <View style={styles.stack}>
-        <View style={[styles.toggleRow, { borderColor: palette.line }]}>
+        <View style={styles.toggleRowOpen}>
           <View style={styles.toggleCopy}>
             <Text style={[styles.toggleTitle, { color: palette.text }]}>
-              RSVP & QR pass
+              Free QR pass
             </Text>
             <Text style={[styles.toggleSub, { color: palette.muted }]}>
-              Guests reserve a free spot in 1 tap and get an instant scannable door pass.
+              Guests register and get a scannable ticket.
             </Text>
           </View>
           <Switch
@@ -202,77 +202,16 @@ export function TicketTierBuilder({
 
   return (
     <View style={styles.stack}>
-      {/* Mode selector: Sell on Eventis vs External link */}
-      <View style={styles.modeRow}>
-        {(
-          [
-            {
-              mode: "in_app" as const,
-              label: "Sell on Eventis",
-              sub: "MoMo, Airtel & Card · QR pass",
-              icon: "qr-code-outline" as const,
-            },
-            {
-              mode: "external" as const,
-              label: "External link",
-              sub: "Send guests to your website",
-              icon: "open-outline" as const,
-            },
-          ]
-        ).map((item) => {
-          const active = ticketingMode === item.mode;
-          return (
-            <Pressable
-              key={item.mode}
-              onPress={() => {
-                hapticTick();
-                onChangeMode(item.mode);
-              }}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: active }}
-              style={[
-                styles.modeCard,
-                {
-                  backgroundColor: active
-                    ? "rgba(245, 184, 46, 0.12)"
-                    : palette.surfaceRaised,
-                  borderColor: active ? "#F5B82E" : palette.line,
-                },
-              ]}
-            >
-              <Ionicons
-                name={item.icon}
-                size={17}
-                color={active ? "#F5B82E" : palette.muted}
-              />
-              <Text
-                style={[
-                  styles.modeTitle,
-                  { color: active ? "#FFFFFF" : palette.text },
-                ]}
-              >
-                {item.label}
-              </Text>
-              <Text style={[styles.modeSub, { color: palette.muted }]} numberOfLines={2}>
-                {item.sub}
-              </Text>
-            </Pressable>
-          );
-        })}
+      <View style={styles.tiersHeader}>
+        <Text style={[styles.tiersTitle, { color: palette.text }]}>
+          Ticket tiers
+        </Text>
+        {startingPrice ? (
+          <Text style={styles.startingBadge}>
+            From RWF {startingPrice.toLocaleString()}
+          </Text>
+        ) : null}
       </View>
-
-      {ticketingMode === "in_app" ? (
-        <>
-          <View style={styles.tiersHeader}>
-            <Text style={[styles.tiersTitle, { color: palette.text }]}>
-              Ticket tiers
-            </Text>
-            {startingPrice ? (
-              <Text style={styles.startingBadge}>
-                From RWF {startingPrice.toLocaleString()}
-              </Text>
-            ) : null}
-          </View>
 
           {tiers.map((tier, idx) => {
             const expanded = Boolean(expandedTierIds[tier.id]);
@@ -297,9 +236,9 @@ export function TicketTierBuilder({
                         { backgroundColor: tier.color || "#F5B82E" },
                       ]}
                     />
-                    <Text style={styles.tierIndex}>
-                      CATEGORY {idx + 1}
-                      {!isAvailable ? " · PAUSED" : ""}
+                    <Text style={[styles.tierIndex, { color: palette.muted }]}>
+                      {tiers.length > 1 ? `Tier ${idx + 1}` : "Ticket tier"}
+                      {!isAvailable ? " · Paused" : ""}
                     </Text>
                   </View>
                   <View style={styles.tierTopActions}>
@@ -315,7 +254,7 @@ export function TicketTierBuilder({
                         color={palette.muted}
                       />
                       <Text style={[styles.advancedToggleText, { color: palette.muted }]}>
-                        {expanded ? "Less" : "Rules"}
+                        {expanded ? "Less" : "More"}
                       </Text>
                     </Pressable>
                     {tiers.length > 1 ? (
@@ -323,7 +262,7 @@ export function TicketTierBuilder({
                         onPress={() => removeTier(tier.id)}
                         hitSlop={8}
                         accessibilityRole="button"
-                        accessibilityLabel={`Remove ${tier.name || `category ${idx + 1}`}`}
+                        accessibilityLabel={`Remove ${tier.name || `tier ${idx + 1}`}`}
                       >
                         <Ionicons name="trash-outline" size={16} color="#F87171" />
                       </Pressable>
@@ -334,8 +273,8 @@ export function TicketTierBuilder({
                 <TextInput
                   value={tier.name}
                   onChangeText={(v) => updateTier(tier.id, { name: v })}
-                  placeholder="Category name (e.g. Early Bird, Regular, VIP, VVIP)"
-                  placeholderTextColor={palette.muted}
+                  placeholder="Tier name (e.g. Regular, VIP)"
+                  placeholderTextColor={palette.placeholder}
                   style={[styles.tierNameInput, { color: palette.text, borderColor: palette.line }]}
                 />
 
@@ -346,35 +285,35 @@ export function TicketTierBuilder({
                       value={tier.price}
                       onChangeText={(v) => updateTier(tier.id, { price: v })}
                       placeholder="10000"
-                      placeholderTextColor={palette.muted}
+                      placeholderTextColor={palette.placeholder}
                       keyboardType="number-pad"
                       style={[styles.tierNumInput, { color: palette.text }]}
                     />
                   </View>
 
                   <View style={[styles.tierInputBox, { borderColor: palette.line }]}>
-                    <Ionicons name="people-outline" size={14} color={palette.muted} />
+                    <Ionicons name="people-outline" size={14} color={palette.placeholder} />
                     <TextInput
                       value={tier.capacity}
                       onChangeText={(v) => updateTier(tier.id, { capacity: v })}
                       placeholder="Unlimited"
-                      placeholderTextColor={palette.muted}
+                      placeholderTextColor={palette.placeholder}
                       keyboardType="number-pad"
                       style={[styles.tierNumInput, { color: palette.text }]}
                     />
                   </View>
                 </View>
 
-                <TextInput
-                  value={tier.description}
-                  onChangeText={(v) => updateTier(tier.id, { description: v })}
-                  placeholder="Perks or note (optional, e.g. Includes welcome drink)"
-                  placeholderTextColor={palette.muted}
-                  style={[styles.tierDescInput, { color: palette.text, borderColor: palette.line }]}
-                />
-
                 {expanded ? (
                   <View style={[styles.advancedBox, { borderColor: palette.line }]}>
+                    <TextInput
+                      value={tier.description}
+                      onChangeText={(v) => updateTier(tier.id, { description: v })}
+                      placeholder="Perks or note (optional)"
+                      placeholderTextColor={palette.placeholder}
+                      style={[styles.tierDescInput, { color: palette.text, borderColor: palette.line }]}
+                    />
+
                     <View style={styles.tierNumberRow}>
                       <View style={[styles.tierInputBox, { borderColor: palette.line }]}>
                         <Text style={[styles.tierPrefix, { color: palette.muted }]}>MAX</Text>
@@ -382,7 +321,7 @@ export function TicketTierBuilder({
                           value={tier.perOrderMax ?? "10"}
                           onChangeText={(v) => updateTier(tier.id, { perOrderMax: v })}
                           placeholder="10"
-                          placeholderTextColor={palette.muted}
+                          placeholderTextColor={palette.placeholder}
                           keyboardType="number-pad"
                           style={[styles.tierNumInput, { color: palette.text }]}
                         />
@@ -409,14 +348,14 @@ export function TicketTierBuilder({
                         value={tier.salesStartAt ?? ""}
                         onChangeText={(v) => updateTier(tier.id, { salesStartAt: v })}
                         placeholder="Sales start (YYYY-MM-DD)"
-                        placeholderTextColor={palette.muted}
+                        placeholderTextColor={palette.placeholder}
                         style={[styles.tierDescInput, { flex: 1, color: palette.text, borderColor: palette.line }]}
                       />
                       <TextInput
                         value={tier.salesEndAt ?? ""}
                         onChangeText={(v) => updateTier(tier.id, { salesEndAt: v })}
                         placeholder="Sales end (YYYY-MM-DD)"
-                        placeholderTextColor={palette.muted}
+                        placeholderTextColor={palette.placeholder}
                         style={[styles.tierDescInput, { flex: 1, color: palette.text, borderColor: palette.line }]}
                       />
                     </View>
@@ -467,61 +406,10 @@ export function TicketTierBuilder({
             >
               <Ionicons name="add-circle-outline" size={14} color="#F5B82E" />
               <Text style={[styles.presetText, { color: "#F5B82E" }]}>
-                Custom category
+                Custom
               </Text>
             </Pressable>
           </ScrollView>
-        </>
-      ) : (
-        <View style={styles.stack}>
-          <View style={styles.extField}>
-            <Text style={[styles.extLabel, { color: palette.text }]}>
-              Ticket price (RWF) <Text style={{ color: palette.muted, fontFamily: "Inter_400Regular" }}>(Optional)</Text>
-            </Text>
-            <View
-              style={[
-                styles.extInputWrap,
-                { backgroundColor: palette.surfaceRaised, borderColor: palette.line },
-              ]}
-            >
-              <Text style={[styles.tierPrefix, { color: palette.muted }]}>RWF</Text>
-              <TextInput
-                style={[styles.extInput, { color: palette.text }]}
-                placeholder="e.g. 5000"
-                placeholderTextColor={palette.muted}
-                value={legacyPrice}
-                onChangeText={onChangeLegacyPrice}
-                keyboardType="number-pad"
-              />
-            </View>
-          </View>
-
-          <View style={styles.extField}>
-            <Text style={[styles.extLabel, { color: palette.text }]}>
-              Ticket purchase link <Text style={{ color: "#F5B82E" }}>*</Text>
-            </Text>
-            <View
-              style={[
-                styles.extInputWrap,
-                { backgroundColor: palette.surfaceRaised, borderColor: palette.line },
-              ]}
-            >
-              <Ionicons name="globe-outline" size={17} color={palette.muted} />
-              <TextInput
-                style={[styles.extInput, { color: palette.text }]}
-                placeholder="https://tickets.example.com/your-event"
-                placeholderTextColor={palette.muted}
-                value={websiteUrl}
-                onChangeText={onChangeWebsiteUrl}
-                keyboardType="url"
-                autoCapitalize="none"
-                autoCorrect={false}
-                accessibilityLabel="Ticket purchase link"
-              />
-            </View>
-          </View>
-        </View>
-      )}
     </View>
   );
 }
@@ -688,6 +576,13 @@ const styles = StyleSheet.create({
   presetText: {
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
+  },
+  toggleRowOpen: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    paddingVertical: 6,
   },
   toggleRow: {
     flexDirection: "row",

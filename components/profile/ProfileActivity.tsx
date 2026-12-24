@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import {
@@ -14,6 +14,8 @@ import { getEventImage } from "@/constants/eventImages";
 import type { Event } from "@/constants/events";
 import type { Booking } from "@/context/BookingsContext";
 import { useColors } from "@/hooks/useColors";
+import type { Organisation } from "@/services/organiserService";
+import { shareEventisAppLink } from "@/utils/inviteShare";
 
 const STATUS_COLOR = {
   confirmed: "success",
@@ -89,11 +91,39 @@ function SavedEventPosterCard({
   variant?: "rail" | "grid";
   onPress: () => void;
 }) {
+  if (variant === "grid") {
+    return (
+      <View style={styles.posterGridCell}>
+        <Pressable
+          onPress={onPress}
+          style={({ pressed }) => [styles.posterGridCard, { opacity: pressed ? 0.82 : 1 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`${event.title}, ${formatShortDate(event.date)}`}
+        >
+          <Image source={getEventImage(event.image)} style={styles.posterImg} resizeMode="cover" />
+          <LinearGradient
+            colors={["rgba(8, 8, 10, 0)", "rgba(8, 8, 10, 0.32)", "rgba(8, 8, 10, 0.92)"]}
+            locations={[0.25, 0.62, 1]}
+            style={styles.posterScrim}
+          />
+          <View style={styles.gridBottom}>
+            <Text style={styles.gridTitle} numberOfLines={2}>
+              {event.title}
+            </Text>
+            <Text style={styles.gridDate} numberOfLines={1}>
+              {formatShortDate(event.date)}
+            </Text>
+          </View>
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [
-        variant === "rail" ? styles.posterRailCard : styles.posterGridCard,
+        styles.posterRailCard,
         { opacity: pressed ? 0.86 : 1 },
       ]}
       accessibilityRole="button"
@@ -134,7 +164,7 @@ function SavedEventPosterCard({
   );
 }
 
-/** Visual 2-column grid of saved events for the Profile Saved tab. */
+/** Visual 4-column compact poster grid of saved events for the Profile Saved tab. */
 export function SavedEventsTab({ events }: { events: Event[] }) {
   const router = useRouter();
 
@@ -175,21 +205,37 @@ interface CustomerOverviewProps {
   savedEvents: Event[];
   upcomingTickets: Booking[];
   awaitingReviewCount?: number;
+  isOrganiser?: boolean;
+  organisation?: Organisation;
+  discoverySummary?: string;
+  showDiscovery?: boolean;
   onOpenSavedTab: () => void;
   onOpenOrganiser: () => void;
   onOpenReviews?: () => void;
 }
 
-/** Customer overview: visual saved events showcase + organiser spotlight, free of empty ticket clutter. */
+/** Personal overview: saved events showcase, upcoming passes, workspace shortcut & quick actions. */
 export function CustomerOverview({
   savedEvents,
   upcomingTickets,
   awaitingReviewCount = 0,
+  isOrganiser = false,
+  organisation,
+  discoverySummary,
+  showDiscovery = false,
   onOpenSavedTab,
   onOpenOrganiser,
   onOpenReviews,
 }: CustomerOverviewProps) {
   const router = useRouter();
+  const [orgLogoFailed, setOrgLogoFailed] = useState(false);
+
+  useEffect(() => {
+    setOrgLogoFailed(false);
+  }, [organisation?.logoUrl]);
+
+  const orgName = organisation?.name?.trim() || "Organiser workspace";
+  const showOrgLogo = Boolean(organisation?.logoUrl && !orgLogoFailed);
 
   return (
     <>
@@ -199,20 +245,16 @@ export function CustomerOverview({
         onAction={savedEvents.length ? onOpenSavedTab : undefined}
       >
         {savedEvents.length ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.posterRail}
-          >
+          <View style={styles.posterGrid}>
             {savedEvents.slice(0, 8).map((event) => (
               <SavedEventPosterCard
                 key={event.id}
                 event={event}
-                variant="rail"
+                variant="grid"
                 onPress={() => router.push({ pathname: "/event/[id]", params: { id: event.id } } as any)}
               />
             ))}
-          </ScrollView>
+          </View>
         ) : (
           <SectionState
             kind="empty"
@@ -239,31 +281,67 @@ export function CustomerOverview({
         </ProfileSection>
       ) : null}
 
-      {/* Organiser Spotlight Card */}
-      <Pressable
-        onPress={onOpenOrganiser}
-        style={({ pressed }) => [styles.organiserSpotlight, { opacity: pressed ? 0.88 : 1 }]}
-        accessibilityRole="button"
-        accessibilityLabel="Become an organiser on Eventis"
-      >
-        <LinearGradient
-          colors={["rgba(245, 184, 46, 0.16)", "rgba(21, 21, 25, 0.96)"]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.organiserSpotlightInner}
+      {isOrganiser ? (
+        <ProfileSection title="Organiser">
+          <ProfileCard>
+            <Pressable
+              onPress={onOpenOrganiser}
+              style={({ pressed }) => [styles.workspaceRow, { opacity: pressed ? 0.72 : 1 }]}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${orgName}`}
+            >
+              <View style={styles.workspaceAvatar}>
+                {showOrgLogo ? (
+                  <Image
+                    source={{ uri: organisation!.logoUrl! }}
+                    style={styles.workspaceAvatarImg}
+                    resizeMode="cover"
+                    onError={() => setOrgLogoFailed(true)}
+                  />
+                ) : (
+                  <Text style={styles.workspaceAvatarLetter}>
+                    {(orgName.charAt(0) || "O").toUpperCase()}
+                  </Text>
+                )}
+              </View>
+              <View style={styles.workspaceCopy}>
+                <Text style={styles.workspaceTitle} numberOfLines={1}>
+                  {orgName}
+                </Text>
+                <Text style={styles.workspaceSub} numberOfLines={1}>
+                  Events, tickets and organisation
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color="rgba(255, 255, 255, 0.36)" />
+            </Pressable>
+          </ProfileCard>
+        </ProfileSection>
+      ) : (
+        <Pressable
+          onPress={onOpenOrganiser}
+          style={({ pressed }) => [styles.organiserSpotlight, { opacity: pressed ? 0.88 : 1 }]}
+          accessibilityRole="button"
+          accessibilityLabel="Become an organiser on Eventis"
         >
-          <Ionicons name="megaphone-outline" size={22} color="#F5B82E" />
-          <View style={styles.spotlightCopy}>
-            <Text style={styles.spotlightTitle}>Host on Eventis</Text>
-            <Text style={styles.spotlightSub}>
-              Post events, share stories, and connect with attendees in your city.
-            </Text>
-          </View>
-          <View style={styles.spotlightCta}>
-            <Text style={styles.spotlightCtaText}>Start</Text>
-          </View>
-        </LinearGradient>
-      </Pressable>
+          <LinearGradient
+            colors={["rgba(245, 184, 46, 0.16)", "rgba(21, 21, 25, 0.96)"]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.organiserSpotlightInner}
+          >
+            <Ionicons name="megaphone-outline" size={22} color="#F5B82E" />
+            <View style={styles.spotlightCopy}>
+              <Text style={styles.spotlightTitle}>Host on Eventis</Text>
+              <Text style={styles.spotlightSub}>
+                Post events, share stories, and connect with attendees in your city.
+              </Text>
+            </View>
+            <View style={styles.spotlightCta}>
+              <Text style={styles.spotlightCtaText}>Start</Text>
+            </View>
+          </LinearGradient>
+        </Pressable>
+      )}
 
       {awaitingReviewCount > 0 && onOpenReviews ? (
         <ProfileCard>
@@ -275,6 +353,37 @@ export function CustomerOverview({
           />
         </ProfileCard>
       ) : null}
+
+      <ProfileSection title="More">
+        <ProfileCard>
+          {showDiscovery ? (
+            <ProfileNavRow
+              icon="compass-outline"
+              label="Categories & location"
+              sublabel={discoverySummary || "Personalise your event feed"}
+              onPress={() => router.push("/preferences" as any)}
+            />
+          ) : null}
+          <ProfileNavRow
+            icon="scan-outline"
+            label="Door scanner"
+            sublabel="Join an event gate with a staff code or QR"
+            onPress={() => router.push("/scanner" as any)}
+          />
+          <ProfileNavRow
+            icon="share-social-outline"
+            label="Invite friends"
+            sublabel="Share Eventis with friends"
+            onPress={() => void shareEventisAppLink()}
+          />
+          <ProfileNavRow
+            icon="help-circle-outline"
+            label="Help center"
+            sublabel="Answers and support"
+            onPress={() => router.push("/help" as any)}
+          />
+        </ProfileCard>
+      </ProfileSection>
     </>
   );
 }
@@ -302,19 +411,36 @@ const styles = StyleSheet.create({
   posterGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 12,
+    marginHorizontal: -3,
+  },
+  posterGridCell: {
+    width: "25%",
+    padding: 3,
   },
   posterGridCard: {
-    width: "48%",
-    flexGrow: 1,
-    aspectRatio: 0.78,
-    borderRadius: 20,
+    width: "100%",
+    aspectRatio: 0.74,
+    borderRadius: 10,
     overflow: "hidden",
     backgroundColor: "#151519",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.09)",
-    justifyContent: "space-between",
-    padding: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.1)",
+    justifyContent: "flex-end",
+    padding: 6,
+  },
+  gridBottom: {
+    gap: 1.5,
+  },
+  gridTitle: {
+    color: "#FFFFFF",
+    fontSize: 10.5,
+    lineHeight: 13,
+    fontFamily: "Inter_700Bold",
+  },
+  gridDate: {
+    color: "#F5B82E",
+    fontSize: 9.5,
+    fontFamily: "Inter_600SemiBold",
   },
   posterImg: {
     position: "absolute",
@@ -424,5 +550,48 @@ const styles = StyleSheet.create({
     color: "#141108",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
+  },
+  workspaceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 12,
+  },
+  workspaceAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.3)",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    flexShrink: 0,
+  },
+  workspaceAvatarImg: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+  },
+  workspaceAvatarLetter: {
+    color: "#F5B82E",
+    fontSize: 16,
+    fontFamily: "Inter_700Bold",
+  },
+  workspaceCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  workspaceTitle: {
+    color: "#FFFFFF",
+    fontSize: 14.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  workspaceSub: {
+    color: "rgba(255, 255, 255, 0.5)",
+    fontSize: 12.5,
+    fontFamily: "Inter_400Regular",
   },
 });

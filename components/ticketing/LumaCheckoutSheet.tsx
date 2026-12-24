@@ -53,6 +53,17 @@ import {
 type SheetStep = "select" | "checkout" | "awaiting_payment" | "confirmed";
 type PaidMethod = "mtn_momo" | "airtel_money";
 
+const BOILERPLATE_TIER_DESCS = new Set([
+  "standard event access & digital qr pass",
+  "standard entry to the event",
+  "free spot reservation with digital qr pass",
+]);
+
+function isCustomTierDesc(desc?: string): boolean {
+  const cleaned = desc?.trim().toLowerCase() ?? "";
+  return cleaned.length > 0 && !BOILERPLATE_TIER_DESCS.has(cleaned);
+}
+
 interface CheckoutCartLine {
   id: string;
   kind: "venue" | "ga";
@@ -229,6 +240,14 @@ export function LumaCheckoutSheet({
     onClose();
   };
 
+  const isDirectFreeRsvp = useMemo(() => {
+    if (venueAvailable || config.tiers.length > 1) return false;
+    const onlyTier = config.tiers[0];
+    if (!onlyTier || onlyTier.price > 0) return false;
+    const rem = remainingSpots(onlyTier);
+    return rem === null || rem > 0;
+  }, [venueAvailable, config.tiers]);
+
   // Reset state ONLY when the sheet transitions closed -> open so live config
   // refreshes after booking never wipe the confirmed QR pass step.
   useEffect(() => {
@@ -261,7 +280,7 @@ export function LumaCheckoutSheet({
         ? Math.max(1, firstOpenTable.minOccupancy ?? 1)
         : 1;
     setQuantity(minInitQty);
-    setStep("select");
+    setStep(isDirectFreeRsvp ? "checkout" : "select");
     setGuestNames([user?.username ?? ""]);
     setAttendeeEmail(user?.email ?? "");
     const cleanPhone = (user?.phone ?? "").replace(/^\+250/, "0");
@@ -277,7 +296,7 @@ export function LumaCheckoutSheet({
     setIssuedBookings([]);
     setActivePassIndex(0);
     setCopied(false);
-  }, [visible, config.tiers, user?.username, user?.email, user?.phone]);
+  }, [visible, config.tiers, isDirectFreeRsvp, user?.username, user?.email, user?.phone]);
 
   // Countdown timer for active 10-minute table hold
   useEffect(() => {
@@ -915,7 +934,7 @@ export function LumaCheckoutSheet({
 
           {/* Top Bar */}
           <View style={styles.header}>
-            {step === "checkout" ? (
+            {step === "checkout" && !isDirectFreeRsvp ? (
               <Pressable
                 onPress={() => {
                   hapticTick();
@@ -938,15 +957,15 @@ export function LumaCheckoutSheet({
               <Text style={styles.headerTitle} numberOfLines={1}>
                 {step === "select"
                   ? event.isPaid
-                    ? "Buy Tickets"
+                    ? "Tickets"
                     : "Register"
                   : step === "checkout"
                     ? isPaidOrder
                       ? "Checkout"
-                      : "Your Details"
+                      : "Register"
                     : step === "awaiting_payment"
-                      ? "Approve Payment"
-                      : "You're In"}
+                      ? "Payment"
+                      : "Ticket Ready"}
               </Text>
               <Text style={styles.headerSubtitle} numberOfLines={1}>
                 {event.title}
@@ -1254,18 +1273,18 @@ export function LumaCheckoutSheet({
                               {tier.name}
                             </Text>
                           </View>
-                          {tier.description ? (
+                          {isCustomTierDesc(tier.description) ? (
                             <Text style={styles.tierDesc} numberOfLines={2}>
                               {tier.description}
                             </Text>
                           ) : null}
-                          <Text style={styles.tierMeta}>
-                            {soldOut
-                              ? "Sold out"
-                              : rem !== null
-                                ? `${rem} ${rem === 1 ? "spot" : "spots"} remaining`
-                                : "Available"}
-                          </Text>
+                          {soldOut || rem !== null ? (
+                            <Text style={styles.tierMeta}>
+                              {soldOut
+                                ? "Sold out"
+                                : `${rem} ${rem === 1 ? "spot" : "spots"} left`}
+                            </Text>
+                          ) : null}
                         </View>
 
                         <View style={styles.tierRight}>
@@ -1288,56 +1307,47 @@ export function LumaCheckoutSheet({
                   })
                 )}
 
-                {/* Quantity stepper (Paid events & tables — Free RSVP is 1 pass per individual) */}
-                {maxQty > 0 ? (
-                  isPaidTier ? (
-                    <View style={styles.qtyBar}>
-                      <View style={{ flex: 1, paddingRight: 10 }}>
-                        <Text style={styles.qtyTitle}>
-                          {isWholeTableOrder ? "Guests at this table" : "Tickets"}
-                        </Text>
-                        <Text style={styles.qtySub}>
-                          {isWholeTableOrder
-                            ? `Up to ${maxQty} named passes included in table price`
-                            : "Book for yourself or others · name each guest next"}
-                        </Text>
-                      </View>
-                      <View style={styles.stepper}>
-                        <Pressable
-                          onPress={() => adjustQty(-1)}
-                          disabled={quantity <= minQty}
-                          style={[
-                            styles.stepperBtn,
-                            quantity <= minQty && styles.stepperBtnDisabled,
-                          ]}
-                          accessibilityRole="button"
-                          accessibilityLabel="Decrease quantity"
-                        >
-                          <Ionicons name="remove" size={18} color="#FFFFFF" />
-                        </Pressable>
-                        <Text style={styles.stepperValue}>{quantity}</Text>
-                        <Pressable
-                          onPress={() => adjustQty(1)}
-                          disabled={quantity >= maxQty}
-                          style={[
-                            styles.stepperBtn,
-                            quantity >= maxQty && styles.stepperBtnDisabled,
-                          ]}
-                          accessibilityRole="button"
-                          accessibilityLabel="Increase quantity"
-                        >
-                          <Ionicons name="add" size={18} color="#FFFFFF" />
-                        </Pressable>
-                      </View>
-                    </View>
-                  ) : (
-                    <View style={styles.individualNoteRow}>
-                      <Ionicons name="person-outline" size={14} color="#F5B82E" />
-                      <Text style={styles.individualNoteText}>
-                        Individual RSVP · 1 personal pass per attendee
+                {/* Quantity stepper (Paid events & tables) */}
+                {maxQty > 0 && isPaidTier ? (
+                  <View style={styles.qtyBar}>
+                    <View style={{ flex: 1, paddingRight: 10 }}>
+                      <Text style={styles.qtyTitle}>
+                        {isWholeTableOrder ? "Guests" : "Tickets"}
                       </Text>
+                      {isWholeTableOrder ? (
+                        <Text style={styles.qtySub}>
+                          Up to {maxQty} guests included
+                        </Text>
+                      ) : null}
                     </View>
-                  )
+                    <View style={styles.stepper}>
+                      <Pressable
+                        onPress={() => adjustQty(-1)}
+                        disabled={quantity <= minQty}
+                        style={[
+                          styles.stepperBtn,
+                          quantity <= minQty && styles.stepperBtnDisabled,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Decrease quantity"
+                      >
+                        <Ionicons name="remove" size={18} color="#FFFFFF" />
+                      </Pressable>
+                      <Text style={styles.stepperValue}>{quantity}</Text>
+                      <Pressable
+                        onPress={() => adjustQty(1)}
+                        disabled={quantity >= maxQty}
+                        style={[
+                          styles.stepperBtn,
+                          quantity >= maxQty && styles.stepperBtnDisabled,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Increase quantity"
+                      >
+                        <Ionicons name="add" size={18} color="#FFFFFF" />
+                      </Pressable>
+                    </View>
+                  </View>
                 ) : null}
 
                 {/* Multi-Table / Mixed GA Order Cart Builder */}
@@ -1409,53 +1419,67 @@ export function LumaCheckoutSheet({
                   </View>
                 ) : null}
 
-                {/* Selected Order Summary Pill */}
-                <View style={styles.orderSummaryRow}>
-                  <View style={styles.orderSummaryLeft}>
-                    <Text style={styles.orderSummaryTitle}>
-                      {cartLines.length > 0
-                        ? `${cartLines.length} selections · ${totalGuestSlots} ${totalGuestSlots === 1 ? "pass" : "passes"}`
-                        : isWholeTableOrder
-                          ? `${activeSelectionName} · ${quantity} ${quantity === 1 ? "guest" : "guests"}`
-                          : `${quantity} × ${activeSelectionName}`}
-                    </Text>
-                    <Text style={styles.orderSummarySub}>
-                      Instant scannable QR pass on completion
+                {/* Compact Event Details (direct free RSVP) or Order Summary (paid / multi-tier) */}
+                {isDirectFreeRsvp ? (
+                  <View style={styles.freeEventSummary}>
+                    <View style={styles.freeEventMetaRow}>
+                      <Ionicons name="calendar-outline" size={15} color="#F5B82E" />
+                      <Text style={styles.freeEventMetaText} numberOfLines={1}>
+                        {event.date} · {event.time}
+                      </Text>
+                    </View>
+                    <View style={styles.freeEventMetaRow}>
+                      <Ionicons name="location-outline" size={15} color="#F5B82E" />
+                      <Text style={styles.freeEventMetaText} numberOfLines={1}>
+                        {formatEventLocation(event)}
+                      </Text>
+                    </View>
+                    {spotsLeft !== null ? (
+                      <Text style={styles.freeSpotsMeta}>
+                        {spotsLeft} {spotsLeft === 1 ? "spot" : "spots"} left
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : (
+                  <View style={styles.orderSummaryRow}>
+                    <View style={styles.orderSummaryLeft}>
+                      <Text style={styles.orderSummaryTitle}>
+                        {cartLines.length > 0
+                          ? `${cartLines.length} selections · ${totalGuestSlots} ${totalGuestSlots === 1 ? "ticket" : "tickets"}`
+                          : isWholeTableOrder
+                            ? `${activeSelectionName} · ${quantity} ${quantity === 1 ? "guest" : "guests"}`
+                            : `${quantity} × ${activeSelectionName}`}
+                      </Text>
+                    </View>
+                    <Text style={styles.orderSummaryAmount}>
+                      {isPaidOrder ? `${currency} ${totalPrice.toLocaleString()}` : "Free"}
                     </Text>
                   </View>
-                  <Text style={styles.orderSummaryAmount}>
-                    {isPaidOrder ? `${currency} ${totalPrice.toLocaleString()}` : "Free"}
-                  </Text>
-                </View>
+                )}
 
-                {/* Attendee Names (one per ticket) + Single Delivery Email */}
+                {/* Attendee Name(s) + Email */}
                 <View style={styles.groupBlock}>
-                  <Text style={styles.groupEyebrow}>
-                    {quantity === 1
-                      ? "ATTENDEE NAME"
-                      : `ATTENDEE NAMES (${quantity} INDIVIDUAL PASSES)`}
+                  <Text style={styles.fieldLabel}>
+                    {quantity === 1 ? "Full name" : `Guest names (${quantity})`}
                   </Text>
                   {guestNames.slice(0, quantity).map((nameValue, idx) => (
                     <View key={`guest-${idx}`} style={styles.guestInputWrap}>
                       {quantity > 1 ? (
                         <Text style={styles.guestInputLabel}>
                           Ticket {idx + 1}
-                          {idx === 0 ? " · Full name (yours or guest's)" : " · Guest full name"}
                         </Text>
                       ) : null}
                       <View style={styles.inputRow}>
-                        <Ionicons name="person-outline" size={16} color="rgba(255,255,255,0.5)" />
+                        <Ionicons name="person-outline" size={16} color="rgba(255,255,255,0.48)" />
                         <TextInput
                           value={nameValue}
                           onChangeText={(v) => updateGuestName(idx, v)}
                           placeholder={
                             quantity === 1
-                              ? isPaidOrder
-                                ? "Full name (yours or who you're booking for)"
-                                : "Your full name"
+                              ? "Your full name"
                               : `Guest ${idx + 1} full name`
                           }
-                          placeholderTextColor="rgba(255,255,255,0.38)"
+                          placeholderTextColor="rgba(255,255,255,0.36)"
                           style={styles.input}
                           autoCapitalize="words"
                         />
@@ -1463,44 +1487,27 @@ export function LumaCheckoutSheet({
                     </View>
                   ))}
 
-                  <Text style={[styles.groupEyebrow, { marginTop: 4 }]}>
-                    {quantity > 1 ? "DELIVERY EMAIL (ALL TICKETS)" : "EMAIL"}
+                  <Text style={[styles.fieldLabel, { marginTop: 4 }]}>
+                    Email
                   </Text>
                   <View style={styles.inputRow}>
-                    <Ionicons name="mail-outline" size={16} color="rgba(255,255,255,0.5)" />
+                    <Ionicons name="mail-outline" size={16} color="rgba(255,255,255,0.48)" />
                     <TextInput
                       value={attendeeEmail}
                       onChangeText={setAttendeeEmail}
-                      placeholder={
-                        quantity > 1
-                          ? "One email where all tickets will be sent"
-                          : "Email for pass & event updates (optional)"
-                      }
-                      placeholderTextColor="rgba(255,255,255,0.38)"
+                      placeholder="Email for ticket delivery (optional)"
+                      placeholderTextColor="rgba(255,255,255,0.36)"
                       style={styles.input}
                       keyboardType="email-address"
                       autoCapitalize="none"
                     />
                   </View>
-                  {!isPaidOrder ? (
-                    <View style={styles.inputRow}>
-                      <Ionicons name="call-outline" size={16} color="rgba(255,255,255,0.5)" />
-                      <TextInput
-                        value={attendeePhone}
-                        onChangeText={setAttendeePhone}
-                        placeholder="Phone number (optional)"
-                        placeholderTextColor="rgba(255,255,255,0.38)"
-                        style={styles.input}
-                        keyboardType="phone-pad"
-                      />
-                    </View>
-                  ) : null}
                 </View>
 
                 {/* Payment Method (Paid Orders Only) */}
                 {isPaidOrder ? (
                   <View style={styles.groupBlock}>
-                    <Text style={styles.groupEyebrow}>PAYMENT METHOD</Text>
+                    <Text style={styles.fieldLabel}>Payment</Text>
                     <View style={styles.methodGrid}>
                       {PAID_METHODS.map((m) => {
                         const active = paymentMethod === m.id;
@@ -1549,7 +1556,7 @@ export function LumaCheckoutSheet({
                               ? "0788 123 456"
                               : "0732 123 456"
                           }
-                          placeholderTextColor="rgba(255,255,255,0.38)"
+                          placeholderTextColor="rgba(255,255,255,0.36)"
                           style={styles.input}
                           keyboardType="phone-pad"
                           maxLength={14}
@@ -1557,33 +1564,9 @@ export function LumaCheckoutSheet({
                       </View>
                       <Text style={styles.payHint}>
                         {paymentMethod === "mtn_momo"
-                          ? "You'll receive an MTN MoMo prompt on your phone to confirm payment."
-                          : "You'll receive an Airtel Money prompt on your phone to confirm payment."}
+                          ? "An MTN MoMo prompt will be sent to this number."
+                          : "An Airtel Money prompt will be sent to this number."}
                       </Text>
-                    </View>
-
-                    {/* Clean Breakdown */}
-                    <View style={styles.breakdown}>
-                      <View style={styles.breakdownRow}>
-                        <Text style={styles.breakdownLabel}>
-                          {isWholeTableOrder
-                            ? `${activeSelectionName} (whole table)`
-                            : `${quantity} × ${activeSelectionName}`}
-                        </Text>
-                        <Text style={styles.breakdownVal}>
-                          {currency} {totalPrice.toLocaleString()}
-                        </Text>
-                      </View>
-                      <View style={styles.breakdownRow}>
-                        <Text style={styles.breakdownLabel}>Service fee</Text>
-                        <Text style={styles.breakdownVal}>Free</Text>
-                      </View>
-                      <View style={[styles.breakdownRow, styles.breakdownTotalRow]}>
-                        <Text style={styles.breakdownTotalLabel}>Total</Text>
-                        <Text style={styles.breakdownTotalVal}>
-                          {currency} {totalPrice.toLocaleString()}
-                        </Text>
-                      </View>
                     </View>
                   </View>
                 ) : null}
@@ -1733,49 +1716,56 @@ export function LumaCheckoutSheet({
                   {holdingBusy ? (
                     <ActivityIndicator size="small" color="#141108" />
                   ) : (
-                    <>
-                      <Text style={styles.primaryBtnText}>
-                        {maxQty <= 0
-                          ? "Sold Out"
-                          : isPaidOrder
-                            ? "Continue"
-                            : "Continue · Free"}
-                      </Text>
-                      {maxQty > 0 ? (
-                        <Ionicons name="arrow-forward" size={16} color="#141108" />
-                      ) : null}
-                    </>
+                    <Text style={styles.primaryBtnText}>
+                      {maxQty <= 0 ? "Unavailable" : "Continue"}
+                    </Text>
                   )}
                 </Pressable>
               </View>
             ) : step === "checkout" ? (
-              <Pressable
-                onPress={() => void completeOrder()}
-                disabled={busy}
-                style={({ pressed }) => [
-                  styles.primaryBtnFull,
-                  busy && { opacity: 0.72 },
-                  pressed && !busy && { opacity: 0.88, transform: [{ scale: 0.985 }] },
-                ]}
-                accessibilityRole="button"
-              >
-                {busy ? (
-                  <ActivityIndicator size="small" color="#141108" />
-                ) : (
-                  <>
-                    <Ionicons
-                      name={isPaidOrder ? "lock-closed" : "ticket"}
-                      size={16}
-                      color="#141108"
-                    />
-                    <Text style={styles.primaryBtnText}>
-                      {isPaidOrder
-                        ? `Pay ${currency} ${totalPrice.toLocaleString()}`
-                        : "Complete Registration"}
+              isPaidOrder ? (
+                <View style={styles.footerRow}>
+                  <View style={styles.footerPriceCol}>
+                    <Text style={styles.footerCaption}>Total</Text>
+                    <Text style={styles.footerPrice}>
+                      {currency} {totalPrice.toLocaleString()}
                     </Text>
-                  </>
-                )}
-              </Pressable>
+                  </View>
+                  <Pressable
+                    onPress={() => void completeOrder()}
+                    disabled={busy}
+                    style={({ pressed }) => [
+                      styles.primaryBtn,
+                      busy && { opacity: 0.72 },
+                      pressed && !busy && { opacity: 0.88, transform: [{ scale: 0.985 }] },
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    {busy ? (
+                      <ActivityIndicator size="small" color="#141108" />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>Pay</Text>
+                    )}
+                  </Pressable>
+                </View>
+              ) : (
+                <Pressable
+                  onPress={() => void completeOrder()}
+                  disabled={busy}
+                  style={({ pressed }) => [
+                    styles.primaryBtnFull,
+                    busy && { opacity: 0.72 },
+                    pressed && !busy && { opacity: 0.88, transform: [{ scale: 0.985 }] },
+                  ]}
+                  accessibilityRole="button"
+                >
+                  {busy ? (
+                    <ActivityIndicator size="small" color="#141108" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>Confirm</Text>
+                  )}
+                </Pressable>
+              )
             ) : step === "awaiting_payment" ? (
               <View style={styles.confirmedActions}>
                 <Pressable
@@ -1791,10 +1781,7 @@ export function LumaCheckoutSheet({
                   {checkingPayment ? (
                     <ActivityIndicator size="small" color="#141108" />
                   ) : (
-                    <>
-                      <Ionicons name="refresh" size={16} color="#141108" />
-                      <Text style={styles.primaryBtnText}>I've Approved · Check Now</Text>
-                    </>
+                    <Text style={styles.primaryBtnText}>Verify</Text>
                   )}
                 </Pressable>
                 <Pressable
@@ -1806,7 +1793,7 @@ export function LumaCheckoutSheet({
                   style={styles.secondaryGhostBtn}
                   accessibilityRole="button"
                 >
-                  <Text style={styles.secondaryGhostText}>Change number or retry</Text>
+                  <Text style={styles.secondaryGhostText}>Retry</Text>
                 </Pressable>
               </View>
             ) : issuedBooking ? (
@@ -1824,7 +1811,7 @@ export function LumaCheckoutSheet({
                   accessibilityRole="button"
                 >
                   <Ionicons name="qr-code-outline" size={17} color="#141108" />
-                  <Text style={styles.primaryBtnText}>Open Digital Pass</Text>
+                  <Text style={styles.primaryBtnText}>Pass</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => void handleDownloadIssuedPdf()}
@@ -1836,7 +1823,7 @@ export function LumaCheckoutSheet({
                     <ActivityIndicator size="small" color="#F5B82E" />
                   ) : (
                     <Text style={[styles.secondaryGhostText, { color: "#F5B82E" }]}>
-                      Download PDF Ticket
+                      Download
                     </Text>
                   )}
                 </Pressable>
@@ -2355,23 +2342,45 @@ const styles = StyleSheet.create({
   passTabTextActive: {
     color: "#F5B82E",
   },
-  groupBlock: { gap: 9 },
-  groupEyebrow: {
-    color: "rgba(255, 255, 255, 0.52)",
-    fontSize: 11,
-    letterSpacing: 1,
-    fontFamily: "Inter_700Bold",
+  freeEventSummary: {
+    gap: 7,
+    paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255, 255, 255, 0.10)",
+  },
+  freeEventMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  freeEventMetaText: {
+    flex: 1,
+    color: "rgba(255, 255, 255, 0.82)",
+    fontSize: 13.5,
+    fontFamily: "Inter_500Medium",
+  },
+  freeSpotsMeta: {
+    color: "rgba(255, 255, 255, 0.50)",
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    marginTop: 2,
+  },
+  groupBlock: { gap: 10 },
+  fieldLabel: {
+    color: "rgba(255, 255, 255, 0.72)",
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
   },
   inputRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    height: 46,
-    paddingHorizontal: 13,
+    height: 48,
+    paddingHorizontal: 14,
     borderRadius: 14,
     backgroundColor: "rgba(255, 255, 255, 0.06)",
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.11)",
+    borderColor: "rgba(255, 255, 255, 0.12)",
   },
   input: {
     flex: 1,
@@ -2567,8 +2576,8 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     flex: 1,
-    height: 48,
-    borderRadius: 999,
+    height: 52,
+    borderRadius: 26,
     backgroundColor: "#F5B82E",
     flexDirection: "row",
     alignItems: "center",
@@ -2578,8 +2587,8 @@ const styles = StyleSheet.create({
   },
   primaryBtnFull: {
     width: "100%",
-    height: 50,
-    borderRadius: 999,
+    height: 52,
+    borderRadius: 26,
     backgroundColor: "#F5B82E",
     flexDirection: "row",
     alignItems: "center",

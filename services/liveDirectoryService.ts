@@ -107,7 +107,7 @@ async function request<T>(
 ): Promise<T> {
   const sessionToken = await getToken();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
+  const timer = setTimeout(() => controller.abort(), 15000);
   try {
     const response = await fetch(`${LIVE_API_BASE}/api/v1/live${path}`, {
       method,
@@ -118,17 +118,42 @@ async function request<T>(
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    const data = await response.json();
+    const rawText = await response.text().catch(() => "");
+    let data: Record<string, any> = {};
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText) as Record<string, any>;
+      } catch {
+        data = {};
+      }
+    }
     if (!response.ok) {
-      const rawMessage = Array.isArray(data.message)
-        ? data.message.filter((item: unknown) => typeof item === "string").join(", ")
-        : typeof data.message === "string"
-          ? data.message
+      const fieldBag = data.fields ?? data.error?.fields ?? data.error?.details;
+      const firstFieldMessage =
+        fieldBag && typeof fieldBag === "object"
+          ? Object.values(fieldBag)
+              .flat()
+              .find((item): item is string => typeof item === "string" && item.trim().length > 0)
           : undefined;
+      const rawMessage =
+        firstFieldMessage ||
+        (Array.isArray(data.message)
+          ? data.message.filter((item: unknown) => typeof item === "string").join(", ")
+          : typeof data.message === "string"
+            ? data.message
+            : typeof data.error?.message === "string"
+              ? data.error.message
+              : undefined);
+      const code =
+        typeof data.code === "string"
+          ? data.code
+          : typeof data.error?.code === "string"
+            ? data.error.code
+            : undefined;
       throw new ApiError(
         response.status,
-        rawMessage || "Live is unavailable. Try again.",
-        typeof data.code === "string" ? data.code : undefined,
+        rawMessage || `Live request failed (${response.status}). Please try again.`,
+        code,
       );
     }
     return data as T;

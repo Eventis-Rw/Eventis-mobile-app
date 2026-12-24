@@ -309,8 +309,7 @@ export function parseHostSnapshot(
       .rooms[0];
     if (
       parsed.id !== session.code ||
-      parsed.host.id !== session.hostId ||
-      parsed.guests.length > 4
+      parsed.host.id !== session.hostId
     )
       return null;
     return parsed;

@@ -1,5 +1,5 @@
 import { useRequireAccount } from "@/context/AccountPromptContext";
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "@/utils/haptics";
@@ -147,7 +147,7 @@ export default function EventDetailScreen() {
     };
   });
 
-  // Blur begins right as the content rises onto the poster and washes uniformly top-to-bottom
+  // Deep ambient blur fades in cleanly as the user scrolls past the hero banner
   const pinnedBlurStyle = useAnimatedStyle(() => ({
     opacity: interpolate(
       scrollY.value,
@@ -352,8 +352,8 @@ export default function EventDetailScreen() {
   const now = useEventClock();
   const timing = event ? getEventTiming(event, now) : null;
 
-  // Saving organisers is a customer feature; publishers have no list to save into.
-  const savedOrganisers = useSavedOrganisers({ active: !!user && getAccountType(user) === "customer" });
+  // Saving organisers is deferred to a future release (kept disabled in UI for now).
+  const savedOrganisers = useSavedOrganisers({ active: false });
   const [saveOrganiserError, setSaveOrganiserError] = useState<string | null>(null);
   const organiserId = event ? organiserIdFromName(event.organizer) : "";
   const isOrganiserSaved = savedOrganisers.isSaved(organiserId);
@@ -507,6 +507,11 @@ export default function EventDetailScreen() {
     !useInAppTicketing && ticketUrl,
   );
   const startingTierPrice = ticketingConfig ? lowestTierPrice(ticketingConfig) : null;
+  const isPaidTicket = Boolean(
+    event &&
+      event.isPaid &&
+      (startingTierPrice === null || startingTierPrice > 0),
+  );
   const displayTicketPrice =
     event && event.isPaid
       ? startingTierPrice && startingTierPrice > 0
@@ -630,32 +635,33 @@ export default function EventDetailScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: "#08080A" }]}>
-      {/* LAYER 1: APPLE MUSIC LIVING BANNER BACKDROP — adopts every hue of the event banner */}
+      {/* LAYER 1: EVENT BANNER BACKDROP — recognizable banner with slight clean blur at rest, deepening on scroll */}
       <Animated.View
         pointerEvents="none"
         style={[styles.pinnedPhotoLayer, pinnedPhotoStyle]}
       >
-        {/* Crisp full-screen event poster at rest */}
+        {/* Single-layer event banner at 1x scale with a very subtle light blur */}
         <Image
           source={getEventImage(event.image)}
           style={styles.heroBannerImg}
           resizeMode="cover"
+          blurRadius={Platform.OS === "ios" ? 3 : 1}
         />
 
-        {/* Light resting atmospheric vignette — preserves rich banner colors while keeping text sharp */}
+        {/* Minimal scrim — keeps the event banner bright and clear */}
         <LinearGradient
           colors={[
-            "rgba(8,8,10,0.40)",
-            "rgba(8,8,10,0.04)",
-            "rgba(8,8,10,0.16)",
-            "rgba(8,8,10,0.38)",
-            "rgba(8,8,10,0.56)",
+            "rgba(8,8,10,0.14)",
+            "rgba(8,8,10,0.0)",
+            "rgba(8,8,10,0.0)",
+            "rgba(8,8,10,0.08)",
+            "rgba(8,8,10,0.18)",
           ]}
-          locations={[0, 0.24, 0.48, 0.74, 1]}
+          locations={[0, 0.24, 0.52, 0.78, 1]}
           style={StyleSheet.absoluteFill}
         />
 
-        {/* Apple Music deeply-blurred zoomed banner color wash (breathes & glows on scroll) */}
+        {/* Deep living banner color wash that takes over smoothly as you scroll */}
         <Animated.View style={[styles.pinnedBlurLayer, pinnedBlurStyle]}>
           <Animated.Image
             source={getEventImage(event.image)}
@@ -869,7 +875,7 @@ export default function EventDetailScreen() {
                         ? event.isPaid
                           ? venueLayout
                             ? `${venueLayout.name} · Choose your table in 2D / 3D (${summarizeVenueLayout(venueLayout).availableTables} open)`
-                            : `${ticketingConfig && ticketingConfig.tiers.length > 1 ? `${ticketingConfig.tiers.length} ticket tiers · ` : ""}MTN MoMo, Airtel & Card · Instant QR pass`
+                            : `${ticketingConfig && ticketingConfig.tiers.length > 1 ? `${ticketingConfig.tiers.length} ticket tiers · ` : ""}MTN MoMo & Airtel Money · Instant QR pass`
                           : "1-tap RSVP · Instant digital QR pass"
                         : event.isPaid
                           ? ticketPriced
@@ -910,26 +916,28 @@ export default function EventDetailScreen() {
                       <Pressable
                         onPress={openLumaCheckout}
                         accessibilityRole="button"
-                        accessibilityLabel={event.isPaid ? "Get tickets" : "Register for free"}
+                        accessibilityLabel={isPaidTicket ? "Buy tickets" : "Register for free"}
                         testID="get-tickets"
                         style={({ pressed }) => [styles.getTicketsBtn, { opacity: pressed ? 0.85 : 1 }]}
                       >
                         <Ionicons name="ticket" size={15} color={colors.primaryForeground} />
                         <Text style={styles.getTicketsText}>
-                          {event.isPaid ? "Buy tickets" : "Register · Free"}
+                          {isPaidTicket ? "Buy" : "Register"}
                         </Text>
                       </Pressable>
                     ) : useExternalTicketing ? (
                       <Pressable
                         onPress={openTickets}
                         accessibilityRole="link"
-                        accessibilityLabel="Get tickets"
+                        accessibilityLabel={isPaidTicket ? "Buy tickets" : "Register for free"}
                         accessibilityHint="Opens the organiser's ticket page"
                         testID="get-tickets"
                         style={({ pressed }) => [styles.getTicketsBtn, { opacity: pressed ? 0.85 : 1 }]}
                       >
                         <Ionicons name="ticket" size={15} color={colors.primaryForeground} />
-                        <Text style={styles.getTicketsText}>Get tickets</Text>
+                        <Text style={styles.getTicketsText}>
+                          {isPaidTicket ? "Buy" : "Register"}
+                        </Text>
                         <Ionicons name="open-outline" size={13} color={colors.primaryForeground} />
                       </Pressable>
                     ) : null}
@@ -1048,39 +1056,20 @@ export default function EventDetailScreen() {
                     )}
                   </View>
                   <View style={styles.organizerMetaCol}>
-                    <Text style={styles.organizerName} numberOfLines={1}>
-                      {event.organizer}
-                    </Text>
+                    <View style={styles.organizerNameRow}>
+                      <Text style={styles.organizerName} numberOfLines={1}>
+                        {event.organizer}
+                      </Text>
+                      <MaterialIcons name="verified" size={16} color={colors.primary} />
+                    </View>
                     <Text style={styles.organizerRole} numberOfLines={1}>
-                      Event organiser
+                      Verified organiser
                     </Text>
                   </View>
                 </Pressable>
 
-                {/* Clean bare icon actions matching Luma — zero heavy circle boxes */}
+                {/* Optional host website icon */}
                 <View style={styles.organizerIconActions}>
-                  {savedOrganisers.enabled || !user ? (
-                    <Pressable
-                      hitSlop={8}
-                      style={({ pressed }) => [
-                        styles.organizerBareIconBtn,
-                        pressed && { opacity: 0.65 },
-                      ]}
-                      onPress={toggleSaveOrganiser}
-                      disabled={savedOrganisers.isPending(organiserId)}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: isOrganiserSaved }}
-                      accessibilityLabel={isOrganiserSaved ? "Remove organiser from saved" : "Save organiser"}
-                    >
-                      <EventisSaveIcon
-                        saved={isOrganiserSaved}
-                        size={20}
-                        color={isOrganiserSaved ? colors.primary : "rgba(255,255,255,0.82)"}
-                        checkColor={colors.primaryForeground}
-                      />
-                    </Pressable>
-                  ) : null}
-
                   {event.organizerWebsite && (!event.isPaid || timing.kind !== "ended") ? (
                     <Pressable
                       hitSlop={8}
@@ -1371,18 +1360,18 @@ export default function EventDetailScreen() {
         </View>
       </View>
 
-      {/* SOFT BOTTOM VEIL so scrolling content melts smoothly while preserving banner glow */}
+      {/* SOFT BOTTOM VEIL so scrolling content melts smoothly behind the floating dock */}
       <LinearGradient
         pointerEvents="none"
-        colors={["rgba(8,8,10,0)", "rgba(8,8,10,0.34)", "rgba(8,8,10,0.62)"]}
-        locations={[0, 0.55, 1]}
+        colors={["rgba(8,8,10,0)", "rgba(8,8,10,0.44)", "rgba(8,8,10,0.78)"]}
+        locations={[0, 0.52, 1]}
         style={[
           styles.stickyBottomVeil,
-          { height: Math.max(insets.bottom, 14) + 84 },
+          { height: Math.max(insets.bottom, 14) + 96 },
         ]}
       />
 
-      {/* SEPARATE FROSTED FLOATING BOTTOM PILLS: Save + Primary Action / Event Ended */}
+      {/* FLOATING BOTTOM ACTION DOCK: Frosted Save Pill + Elevated Gold Primary CTA */}
       <View
         pointerEvents="box-none"
         style={[
@@ -1390,112 +1379,129 @@ export default function EventDetailScreen() {
           { bottom: Math.max(insets.bottom, 14) + 8 },
         ]}
       >
-        <View style={styles.stickyBottomRow}>
-          <Pressable
-            onPress={handleSave}
-            accessibilityRole="button"
-            accessibilityLabel={isSaved ? "Remove bookmark" : "Bookmark event"}
-            style={({ pressed }) => [
-              styles.stickyBookmarkBtn,
-              webBlurStyle,
-              isSaved && styles.stickyBookmarkBtnActive,
-              pressed && { opacity: 0.78, transform: [{ scale: 0.97 }] },
-            ]}
-          >
-            {Platform.OS === "ios" ? (
-              <BlurView tint="dark" intensity={65} style={StyleSheet.absoluteFill} pointerEvents="none" />
-            ) : null}
-            <EventisSaveIcon
-              saved={isSaved}
-              size={18}
-              color={isSaved ? colors.primary : "#FFFFFF"}
-              checkColor={colors.primaryForeground}
-            />
-            <Text
-              style={[
-                styles.stickyBookmarkText,
-                { color: isSaved ? colors.primary : "#FFFFFF" },
-              ]}
-            >
-              {isSaved ? "Saved" : "Save"}
-            </Text>
-          </Pressable>
+        {(() => {
+          const isEnded = timing.kind === "ended";
+          const primaryLabel = isEnded
+            ? "Ended"
+            : activeUserBooking
+              ? activeUserBookings.length > 1
+                ? `${activeUserBookings.length} passes`
+                : "Pass"
+              : useInAppTicketing || useExternalTicketing
+                ? isPaidTicket
+                  ? "Buy"
+                  : "Register"
+                : "Share";
 
-          <Pressable
-            onPress={
-              timing.kind === "ended"
-                ? undefined
-                : activeUserBooking
-                  ? openUserTicket
-                  : useInAppTicketing
-                    ? openLumaCheckout
-                    : useExternalTicketing
-                      ? openTickets
-                      : handleOpenShare
-            }
-            disabled={timing.kind === "ended"}
-            accessibilityRole="button"
-            accessibilityLabel={
-              timing.kind === "ended"
-                ? "Event ended"
-                : activeUserBooking
-                  ? "View your pass"
-                  : useInAppTicketing
-                    ? event.isPaid
-                      ? "Get tickets"
-                      : "Register for free"
-                    : useExternalTicketing
-                      ? "Buy a ticket"
-                      : "Share event"
-            }
-            style={({ pressed }) => [
-              styles.stickyPrimaryCta,
-              timing.kind === "ended" && webBlurStyle,
-              timing.kind === "ended"
-                ? styles.stickyPrimaryCtaEnded
-                : { backgroundColor: colors.primary },
-              pressed && timing.kind !== "ended" && { opacity: 0.88, transform: [{ scale: 0.98 }] },
-            ]}
-          >
-            {Platform.OS === "ios" && timing.kind === "ended" ? (
-              <BlurView tint="dark" intensity={65} style={StyleSheet.absoluteFill} pointerEvents="none" />
-            ) : null}
-            {timing.kind === "ended" ? (
-              <View style={styles.endedStatusDot} />
-            ) : activeUserBooking ? (
-              <Ionicons name="qr-code-outline" size={16} color={colors.primaryForeground} />
-            ) : useInAppTicketing || useExternalTicketing ? (
-              <Ionicons name="ticket" size={16} color={colors.primaryForeground} />
-            ) : (
-              <EventisShareIcon size={16} color={colors.primaryForeground} />
-            )}
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.stickyPrimaryCtaText,
-                timing.kind === "ended"
-                  ? styles.stickyPrimaryCtaEndedText
-                  : { color: colors.primaryForeground },
-              ]}
-            >
-              {timing.kind === "ended"
-                ? "Event ended"
-                : activeUserBooking
-                  ? activeUserBookings.length > 1
-                    ? `View ${activeUserBookings.length} passes`
-                    : "View your pass"
-                  : useInAppTicketing
-                    ? event.isPaid
-                      ? `Buy tickets · ${displayTicketPrice}`
-                      : "Register · Free"
-                    : useExternalTicketing
-                      ? event.isPaid
-                        ? `Buy tickets · ${price}`
-                        : "Get tickets"
-                      : "Share event"}
-            </Text>
-          </Pressable>
-        </View>
+          return (
+            <View style={styles.stickyBottomRow}>
+              <View style={styles.stickyBtnSlot}>
+                <Pressable
+                  onPress={handleSave}
+                  accessibilityRole="button"
+                  accessibilityLabel={isSaved ? "Remove bookmark" : "Bookmark event"}
+                  style={({ pressed }) => [
+                    styles.stickyBtnBase,
+                    styles.stickyBookmarkBtn,
+                    webBlurStyle,
+                    isSaved && styles.stickyBookmarkBtnActive,
+                    pressed && { opacity: 0.84, transform: [{ scale: 0.96 }] },
+                  ]}
+                >
+                  {Platform.OS === "ios" ? (
+                    <BlurView tint="dark" intensity={75} style={StyleSheet.absoluteFill} pointerEvents="none" />
+                  ) : null}
+                  <EventisSaveIcon
+                    saved={isSaved}
+                    size={18}
+                    color={isSaved ? colors.primary : "#FFFFFF"}
+                    checkColor={colors.primaryForeground}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.stickyBookmarkText,
+                      { color: isSaved ? colors.primary : "#FFFFFF" },
+                    ]}
+                  >
+                    {isSaved ? "Saved" : "Save"}
+                  </Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.stickyBtnSlot}>
+                <Pressable
+                  onPress={
+                    isEnded
+                      ? undefined
+                      : activeUserBooking
+                        ? openUserTicket
+                        : useInAppTicketing
+                          ? openLumaCheckout
+                          : useExternalTicketing
+                            ? openTickets
+                            : handleOpenShare
+                  }
+                  disabled={isEnded}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    isEnded
+                      ? "Event ended"
+                      : activeUserBooking
+                        ? "View your pass"
+                        : useInAppTicketing
+                          ? event.isPaid
+                            ? "Buy tickets"
+                            : "Register for free"
+                          : useExternalTicketing
+                            ? "Buy a ticket"
+                            : "Share event"
+                  }
+                  style={({ pressed }) => [
+                    styles.stickyBtnBase,
+                    isEnded && webBlurStyle,
+                    isEnded ? styles.stickyPrimaryCtaEnded : styles.stickyPrimaryCtaActive,
+                    pressed && !isEnded && { opacity: 0.9, transform: [{ scale: 0.975 }] },
+                  ]}
+                >
+                  {isEnded ? (
+                    Platform.OS === "ios" ? (
+                      <BlurView tint="dark" intensity={70} style={StyleSheet.absoluteFill} pointerEvents="none" />
+                    ) : null
+                  ) : (
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={["#FAD267", "#F5B82E", "#E3A117"]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                  )}
+
+                  {isEnded ? (
+                    <View style={styles.endedStatusDot} />
+                  ) : activeUserBooking ? (
+                    <Ionicons name="qr-code-outline" size={18} color="#141108" />
+                  ) : useInAppTicketing || useExternalTicketing ? (
+                    <Ionicons name="ticket" size={18} color="#141108" />
+                  ) : (
+                    <EventisShareIcon size={18} color="#141108" />
+                  )}
+
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.stickyPrimaryCtaText,
+                      isEnded ? styles.stickyPrimaryCtaEndedText : styles.stickyPrimaryCtaActiveText,
+                    ]}
+                  >
+                    {primaryLabel}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          );
+        })()}
       </View>
 
       {/* LUMA-STYLE FROSTED BOTTOM-SHEET TICKET CHECKOUT */}
@@ -1993,7 +1999,7 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(10, 10, 14, 0.34)",
+    backgroundColor: "rgba(10, 10, 14, 0.16)",
   },
   scroll: {
     flex: 1,
@@ -2288,80 +2294,92 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
   },
   stickyBottomHost: {
     position: "absolute",
-    left: 20,
-    right: 20,
+    left: 16,
+    right: 16,
     zIndex: 26,
     alignItems: "center",
     justifyContent: "center",
   },
   stickyBottomRow: {
     width: "100%",
-    maxWidth: 380,
+    maxWidth: 420,
+    flexDirection: "row",
+    alignItems: "stretch",
+    gap: 12,
+  },
+  stickyBtnSlot: {
+    flex: 1,
+    flexBasis: 0,
+    minWidth: 0,
+  },
+  stickyBtnBase: {
+    width: "100%",
+    height: 52,
+    borderRadius: 26,
+    borderWidth: 1,
+    paddingHorizontal: 16,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 10,
+    gap: 8,
+    overflow: "hidden",
   },
   stickyBookmarkBtn: {
-    height: 46,
-    paddingHorizontal: 20,
-    borderRadius: 999,
-    backgroundColor: Platform.OS === "ios" ? "rgba(255, 255, 255, 0.16)" : "rgba(16, 16, 22, 0.56)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.22)",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-    overflow: "hidden",
+    backgroundColor:
+      Platform.OS === "ios"
+        ? "rgba(18, 18, 22, 0.56)"
+        : "rgba(22, 22, 28, 0.90)",
+    borderColor: "rgba(255, 255, 255, 0.26)",
     shadowColor: "#000000",
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.30,
+    shadowOpacity: 0.34,
     shadowRadius: 14,
-    elevation: 8,
   },
   stickyBookmarkBtnActive: {
-    backgroundColor: "rgba(38, 30, 12, 0.72)",
-    borderColor: "rgba(245, 184, 46, 0.56)",
+    backgroundColor: "rgba(28, 21, 8, 0.92)",
+    borderColor: "rgba(245, 184, 46, 0.65)",
   },
   stickyBookmarkText: {
-    fontSize: 13.5,
-    fontFamily: "Inter_600SemiBold",
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.15,
   },
-  stickyPrimaryCta: {
-    flex: 1,
-    height: 46,
-    borderRadius: 999,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-    paddingHorizontal: 20,
-    overflow: "hidden",
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.30,
-    shadowRadius: 14,
-    elevation: 8,
+  stickyPrimaryCtaActive: {
+    backgroundColor: "#F5B82E",
+    borderColor: "rgba(255, 245, 214, 0.50)",
+    shadowColor: "#F5B82E",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.36,
+    shadowRadius: 16,
+    elevation: 10,
   },
   stickyPrimaryCtaEnded: {
-    backgroundColor: Platform.OS === "ios" ? "rgba(255, 255, 255, 0.14)" : "rgba(16, 16, 22, 0.56)",
-    borderWidth: 1,
+    backgroundColor:
+      Platform.OS === "ios"
+        ? "rgba(18, 18, 22, 0.52)"
+        : "rgba(22, 22, 28, 0.86)",
     borderColor: "rgba(255, 255, 255, 0.20)",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.28,
+    shadowRadius: 14,
   },
   endedStatusDot: {
     width: 7,
     height: 7,
     borderRadius: 3.5,
-    backgroundColor: "rgba(255, 255, 255, 0.36)",
+    backgroundColor: "rgba(255, 255, 255, 0.38)",
   },
   stickyPrimaryCtaText: {
-    fontSize: 13.5,
+    fontSize: 15,
     fontFamily: "Inter_700Bold",
-    letterSpacing: -0.1,
+    letterSpacing: -0.15,
+  },
+  stickyPrimaryCtaActiveText: {
+    color: "#141108",
   },
   stickyPrimaryCtaEndedText: {
-    color: "rgba(255, 255, 255, 0.66)",
+    color: "rgba(255, 255, 255, 0.68)",
     fontFamily: "Inter_600SemiBold",
   },
 
@@ -2467,17 +2485,43 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
   organizerIconActions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 14,
+    gap: 10,
+  },
+  saveOrganiserPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: 34,
+    paddingHorizontal: 13,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.10)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.18)",
+  },
+  saveOrganiserPillActive: {
+    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    borderColor: "rgba(245, 184, 46, 0.45)",
+  },
+  saveOrganiserPillText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
   },
   organizerBareIconBtn: {
     padding: 4,
     alignItems: "center",
     justifyContent: "center",
   },
+  organizerNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
   organizerName: {
     color: "#FFFFFF",
     fontSize: 16,
     fontFamily: "Inter_700Bold",
+    flexShrink: 1,
   },
   organizerRole: {
     color: "rgba(255, 255, 255, 0.72)",

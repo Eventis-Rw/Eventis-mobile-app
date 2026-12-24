@@ -412,8 +412,6 @@ function FloatingPillTabBar({
               const focused = focusedRoute?.key === route.key;
               const activeTint = isCompact
                 ? colors.foreground
-                : route.name === "live"
-                ? "#EF4444"
                 : colors.primary;
               const tint = focused ? activeTint : colors.mutedForeground;
               const label =
@@ -677,7 +675,6 @@ function TabLayoutInner() {
                 activeIcon="videocam"
                 inactiveIcon="videocam-outline"
                 color={color}
-                activeColor="#EF4444"
                 focused={LIVE_ENABLED && focused}
                 isDisabled={!LIVE_ENABLED}
                 label="Live"

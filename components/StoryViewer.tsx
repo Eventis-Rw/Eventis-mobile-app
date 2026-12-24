@@ -1,7 +1,8 @@
 import { useAuth } from "@/context/AuthContext";
 import { useRequireAccount } from "@/context/AccountPromptContext";
 import type { AccountAction } from "@/utils/guestAccess";
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialIcons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "@/utils/haptics";
 import { useRouter } from "expo-router";
 import React, { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -10,13 +11,13 @@ import {
   Animated,
   AppState,
   BackHandler,
+  Image,
   Keyboard,
   Modal,
   PanResponder,
   Platform,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -27,10 +28,20 @@ import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-cont
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useListedEvent } from "@/context/EventsContext";
 import { useChatOptional } from "@/context/ChatContext";
+import { useFindLoveChatOptional } from "@/context/FindLoveChatContext";
+import { useFindLoveDemoOptional } from "@/context/FindLoveDemoContext";
 import { StoryCanvas } from "@/components/StoryCanvas";
 import { StoryVideo } from "@/components/StoryVideo";
 import { StoryAvatar } from "@/components/StoryAvatar";
-import { isStoryAvailable, storyKey, type PublishedStory, type StoryCollection } from "@/services/storyService";
+import {
+  getLikedStories,
+  isStoryAvailable,
+  isStoryLikedCached,
+  persistStoryLike,
+  storyKey,
+  type PublishedStory,
+  type StoryCollection,
+} from "@/services/storyService";
 import { describeStatusError, fetchStatusViewers, type StatusViewer } from "@/services/statusService";
 import { resolveStoryIndex } from "@/utils/storyPlayback";
 import { useAnalytics } from "@/context/AnalyticsContext";
@@ -84,6 +95,8 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
   const { width, height } = useWindowDimensions();
   const router = useRouter();
   const chat = useChatOptional();
+  const findLoveChat = useFindLoveChatOptional();
+  const findLoveDemo = useFindLoveDemoOptional();
   const { user } = useAuth();
   const requireAccount = useRequireAccount();
   const allowStoryAction = useCallback((action: AccountAction) => {
@@ -118,9 +131,27 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
   const [viewersLoading, setViewersLoading] = useState(false);
   const [viewersError, setViewersError] = useState("");
 
-  // Viewer interaction states
-  const [isLiked, setIsLiked] = useState(false);
+  // Viewer interaction states (hydrated & persisted per user + story)
+  const viewerId = user?.id ?? "guest";
+  const [isLiked, setIsLiked] = useState(() => isStoryLikedCached(viewerId, story));
   const [isReplying, setIsReplying] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareSearch, setShareSearch] = useState("");
+  const [sentTargets, setSentTargets] = useState<Record<string, boolean>>({});
+  const [sendingTarget, setSendingTarget] = useState<string | null>(null);
+  const [shareError, setShareError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const key = storyKey(story);
+    void getLikedStories(viewerId).then((map) => {
+      if (!active) return;
+      setIsLiked(Boolean(map[key] && map[key] > Date.now()));
+    });
+    return () => {
+      active = false;
+    };
+  }, [viewerId, story]);
   const [replyText, setReplyText] = useState("");
   const [sendingReply, setSendingReply] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -147,8 +178,8 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
   const advanced = useRef(false);
   const exitSent = useRef(false);
 
-  // When user is typing a reply, story playback is paused!
-  const paused = holding || manualPause || isReplying || !foreground || confirmDelete || viewersOpen || failed;
+  // When user is typing a reply or sharing in-app, story playback is paused!
+  const paused = holding || manualPause || isReplying || shareOpen || !foreground || confirmDelete || viewersOpen || failed;
   const duration = Math.max(1000, Math.min(15000, story.durationMs ?? 5000));
 
   const showToast = useCallback((msg: string) => {
@@ -194,34 +225,41 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     likingStory.current = true;
     setIsLiked(true);
     triggerFloatingReaction("❤️");
+    void persistStoryLike(viewerId, story, true).catch(() => {});
     try {
-      if (!chat) throw new Error("Chat is unavailable. Please try again.");
-      const convo = await chat.startConversation(story.ownerId);
-      await chat.sendMessage(convo.id, "Liked your story ❤️", {
-        storyReply: {
-          storyId: story.id,
-          mediaUrl: storyPreviewUrl,
-          mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
-          ownerName: story.organizerName,
-          storyText: storyPreviewText,
-          reaction: "❤️",
-        },
-      });
+      if (chat && story.ownerId && story.ownerId !== user?.id) {
+        const convo = await chat.startConversation(story.ownerId);
+        await chat.sendMessage(convo.id, "Liked your story ❤️", {
+          storyReply: {
+            storyId: story.id,
+            mediaUrl: storyPreviewUrl,
+            mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
+            ownerName: story.organizerName,
+            storyText: storyPreviewText,
+            reaction: "❤️",
+            expiresAt: story.expiresAt,
+          },
+        });
+      }
       showToast("Liked story");
-    } catch (error) {
-      setIsLiked(false);
-      showToast(error instanceof Error ? error.message : "Couldn't send story like. Please try again.");
+    } catch {
+      // Keep the saved heart even if chat notification fails (e.g. demo host or offline).
+      showToast("Liked story");
     } finally {
       likingStory.current = false;
     }
-  }, [chat, story, storyPreviewUrl, storyPreviewText, triggerFloatingReaction, showToast]);
+  }, [viewerId, user?.id, chat, story, storyPreviewUrl, storyPreviewText, triggerFloatingReaction, showToast]);
 
   const toggleLike = useCallback(() => {
     if (!allowStoryAction("like") || likingStory.current) return;
     if (Platform.OS !== "web") void Haptics.selectionAsync().catch(() => {});
-    if (isLiked) setIsLiked(false);
-    else void sendLike();
-  }, [allowStoryAction, isLiked, sendLike]);
+    if (isLiked) {
+      setIsLiked(false);
+      void persistStoryLike(viewerId, story, false).catch(() => {});
+    } else {
+      void sendLike();
+    }
+  }, [allowStoryAction, isLiked, sendLike, viewerId, story]);
 
   const triggerHeartBurst = useCallback(() => {
     if (!allowStoryAction("like")) return;
@@ -319,6 +357,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
           mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
           ownerName: story.organizerName,
           storyText: storyPreviewText,
+          expiresAt: story.expiresAt,
         },
       });
       if (Platform.OS !== "web") {
@@ -348,6 +387,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
           ownerName: story.organizerName,
           storyText: storyPreviewText,
           reaction: emoji,
+          expiresAt: story.expiresAt,
         },
       });
       triggerFloatingReaction(emoji);
@@ -360,22 +400,115 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     }
   }, [allowStoryAction, sendingReply, triggerFloatingReaction, showToast, chat, story, storyPreviewUrl, storyPreviewText, cancelReplying]);
 
-  const handleShareStory = useCallback(async () => {
+  const handleShareStory = useCallback(() => {
     if (!allowStoryAction("share")) return;
-    try {
-      await Share.share({
-        title: `${story.organizerName}'s Story`,
-        message: `Check out ${story.organizerName}'s story on Eventis!`,
-      });
-    } catch {
-      showToast("Story shared");
+    if (Platform.OS !== "web") {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
-  }, [allowStoryAction, story.organizerName, showToast]);
+    setShareError("");
+    setShareOpen(true);
+  }, [allowStoryAction]);
+
+  const closeShareSheet = useCallback(() => {
+    Keyboard.dismiss();
+    setShareOpen(false);
+    setShareSearch("");
+    setShareError("");
+  }, []);
+
+  const storyShareMessage = useMemo(() => {
+    const snippet = storyPreviewText ? ` — "${storyPreviewText.slice(0, 90)}"` : "";
+    return `Shared ${story.organizerName}'s story on Eventis${snippet}`;
+  }, [story.organizerName, storyPreviewText]);
+
+  const shareConversations = useMemo(() => {
+    const list = chat?.conversations ?? [];
+    const q = shareSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((conv) => {
+      const contact = chat?.getContact(conv.contactId);
+      return (
+        contact?.name?.toLowerCase().includes(q) ||
+        contact?.headline?.toLowerCase().includes(q) ||
+        conv.lastMessage?.toLowerCase().includes(q)
+      );
+    });
+  }, [chat, shareSearch]);
+
+  const shareLoveConnections = useMemo(() => {
+    const list = findLoveDemo?.connections ?? [];
+    const q = shareSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (profile) =>
+        profile.username.toLowerCase().includes(q) ||
+        (profile.city ?? "").toLowerCase().includes(q) ||
+        (profile.neighborhood ?? "").toLowerCase().includes(q),
+    );
+  }, [findLoveDemo?.connections, shareSearch]);
+
+  const handleSendStoryToEventis = useCallback(
+    async (convId: string) => {
+      const targetKey = `eventis:${convId}`;
+      if (!chat || sentTargets[targetKey] || sendingTarget) return;
+      setSendingTarget(targetKey);
+      setShareError("");
+      try {
+        await chat.sendMessage(convId, storyShareMessage, {
+          storyReply: {
+            storyId: story.id,
+            mediaUrl: storyPreviewUrl,
+            mediaType: story.mediaType ?? (storyPreviewUrl ? "image" : "text"),
+            ownerName: story.organizerName,
+            storyText: storyPreviewText,
+            expiresAt: story.expiresAt,
+          },
+        });
+        setSentTargets((prev) => ({ ...prev, [targetKey]: true }));
+        if (Platform.OS !== "web") {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        }
+      } catch (err) {
+        setShareError(err instanceof Error ? err.message : "Couldn't share to Eventis chat.");
+      } finally {
+        setSendingTarget(null);
+      }
+    },
+    [chat, sentTargets, sendingTarget, storyShareMessage, story, storyPreviewUrl, storyPreviewText],
+  );
+
+  const handleSendStoryToFindLove = useCallback(
+    async (profileId: string) => {
+      const targetKey = `love:${profileId}`;
+      if (!findLoveChat || sentTargets[targetKey] || sendingTarget) return;
+      setSendingTarget(targetKey);
+      setShareError("");
+      try {
+        await findLoveChat.sendMessage(profileId, {
+          kind: "text",
+          text: storyShareMessage,
+        });
+        setSentTargets((prev) => ({ ...prev, [targetKey]: true }));
+        if (Platform.OS !== "web") {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        }
+      } catch (err) {
+        setShareError(err instanceof Error ? err.message : "Couldn't share to FindLove.");
+      } finally {
+        setSendingTarget(null);
+      }
+    },
+    [findLoveChat, sentTargets, sendingTarget, storyShareMessage],
+  );
 
   // Handle hardware back on Android and Escape key on physical keyboard
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (shareOpen) {
+        closeShareSheet();
+        return true;
+      }
       if (isReplying) {
         cancelReplying();
         return true;
@@ -391,7 +524,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
       return false;
     });
     return () => sub.remove();
-  }, [isReplying, viewersOpen, confirmDelete, cancelReplying]);
+  }, [shareOpen, closeShareSheet, isReplying, viewersOpen, confirmDelete, cancelReplying]);
 
   const closeViewer = useCallback(() => {
     if (ready && !failed && !advanced.current && !exitSent.current) { exitSent.current = true; trackStory("story_exit"); }
@@ -494,10 +627,10 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
     return () => cancelAnimationFrame(frame);
   }, [video, ready, paused, duration, progress, finish]);
 
-  // Swipe gesture: disabled during active replying so keyboard drags don't dismiss
+  // Swipe gesture: disabled during active replying or share sheet so drags don't dismiss
   const gesture = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponderCapture: (_, state) => !isReplying && Math.abs(state.dy) > 12 && Math.abs(state.dy) > Math.abs(state.dx),
+    onMoveShouldSetPanResponderCapture: (_, state) => !isReplying && !shareOpen && Math.abs(state.dy) > 12 && Math.abs(state.dy) > Math.abs(state.dx),
     onPanResponderGrant: () => { swiping.current = true; setHolding(true); },
     onPanResponderMove: (_, state) => drag.setValue(Math.max(0, state.dy)),
     onPanResponderRelease: (_, state) => {
@@ -510,7 +643,9 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
   }), [drag, isReplying]);
 
   const activeIndex = group.items.findIndex((item) => item.id === story.id);
-  const canvasWidth = Math.min(viewport.width, Math.max(120, viewport.height - insets.top - insets.bottom - 160) * 9 / 16);
+  const isWideDesktop = Platform.OS === "web" && viewport.width > 540;
+  const desktopFrameWidth = isWideDesktop ? Math.min(viewport.width, viewport.height * (9 / 16)) : undefined;
+  const mediaFit: "cover" | "contain" = "cover";
   const age = Math.max(0, Date.now() - story.createdAt);
   const timestamp = age < 60000 ? "Just now" : age < 3600000 ? `${Math.floor(age / 60000)}m` : `${Math.floor(age / 3600000)}h`;
   const retry = () => { setFailed(false); setEnded(false); setReady(!image && !video); setAttempt((value) => value + 1); elapsed.current = 0; progress.setValue(0); };
@@ -521,19 +656,53 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
       setViewport((previous) => previous.width === w && previous.height === h ? previous : { width: w, height: h });
     }}>
       <Animated.View style={[styles.screen, { opacity: fade, transform: [{ translateY: drag }] }]}>
+        {/* True edge-to-edge Instagram full-screen media layer */}
         <View style={styles.media} pointerEvents="none">
-          <View style={{ width: canvasWidth }}>
-            <StoryCanvas key={attempt} image={image} background={story.background} fit={story.fit ?? "contain"} overlays={story.overlays ?? []}
-              onImageLoad={() => setReady(true)} onImageError={() => setFailed(true)}
-              media={video && story.mediaUrl ? <StoryVideo uri={story.mediaUrl} paused={paused} muted={muted} fit={story.fit}
-                onReady={setReady} onError={() => setFailed(true)} onProgress={(value) => progress.setValue(value)}
-                onEnd={() => setEnded(true)} /> : undefined} />
+          <View style={isWideDesktop ? { width: desktopFrameWidth, height: "100%" } : styles.fullBleedMedia}>
+            <StoryCanvas
+              key={attempt}
+              image={image}
+              background={story.background}
+              fit={mediaFit}
+              fullScreen
+              overlays={story.overlays ?? []}
+              onImageLoad={() => setReady(true)}
+              onImageError={() => setFailed(true)}
+              media={
+                video && story.mediaUrl ? (
+                  <StoryVideo
+                    uri={story.mediaUrl}
+                    paused={paused}
+                    muted={muted}
+                    fit={mediaFit}
+                    onReady={setReady}
+                    onError={() => setFailed(true)}
+                    onProgress={(value) => progress.setValue(value)}
+                    onEnd={() => setEnded(true)}
+                  />
+                ) : undefined
+              }
+            />
           </View>
         </View>
 
-        {/* Side Tap Zones for Previous / Next (disabled when replying) */}
+        {/* Soft Instagram-style top & bottom gradient scrims for crisp UI legibility */}
+        <LinearGradient
+          pointerEvents="none"
+          colors={["rgba(0, 0, 0, 0.62)", "rgba(0, 0, 0, 0.22)", "rgba(0, 0, 0, 0)"]}
+          locations={[0, 0.55, 1]}
+          style={[styles.topScrim, { height: insets.top + 112 }]}
+        />
+        <LinearGradient
+          pointerEvents="none"
+          colors={["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0.34)", "rgba(0, 0, 0, 0.72)"]}
+          locations={[0, 0.45, 1]}
+          style={[styles.bottomScrim, { height: Math.max(insets.bottom, 16) + 150 }]}
+        />
+
+        {/* Side Tap Zones for Previous / Next (disabled when replying or sharing) */}
         <View
-          pointerEvents={isReplying ? "none" : "auto"}
+          pointerEvents={isReplying || shareOpen ? "none" : "auto"}
           style={[styles.gesture, { top: insets.top + 85, bottom: insets.bottom + 92 }]}
           {...gesture.panHandlers}
         >
@@ -558,7 +727,13 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
           ))}</View>
           <View style={styles.header}>
             <StoryAvatar name={story.organizerName} uri={story.organizerAvatar} size={36} />
-            <View style={styles.identity}><Text style={styles.name} numberOfLines={1}>{story.organizerName}</Text><Text style={styles.time}>{timestamp} · {activeIndex + 1}/{group.items.length}</Text></View>
+            <View style={styles.identity}>
+              <View style={styles.nameRow}>
+                <Text style={styles.name} numberOfLines={1}>{story.organizerName}</Text>
+                <MaterialIcons name="verified" size={14} color="#F5B82E" />
+              </View>
+              <Text style={styles.time}>{timestamp} · {activeIndex + 1}/{group.items.length}</Text>
+            </View>
             {video ? <Pressable style={styles.control} onPress={() => setMuted((value) => !value)} accessibilityRole="button" accessibilityLabel={muted ? "Unmute story" : "Mute story"}><Ionicons name={muted ? "volume-mute-outline" : "volume-high-outline"} size={21} color="white" /></Pressable> : null}
             <Pressable style={styles.control} onPress={() => setManualPause((value) => !value)} accessibilityRole="button" accessibilityLabel={manualPause ? "Resume story" : "Pause story"}><Ionicons name={manualPause ? "play" : "pause"} size={20} color="white" /></Pressable>
             <Pressable style={styles.control} onPress={closeViewer} accessibilityRole="button" accessibilityLabel="Close story"><Ionicons name="close" size={28} color="white" /></Pressable>
@@ -628,6 +803,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
             <View style={styles.actions}>
               <Pressable style={styles.button} onPress={() => { onClose(); router.push("/business/create-story"); }} accessibilityRole="button"><Ionicons name="add" color="white" size={20} /><Text style={styles.name}>Add to story</Text></Pressable>
               <Pressable style={styles.button} onPress={() => void openViewers()} accessibilityRole="button" accessibilityLabel={`${viewsCount} story views`}><Ionicons name="eye-outline" color="white" size={20} /><Text style={styles.name}>{viewsCount}</Text></Pressable>
+              <Pressable style={styles.control} onPress={handleShareStory} accessibilityRole="button" accessibilityLabel="Share story"><Ionicons name="paper-plane-outline" color="white" size={22} /></Pressable>
               <Pressable style={styles.control} onPress={() => setConfirmDelete(true)} accessibilityRole="button" accessibilityLabel="Delete story"><Ionicons name="trash-outline" color="white" size={22} /></Pressable>
             </View>
           ) : (
@@ -653,8 +829,8 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
               {isReplying ? (
                 /* Reply Mode with Keyboard & Emoji Quick Bar */
                 <KeyboardAvoidingView
-                  behavior="padding"
-                  automaticOffset={Platform.OS !== "web"}
+                  behavior={Platform.OS === "ios" ? "padding" : undefined}
+                  automaticOffset={Platform.OS === "ios"}
                   style={styles.replyComposer}
                 >
                   {/* Quick Reaction Emojis */}
@@ -730,8 +906,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
                     accessibilityRole="button"
                     accessibilityLabel="Send message to story owner"
                   >
-                    <Ionicons name="chatbubble-outline" size={18} color="rgba(255,255,255,0.75)" style={{ marginRight: 8 }} />
-                    <Text style={styles.messagePillText}>Send message...</Text>
+                    <Text style={styles.messagePillText}>Send message</Text>
                   </Pressable>
 
                   {/* Like Button */}
@@ -749,12 +924,12 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
                     />
                   </Pressable>
 
-                  {/* Share Button */}
+                  {/* Share Button (Eventis & FindLove in-app only) */}
                   <Pressable
                     style={styles.actionIconBtn}
-                    onPress={() => void handleShareStory()}
+                    onPress={handleShareStory}
                     accessibilityRole="button"
-                    accessibilityLabel="Share story"
+                    accessibilityLabel="Share story in Eventis or FindLove"
                     hitSlop={6}
                   >
                     <Ionicons name="paper-plane-outline" size={26} color="white" />
@@ -765,31 +940,229 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
           )}
         </View>
 
-        {/* Viewers Sheet (Own Story Only) */}
-        {viewersOpen ? <View style={styles.confirm}><View style={[styles.confirmCard, styles.viewersCard]}>
-          <View style={styles.viewersHeader}><View style={styles.flex}><Text style={styles.name}>Story viewers</Text><Text style={styles.time}>{viewsCount} {viewsCount === 1 ? "view" : "views"} · only you can see this list</Text></View>
-            <Pressable style={styles.control} onPress={() => setViewersOpen(false)} accessibilityRole="button" accessibilityLabel="Close viewers"><Ionicons name="close" color="white" size={24} /></Pressable></View>
-          {viewersLoading ? <View style={styles.viewersState}><ActivityIndicator color="white" /><Text style={styles.time}>Loading viewers…</Text></View> : null}
-          {!viewersLoading && viewersError ? <View style={styles.viewersState}><Text style={styles.time}>{viewersError}</Text><Pressable style={styles.button} onPress={() => void openViewers()} accessibilityRole="button"><Text style={styles.name}>Try again</Text></Pressable></View> : null}
-          {!viewersLoading && !viewersError && !viewers.length ? <View style={styles.viewersState}><Ionicons name="eye-outline" color="#C7CED9" size={28} /><Text style={styles.name}>No viewers yet</Text><Text style={styles.time}>People who view this story will appear here.</Text></View> : null}
-          {!viewersLoading && !viewersError && viewers.length ? <ScrollView style={styles.viewerList} contentContainerStyle={styles.viewerListContent} showsVerticalScrollIndicator={false}>
-            {viewers.map((viewer) => <View key={viewer.id} style={styles.viewerRow}>
-              <StoryAvatar name={viewer.name} uri={viewer.avatar_url ?? ""} size={38} />
-              <View style={styles.flex}><Text style={styles.name} numberOfLines={1}>{viewer.name}</Text><Text style={styles.time}>{viewedAtLabel(viewer.viewed_at)}</Text></View>
-            </View>)}
-          </ScrollView> : null}
-        </View></View> : null}
+        {/* In-App Story Share Sheet (Eventis Chat & FindLove only) */}
+        {shareOpen ? (
+          <View style={styles.shareOverlay}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={closeShareSheet} accessibilityLabel="Close share sheet" />
+            <KeyboardAvoidingView
+              behavior={Platform.OS === "ios" ? "padding" : undefined}
+              automaticOffset={Platform.OS === "ios"}
+              style={[styles.shareSheet, { paddingBottom: Math.max(insets.bottom, 16) + 12 }]}
+            >
+              <View style={styles.shareHandle} />
+              <View style={styles.shareHeader}>
+                <Text style={styles.shareTitle}>Share</Text>
+                <Pressable onPress={closeShareSheet} style={styles.shareCloseBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close">
+                  <Ionicons name="close" size={18} color="#FFFFFF" />
+                </Pressable>
+              </View>
 
-        {/* Delete Confirmation Modal */}
-        {confirmDelete ? <View style={styles.confirm}><View style={styles.confirmCard}>
-          <Text style={styles.name}>Delete this story?</Text><Text style={styles.time}>It will be removed from your active stories.</Text>
-          {deleteError ? <Text style={styles.time}>{deleteError}</Text> : null}
-          <View style={styles.actions}><Pressable disabled={deleting} style={styles.button} onPress={() => setConfirmDelete(false)} accessibilityRole="button"><Text style={styles.name}>Cancel</Text></Pressable>
-            <Pressable disabled={deleting} style={styles.button} onPress={async () => {
-              setDeleting(true);
-              try { await onDelete(story); } catch (error) { setDeleteError(describeStatusError(error, "Couldn't delete. Try again.")); setDeleting(false); }
-            }} accessibilityRole="button"><Text style={styles.name}>{deleting ? "Deleting…" : "Delete"}</Text></Pressable></View>
-        </View></View> : null}
+              <View style={styles.shareSearchBox}>
+                <Ionicons name="search" size={16} color="rgba(255,255,255,0.45)" />
+                <TextInput
+                  value={shareSearch}
+                  onChangeText={setShareSearch}
+                  placeholder="Search Eventis or FindLove"
+                  placeholderTextColor="rgba(255,255,255,0.4)"
+                  style={styles.shareSearchInput}
+                />
+                {shareSearch ? (
+                  <Pressable onPress={() => setShareSearch("")} hitSlop={8}>
+                    <Ionicons name="close-circle" size={16} color="rgba(255,255,255,0.45)" />
+                  </Pressable>
+                ) : null}
+              </View>
+
+              {shareError ? <Text style={styles.shareErrorText}>{shareError}</Text> : null}
+
+              <ScrollView
+                style={styles.shareList}
+                contentContainerStyle={styles.shareListContent}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                {shareLoveConnections.length > 0 && findLoveChat ? (
+                  <View style={styles.shareGroup}>
+                    <View style={styles.shareGroupHeader}>
+                      <Ionicons name="heart" size={12} color="#DB2777" />
+                      <Text style={[styles.shareGroupTitle, { color: "#DB2777" }]}>FINDLOVE</Text>
+                    </View>
+                    {shareLoveConnections.map((profile) => {
+                      const targetKey = `love:${profile.id}`;
+                      const sent = Boolean(sentTargets[targetKey]);
+                      const busy = sendingTarget === targetKey;
+                      return (
+                        <View key={targetKey} style={styles.shareRow}>
+                          {profile.imageUrl ? (
+                            <Image source={{ uri: profile.imageUrl }} style={styles.shareAvatar} />
+                          ) : (
+                            <View style={[styles.shareAvatarFallback, { backgroundColor: "#DB2777" }]}>
+                              <Text style={styles.shareAvatarLetter}>
+                                {(profile.username || "F").charAt(0).toUpperCase()}
+                              </Text>
+                            </View>
+                          )}
+                          <View style={styles.flex}>
+                            <Text style={styles.shareName} numberOfLines={1}>{profile.username}</Text>
+                            <Text style={styles.shareSub} numberOfLines={1}>
+                              {profile.neighborhood || profile.city || "FindLove"}
+                            </Text>
+                          </View>
+                          <Pressable
+                            onPress={() => void handleSendStoryToFindLove(profile.id)}
+                            disabled={sent || Boolean(sendingTarget)}
+                            style={[
+                              styles.shareSendBtn,
+                              sent ? styles.shareSentBtn : { backgroundColor: "#DB2777" },
+                            ]}
+                            accessibilityRole="button"
+                          >
+                            {busy ? (
+                              <ActivityIndicator size="small" color="#FFFFFF" />
+                            ) : (
+                              <Text style={[styles.shareSendText, { color: sent ? "rgba(255,255,255,0.72)" : "#FFFFFF" }]}>
+                                {sent ? "Sent" : "Send"}
+                              </Text>
+                            )}
+                          </Pressable>
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+
+                {shareConversations.length > 0 && chat ? (
+                  <View style={styles.shareGroup}>
+                    <Text style={styles.shareGroupTitle}>EVENTIS</Text>
+                    {shareConversations.map((conv) => {
+                      const contact = chat.getContact(conv.contactId);
+                      const targetKey = `eventis:${conv.id}`;
+                      const sent = Boolean(sentTargets[targetKey]);
+                      const busy = sendingTarget === targetKey;
+                      return (
+                        <View key={targetKey} style={styles.shareRow}>
+                          {contact?.avatarUrl ? (
+                            <Image source={{ uri: contact.avatarUrl }} style={styles.shareAvatar} />
+                          ) : (
+                            <View style={[styles.shareAvatarFallback, { backgroundColor: "#F5B82E" }]}>
+                              <Text style={[styles.shareAvatarLetter, { color: "#141108" }]}>
+                                {(contact?.name || "E").charAt(0).toUpperCase()}
+                              </Text>
+                            </View>
+                          )}
+                          <View style={styles.flex}>
+                            <Text style={styles.shareName} numberOfLines={1}>
+                              {contact?.name || "Eventis user"}
+                            </Text>
+                            <Text style={styles.shareSub} numberOfLines={1}>
+                              {contact?.headline || conv.lastMessage || "Eventis chat"}
+                            </Text>
+                          </View>
+                          <Pressable
+                            onPress={() => void handleSendStoryToEventis(conv.id)}
+                            disabled={sent || Boolean(sendingTarget)}
+                            style={[
+                              styles.shareSendBtn,
+                              sent ? styles.shareSentBtn : { backgroundColor: "#F5B82E" },
+                            ]}
+                            accessibilityRole="button"
+                          >
+                            {busy ? (
+                              <ActivityIndicator size="small" color="#141108" />
+                            ) : (
+                              <Text style={[styles.shareSendText, { color: sent ? "rgba(255,255,255,0.72)" : "#141108" }]}>
+                                {sent ? "Sent" : "Send"}
+                              </Text>
+                            )}
+                          </Pressable>
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+
+                {shareConversations.length === 0 && shareLoveConnections.length === 0 ? (
+                  <View style={styles.shareEmpty}>
+                    <Text style={styles.shareEmptyText}>
+                      {shareSearch.trim()
+                        ? "No matching chats found."
+                        : "No Eventis or FindLove chats yet."}
+                    </Text>
+                  </View>
+                ) : null}
+              </ScrollView>
+            </KeyboardAvoidingView>
+          </View>
+        ) : null}
+
+        {/* Viewers Bottom Sheet (Own Story Only) */}
+        {viewersOpen ? (
+          <View style={styles.confirm}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => setViewersOpen(false)} accessibilityLabel="Close viewers" />
+            <View style={[styles.confirmSheet, styles.viewersCard, { paddingBottom: Math.max(insets.bottom, 16) + 12 }]}>
+              <View style={styles.shareHandle} />
+              <View style={styles.viewersHeader}>
+                <View style={styles.flex}>
+                  <Text style={styles.shareTitle}>Story viewers</Text>
+                  <Text style={styles.time}>{viewsCount} {viewsCount === 1 ? "view" : "views"}</Text>
+                </View>
+                <Pressable style={styles.shareCloseBtn} onPress={() => setViewersOpen(false)} accessibilityRole="button" accessibilityLabel="Close viewers">
+                  <Ionicons name="close" color="white" size={18} />
+                </Pressable>
+              </View>
+              {viewersLoading ? <View style={styles.viewersState}><ActivityIndicator color="white" /><Text style={styles.time}>Loading viewers…</Text></View> : null}
+              {!viewersLoading && viewersError ? <View style={styles.viewersState}><Text style={styles.time}>{viewersError}</Text><Pressable style={styles.button} onPress={() => void openViewers()} accessibilityRole="button"><Text style={styles.name}>Retry</Text></Pressable></View> : null}
+              {!viewersLoading && !viewersError && !viewers.length ? <View style={styles.viewersState}><Text style={styles.time}>No viewers yet.</Text></View> : null}
+              {!viewersLoading && !viewersError && viewers.length ? (
+                <ScrollView style={styles.viewerList} contentContainerStyle={styles.viewerListContent} showsVerticalScrollIndicator={false}>
+                  {viewers.map((viewer) => (
+                    <View key={viewer.id} style={styles.viewerRow}>
+                      <StoryAvatar name={viewer.name} uri={viewer.avatar_url ?? ""} size={38} />
+                      <View style={styles.flex}>
+                        <Text style={styles.name} numberOfLines={1}>{viewer.name}</Text>
+                        <Text style={styles.time}>{viewedAtLabel(viewer.viewed_at)}</Text>
+                      </View>
+                    </View>
+                  ))}
+                </ScrollView>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+
+        {/* Delete Confirmation Bottom Sheet */}
+        {confirmDelete ? (
+          <View style={styles.confirm}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => !deleting && setConfirmDelete(false)} accessibilityLabel="Cancel delete" />
+            <View style={[styles.confirmSheet, { paddingBottom: Math.max(insets.bottom, 16) + 12 }]}>
+              <View style={styles.shareHandle} />
+              <Text style={styles.confirmTitle}>Delete story?</Text>
+              <Text style={styles.confirmSub}>It will be removed from your active stories.</Text>
+              {deleteError ? <Text style={styles.shareErrorText}>{deleteError}</Text> : null}
+              <View style={styles.confirmActionsCol}>
+                <Pressable
+                  disabled={deleting}
+                  style={({ pressed }) => [styles.confirmDeleteBtn, pressed && { opacity: 0.85 }]}
+                  onPress={async () => {
+                    setDeleting(true);
+                    try { await onDelete(story); } catch (error) { setDeleteError(describeStatusError(error, "Couldn't delete. Try again.")); setDeleting(false); }
+                  }}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.confirmDeleteText}>{deleting ? "Deleting…" : "Delete"}</Text>
+                </Pressable>
+                <Pressable
+                  disabled={deleting}
+                  style={({ pressed }) => [styles.confirmCancelBtn, pressed && { opacity: 0.8 }]}
+                  onPress={() => setConfirmDelete(false)}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.confirmCancelText}>Cancel</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        ) : null}
       </Animated.View>
     </View>
   );
@@ -810,14 +1183,18 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#080B10" },
   flex: { flex: 1, minWidth: 0 },
   media: { ...StyleSheet.absoluteFill, justifyContent: "center", alignItems: "center" },
+  fullBleedMedia: { width: "100%", height: "100%" },
+  topScrim: { position: "absolute", top: 0, left: 0, right: 0 },
+  bottomScrim: { position: "absolute", bottom: 0, left: 0, right: 0 },
   gesture: { position: "absolute", left: 0, right: 0, flexDirection: "row" },
-  top: { position: "absolute", top: 0, left: 0, right: 0, paddingHorizontal: 12, backgroundColor: "rgba(0,0,0,0.3)" },
+  top: { position: "absolute", top: 0, left: 0, right: 0, paddingHorizontal: 12 },
   tracks: { flexDirection: "row", gap: 4 },
-  track: { flex: 1, height: 3, borderRadius: 2, backgroundColor: "#FFFFFF55", overflow: "hidden" },
+  track: { flex: 1, height: 2.5, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.34)", overflow: "hidden" },
   fill: { height: "100%", backgroundColor: "#FFFFFF", borderRadius: 2 },
   header: { flexDirection: "row", alignItems: "center", gap: 9, paddingVertical: 10 },
   identity: { flex: 1, minWidth: 0 },
-  name: { color: "white", fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  name: { color: "white", fontSize: 14, fontFamily: "Inter_600SemiBold", flexShrink: 1 },
   time: { color: "#C7CED9", fontSize: 12, marginTop: 4, lineHeight: 18 },
   control: { width: 42, height: 44, alignItems: "center", justifyContent: "center" },
   bottom: { position: "absolute", bottom: 0, left: 0, right: 0, alignItems: "center", paddingHorizontal: 16, gap: 12 },
@@ -826,9 +1203,34 @@ const styles = StyleSheet.create({
   button: { minHeight: 44, borderRadius: 24, backgroundColor: "#FFFFFF22", paddingHorizontal: 18, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   loading: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
   failure: { position: "absolute", top: "35%", left: 20, right: 20, backgroundColor: "#111827", borderRadius: 20, padding: 22, alignItems: "center", gap: 14 },
-  confirm: { ...StyleSheet.absoluteFill, backgroundColor: "#000B", alignItems: "center", justifyContent: "center", padding: 24 },
-  confirmCard: { backgroundColor: "#151C29", padding: 24, borderRadius: 22, gap: 18 },
-  viewersCard: { width: "100%", maxWidth: 420, maxHeight: "72%", padding: 18 },
+  confirm: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0, 0, 0, 0.58)", justifyContent: "flex-end", zIndex: 110 },
+  confirmSheet: {
+    width: "100%",
+    backgroundColor: "#121216",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    gap: 10,
+  },
+  confirmTitle: { color: "#FFFFFF", fontSize: 18, fontFamily: "Inter_700Bold", textAlign: "center", marginTop: 6 },
+  confirmSub: { color: "rgba(255, 255, 255, 0.56)", fontSize: 13.5, lineHeight: 19, fontFamily: "Inter_400Regular", textAlign: "center", marginBottom: 6 },
+  confirmActionsCol: { gap: 10 },
+  confirmDeleteBtn: {
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "rgba(255, 59, 48, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 59, 48, 0.35)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  confirmDeleteText: { color: "#FF453A", fontSize: 15, fontFamily: "Inter_700Bold" },
+  confirmCancelBtn: { height: 48, borderRadius: 24, backgroundColor: "rgba(255, 255, 255, 0.08)", alignItems: "center", justifyContent: "center" },
+  confirmCancelText: { color: "#FFFFFF", fontSize: 15, fontFamily: "Inter_600SemiBold" },
+  viewersCard: { maxHeight: "72%" },
   viewersHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
   viewersState: { alignItems: "center", justifyContent: "center", gap: 10, paddingVertical: 26 },
   viewerList: { flexGrow: 0 },
@@ -874,5 +1276,152 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.7,
     shadowRadius: 18,
+  },
+
+  // In-App Story Share Sheet (Eventis & FindLove only)
+  shareOverlay: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: "rgba(0, 0, 0, 0.58)",
+    justifyContent: "flex-end",
+    zIndex: 110,
+  },
+  shareSheet: {
+    backgroundColor: "#121216",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    maxHeight: "72%",
+    gap: 12,
+  },
+  shareHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "rgba(255, 255, 255, 0.24)",
+    alignSelf: "center",
+  },
+  shareHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  shareTitle: {
+    color: "#FFFFFF",
+    fontSize: 17,
+    fontFamily: "Inter_700Bold",
+  },
+  shareCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  shareSearchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    height: 42,
+  },
+  shareSearchInput: {
+    flex: 1,
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontFamily: "Inter_400Regular",
+    paddingVertical: 0,
+  },
+  shareErrorText: {
+    color: "#EF4444",
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
+  },
+  shareList: {
+    flexGrow: 0,
+  },
+  shareListContent: {
+    gap: 14,
+    paddingBottom: 6,
+  },
+  shareGroup: {
+    gap: 2,
+  },
+  shareGroupHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingVertical: 4,
+  },
+  shareGroupTitle: {
+    color: "rgba(255, 255, 255, 0.48)",
+    fontSize: 11.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.6,
+    paddingVertical: 4,
+  },
+  shareRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    paddingVertical: 9,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255, 255, 255, 0.07)",
+  },
+  shareAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+  },
+  shareAvatarFallback: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  shareAvatarLetter: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontFamily: "Inter_700Bold",
+  },
+  shareName: {
+    color: "#FFFFFF",
+    fontSize: 14.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  shareSub: {
+    color: "rgba(255, 255, 255, 0.48)",
+    fontSize: 12.5,
+    fontFamily: "Inter_400Regular",
+  },
+  shareSendBtn: {
+    minWidth: 68,
+    height: 34,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  shareSentBtn: {
+    backgroundColor: "rgba(255, 255, 255, 0.1)",
+  },
+  shareSendText: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+  },
+  shareEmpty: {
+    paddingVertical: 28,
+    alignItems: "center",
+  },
+  shareEmptyText: {
+    color: "rgba(255, 255, 255, 0.5)",
+    fontSize: 13.5,
+    fontFamily: "Inter_400Regular",
   },
 });

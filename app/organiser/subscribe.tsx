@@ -875,6 +875,48 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
         <OrganiserAtmosphere />
         <OrganiserFlowHeader title="Pay and continue" step={2} canGoBack={true} onBack={() => setStep("plan")} />
         <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 40 }]} showsVerticalScrollIndicator={false}>
+          {!isChangingPlan && user?.organiserApplication?.status === "PENDING_PAYMENT" ? (
+            <View
+              style={[
+                styles.subPendingCard,
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.line,
+                },
+              ]}
+            >
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={[styles.subPendingTitle, { color: palette.text }]}>
+                  {user.organiserApplication.name}
+                </Text>
+                <Text numberOfLines={1} style={{ fontSize: 12, color: palette.muted, marginTop: 2 }}>
+                  {user.organiserApplication.location || "Organiser application"}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => router.push("/organiser/application" as any)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Edit application details"
+                style={({ pressed }) => ({
+                  paddingHorizontal: 14,
+                  height: 34,
+                  borderRadius: 999,
+                  backgroundColor: palette.surfaceRaised,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: palette.line,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.78 : 1,
+                })}
+              >
+                <Text style={{ color: palette.text, fontSize: 12.5, fontFamily: "Inter_600SemiBold" }}>
+                  Edit
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           {/* Top Amount to Pay to Travelis Rwanda Ltd Banner */}
           {activePlan ? (
             <View style={[styles.invoiceCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
@@ -1250,6 +1292,49 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
           />
         }
       >
+        {/* Allow applicants to review & edit their details before paying */}
+        {!isChangingPlan && user?.organiserApplication?.status === "PENDING_PAYMENT" ? (
+          <View
+            style={[
+              styles.subPendingCard,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.line,
+              },
+            ]}
+          >
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={1} style={[styles.subPendingTitle, { color: palette.text }]}>
+                {user.organiserApplication.name}
+              </Text>
+              <Text numberOfLines={1} style={{ fontSize: 12, color: palette.muted, marginTop: 2 }}>
+                {user.organiserApplication.location || "Organiser application"}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => router.push("/organiser/application" as any)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Edit application details"
+              style={({ pressed }) => ({
+                paddingHorizontal: 14,
+                height: 34,
+                borderRadius: 999,
+                backgroundColor: palette.surfaceRaised,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: palette.line,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.78 : 1,
+              })}
+            >
+              <Text style={{ color: palette.text, fontSize: 12.5, fontFamily: "Inter_600SemiBold" }}>
+                Edit
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         {/* Reassurance banner when coming from Create Event draft */}
         {returningToEventDraft ? (
           <View

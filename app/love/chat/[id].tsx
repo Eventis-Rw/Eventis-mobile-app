@@ -189,13 +189,16 @@ function LoveMessageBubble({
       <ReanimatedSwipeable
         ref={swipeRef}
         enabled={replyEnabled && !item.id.startsWith("local-")}
-        friction={2}
-        leftThreshold={32}
+        friction={2.2}
+        dragOffsetFromLeft={28}
+        dragOffsetFromRight={-999}
+        leftThreshold={56}
         overshootLeft={false}
         overshootRight={false}
         renderLeftActions={() => <View style={styles.swipeReply} />}
-        onSwipeableOpen={() => {
+        onSwipeableOpen={(direction) => {
           swipeRef.current?.close();
+          if (direction !== "left") return;
           if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
           onReply(item);
         }}
@@ -1359,6 +1362,11 @@ export default function LoveChatScreen() {
             ref={listRef}
             data={messages}
             keyExtractor={(item) => item.id}
+            initialNumToRender={12}
+            maxToRenderPerBatch={6}
+            updateCellsBatchingPeriod={50}
+            windowSize={5}
+            removeClippedSubviews={Platform.OS === "android"}
             contentContainerStyle={[styles.messages, !messages.length && { flexGrow: 1, justifyContent: "center" }]}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
@@ -1373,14 +1381,15 @@ export default function LoveChatScreen() {
               const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
               const atBottom = distanceFromBottom < 120;
               nearBottom.current = atBottom;
-              setShowScrollBottom(!atBottom && messages.length > 4);
+              const nextShowBottom = !atBottom && messages.length > 4;
+              setShowScrollBottom((prev) => (prev === nextShowBottom ? prev : nextShowBottom));
               if (messages.length > 4) {
-                setShowStickyDate(true);
+                setShowStickyDate((prev) => (prev ? prev : true));
                 if (stickyDateTimerRef.current) clearTimeout(stickyDateTimerRef.current);
                 stickyDateTimerRef.current = setTimeout(() => setShowStickyDate(false), 1200);
               }
             }}
-            scrollEventThrottle={120}
+            scrollEventThrottle={150}
             viewabilityConfig={viewabilityConfig}
             onViewableItemsChanged={onViewableItemsChanged}
             onScrollToIndexFailed={() => {}}

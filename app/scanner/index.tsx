@@ -387,14 +387,6 @@ export default function DoorScannerScreen() {
             ]}
             keyboardShouldPersistTaps="handled"
           >
-            <View style={styles.heroIconRing}>
-              <Ionicons name="scan-outline" size={34} color="#F5B82E" />
-            </View>
-            <Text style={styles.joinTitle}>Join Event Door Team</Text>
-            <Text style={styles.joinSub}>
-              Enter the 8-character invite code from your event organiser or scan their Staff Invite QR. No organiser password required.
-            </Text>
-
             <Pressable
               onPress={async () => {
                 hapticLight();
@@ -405,43 +397,39 @@ export default function DoorScannerScreen() {
               }}
               style={({ pressed }) => [
                 styles.scanInviteBtn,
-                pressed && { opacity: 0.86 },
+                pressed && { opacity: 0.84 },
               ]}
             >
-              <Ionicons name="qr-code-outline" size={20} color="#F5B82E" />
-              <Text style={styles.scanInviteBtnText}>Scan Organiser Staff QR</Text>
+              <Ionicons name="qr-code-outline" size={19} color="#F5B82E" />
+              <Text style={styles.scanInviteBtnText}>Scan invite QR</Text>
             </Pressable>
 
-            <View style={styles.orRow}>
-              <View style={styles.orLine} />
-              <Text style={styles.orText}>OR ENTER CODE</Text>
-              <View style={styles.orLine} />
-            </View>
+            <View style={styles.cleanForm}>
+              <View style={styles.cleanField}>
+                <Text style={styles.fieldLabel}>Invite code</Text>
+                <TextInput
+                  value={inviteCode}
+                  onChangeText={(txt) => setInviteCode(formatCodeInput(txt))}
+                  placeholder="GT7K-2M9P"
+                  placeholderTextColor="rgba(255,255,255,0.28)"
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  maxLength={9}
+                  style={styles.codeInput}
+                />
+              </View>
 
-            <View style={styles.formCard}>
-              <Text style={styles.fieldLabel}>Invite Code</Text>
-              <TextInput
-                value={inviteCode}
-                onChangeText={(txt) => setInviteCode(formatCodeInput(txt))}
-                placeholder="GT7K-2M9P"
-                placeholderTextColor="rgba(255,255,255,0.32)"
-                autoCapitalize="characters"
-                autoCorrect={false}
-                maxLength={9}
-                style={styles.codeInput}
-              />
-
-              <Text style={[styles.fieldLabel, { marginTop: 14 }]}>
-                Your Name (shown on door audit log)
-              </Text>
-              <TextInput
-                value={staffName}
-                onChangeText={setStaffName}
-                placeholder="e.g. Jean Claude"
-                placeholderTextColor="rgba(255,255,255,0.35)"
-                autoCapitalize="words"
-                style={styles.nameInput}
-              />
+              <View style={styles.cleanField}>
+                <Text style={styles.fieldLabel}>Your name</Text>
+                <TextInput
+                  value={staffName}
+                  onChangeText={setStaffName}
+                  placeholder="Jean Claude"
+                  placeholderTextColor="rgba(255,255,255,0.28)"
+                  autoCapitalize="words"
+                  style={styles.nameInput}
+                />
+              </View>
 
               <Pressable
                 onPress={() => void handleJoin()}
@@ -454,23 +442,9 @@ export default function DoorScannerScreen() {
                 {joining ? (
                   <ActivityIndicator color="#141108" />
                 ) : (
-                  <>
-                    <Ionicons name="enter-outline" size={18} color="#141108" />
-                    <Text style={styles.joinBtnText}>Start Door Scanning</Text>
-                  </>
+                  <Text style={styles.joinBtnText}>Join</Text>
                 )}
               </Pressable>
-            </View>
-
-            <View style={styles.securityNote}>
-              <Ionicons
-                name="shield-checkmark-outline"
-                size={16}
-                color="#34D399"
-              />
-              <Text style={styles.securityNoteText}>
-                Scoped access: This phone can only validate tickets for the assigned event and automatically expires after the event ends.
-              </Text>
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
@@ -1148,49 +1122,47 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.08)",
     padding: 16,
   },
+  cleanForm: {
+    width: "100%",
+    marginTop: 14,
+    gap: 18,
+  },
+  cleanField: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255,255,255,0.14)",
+    paddingBottom: 10,
+    gap: 6,
+  },
   fieldLabel: {
-    color: "rgba(255,255,255,0.7)",
+    color: "rgba(255,255,255,0.52)",
     fontSize: 12.5,
-    marginBottom: 6,
-    fontFamily: "Inter_600SemiBold",
+    fontFamily: "Inter_500Medium",
   },
   codeInput: {
-    height: 54,
-    borderRadius: 12,
-    backgroundColor: "#1B1B22",
-    borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.35)",
     color: "#F5B82E",
     fontSize: 22,
     letterSpacing: 3,
-    textAlign: "center",
-    fontFamily: "Inter_800ExtraBold",
+    paddingVertical: 4,
+    fontFamily: "Inter_700Bold",
   },
   nameInput: {
-    height: 46,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    backgroundColor: "#1B1B22",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.1)",
     color: "#FFFFFF",
-    fontSize: 15,
-    fontFamily: "Inter_500Medium",
+    fontSize: 16,
+    paddingVertical: 4,
+    fontFamily: "Inter_400Regular",
   },
   joinBtn: {
-    marginTop: 18,
+    marginTop: 8,
     height: 50,
-    borderRadius: 13,
+    borderRadius: 25,
     backgroundColor: "#F5B82E",
-    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
   },
   joinBtnText: {
     color: "#141108",
-    fontSize: 15.5,
-    fontFamily: "Inter_800ExtraBold",
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
   },
   securityNote: {
     width: "100%",

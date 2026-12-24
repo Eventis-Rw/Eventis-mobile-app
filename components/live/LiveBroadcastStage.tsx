@@ -1,6 +1,6 @@
 import type { Participant } from "livekit-client";
 import React, { useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { BootstrapIcon } from "@/components/icons/BootstrapIcons";
 import { Ionicons } from "@expo/vector-icons";
 import type { LiveVoice } from "@/hooks/useLiveBroadcast";
@@ -80,20 +80,31 @@ export function LiveBroadcastStage({ participants, revision, voice, hostId, host
   const shared = audio || others.length > 0;
   const tile = (member: LiveStageMember, compact: boolean) => <StageTile member={member} revision={revision} compact={compact} shared={shared} demo={demo || (placeholderHost && member.isHost)} actions={actions} />;
   if (!shared) return <View testID="live-broadcast-stage" style={styles.canvas}>{tile(leader, false)}</View>;
-  const seats = Array.from({ length: 4 }, (_, index) => others[index]);
-  if (audio) return <View testID="live-broadcast-stage" style={[styles.canvas, styles.audioCanvas]}>
-    <View style={styles.audioGrid}>{[leader, ...seats].map((member, index) => <AudioSeat
-      key={member?.person.id ?? `empty-${index}`} member={member} actions={actions} demo={demo} />)}</View>
-  </View>;
+  if (audio) {
+    const seats: (LiveStageMember | undefined)[] = [...others, undefined];
+    return <ScrollView testID="live-broadcast-stage" style={[styles.canvas, styles.audioCanvas]} contentContainerStyle={styles.audioGrid} showsVerticalScrollIndicator={false}>
+      {[leader, ...seats].map((member, index) => <AudioSeat
+        key={member?.person.id ?? `empty-${index}`} member={member} actions={actions} demo={demo} />)}
+    </ScrollView>;
+  }
   // Fill the panel with connected/approved guests; camera-off guests keep
   // their slot, while leaving the stage redistributes the available space.
-  const grid = others.length === 4;
+  const scrollableGrid = others.length > 4;
+  const grid = others.length >= 4;
   return <View testID="live-broadcast-stage" style={[styles.canvas, styles.split]}>
     <View style={styles.mainHost}>{tile(leader, false)}</View>
-    <View style={styles.guestGrid}>{others.map(member => <View key={member.person.id}
-      style={[styles.guestSeat, others.length === 1 && styles.singleGuest, { width: grid ? "50%" : "100%", height: grid ? "50%" : `${100 / others.length}%` }]}>
-      {tile(member, others.length > 1)}
-    </View>)}</View>
+    {scrollableGrid ? (
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.guestGridScroll} showsVerticalScrollIndicator={false}>
+        {others.map(member => <View key={member.person.id} style={styles.guestSeatScroll}>
+          {tile(member, true)}
+        </View>)}
+      </ScrollView>
+    ) : (
+      <View style={styles.guestGrid}>{others.map(member => <View key={member.person.id}
+        style={[styles.guestSeat, others.length === 1 && styles.singleGuest, { width: grid ? "50%" : "100%", height: grid ? "50%" : `${100 / others.length}%` }]}>
+        {tile(member, others.length > 1)}
+      </View>)}</View>
+    )}
   </View>;
 }
 const styles = StyleSheet.create({
@@ -101,7 +112,9 @@ const styles = StyleSheet.create({
   split: { flexDirection: "row", paddingHorizontal: 2, gap: 2 },
   mainHost: { flex: 1, minWidth: 0 },
   guestGrid: { flex: 1, flexDirection: "row", flexWrap: "wrap", minWidth: 0 },
+  guestGridScroll: { flexDirection: "row", flexWrap: "wrap", paddingBottom: 12 },
   guestSeat: { padding: 1 },
+  guestSeatScroll: { width: "50%", height: 180, padding: 1 },
   singleGuest: { padding: 0 },
   tile: { flex: 1, minHeight: 0, minWidth: 0, overflow: "hidden", backgroundColor: "#414141" },
   sharedTile: { borderRadius: 10, borderWidth: 1, borderColor: "transparent" },

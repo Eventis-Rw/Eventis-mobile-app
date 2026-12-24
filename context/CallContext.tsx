@@ -53,8 +53,11 @@ import {
 } from "@/services/notificationEngine";
 import { API_BASE, api, getToken } from "@/utils/apiClient";
 import {
+  findRecentGroupCallInvite,
+  formatGroupCallEnded,
   formatGroupCallInvite,
   makeGroupCallRoomName,
+  parseGroupCallEnded,
   parseGroupCallInvite,
 } from "@/utils/groupCallInvite";
 
@@ -140,6 +143,7 @@ export type CallContextValue = {
   groupRoom: Room | null;
   groupParticipants: GroupCallParticipant[];
   groupRevision: number;
+  endedRoomNames: ReadonlySet<string>;
   invitedNames: string[];
   invitedContacts: AddCallContact[];
   startCall: (
@@ -184,6 +188,8 @@ const CallContext = createContext<CallContextValue | null>(null);
 const DEFAULT_ICE = [{ urls: "stun:stun.l.google.com:19302" }];
 const PENDING_CALLS_STORAGE_KEY = "@eventis:pending_call_ids:v1";
 const OUTGOING_RING_TIMEOUT_MS = 45_000;
+const GROUP_SOLO_AUTO_END_MS = 1_200;
+const CLEANUP_DISCONNECT_TIMEOUT_MS = 1_500;
 const ICE_CACHE_TTL_MS = 5 * 60 * 1000;
 const CALL_STATUS_SYNC_INTERVAL_MS = 3_000;
 const ICE_DISCONNECT_GRACE_MS = 4_500;
@@ -401,6 +407,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     GroupCallParticipant[]
   >([]);
   const [groupRevision, setGroupRevision] = useState(0);
+  const [endedRoomNames, setEndedRoomNames] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [invitedNames, setInvitedNames] = useState<string[]>([]);
   const [invitedContacts, setInvitedContacts] = useState<AddCallContact[]>([]);
 
@@ -440,9 +449,91 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const callKitUuidRef = useRef<string | null>(null);
   const callKitAnsweredByNativeRef = useRef(false);
   const activeIncomingNotifCallIdRef = useRef<string | null>(null);
+  const callSessionSeqRef = useRef(0);
+  const endingCallIdRef = useRef<string | null>(null);
+  const hadRemoteParticipantRef = useRef(false);
+  const soloEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inviteExpiryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map(),
+  );
+  const invitedContactsRef = useRef<AddCallContact[]>([]);
+  invitedContactsRef.current = invitedContacts;
+  const endedRoomsRef = useRef<Set<string>>(new Set());
+  const endedRoomsBroadcastRef = useRef<Set<string>>(new Set());
+  /** Tracks every conversationId (group chat + any 1-on-1 DM where someone was added) linked to a LiveKit roomName. */
+  const callRoomConversationsRef = useRef<Map<string, Set<string>>>(new Map());
+  const groupMemberCacheRef = useRef<
+    Map<string, { name: string; avatarUrl?: string }>
+  >(new Map());
+
+  const registerCallConversation = useCallback(
+    (roomName?: string | null, conversationId?: string | null) => {
+      if (!roomName || !conversationId) return;
+      let set = callRoomConversationsRef.current.get(roomName);
+      if (!set) {
+        set = new Set<string>();
+        callRoomConversationsRef.current.set(roomName, set);
+      }
+      set.add(conversationId);
+    },
+    [],
+  );
+
+  const markRoomEndedLocally = useCallback((roomName?: string | null) => {
+    if (!roomName) return;
+    if (endedRoomsRef.current.has(roomName)) return;
+    endedRoomsRef.current.add(roomName);
+    setEndedRoomNames((prev) => {
+      if (prev.has(roomName)) return prev;
+      const next = new Set(prev);
+      next.add(roomName);
+      return next;
+    });
+  }, []);
+
+  const broadcastGroupCallEnded = useCallback(
+    (
+      roomName: string | undefined,
+      type: "VOICE" | "VIDEO",
+      primaryConversationId?: string,
+      durationSec?: number,
+    ) => {
+      if (!roomName) return;
+      markRoomEndedLocally(roomName);
+      const targets = new Set<string>();
+      if (primaryConversationId) targets.add(primaryConversationId);
+      const tracked = callRoomConversationsRef.current.get(roomName);
+      if (tracked) {
+        for (const cid of tracked) targets.add(cid);
+      }
+      if (targets.size === 0) return;
+      const body = formatGroupCallEnded(type, roomName, durationSec);
+      for (const convId of targets) {
+        const dedupeKey = `${roomName}:${convId}`;
+        if (endedRoomsBroadcastRef.current.has(dedupeKey)) continue;
+        endedRoomsBroadcastRef.current.add(dedupeKey);
+        void chatRef.current.sendMessage(convId, body).catch(() => {});
+      }
+    },
+    [markRoomEndedLocally],
+  );
 
   const clearPreviewTimers = useCallback(() => {
     for (const timer of previewTimersRef.current.splice(0)) clearTimeout(timer);
+  }, []);
+
+  const clearSoloEndTimer = useCallback(() => {
+    if (soloEndTimerRef.current) {
+      clearTimeout(soloEndTimerRef.current);
+      soloEndTimerRef.current = null;
+    }
+  }, []);
+
+  const clearInviteExpiryTimers = useCallback(() => {
+    for (const timer of inviteExpiryTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    inviteExpiryTimersRef.current.clear();
   }, []);
 
   const updateCall = useCallback((next: ActiveCall | null) => {
@@ -453,20 +544,58 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const resolvePeerName = useCallback(
     (identity: string, fallback: string) => {
       if (identity && identity === user?.id) return "You";
-      const contact = identity ? chat.getContact(identity) : undefined;
-      return contact?.name || fallback;
+      if (identity) {
+        const contact = chatRef.current.getContact(identity);
+        if (contact?.name) return contact.name;
+        const cached = groupMemberCacheRef.current.get(identity);
+        if (cached?.name) return cached.name;
+      }
+      return fallback;
     },
-    [chat, user?.id],
+    [user?.id],
   );
 
   const resolvePeerAvatar = useCallback(
     (identity: string, isLocal: boolean) => {
       if (isLocal) return user?.avatarUrl || undefined;
       if (!identity) return undefined;
-      return chat.getContact(identity)?.avatarUrl;
+      return (
+        chatRef.current.getContact(identity)?.avatarUrl ??
+        groupMemberCacheRef.current.get(identity)?.avatarUrl
+      );
     },
-    [chat, user?.avatarUrl],
+    [user?.avatarUrl],
   );
+
+  const warmGroupMemberCache = useCallback((conversationId?: string) => {
+    if (!conversationId) return;
+    const conv = chatRef.current.getConversation(conversationId);
+    if (!conv?.isGroup) return;
+    void chatRef.current
+      .refreshGroup(conversationId)
+      .then((res) => {
+        if (!Array.isArray(res?.members)) return;
+        for (const m of res.members) {
+          if (m.userId && m.name && m.name !== "You") {
+            groupMemberCacheRef.current.set(m.userId, {
+              name: m.name,
+              avatarUrl: m.avatarUrl,
+            });
+          }
+        }
+        if (groupRoomRef.current) {
+          setGroupParticipants(
+            buildGroupParticipants(
+              groupRoomRef.current,
+              resolvePeerName,
+              resolvePeerAvatar,
+            ),
+          );
+          setGroupRevision((r) => r + 1);
+        }
+      })
+      .catch(() => {});
+  }, [resolvePeerAvatar, resolvePeerName]);
 
   const syncGroupRoom = useCallback(
     (room: Room | null) => {
@@ -620,6 +749,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const cleanupGroupRoom = useCallback(async () => {
+    clearSoloEndTimer();
+    clearInviteExpiryTimers();
+    hadRemoteParticipantRef.current = false;
     detachWebAudioRef.current?.();
     detachWebAudioRef.current = null;
     const room = groupRoomRef.current;
@@ -628,16 +760,30 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     setGroupParticipants([]);
     setGroupRevision(0);
     if (room) {
+      // Stop local hardware tracks synchronously so mic/camera lights turn off instantly.
       try {
-        await room.localParticipant.setMicrophoneEnabled(false).catch(() => {});
-        await room.localParticipant.setCameraEnabled(false).catch(() => {});
-        await room.disconnect();
+        for (const pub of room.localParticipant.trackPublications.values()) {
+          try {
+            pub.track?.stop();
+          } catch {}
+        }
+      } catch {}
+      // Disconnect directly (sends Leave frame immediately) with a short timeout cap so hangup never stalls.
+      try {
+        await Promise.race([
+          room.disconnect(true).catch(() => {}),
+          new Promise<void>((resolve) =>
+            setTimeout(resolve, CLEANUP_DISCONNECT_TIMEOUT_MS),
+          ),
+        ]);
       } catch {}
     }
-  }, []);
+  }, [clearInviteExpiryTimers, clearSoloEndTimer]);
 
   const cleanup = useCallback(async () => {
     clearPreviewTimers();
+    clearSoloEndTimer();
+    clearInviteExpiryTimers();
     const notifCallId = activeIncomingNotifCallIdRef.current ?? callRef.current?.id;
     activeIncomingNotifCallIdRef.current = null;
     if (notifCallId) {
@@ -654,7 +800,6 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       void stopOngoingCallService();
     }
     cleanupPeerOnly();
-    await cleanupGroupRoom();
     setMuted(false);
     setCameraEnabled(true);
     setSpeakerEnabled(false);
@@ -666,15 +811,25 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     setFacingMode("user");
     setInvitedNames([]);
     setInvitedContacts([]);
-    await stopLiveMedia().catch(() => {});
-    if (Platform.OS !== "web") {
-      await setAudioModeAsync({
-        allowsRecording: false,
-        playsInSilentMode: true,
-        shouldRouteThroughEarpiece: false,
-      }).catch(() => {});
-    }
-  }, [cleanupGroupRoom, cleanupPeerOnly, clearPreviewTimers]);
+    // Run room disconnect and native audio teardown in parallel with a short timeout so cleanup is fast.
+    await Promise.all([
+      cleanupGroupRoom(),
+      stopLiveMedia().catch(() => {}),
+      Platform.OS !== "web"
+        ? setAudioModeAsync({
+            allowsRecording: false,
+            playsInSilentMode: true,
+            shouldRouteThroughEarpiece: false,
+          }).catch(() => {})
+        : Promise.resolve(),
+    ]);
+  }, [
+    cleanupGroupRoom,
+    cleanupPeerOnly,
+    clearInviteExpiryTimers,
+    clearPreviewTimers,
+    clearSoloEndTimer,
+  ]);
 
   const connectLiveKitCall = useCallback(
     async (
@@ -697,6 +852,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       ) {
         throw new Error("Could not connect to the call room. Please try again.");
       }
+      const sessionSeq = ++callSessionSeqRef.current;
+      clearSoloEndTimer();
+      hadRemoteParticipantRef.current = false;
+      registerCallConversation(roomName, conversationId);
+      warmGroupMemberCache(conversationId);
+
       const room = new Room({
         adaptiveStream: true,
         dynacast: true,
@@ -705,11 +866,94 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       setGroupRoom(room);
 
       const refresh = () => {
-        if (groupRoomRef.current === room) syncGroupRoom(room);
+        if (groupRoomRef.current !== room || callSessionSeqRef.current !== sessionSeq) {
+          return;
+        }
+        if (room.remoteParticipants.size > 0) {
+          hadRemoteParticipantRef.current = true;
+          clearSoloEndTimer();
+          // Clear any "Ringing…" invitee tile once that person joins the room.
+          const joinedIds = new Set(
+            Array.from(room.remoteParticipants.values()).map((p) => p.identity),
+          );
+          if (invitedContactsRef.current.some((c) => joinedIds.has(c.id))) {
+            for (const jid of joinedIds) {
+              const t = inviteExpiryTimersRef.current.get(jid);
+              if (t) {
+                clearTimeout(t);
+                inviteExpiryTimersRef.current.delete(jid);
+              }
+            }
+            setInvitedContacts((prev) => prev.filter((c) => !joinedIds.has(c.id)));
+          }
+        }
+        syncGroupRoom(room);
+      };
+
+      const handleParticipantDisconnected = () => {
+        refresh();
+        if (groupRoomRef.current !== room || callSessionSeqRef.current !== sessionSeq) {
+          return;
+        }
+        // When everyone else has left after we were in a live call (e.g., 1 of 2 people hung up),
+        // auto-end cleanly after a brief reconnect grace so nobody stays stuck alone in an empty room.
+        if (
+          hadRemoteParticipantRef.current &&
+          room.remoteParticipants.size === 0 &&
+          invitedContactsRef.current.length === 0
+        ) {
+          clearSoloEndTimer();
+          soloEndTimerRef.current = setTimeout(() => {
+            soloEndTimerRef.current = null;
+            if (
+              groupRoomRef.current === room &&
+              callSessionSeqRef.current === sessionSeq &&
+              room.remoteParticipants.size === 0 &&
+              invitedContactsRef.current.length === 0
+            ) {
+              void finishRef.current("ENDED");
+            }
+          }, GROUP_SOLO_AUTO_END_MS);
+        }
+      };
+
+      const handleDataReceived = (payload: Uint8Array) => {
+        if (groupRoomRef.current !== room || callSessionSeqRef.current !== sessionSeq) {
+          return;
+        }
+        try {
+          const decoded = new TextDecoder().decode(payload);
+          const msg = JSON.parse(decoded) as {
+            type?: string;
+            roomName?: string;
+            durationSec?: number;
+          };
+          if (
+            msg?.type === "eventis_call_ended" &&
+            (!msg.roomName || msg.roomName === roomName)
+          ) {
+            endedRoomsRef.current.add(roomName);
+            const current = callRef.current;
+            if (current && current.roomName === roomName) {
+              // Notify any conversations registered on this device (e.g. an added participant's DM)
+              // and immediately close the call screen without waiting for disconnect timeout.
+              broadcastGroupCallEnded(
+                roomName,
+                current.type,
+                current.conversationId || undefined,
+                msg.durationSec,
+              );
+              void finishRef.current("ENDED");
+            }
+          }
+        } catch {
+          // Ignore non-JSON data packets.
+        }
       };
 
       room.on(RoomEvent.ParticipantConnected, refresh);
-      room.on(RoomEvent.ParticipantDisconnected, refresh);
+      room.on(RoomEvent.ParticipantDisconnected, handleParticipantDisconnected);
+      room.on(RoomEvent.DataReceived, handleDataReceived);
       room.on(RoomEvent.ParticipantNameChanged, refresh);
       room.on(RoomEvent.ConnectionStateChanged, refresh);
       room.on(RoomEvent.TrackPublished, refresh);
@@ -728,12 +972,20 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       });
       room.on(RoomEvent.ActiveSpeakersChanged, refresh);
       room.on(RoomEvent.Disconnected, () => {
-        if (groupRoomRef.current === room) {
-          void cleanup().finally(() => updateCall(null));
+        if (groupRoomRef.current === room && callSessionSeqRef.current === sessionSeq) {
+          updateCall(null);
+          void cleanup();
         }
       });
 
       await room.connect(serverUrl, participantToken);
+      if (groupRoomRef.current !== room || callSessionSeqRef.current !== sessionSeq) {
+        void room.disconnect(true).catch(() => {});
+        return room;
+      }
+      if (room.remoteParticipants.size > 0) {
+        hadRemoteParticipantRef.current = true;
+      }
       detachWebAudioRef.current = attachRoomAudio(room);
 
       let micEnabled = !initialMuted;
@@ -777,7 +1029,15 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       syncGroupRoom(room);
       return room;
     },
-    [cleanup, syncGroupRoom, updateCall],
+    [
+      broadcastGroupCallEnded,
+      cleanup,
+      clearSoloEndTimer,
+      registerCallConversation,
+      syncGroupRoom,
+      updateCall,
+      warmGroupMemberCache,
+    ],
   );
 
   const resendOfferAndCandidates = useCallback(
@@ -1164,57 +1424,125 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     await api.patch(`/api/v1/chat/calls/${callId}`, { status });
   }, []);
 
+  const finishRef = useRef<
+    (status: "REJECTED" | "CANCELLED" | "ENDED") => Promise<void>
+  >(async () => {});
+
   const finish = useCallback(
     async (status: "REJECTED" | "CANCELLED" | "ENDED") => {
       const active = callRef.current;
-      if (!active) return;
+      if (!active || endingCallIdRef.current === active.id) return;
+      endingCallIdRef.current = active.id;
+      callSessionSeqRef.current += 1;
+
       if (activeIncomingNotifCallIdRef.current === active.id) {
         activeIncomingNotifCallIdRef.current = null;
       }
       void dismissIncomingCallNotification(active.id);
 
-      // Group / LiveKit call OR Expo Go preview: leaving cleanly closes the overlay locally.
-      if (active.isGroup || active.isPreview) {
-        await cleanup();
-        updateCall(null);
-        return;
-      }
-
-      if (
+      // Snapshot group state BEFORE clearing UI and room ref.
+      const roomBeforeLeave = groupRoomRef.current;
+      const remoteCountBeforeLeave = roomBeforeLeave?.remoteParticipants.size ?? 0;
+      const wasDecliningIncomingGroupRing =
+        Boolean(active.isGroup) &&
         active.direction === "incoming" &&
-        status === "REJECTED" &&
-        active.status === "RINGING"
-      ) {
-        void chat
-          .logCall(active.conversationId, active.type, "MISSED")
-          .catch(() => {});
-      } else if (
-        active.direction === "outgoing" &&
-        status === "CANCELLED" &&
-        active.status === "RINGING"
-      ) {
-        void chat
-          .logCall(active.conversationId, active.type, "CANCELLED")
-          .catch(() => {});
-      } else if (status === "ENDED" && active.connectedAt) {
-        const durationSec = Math.max(
-          1,
-          Math.round((Date.now() - active.connectedAt) / 1000),
-        );
-        void chat
-          .logCall(active.conversationId, active.type, "ENDED", durationSec)
-          .catch(() => {});
-      }
-      // Dismiss UI and stop audio immediately so hangup feels instant; notify server in parallel.
+        active.status === "RINGING";
+
+      // Dismiss UI IMMEDIATELY so hangup feels instant for BOTH 1-on-1 and group calls.
       updateCall(null);
-      const notifyServer = !active.id.startsWith("group-")
-        ? transition(active.id, status).catch(() => {})
-        : Promise.resolve();
-      await Promise.all([cleanup(), notifyServer]);
-      void untrackPendingCallId(active.id);
+
+      try {
+        if (active.isGroup || active.isPreview) {
+          // If this is a real group / multi-party call and ending it leaves 0 or 1 person
+          // (i.e. caller cancelled before anyone joined, OR only 2 people were on the call and one hung up),
+          // end the call for the remaining peer immediately via DataChannel AND notify every linked
+          // group chat + added-participant DM that the call has ended.
+          if (
+            active.isGroup &&
+            !wasDecliningIncomingGroupRing &&
+            active.roomName &&
+            (active.isPreview || remoteCountBeforeLeave <= 1)
+          ) {
+            const hadAnyone =
+              active.isPreview ||
+              hadRemoteParticipantRef.current ||
+              remoteCountBeforeLeave > 0;
+            const durationSec =
+              hadAnyone && active.connectedAt
+                ? Math.max(1, Math.round((Date.now() - active.connectedAt) / 1000))
+                : undefined;
+
+            // Tell the remaining peer inside the LiveKit room right away (fast <100ms end)
+            // before disconnecting the room.
+            if (!active.isPreview && roomBeforeLeave && remoteCountBeforeLeave === 1) {
+              try {
+                const encoded = new TextEncoder().encode(
+                  JSON.stringify({
+                    type: "eventis_call_ended",
+                    roomName: active.roomName,
+                    ...(durationSec ? { durationSec } : {}),
+                  }),
+                );
+                await Promise.race([
+                  roomBeforeLeave.localParticipant
+                    .publishData(encoded, { reliable: true })
+                    .catch(() => {}),
+                  new Promise<void>((resolve) => setTimeout(resolve, 250)),
+                ]);
+              } catch {}
+            }
+
+            broadcastGroupCallEnded(
+              active.roomName,
+              active.type,
+              active.conversationId || undefined,
+              durationSec,
+            );
+          }
+          await cleanup();
+          return;
+        }
+
+        if (
+          active.direction === "incoming" &&
+          status === "REJECTED" &&
+          active.status === "RINGING"
+        ) {
+          void chat
+            .logCall(active.conversationId, active.type, "MISSED")
+            .catch(() => {});
+        } else if (
+          active.direction === "outgoing" &&
+          status === "CANCELLED" &&
+          active.status === "RINGING"
+        ) {
+          void chat
+            .logCall(active.conversationId, active.type, "CANCELLED")
+            .catch(() => {});
+        } else if (status === "ENDED" && active.connectedAt) {
+          const durationSec = Math.max(
+            1,
+            Math.round((Date.now() - active.connectedAt) / 1000),
+          );
+          void chat
+            .logCall(active.conversationId, active.type, "ENDED", durationSec)
+            .catch(() => {});
+        }
+
+        const notifyServer = !active.id.startsWith("group-")
+          ? transition(active.id, status).catch(() => {})
+          : Promise.resolve();
+        await Promise.all([cleanup(), notifyServer]);
+        void untrackPendingCallId(active.id);
+      } finally {
+        if (endingCallIdRef.current === active.id) {
+          endingCallIdRef.current = null;
+        }
+      }
     },
-    [cleanup, transition, updateCall, chat],
+    [broadcastGroupCallEnded, cleanup, transition, updateCall, chat],
   );
+  finishRef.current = finish;
 
   const startCall = useCallback(
     async (
@@ -1345,6 +1673,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         if (callRef.current.roomName === roomName) return;
         throw new Error("Finish your current call first.");
       }
+      registerCallConversation(roomName, conversationId);
 
       // Interactive Group Call UI Preview inside Expo Go.
       if (IS_EXPO_GO) {
@@ -1464,15 +1793,46 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       groupName: string,
       options?: StartCallOptions,
     ) => {
+      // If this group already has an active ongoing call and no explicit roomName was forced,
+      // join that existing live call instead of splitting the group into a duplicate room.
+      if (!options?.roomName) {
+        const existingMessages = (
+          chatRef.current.messagesByConversation[conversationId] ?? []
+        ).map((m) => ({
+          id: m.id,
+          text: m.text,
+          createdAt: m.sentAt,
+          deleted: m.deleted,
+        }));
+        const ongoing = findRecentGroupCallInvite(existingMessages);
+        if (ongoing && !endedRoomsRef.current.has(ongoing.roomName)) {
+          await joinGroupCall(
+            ongoing.roomName,
+            ongoing.type,
+            groupName,
+            conversationId,
+            options,
+          );
+          return;
+        }
+      }
       const roomName =
         options?.roomName || makeGroupCallRoomName(conversationId, type);
+      registerCallConversation(roomName, conversationId);
       await joinGroupCall(roomName, type, groupName, conversationId, options);
+      // Guard against sending a stale invite if the caller cancelled while connecting.
+      if (
+        callRef.current?.roomName !== roomName ||
+        endedRoomsRef.current.has(roomName)
+      ) {
+        return;
+      }
       // Notify all group members with an interactive call invite card & ongoing banner.
       void chat
         .sendMessage(conversationId, formatGroupCallInvite(type, roomName))
         .catch(() => {});
     },
-    [chat, joinGroupCall],
+    [chat, joinGroupCall, registerCallConversation],
   );
 
   const addParticipantToCall = useCallback(
@@ -1653,6 +2013,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
       // Send a live call invite to the added contact so their phone rings / shows a Join card.
       const convo = await chat.startConversation(contact.id);
+      registerCallConversation(roomName, active.conversationId);
+      registerCallConversation(roomName, convo.id);
       await chat.sendMessage(
         convo.id,
         formatGroupCallInvite(active.type, roomName),
@@ -1665,6 +2027,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           ? current
           : [...current, contact],
       );
+      // Automatically clear the unanswered "Ringing…" tile after 45s so it never stays stuck forever.
+      const prevTimer = inviteExpiryTimersRef.current.get(contact.id);
+      if (prevTimer) clearTimeout(prevTimer);
+      const expiryTimer = setTimeout(() => {
+        inviteExpiryTimersRef.current.delete(contact.id);
+        setInvitedContacts((current) => current.filter((c) => c.id !== contact.id));
+      }, OUTGOING_RING_TIMEOUT_MS);
+      inviteExpiryTimersRef.current.set(contact.id, expiryTimer);
     },
     [
       cameraEnabled,
@@ -1672,6 +2042,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       cleanupPeerOnly,
       connectLiveKitCall,
       muted,
+      registerCallConversation,
       sendSignal,
       speakerEnabled,
       updateCall,
@@ -2416,7 +2787,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         },
       );
 
-      // Ring the user immediately when someone invites them to a group/multi-party call via direct message or group chat.
+      // Ring the user immediately when someone invites them to a group/multi-party call,
+      // and stop ringing immediately if the call ends before they answer.
       socket.on(
         "chat:message:new",
         (payload: {
@@ -2425,10 +2797,25 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           senderId?: string;
           content?: string | null;
         }) => {
+          const ended = parseGroupCallEnded(payload?.content);
+          if (ended) {
+            markRoomEndedLocally(ended.roomName);
+            const current = callRef.current;
+            if (
+              current?.isGroup &&
+              current.roomName === ended.roomName &&
+              current.status === "RINGING"
+            ) {
+              void dismissIncomingCallNotification(current.id);
+              socketHandlersRef.current.updateCall(null);
+              void socketHandlersRef.current.cleanup();
+            }
+            return;
+          }
           if (callRef.current) return;
           if (!payload?.conversationId || payload.senderId === user.id) return;
           const invite = parseGroupCallInvite(payload.content);
-          if (!invite) return;
+          if (!invite || endedRoomsRef.current.has(invite.roomName)) return;
           const latestChat = chatRef.current;
           const conversation = latestChat.getConversation(
             payload.conversationId,
@@ -2764,24 +3151,19 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     void cleanupStalePendingCalls(callRef.current?.id);
   }, [user]);
 
-  // Automatically cancel unanswered outgoing 1-on-1 calls after 45s so they never accumulate as pending.
+  // Automatically stop unanswered ringing calls (both outgoing 1-on-1 and incoming group invites) after 45s.
   useEffect(() => {
-    if (
-      !call ||
-      call.direction !== "outgoing" ||
-      call.status !== "RINGING" ||
-      call.isGroup ||
-      call.isPreview
-    ) {
-      return;
-    }
+    if (!call || call.status !== "RINGING" || call.isPreview) return;
+    const isOutgoingDirect = call.direction === "outgoing" && !call.isGroup;
+    const isIncomingGroup = call.direction === "incoming" && Boolean(call.isGroup);
+    if (!isOutgoingDirect && !isIncomingGroup) return;
     const callId = call.id;
     const timer = setTimeout(() => {
       if (
         callRef.current?.id === callId &&
         callRef.current.status === "RINGING"
       ) {
-        void finish("CANCELLED");
+        void finish(isIncomingGroup ? "REJECTED" : "CANCELLED");
       }
     }, OUTGOING_RING_TIMEOUT_MS);
     return () => clearTimeout(timer);
@@ -2919,6 +3301,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       groupRoom,
       groupParticipants,
       groupRevision,
+      endedRoomNames,
       invitedNames,
       invitedContacts,
       startCall,
@@ -2953,6 +3336,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       groupParticipants,
       groupRevision,
       groupRoom,
+      endedRoomNames,
       invitedContacts,
       invitedNames,
       isScreenSharing,

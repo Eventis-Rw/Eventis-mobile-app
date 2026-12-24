@@ -1,8 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { LiveVoice } from "@/hooks/useLiveBroadcast";
-import { LIVE_LIMITS, type LivePerson } from "@/services/liveState";
+import type { LivePerson } from "@/services/liveState";
 import { LiveAvatar, liveColors as c } from "./LivePrimitives";
 import { LiveSpeakingAvatar } from "./LiveSpeakingIndicator";
 
@@ -17,10 +17,13 @@ export function LiveSeats({ guests, me, host, requested, voice, disabled, onEmpt
   onSeat: (person: LivePerson) => void;
 }) {
   const onStage = guests.some((g) => g.id === me.id);
-  const seats = Array.from({ length: LIVE_LIMITS.guests }, (_, i) => guests[i] ?? null);
-  const firstEmpty = seats.findIndex((s) => !s);
+  const seats: (LivePerson | null)[] = [...guests, null];
   return (
-    <View style={styles.row}>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.row}
+    >
       {seats.map((guest, index) => {
         if (guest) {
           const own = guest.id === me.id;
@@ -46,14 +49,14 @@ export function LiveSeats({ guests, me, host, requested, voice, disabled, onEmpt
             </Pressable>
           );
         }
-        const pending = requested && index === firstEmpty;
+        const pending = requested;
         const action = host ? "Invite" : pending ? "Requested" : "Join";
-        const inactive = disabled || onStage || (requested && !pending);
+        const inactive = disabled || onStage;
         return (
           <Pressable
-            key={`empty-${index}`}
+            key="empty-open"
             accessibilityRole="button"
-            accessibilityLabel={host ? `Invite someone to seat ${index + 1}` : pending ? "Cancel your request to join" : `Request to join seat ${index + 1}`}
+            accessibilityLabel={host ? "Invite a guest to join live" : pending ? "Cancel your request to join" : "Request to join live"}
             accessibilityState={{ disabled: inactive }}
             disabled={inactive}
             onPress={onEmpty}
@@ -62,11 +65,11 @@ export function LiveSeats({ guests, me, host, requested, voice, disabled, onEmpt
             <View style={[styles.empty, pending && styles.pending]}>
               <Ionicons name={pending ? "hourglass-outline" : host ? "person-add-outline" : "add"} size={pending || host ? 16 : 22} color="#FFF" />
             </View>
-            <Text numberOfLines={1} style={[styles.name, pending && { color: c.blue }]}>{onStage ? `Seat ${index + 1}` : action}</Text>
+            <Text numberOfLines={1} style={[styles.name, pending && { color: c.blue }]}>{onStage ? "On stage" : action}</Text>
           </Pressable>
         );
       })}
-    </View>
+    </ScrollView>
   );
 }
 

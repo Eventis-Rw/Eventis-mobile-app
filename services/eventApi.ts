@@ -146,6 +146,7 @@ export interface EventWriteInput {
   isPaid: boolean;
   price: number;
   websiteUrl?: string;
+  instructions?: string;
 }
 
 const IMAGE_EXTENSIONS: Record<string, string> = {
@@ -300,18 +301,20 @@ async function appendCoverImage(form: FormData, input: EventWriteInput) {
 }
 
 export function mapApiEvent(record: ApiEvent, organizer?: string): Event {
-  const category = CATEGORIES.find(
+  const rawCategory = (record.category ?? "").trim();
+  const matchedPreset = CATEGORIES.find(
     (candidate): candidate is Exclude<EventCategory, "All"> =>
       candidate !== "All" &&
-      candidate.toLowerCase() === (record.category ?? "").trim().toLowerCase(),
+      candidate.toLowerCase() === rawCategory.toLowerCase(),
   );
+  const category = matchedPreset ?? (rawCategory || "Community");
 
   return {
     id: record.id || record.event_id,
     ownerId: record.poster_id,
     organisationId: record.organisation_id ?? undefined,
     title: record.title,
-    category: category ?? "Community",
+    category,
     description: record.description ?? "",
     location: record.location,
     latitude: record.latitude ?? undefined,
@@ -407,29 +410,40 @@ export async function getApiEvent(id: string): Promise<ApiEvent> {
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function normalizeClockTime(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^([01]\d|2[0-3]):([0-5]\d)/);
+  return match ? `${match[1]}:${match[2]}` : trimmed;
+}
+
 function toApiPayload(
   input: EventWriteInput,
   status?: "published",
 ) {
   const endDate = input.endDate?.trim() || "";
-  const endTime = input.endTime?.trim() || "";
+  const endTime = input.endTime?.trim() ? normalizeClockTime(input.endTime) : "";
   const normalizedEndDate = endDate && endDate !== input.date ? endDate : "";
   const cityTail = input.location.includes(",")
     ? input.location.split(",").pop()?.trim().slice(0, 120) || ""
     : "";
   const orgId = input.organisationId?.trim();
+  const hasValidRadius =
+    input.radiusMeters !== undefined &&
+    Number.isInteger(input.radiusMeters) &&
+    input.radiusMeters >= 50 &&
+    input.radiusMeters <= 100_000;
   return {
     title: input.title.trim(),
     description: input.description.trim(),
-    category: input.category,
+    category: input.category.trim(),
     location: input.location.trim(),
     ...(cityTail ? { city: cityTail } : {}),
     ...(orgId && UUID_PATTERN.test(orgId) ? { organisation_id: orgId } : {}),
     ...(input.latitude !== undefined ? { latitude: input.latitude } : {}),
     ...(input.longitude !== undefined ? { longitude: input.longitude } : {}),
-    ...(input.radiusMeters !== undefined ? { radius_meters: input.radiusMeters } : {}),
+    ...(hasValidRadius ? { radius_meters: input.radiusMeters } : {}),
     start_date: input.date,
-    time: input.time,
+    time: normalizeClockTime(input.time),
     ...(status
       ? {
           ...(normalizedEndDate ? { end_date: normalizedEndDate } : {}),
@@ -443,19 +457,38 @@ function toApiPayload(
     ...(status ? { status } : {}),
     capacity: input.capacity > 0 ? input.capacity : null,
     is_paid: input.isPaid,
-    // Paid entry: optional price (null clears it), required external ticket link.
-    // Free entry: the API clears both.
-    ...(input.isPaid ? { price_minor: input.price > 0 ? String(Math.round(input.price)) : null } : {}),
+    // Paid entry: send price_minor (and booking_url if external).
+    // Free entry (or switching to in-app paid): explicitly clear stale price/booking_url on updates.
+    ...(input.isPaid
+      ? {
+          price_minor: input.price > 0 ? String(Math.round(input.price)) : null,
+          ...(input.websiteUrl?.trim()
+            ? { booking_url: input.websiteUrl.trim() }
+            : !status
+              ? { booking_url: null }
+              : {}),
+        }
+      : !status
+        ? { price_minor: null, booking_url: null }
+        : {}),
     currency: "RWF",
-    ...(input.isPaid && input.websiteUrl?.trim() ? { booking_url: input.websiteUrl.trim() } : {}),
-    tags: [input.category.toLowerCase()],
+    ...(input.instructions !== undefined
+      ? {
+          instructions: input.instructions.trim()
+            ? input.instructions.trim()
+            : status
+              ? undefined
+              : null,
+        }
+      : {}),
+    tags: [input.category.trim().toLowerCase()],
   };
 }
 
 async function createEventForm(input: EventWriteInput): Promise<FormData> {
   const form = new FormData();
   for (const [key, value] of Object.entries(toApiPayload(input, "published"))) {
-    if (value === undefined) continue;
+    if (value === undefined || value === null) continue;
     form.append(key, Array.isArray(value) ? value.join(",") : String(value));
   }
   await appendCoverImage(form, input);
@@ -475,6 +508,17 @@ export async function updateApiEvent(
   if (/^(file|content|blob):/i.test(input.image)) {
     const form = new FormData();
     for (const [key, value] of Object.entries(payload)) {
+      if (value === undefined) continue;
+      if (value === null) {
+        // Backend multipart parsers treat "" as null for date/url fields, and "null" for nullable ints/bigints;
+        // end_time regex rejects both "" and "null", so omit it when clearing on multipart updates.
+        if (key === "end_date" || key === "booking_url") {
+          form.append(key, "");
+        } else if (key === "capacity" || key === "price_minor") {
+          form.append(key, "null");
+        }
+        continue;
+      }
       form.append(key, Array.isArray(value) ? value.join(",") : String(value));
     }
     await appendCoverImage(form, input);

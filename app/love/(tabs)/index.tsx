@@ -294,13 +294,14 @@ export default function HomeScreen() {
       <HomeTopBar
         username={myProfile?.username}
         avatarUrl={myProfile?.photoUrls?.[0]}
+        accountType={accountType}
         searchOpen={searchOpen}
         query={query}
         onChangeQuery={setQuery}
         onSearchToggle={toggleSearch}
         onAvatarPress={() => router.push("/love/(tabs)/me" as any)}
         onNotifications={openNotifications}
-        onUpgrade={accountType === "private" ? undefined : openUpgrade}
+        onMembershipPress={openUpgrade}
       />
 
       <ReviewBanner />
@@ -542,27 +543,29 @@ export default function HomeScreen() {
   );
 }
 
-/** Clean Eventis-style single-row frosted glass header: Avatar + Greeting | Private + Search Icon + Bell Icon (expands search in-place). */
+/** Clean Eventis-style single-row frosted glass header: Avatar + Greeting | Privacy Status (Public/Private) + Search Icon + Bell Icon (expands search in-place). */
 function HomeTopBar({
   username,
   avatarUrl,
+  accountType,
   searchOpen,
   query,
   onChangeQuery,
   onSearchToggle,
   onAvatarPress,
   onNotifications,
-  onUpgrade,
+  onMembershipPress,
 }: {
   username?: string;
   avatarUrl?: string;
+  accountType: "public" | "private";
   searchOpen: boolean;
   query: string;
   onChangeQuery: (text: string) => void;
   onSearchToggle: () => void;
   onAvatarPress: () => void;
   onNotifications: () => void;
-  onUpgrade?: () => void;
+  onMembershipPress: () => void;
 }) {
   const { unreadCount } = useFindLoveNotifications();
   const colors = useColors();
@@ -653,25 +656,38 @@ function HomeTopBar({
       </Pressable>
 
       <View style={styles.headerActions}>
-        {onUpgrade ? (
-          <Pressable
-            onPress={onUpgrade}
-            hitSlop={6}
-            style={({ pressed }) => [
-              styles.upgrade,
-              {
-                backgroundColor: "rgba(255, 31, 107, 0.16)",
-                borderColor: "rgba(255, 31, 107, 0.36)",
-                opacity: pressed ? 0.82 : 1,
-              },
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Upgrade to Private"
-          >
-            <Ionicons name="diamond" size={13} color={colors.primary} />
-            <Text style={styles.upgradeText} numberOfLines={1}>Private</Text>
-          </Pressable>
-        ) : null}
+        <Pressable
+          onPress={onMembershipPress}
+          hitSlop={6}
+          style={({ pressed }) => [
+            styles.upgrade,
+            accountType === "private"
+              ? {
+                  backgroundColor: "rgba(255, 31, 107, 0.16)",
+                  borderColor: "rgba(255, 31, 107, 0.36)",
+                }
+              : {
+                  backgroundColor: "rgba(255, 255, 255, 0.10)",
+                  borderColor: "rgba(255, 255, 255, 0.22)",
+                },
+            { opacity: pressed ? 0.82 : 1 },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={
+            accountType === "private"
+              ? "Private account — manage membership"
+              : "Public account — tap to upgrade to Private"
+          }
+        >
+          <Ionicons
+            name={accountType === "private" ? "diamond" : "globe-outline"}
+            size={13}
+            color={accountType === "private" ? colors.primary : "#FFFFFF"}
+          />
+          <Text style={styles.upgradeText} numberOfLines={1}>
+            {accountType === "private" ? "Private" : "Public"}
+          </Text>
+        </Pressable>
 
         <Pressable
           onPress={onSearchToggle}
