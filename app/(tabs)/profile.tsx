@@ -1,12 +1,15 @@
 import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
+import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
+  Image,
   Platform,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -22,6 +25,7 @@ import { SettingsGroup, SettingsRow, SettingsToggleRow } from "@/components/sett
 import { APP_VERSION } from "@/components/settings/SupportSettings";
 import { useAuth } from "@/context/AuthContext";
 import { useAccountCapabilities } from "@/hooks/useAccountCapabilities";
+import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useDiscoveryPreferences } from "@/hooks/useDiscoveryPreferences";
 import { useMyReviews } from "@/hooks/useMyReviews";
 import { useNotificationPreferences } from "@/hooks/useNotificationPreferences";
@@ -48,6 +52,7 @@ function summariseDiscovery(categories: string[], location?: string) {
 
 export default function ProfileScreen() {
   const router = useRouter();
+  const insets = useAppSafeAreaInsets();
   const params = useLocalSearchParams<{ tab?: string }>();
   const { refreshOrganiserSubscription } = useAuth();
   const profile = useProfileData();
@@ -57,6 +62,8 @@ export default function ProfileScreen() {
   const notifications = useNotificationPreferences();
   const [hapticsEnabled, setHapticsEnabled] = useHapticsEnabled();
   const [refreshing, setRefreshing] = useState(false);
+  const scrollY = useRef(new Animated.Value(0)).current;
+  const scrollRef = useRef<any>(null);
 
   const isOrganiser = hasOrganiserAccess || capabilities.isPublisher;
   const myReviews = useMyReviews({ active: true });
@@ -298,13 +305,33 @@ export default function ProfileScreen() {
     }
   };
 
+  const topOffset = (Platform.OS === "web" ? 56 : insets.top) + 8;
+  const headerClearance = topOffset + 52;
+  const scrolledOpacity = scrollY.interpolate({
+    inputRange: [110, 175],
+    outputRange: [0, 1],
+    extrapolate: "clamp",
+  });
+  const idleOpacity = scrollY.interpolate({
+    inputRange: [110, 165],
+    outputRange: [1, 0],
+    extrapolate: "clamp",
+  });
+
   return (
     <View style={styles.root}>
-      {topBar}
-
-      <ScrollView
+      <Animated.ScrollView
+        ref={scrollRef}
         style={styles.scroll}
-        contentContainerStyle={[styles.content, { paddingBottom: Platform.OS === "web" ? 104 : 112 }]}
+        scrollEventThrottle={16}
+        onScroll={Animated.event(
+          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+          { useNativeDriver: Platform.OS !== "web" },
+        )}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: headerClearance, paddingBottom: Platform.OS === "web" ? 104 : 112 },
+        ]}
         showsVerticalScrollIndicator={false}
         stickyHeaderIndices={[1]}
         refreshControl={
@@ -334,7 +361,79 @@ export default function ProfileScreen() {
         <View style={styles.tabBody}>
           {renderTab()}
         </View>
-      </ScrollView>
+      </Animated.ScrollView>
+
+      {/* Seamless top feather veil */}
+      <View pointerEvents="none" style={[styles.topVeil, { height: topOffset + 68 }]}>
+        <LinearGradient
+          colors={["rgba(10, 10, 13, 0.92)", "rgba(10, 10, 13, 0.56)", "rgba(10, 10, 13, 0)"]}
+          locations={[0, 0.56, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+      </View>
+
+      {/* Floating liquid-glass Back circle + centered pill (Profile -> [avatar] username on scroll) */}
+      <View pointerEvents="box-none" style={[styles.floatingTopBar, { top: topOffset }]}>
+        <Pressable
+          onPress={() => (router.canGoBack() ? router.back() : router.replace("/" as any))}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          style={({ pressed }) => [
+            styles.floatingBackBtn,
+            pressed && { opacity: 0.74, transform: [{ scale: 0.94 }] },
+          ]}
+        >
+          {Platform.OS !== "web" ? (
+            <BlurView tint="dark" intensity={60} style={StyleSheet.absoluteFill} pointerEvents="none" />
+          ) : null}
+          <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
+        </Pressable>
+
+        <View style={styles.floatingPillHost}>
+          <Pressable
+            onPress={() => {
+              const scroller = scrollRef.current?.getNode?.() ?? scrollRef.current;
+              scroller?.scrollTo?.({ y: 0, animated: true });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Scroll to top of profile"
+            style={({ pressed }) => [
+              styles.floatingTitlePill,
+              pressed && { opacity: 0.84 },
+            ]}
+          >
+            {Platform.OS !== "web" ? (
+              <BlurView tint="dark" intensity={64} style={StyleSheet.absoluteFill} pointerEvents="none" />
+            ) : null}
+            <Animated.View style={[styles.pillInnerRow, { opacity: idleOpacity }]}>
+              <Text style={styles.floatingPillTitle}>Profile</Text>
+            </Animated.View>
+            <Animated.View
+              style={[
+                styles.pillInnerRow,
+                styles.pillScrolledLayer,
+                { opacity: scrolledOpacity },
+              ]}
+            >
+              {user.avatarUrl ? (
+                <Image source={{ uri: user.avatarUrl }} style={styles.pillAvatar} />
+              ) : (
+                <View style={styles.pillAvatarFallback}>
+                  <Text style={styles.pillAvatarLetter}>
+                    {(user.username.trim().charAt(0) || "E").toUpperCase()}
+                  </Text>
+                </View>
+              )}
+              <Text style={styles.floatingPillTitle} numberOfLines={1}>
+                {user.username}
+              </Text>
+            </Animated.View>
+          </Pressable>
+        </View>
+
+        <View style={styles.floatingSpacer} />
+      </View>
     </View>
   );
 }
@@ -343,6 +442,95 @@ const todayISO = () => localToday();
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: "#0A0A0D" },
+  topVeil: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 18,
+  },
+  floatingTopBar: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    maxWidth: 720,
+    alignSelf: "center",
+    zIndex: 22,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    gap: 10,
+  },
+  floatingBackBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+    backgroundColor: Platform.OS === "ios" ? "rgba(18, 19, 28, 0.44)" : "rgba(18, 19, 28, 0.72)",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  floatingSpacer: {
+    width: 40,
+    height: 40,
+  },
+  floatingPillHost: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: "center",
+  },
+  floatingTitlePill: {
+    minWidth: 112,
+    maxWidth: "100%",
+    height: 40,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.20)",
+    backgroundColor: Platform.OS === "ios" ? "rgba(18, 19, 28, 0.44)" : "rgba(18, 19, 28, 0.72)",
+    paddingHorizontal: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  pillInnerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  pillScrolledLayer: {
+    position: "absolute",
+    left: 8,
+    right: 12,
+  },
+  pillAvatar: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: "#1A1B24",
+  },
+  pillAvatarFallback: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: "rgba(245, 184, 46, 0.18)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pillAvatarLetter: {
+    color: "#F5B82E",
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+  },
+  floatingPillTitle: {
+    flexShrink: 1,
+    color: "#FFFFFF",
+    fontSize: 14.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
+  },
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16 },
   headerWrap: { paddingTop: 4, paddingBottom: 12 },

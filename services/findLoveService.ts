@@ -19,9 +19,11 @@ import {
   apiFetchMyProfile,
   apiRemoveConnection,
   apiRequestConnection,
+  apiRequestPasscodeReset,
   apiRespondToConnection,
   apiSaveMyProfile,
   apiSubmitAgeVerification,
+  apiVerifyPasscodeReset,
 } from "@/services/findLoveApi";
 import { api, ApiError } from "@/utils/apiClient";
 import {
@@ -778,4 +780,44 @@ export async function resetDemoAgeVerification(userId: string): Promise<void> {
   const all = await readDemoVerifications();
   delete all[userId];
   await AsyncStorage.setItem(DEMO_AGE_VERIFICATION_KEY, JSON.stringify(all));
+}
+
+// ---- Privacy passcode reset (email OTP identity check) -----------------------------
+
+function maskResetEmail(email: string | undefined): string {
+  if (!email) return "your Eventis email";
+  const [name, domain] = email.split("@");
+  if (!domain) return email;
+  return `${name.slice(0, 2)}${"•".repeat(Math.max(2, name.length - 2))}@${domain}`;
+}
+
+export async function requestFindLovePasscodeReset(email?: string): Promise<{
+  destination: string;
+  resendAfterSeconds: number;
+  expiresInSeconds: number;
+}> {
+  if (!USE_FINDLOVE_API) {
+    await wait(350);
+    return {
+      destination: maskResetEmail(email),
+      resendAfterSeconds: 60,
+      expiresInSeconds: 300,
+    };
+  }
+  return apiRequestPasscodeReset();
+}
+
+export async function verifyFindLovePasscodeReset(code: string): Promise<void> {
+  const clean = code.trim();
+  if (!/^\d{6}$/.test(clean)) {
+    throw new Error("Enter the 6-digit verification code from your email.");
+  }
+  if (!USE_FINDLOVE_API) {
+    await wait(300);
+    if (clean === "000000") {
+      throw new Error("That code isn't right. Check your email and try again.");
+    }
+    return;
+  }
+  await apiVerifyPasscodeReset(clean);
 }

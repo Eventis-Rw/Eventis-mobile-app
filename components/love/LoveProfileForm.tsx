@@ -304,9 +304,10 @@ export function AccountTypeSection({
   const colors = useColors();
   const rose = colors.primary ?? VIVID_ROSE;
   const priceLabel = (type: LoveAccountType) => {
-    if (type === "public") return "Free";
     if (!USE_FINDLOVE_API) return periodPrice(type, membershipInterval);
-    if (!membershipPlans && !membershipPlansLoading && !membershipPlansError) return "Paid plan";
+    if (!membershipPlans && !membershipPlansLoading && !membershipPlansError) {
+      return type === "private" ? "VIP paid plan" : "Standard paid plan";
+    }
     const plan = membershipPlans?.find(
       (row) => row.accountType === type && row.interval === membershipInterval
     );
@@ -314,7 +315,9 @@ export function AccountTypeSection({
       ? `${formatMinorAmount(plan.priceMinor, plan.currency)} / ${MEMBERSHIP_INTERVALS.find((row) => row.id === membershipInterval)?.periodLabel}`
       : membershipPlansLoading
         ? "Loading…"
-        : "Not available";
+        : type === "private"
+          ? "VIP paid plan"
+          : "Standard paid plan";
   };
 
   return (
@@ -332,7 +335,7 @@ export function AccountTypeSection({
         <AccountTypeOption
           type="public"
           title={priceLabel("public")}
-          description="Discover everyone and connect with Public members."
+          description="Small fee · Discover & connect with Public members, basic filters & text/photo chat."
           selected={accountType === "public"}
           onPress={() => {
             tapHaptic();
@@ -343,7 +346,7 @@ export function AccountTypeSection({
         <AccountTypeOption
           type="private"
           title={priceLabel("private")}
-          description="Connect freely with both Public and Private members."
+          description="VIP privacy · Hidden from Public accounts, discover everyone, advanced filters, voice/video calls & passcode lock."
           selected={accountType === "private"}
           onPress={() => {
             tapHaptic();
@@ -354,7 +357,7 @@ export function AccountTypeSection({
       </View>
       {error ? <InlineError message={error} /> : null}
 
-      {accountType === "private" ? (
+      {accountType ? (
         <View style={styles.periodSection}>
           <Text style={styles.periodHeading}>Billing period</Text>
           <View style={styles.periodTrack} accessibilityRole="radiogroup">
@@ -471,7 +474,7 @@ function PhotoSlots({
             }
           >
             {profileUri ? (
-              <Image source={{ uri: profileUri }} style={styles.photoImg} resizeMode="cover" />
+              <Image source={{ uri: profileUri }} style={styles.avatarCircleImg} resizeMode="cover" />
             ) : (
               <View style={styles.avatarEmptyInner}>
                 <Ionicons name="camera-outline" size={28} color={rose} />
@@ -759,6 +762,11 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
+  },
+  avatarCircleImg: {
+    width: 108,
+    height: 108,
+    borderRadius: 54,
   },
   avatarCircleEmpty: {
     borderWidth: 1.5,

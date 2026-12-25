@@ -8,11 +8,11 @@ export function hasSubmittedAgeVerification(verification: AgeVerification): bool
   return ["processing", "manual_review", "verified"].includes(verification.status);
 }
 
-/** Demo equivalent of the server's onboarding gate. Approval is needed for interactions. */
+/** Demo equivalent of the server's onboarding gate. Both Public and Private require a paid plan. */
 export function loveOnboardingStep(profile: MyLoveProfile | null, verification: AgeVerification, submittedPayment = false): LoveOnboardingStep {
   if (!hasSubmittedAgeVerification(verification)) return "verification";
   if (!profile) return "profile";
-  if (profile.membership.type === "private" && !hasActiveMembership(profile.membership) && !submittedPayment) return "payment";
+  if (!hasActiveMembership(profile.membership) && !submittedPayment) return "payment";
   return "complete";
 }
 
@@ -20,7 +20,7 @@ export function loveOnboardingRoute(step: LoveOnboardingStep) {
   return { verification: "/love/verify", profile: "/love/create", payment: "/love/membership", complete: "/love/(tabs)" }[step];
 }
 
-/** Show only the approvals that are still outstanding. Public never waits for payment. */
+/** Show only the approvals that are still outstanding. Both Public and Private wait for payment approval. */
 export function loveReviewNotice(verification: AgeVerification, requiresPayment: boolean): string | null {
   const waitingForAge = verification.status !== "verified";
   if (waitingForAge && requiresPayment) return "Waiting for age and payment verification";

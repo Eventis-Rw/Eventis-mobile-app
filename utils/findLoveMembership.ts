@@ -1,11 +1,9 @@
 /**
- * FindLove access: free Public accounts and paid Private subscriptions,
- * and what each may do. No React or storage imports, so screens, contexts, the
- * service and the tests share one definition.
+ * FindLove access: paid Public accounts (small fee, core features) and paid
+ * Private VIP accounts (higher fee, full privacy & premium features).
  *
  * The server is the authority. It decides a member's membership (only after
- * confirmed payment) and must reject what these rules forbid. The app applies
- * the same rules so people get a plan screen or an upgrade prompt instead of an error.
+ * confirmed payment) and rejects what these rules forbid.
  */
 
 export type LoveAccountType = "public" | "private";
@@ -53,14 +51,32 @@ const MEMBERSHIP_PRICES: Record<LoveAccountType, Record<MembershipInterval, numb
 };
 
 export const MEMBERSHIP_BENEFITS: Record<LoveAccountType, readonly string[]> = {
-  public: ["Discover every member, Public and Private", "Connect and chat with Public members", "PUBLIC badge on your profile"],
+  public: [
+    "Discover and connect with Public members",
+    "Basic discovery filters (Gender & Country)",
+    "Text & photo chat with your connections",
+    "PUBLIC badge on your profile",
+  ],
   private: [
-    "Discover every member, Public and Private",
-    "Connect with Private members",
-    "Connect with Public members too",
-    "PRIVATE badge on your profile",
+    "Private-only visibility — hidden from Public accounts",
+    "Discover & connect with everyone (Private & Public)",
+    "All advanced filters (Age, Goal, Area & Interests)",
+    "Voice notes, Voice & Video calls in FindLove chat",
+    "Priority discovery placement & Passcode lock",
+    "PRIVATE VIP badge on your profile",
   ],
 };
+
+/** Public accounts cannot discover Private accounts; Private accounts discover everyone. */
+export function canDiscoverProfile(viewer: LoveAccountType, target: LoveAccountType): boolean {
+  if (target === "private" && viewer !== "private") return false;
+  return true;
+}
+
+/** Whether Private-only features (advanced filters, calls, voice notes, passcode lock) are unlocked. */
+export function hasPrivateFeatures(viewer: LoveAccountType): boolean {
+  return viewer === "private";
+}
 
 export interface MembershipPlan {
   /** Sent to checkout as planId, e.g. "findlove_private_month". */

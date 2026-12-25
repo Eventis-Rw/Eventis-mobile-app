@@ -5,20 +5,24 @@ import { ChatEventCard } from "@/components/ChatEventCard";
 import { ChatPopupMenu, type ChatMenuAnchor } from "@/components/ChatPopupMenu";
 import { ChatQuickReplyPanel } from "@/components/ChatQuickReplyPanel";
 import { ChatVideoBubble } from "@/components/ChatVideoBubble";
+import { ChatBlurBackdrop, ChatBlurTarget } from "@/components/ChatWallpaper";
 import { MediaPreviewModal, type PreviewMediaItem } from "@/components/MediaPreviewModal";
+import { MessageInfoModal, type MessageInfoPayload } from "@/components/MessageInfoModal";
 import { MessageReactions, ReactionPicker } from "@/components/MessageReactions";
+import { SwipeToReplyRow } from "@/components/SwipeToReplyRow";
 import { VoiceNoteBubble } from "@/components/VoiceNoteBubble";
 import { WhatsAppAttachmentDrawer } from "@/components/WhatsAppAttachmentDrawer";
 import { useConnectionActions } from "@/components/love/ConnectionRequests";
 import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
-import { MembershipBadge } from "@/components/love/MembershipBadge";
-import { useLoveConnect } from "@/components/love/UpgradePrompt";
+import { LoveVerifiedBadge } from "@/components/love/MembershipBadge";
+import { PrivateFeaturePrompt, useLoveConnect } from "@/components/love/UpgradePrompt";
 import { useAuth } from "@/context/AuthContext";
 import { useCall } from "@/context/CallContext";
 import { useChat } from "@/context/ChatContext";
 import { useFindLoveChat } from "@/context/FindLoveChatContext";
 import { useFindLoveDemo } from "@/context/FindLoveDemoContext";
 import { useLoveProfiles } from "@/context/LoveProfilesContext";
+import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { KeyboardAvoidingView, useKeyboardState } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useChatBottomInset } from "@/hooks/useChatBottomInset";
@@ -37,7 +41,7 @@ import {
   type LoveChatReplyRef,
 } from "@/utils/findLoveChat";
 import { LOVE_REQUEST_MESSAGE_MAX, messagesLeft } from "@/utils/findLoveConnections";
-import { presenceLabel } from "@/utils/findLoveDiscovery";
+import { lastSeenLabel } from "@/utils/findLoveDiscovery";
 import {
   canDeleteForEveryone,
   canEditMessage,
@@ -78,9 +82,6 @@ import {
   TextInput,
   View,
 } from "react-native";
-import ReanimatedSwipeable, {
-  type SwipeableMethods,
-} from "react-native-gesture-handler/ReanimatedSwipeable";
 
 const NO_MESSAGES: LoveChatMessage[] = [];
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
@@ -111,7 +112,7 @@ function searchableText(message: LoveChatMessage): string {
   return "";
 }
 
-function LoveMessageBubble({
+const LoveMessageBubble = React.memo(function LoveMessageBubble({
   item,
   previous,
   peerUsername,
@@ -119,6 +120,7 @@ function LoveMessageBubble({
   highlighted,
   replyEnabled,
   onReply,
+  onInfo,
   onLongPress,
   onImagePress,
   onCallBack,
@@ -130,12 +132,12 @@ function LoveMessageBubble({
   highlighted: boolean;
   replyEnabled: boolean;
   onReply: (message: LoveChatMessage) => void;
+  onInfo?: (message: LoveChatMessage) => void;
   onLongPress: (message: LoveChatMessage) => void;
   onImagePress: (uri: string) => void;
   onCallBack?: (type: "VOICE" | "VIDEO") => void;
 }) {
   const colors = useFindLoveChatColors();
-  const swipeRef = useRef<SwipeableMethods>(null);
   const parsed = item.kind === "text" ? parseRichMessageContent(item.text) : null;
   const callInfo = parsed?.callInfo;
   const rawDisplayText = parsed ? parsed.text : "";
@@ -159,12 +161,23 @@ function LoveMessageBubble({
   const metaColor = item.own && !plain ? colors.outgoingMeta : colors.incomingMeta;
   const ownOnDark = item.own && !plain && colors.outgoingIsDark;
 
-  const openActions = () => {
+  const openActions = useCallback(() => {
     if (!item.id.startsWith("local-")) {
       if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       onLongPress(item);
     }
-  };
+  }, [item, onLongPress]);
+
+  const handleSwipeReply = useCallback(() => {
+    if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    onReply(item);
+  }, [item, onReply]);
+
+  const handleSwipeInfo = useCallback(() => {
+    if (!onInfo) return;
+    if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    onInfo(item);
+  }, [item, onInfo]);
 
   return (
     <View>
@@ -186,22 +199,12 @@ function LoveMessageBubble({
         </View>
       ) : null}
 
-      <ReanimatedSwipeable
-        ref={swipeRef}
+      <SwipeToReplyRow
         enabled={replyEnabled && !item.id.startsWith("local-")}
-        friction={2.2}
-        dragOffsetFromLeft={28}
-        dragOffsetFromRight={-999}
-        leftThreshold={56}
-        overshootLeft={false}
-        overshootRight={false}
-        renderLeftActions={() => <View style={styles.swipeReply} />}
-        onSwipeableOpen={(direction) => {
-          swipeRef.current?.close();
-          if (direction !== "left") return;
-          if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-          onReply(item);
-        }}
+        accentColor={colors.primary}
+        onReply={handleSwipeReply}
+        infoEnabled={item.own && !item.id.startsWith("local-") && item.status !== "pending" && Boolean(onInfo)}
+        onInfo={handleSwipeInfo}
       >
         <View
           style={[
@@ -447,10 +450,10 @@ function LoveMessageBubble({
             />
           </View>
         </View>
-      </ReanimatedSwipeable>
+      </SwipeToReplyRow>
     </View>
   );
-}
+});
 
 export default function LoveChatScreen() {
   const { user } = useAuth();
@@ -463,6 +466,9 @@ export default function LoveChatScreen() {
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const { viewport, measureViewport, bottomInset } = useChatBottomInset(keyboardVisible);
   const { isLoading, getProfileById, getConnectionStatus, unconnect } = useLoveProfiles();
+  const { accountType } = useMyLoveProfile();
+  const isPrivateMember = accountType === "private";
+  const [lockedFeature, setLockedFeature] = useState<{ title: string; description: string } | null>(null);
   const { recordMessage, recordConnection } = useFindLoveDemo();
   const {
     threads,
@@ -494,6 +500,7 @@ export default function LoveChatScreen() {
   const [reply, setReply] = useState<LoveChatMessage | null>(null);
   const [editing, setEditing] = useState<LoveChatMessage | null>(null);
   const [selectedMessage, setSelectedMessage] = useState<LoveChatMessage | null>(null);
+  const [infoMessage, setInfoMessage] = useState<LoveChatMessage | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
     message: LoveChatMessage;
     scope: "everyone" | "me";
@@ -517,26 +524,34 @@ export default function LoveChatScreen() {
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [stickyDateLabel, setStickyDateLabel] = useState<string | null>(null);
   const [showStickyDate, setShowStickyDate] = useState(false);
-  // The header, search bar and "connect first" banner all sit above the
-  // KeyboardAvoidingView, and the banner is unique to this screen's
-  // pre-connection composer. Measuring that stack and feeding it in as an
-  // explicit offset keeps the composer above the keyboard even when the
-  // automatic offset guess is unavailable (e.g. the native keyboard
-  // controller isn't loaded, such as in Expo Go) — without it the extra
-  // banner height above the composer was enough to let the keyboard cover it.
-  const [aboveKeyboardHeight, setAboveKeyboardHeight] = useState(0);
+  const chatBlurTarget = useRef<ComponentRef<typeof View> | null>(null);
+  const [topOverlayHeight, setTopOverlayHeight] = useState(() => insets.top + 60);
+  const [bottomDockHeight, setBottomDockHeight] = useState(() => bottomInset + 60);
 
   const recordingSession = useRef(false);
   const nearBottom = useRef(true);
+  const showScrollBottomRef = useRef(false);
+  const showStickyDateRef = useRef(false);
+  const stickyDateLabelRef = useRef<string | null>(null);
+  const startCallRef = useRef<((type: "VOICE" | "VIDEO") => void) | null>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stickyDateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 15 }).current;
   const onViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: Array<{ item: any; index?: number | null }> }) => {
       if (!viewableItems.length) return;
-      const topItem = viewableItems[0]?.item as LoveChatMessage | undefined;
+      // In an inverted FlatList, the highest visible index is the topmost message on screen.
+      let topToken = viewableItems[0];
+      for (const token of viewableItems) {
+        if ((token.index ?? -1) > (topToken.index ?? -1)) topToken = token;
+      }
+      const topItem = topToken?.item as LoveChatMessage | undefined;
       if (topItem?.sentAt) {
-        setStickyDateLabel(formatChatDayLabel(topItem.sentAt));
+        const nextLabel = formatChatDayLabel(topItem.sentAt);
+        if (nextLabel !== stickyDateLabelRef.current) {
+          stickyDateLabelRef.current = nextLabel;
+          setStickyDateLabel(nextLabel);
+        }
       }
     },
   ).current;
@@ -557,11 +572,20 @@ export default function LoveChatScreen() {
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(recorder, 200);
 
+  // Inverted data (newest first at index 0) so the chat opens instantly at the latest message
+  // and scales smoothly to thousands of messages without measuring the full list height.
+  const reversedMessages = useMemo(
+    () => (messages.length > 1 ? [...messages].reverse() : messages),
+    [messages],
+  );
+  const messageCountRef = useRef(messages.length);
+  messageCountRef.current = messages.length;
+
   // Keep the newest messages visible above the composer whenever the keyboard opens.
   useEffect(() => {
     if (!keyboardVisible || searchOpen || !nearBottom.current) return;
     const timer = setTimeout(() => {
-      listRef.current?.scrollToEnd({ animated: true });
+      listRef.current?.scrollToOffset({ offset: 0, animated: true });
     }, 80);
     return () => clearTimeout(timer);
   }, [keyboardVisible, searchOpen]);
@@ -572,21 +596,21 @@ export default function LoveChatScreen() {
     if (status === "pending") return "Request sent · waiting for an answer";
     if (status === "received") return "Wants to connect with you";
     if (status === "none") return "Not connected yet";
-    return presenceLabel(profile) ?? `${profile.city} · Connected`;
+    return lastSeenLabel(profile)?.label ?? `${profile.city} · Connected`;
   }, [profile, status]);
 
-  // Search matches (newest first)
+  // Search matches (newest first — index matches `reversedMessages` directly in inverted FlatList)
   const searchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
     const matched: { id: string; index: number }[] = [];
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (searchableText(messages[i]).toLowerCase().includes(q)) {
-        matched.push({ id: messages[i].id, index: i });
+    for (let i = 0; i < reversedMessages.length; i++) {
+      if (searchableText(reversedMessages[i]).toLowerCase().includes(q)) {
+        matched.push({ id: reversedMessages[i].id, index: i });
       }
     }
     return matched;
-  }, [messages, searchQuery]);
+  }, [reversedMessages, searchQuery]);
 
   const highlightedId = searchMatches[matchIndex]?.id;
 
@@ -633,10 +657,142 @@ export default function LoveChatScreen() {
   );
 
   const scrollToLatest = useCallback((animated = true) => {
-    listRef.current?.scrollToEnd({ animated });
+    listRef.current?.scrollToOffset({ offset: 0, animated });
+    showScrollBottomRef.current = false;
     setShowScrollBottom(false);
     nearBottom.current = true;
   }, []);
+
+  const keyExtractorMessage = useCallback((item: LoveChatMessage) => item.id, []);
+
+  const handleBubbleReply = useCallback((msg: LoveChatMessage) => {
+    setEditing(null);
+    setReply(msg);
+    setTimeout(() => inputRef.current?.focus(), 40);
+  }, []);
+
+  const handleBubbleInfo = useCallback((msg: LoveChatMessage) => {
+    if (msg.own && !msg.id.startsWith("local-") && msg.status !== "pending") {
+      setInfoMessage(msg);
+    }
+  }, []);
+
+  const handleBubbleCallBack = useCallback((type: "VOICE" | "VIDEO") => {
+    startCallRef.current?.(type);
+  }, []);
+
+  const handleListScroll = useCallback(
+    (event: { nativeEvent: { contentOffset: { y: number } } }) => {
+      const y = event.nativeEvent.contentOffset.y;
+      const atBottom = y < 120;
+      nearBottom.current = atBottom;
+      const count = messageCountRef.current;
+      const nextShowBottom = !atBottom && count > 4;
+      if (nextShowBottom !== showScrollBottomRef.current) {
+        showScrollBottomRef.current = nextShowBottom;
+        setShowScrollBottom(nextShowBottom);
+      }
+      if (y > 24 && count > 4) {
+        if (!showStickyDateRef.current) {
+          showStickyDateRef.current = true;
+          setShowStickyDate(true);
+        }
+        if (stickyDateTimerRef.current) clearTimeout(stickyDateTimerRef.current);
+        stickyDateTimerRef.current = setTimeout(() => {
+          showStickyDateRef.current = false;
+          setShowStickyDate(false);
+        }, 1200);
+      }
+    },
+    [],
+  );
+
+  const handleContentSizeChange = useCallback(() => {
+    if (nearBottom.current && !searchOpen) {
+      listRef.current?.scrollToOffset({ offset: 0, animated: false });
+    }
+  }, [searchOpen]);
+
+  const handleScrollToIndexFailed = useCallback(
+    ({ index, averageItemLength }: { index: number; averageItemLength: number }) => {
+      listRef.current?.scrollToOffset({
+        offset: averageItemLength * index,
+        animated: false,
+      });
+    },
+    [],
+  );
+
+  const listContentContainerStyle = useMemo(
+    () => [
+      styles.messages,
+      {
+        paddingTop: bottomDockHeight + 12,
+        paddingBottom: topOverlayHeight + 10,
+      },
+      !reversedMessages.length && { flexGrow: 1, justifyContent: "center" as const },
+    ],
+    [bottomDockHeight, topOverlayHeight, reversedMessages.length],
+  );
+
+  const listFooterComponent = useMemo(
+    () =>
+      reversedMessages.length > 0 ? (
+        <View style={styles.encryptionWrap}>
+          <View style={[styles.encryptionPill, { backgroundColor: colors.encryptionBg }]}>
+            <Ionicons name="lock-closed" size={11} color={colors.encryptionIcon} />
+            <Text style={[styles.encryptionText, { color: colors.encryptionText }]}>
+              Private FindLove chat · Swipe to reply, hold to react
+            </Text>
+          </View>
+        </View>
+      ) : undefined,
+    [colors.encryptionBg, colors.encryptionIcon, colors.encryptionText, reversedMessages.length],
+  );
+
+  const peerUsername = profile?.username ?? "";
+
+  const listEmptyComponent = useMemo(
+    () => (
+      <View style={styles.emptyChat}>
+        <Ionicons name="chatbubbles-outline" size={34} color={colors.primary} />
+        <Text style={[styles.emptyChatText, { color: colors.mutedForeground }]}>
+          {connected
+            ? `Say hello to ${peerUsername} 👋`
+            : `Introduce yourself to ${peerUsername}. Your message goes with your connection request.`}
+        </Text>
+      </View>
+    ),
+    [colors.mutedForeground, colors.primary, connected, peerUsername],
+  );
+
+  const renderMessageItem = useCallback(
+    ({ item, index }: { item: LoveChatMessage; index: number }) => (
+      <LoveMessageBubble
+        item={item}
+        previous={reversedMessages[index + 1]}
+        peerUsername={peerUsername}
+        viewerId={user?.id}
+        highlighted={item.id === highlightedId}
+        replyEnabled={connected}
+        onReply={handleBubbleReply}
+        onInfo={handleBubbleInfo}
+        onLongPress={setSelectedMessage}
+        onImagePress={setImagePreview}
+        onCallBack={connected ? handleBubbleCallBack : undefined}
+      />
+    ),
+    [
+      connected,
+      handleBubbleCallBack,
+      handleBubbleInfo,
+      handleBubbleReply,
+      highlightedId,
+      peerUsername,
+      reversedMessages,
+      user?.id,
+    ],
+  );
 
   if (!profile && isLoading) {
     return (
@@ -908,6 +1064,14 @@ export default function LoveChatScreen() {
   }
 
   async function startRecording() {
+    if (!isPrivateMember) {
+      setLockedFeature({
+        title: "Voice notes are Private VIP",
+        description:
+          "Upgrade to Private VIP to send voice notes and make Voice & Video calls inside FindLove chat.",
+      });
+      return;
+    }
     setAttachOpen(false);
     setEmojiOpen(false);
     setQuickReplyOpen(false);
@@ -973,6 +1137,14 @@ export default function LoveChatScreen() {
 
   const startCall = async (type: "VOICE" | "VIDEO") => {
     if (calling) return;
+    if (!isPrivateMember) {
+      setLockedFeature({
+        title: `${type === "VIDEO" ? "Video" : "Voice"} calls are Private VIP`,
+        description:
+          "Upgrade to Private VIP to make Voice & Video calls, send voice notes, and unlock full FindLove privacy.",
+      });
+      return;
+    }
     const isExpoGoPreview =
       __DEV__ &&
       (Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
@@ -1110,6 +1282,17 @@ export default function LoveChatScreen() {
       });
     }
 
+    if (target.own && !target.id.startsWith("local-") && target.status !== "pending") {
+      actions.push({
+        label: "Message info",
+        icon: "information-circle-outline",
+        onPress: () => {
+          setSelectedMessage(null);
+          setInfoMessage(target);
+        },
+      });
+    }
+
     if (target.own && target.kind === "text" && connected && canEditMessage(target.sentAt)) {
       const leftLabel = formatRemainingTimeWindow(target.sentAt, EDIT_MESSAGE_WINDOW_MS);
       actions.push({
@@ -1154,290 +1337,315 @@ export default function LoveChatScreen() {
     return actions;
   }, [selectedMessage, connected]);
 
+  const isPeerOnline = subtitle.toLowerCase().includes("online");
+  startCallRef.current = (type) => {
+    void startCall(type);
+  };
+
   return (
     <View
       ref={viewport}
       onLayout={measureViewport}
       style={[styles.root, { backgroundColor: colors.wallpaper }]}
     >
-      <LoveAtmosphere variant="chat" />
-      <View onLayout={(event) => setAboveKeyboardHeight(event.nativeEvent.layout.height)}>
-      {/* Header (Behance Image 3: transparent atmospheric top bar + circular glass back & call buttons) */}
-      <View
-        style={[
-          styles.header,
-          {
-            paddingTop: insets.top + 9,
-            backgroundColor: "transparent",
-            borderBottomColor: "rgba(255, 255, 255, 0.06)",
-          },
-        ]}
-      >
-        <Pressable
-          onPress={() => router.back()}
-          style={({ pressed }) => [
-            styles.headerCircleBtn,
-            { opacity: pressed ? 0.72 : 1 },
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-        >
-          <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
-        </Pressable>
-
-        <Pressable
-          onPress={() =>
-            connected
-              ? setHeaderMenuOpen(true)
-              : router.push({ pathname: "/love/[id]", params: { id: profile.id } } as any)
-          }
-          style={styles.headerProfile}
-          accessibilityRole="button"
-          accessibilityLabel={`View ${profile.username}'s options and profile`}
-        >
-          <Image
-            source={{ uri: profile.imageUrl }}
-            style={styles.avatar}
-            resizeMode="cover"
-            accessibilityLabel={`Profile photo of ${profile.username}`}
-          />
-          <View style={styles.headerCopy}>
-            <View style={styles.nameRow}>
-              <Text style={[styles.name, { color: colors.foreground }]} numberOfLines={1}>
-                {profile.username}
-              </Text>
-              <MembershipBadge type={profile.accountType} size="sm" iconOnly />
-              {!USE_FINDLOVE_API ? (
-                <View style={[styles.demoBadge, { backgroundColor: colors.glass }]}>
-                  <Text style={[styles.demoText, { color: colors.primary }]}>DEMO</Text>
-                </View>
-              ) : null}
-            </View>
-            {peerActivity ? (
-              <View style={styles.headerActivityRow}>
-                <Ionicons
-                  name={peerActivity === "recording" ? "mic" : "ellipsis-horizontal"}
-                  size={12}
-                  color={colors.primary}
-                />
-                <Text
-                  style={[styles.subtitle, { color: colors.primary, fontFamily: "Inter_600SemiBold", marginTop: 0 }]}
-                  numberOfLines={1}
-                >
-                  {peerActivity === "recording" ? "recording audio…" : "typing…"}
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.headerActivityRow}>
-                {subtitle.toLowerCase().includes("online") ? (
-                  <View style={styles.headerOnlineDot} />
-                ) : null}
-                <Text style={[styles.subtitle, { color: colors.mutedForeground, marginTop: 0 }]} numberOfLines={1}>
-                  {subtitle}
-                </Text>
-              </View>
-            )}
-          </View>
-        </Pressable>
-
-        {connected ? (
-          <View style={[styles.headerCallRow, { opacity: calling ? 0.5 : 1 }]}>
-            <Pressable
-              onPress={() => void startCall("VOICE")}
-              disabled={calling}
-              style={({ pressed }) => [
-                styles.headerCircleBtn,
-                pressed && { opacity: 0.72 },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={`Audio call ${profile.username}`}
-            >
-              <Ionicons name="call-outline" size={18} color="#FFFFFF" />
-            </Pressable>
-            <Pressable
-              onPress={() => void startCall("VIDEO")}
-              disabled={calling}
-              style={({ pressed }) => [
-                styles.headerCircleBtn,
-                pressed && { opacity: 0.72 },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={`Video call ${profile.username}`}
-            >
-              <Ionicons name="videocam-outline" size={19} color="#FFFFFF" />
-            </Pressable>
-          </View>
-        ) : null}
-      </View>
-
-      {/* In-Conversation Search Bar */}
-      {searchOpen ? (
-        <View style={[styles.searchRow, { backgroundColor: colors.input, borderColor: colors.border }]}>
-          <Ionicons name="search-outline" size={18} color={colors.mutedForeground} style={{ marginRight: 6 }} />
-          <TextInput
-            autoFocus
-            value={searchQuery}
-            onChangeText={(value) => {
-              setSearchQuery(value);
-              setMatchIndex(0);
-            }}
-            placeholder="Search this conversation"
-            placeholderTextColor={colors.mutedForeground}
-            style={[styles.searchInput, { color: colors.foreground }]}
-            accessibilityLabel="Search messages"
-          />
-          <Text accessibilityLiveRegion="polite" style={{ color: colors.mutedForeground, fontSize: 11 }}>
-            {searchQuery.trim()
-              ? searchMatches.length
-                ? `${Math.min(matchIndex + 1, searchMatches.length)}/${searchMatches.length}`
-                : "No results"
-              : ""}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Older match"
-            disabled={!searchMatches.length || matchIndex >= searchMatches.length - 1}
-            onPress={() => setMatchIndex((index) => index + 1)}
-            style={styles.searchArrow}
-          >
-            <Ionicons
-              name="chevron-up"
-              size={20}
-              color={matchIndex >= searchMatches.length - 1 ? colors.disabled : colors.foreground}
-            />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Newer match"
-            disabled={!searchMatches.length || matchIndex === 0}
-            onPress={() => setMatchIndex((index) => index - 1)}
-            style={styles.searchArrow}
-          >
-            <Ionicons
-              name="chevron-down"
-              size={20}
-              color={matchIndex === 0 ? colors.disabled : colors.foreground}
-            />
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              setSearchQuery("");
-              setSearchOpen(false);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Close search"
-            style={styles.searchArrow}
-          >
-            <Ionicons name="close" size={20} color={colors.foreground} />
-          </Pressable>
-        </View>
-      ) : null}
-
-      {/* Notice / Status Banner */}
-      {notice || !connected ? (
-        <View style={[styles.verificationNote, { backgroundColor: colors.secondary }]}>
-          <Ionicons
-            name={notice ? "information-circle-outline" : "shield-checkmark-outline"}
-            size={15}
-            color={notice ? colors.primary : colors.success}
-          />
-          <Text
-            style={[styles.verificationText, { color: notice ? colors.foreground : colors.mutedForeground }]}
-            accessibilityLiveRegion="polite"
-          >
-            {notice ?? "You can send one message before you connect"}
-          </Text>
-        </View>
-      ) : null}
-      </View>
-
       <KeyboardAvoidingView
         style={styles.keyboardView}
         behavior="padding"
         automaticOffset={Platform.OS !== "web"}
-        keyboardVerticalOffset={aboveKeyboardHeight}
       >
-        <View style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-          <FlatList
-            ref={listRef}
-            data={messages}
-            keyExtractor={(item) => item.id}
-            initialNumToRender={12}
-            maxToRenderPerBatch={6}
-            updateCellsBatchingPeriod={50}
-            windowSize={5}
-            removeClippedSubviews={Platform.OS === "android"}
-            contentContainerStyle={[styles.messages, !messages.length && { flexGrow: 1, justifyContent: "center" }]}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="interactive"
-            onContentSizeChange={() => {
-              if (nearBottom.current && !searchOpen) {
-                listRef.current?.scrollToEnd({ animated: false });
+        <View style={styles.chatStage}>
+          <ChatBlurTarget targetRef={chatBlurTarget} style={styles.canvasFill}>
+            <LoveAtmosphere variant="chat" />
+            <FlatList
+              ref={listRef}
+              style={{ flex: 1 }}
+              inverted
+              data={reversedMessages}
+              keyExtractor={keyExtractorMessage}
+              initialNumToRender={16}
+              maxToRenderPerBatch={14}
+              updateCellsBatchingPeriod={16}
+              windowSize={11}
+              removeClippedSubviews={Platform.OS === "android"}
+              contentContainerStyle={listContentContainerStyle}
+              showsVerticalScrollIndicator={false}
+              automaticallyAdjustContentInsets={false}
+              contentInsetAdjustmentBehavior="never"
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
+              onContentSizeChange={handleContentSizeChange}
+              onScroll={handleListScroll}
+              scrollEventThrottle={100}
+              viewabilityConfig={viewabilityConfig}
+              onViewableItemsChanged={onViewableItemsChanged}
+              onScrollToIndexFailed={handleScrollToIndexFailed}
+              ListFooterComponent={listFooterComponent}
+              ListEmptyComponent={listEmptyComponent}
+              renderItem={renderMessageItem}
+            />
+
+          </ChatBlurTarget>
+
+          {/* Floating Liquid-Glass Top Header Overlay (matching Eventis chat) */}
+          <View
+            pointerEvents="box-none"
+            style={styles.topOverlay}
+            onLayout={(event) => {
+              const nextHeight = Math.round(event.nativeEvent.layout.height);
+              if (nextHeight > 0 && Math.abs(nextHeight - topOverlayHeight) > 1) {
+                setTopOverlayHeight(nextHeight);
               }
             }}
-            onScroll={(event) => {
-              const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-              const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
-              const atBottom = distanceFromBottom < 120;
-              nearBottom.current = atBottom;
-              const nextShowBottom = !atBottom && messages.length > 4;
-              setShowScrollBottom((prev) => (prev === nextShowBottom ? prev : nextShowBottom));
-              if (messages.length > 4) {
-                setShowStickyDate((prev) => (prev ? prev : true));
-                if (stickyDateTimerRef.current) clearTimeout(stickyDateTimerRef.current);
-                stickyDateTimerRef.current = setTimeout(() => setShowStickyDate(false), 1200);
-              }
-            }}
-            scrollEventThrottle={150}
-            viewabilityConfig={viewabilityConfig}
-            onViewableItemsChanged={onViewableItemsChanged}
-            onScrollToIndexFailed={() => {}}
-            ListHeaderComponent={
-              messages.length > 0 ? (
-                <View style={styles.encryptionWrap}>
-                  <View style={[styles.encryptionPill, { backgroundColor: colors.encryptionBg }]}>
-                    <Ionicons name="lock-closed" size={11} color={colors.encryptionIcon} />
-                    <Text style={[styles.encryptionText, { color: colors.encryptionText }]}>
-                      Private FindLove chat · Swipe to reply, hold to react
-                    </Text>
+          >
+            <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+              {/* Floating Liquid-Glass Back Circle */}
+              <Pressable
+                onPress={() => (router.canGoBack() ? router.back() : router.replace("/love/(tabs)" as any))}
+                accessibilityRole="button"
+                accessibilityLabel="Go back"
+                hitSlop={6}
+                style={({ pressed }) => [
+                  styles.composerGlassCircle,
+                  {
+                    borderColor: "rgba(255, 255, 255, 0.22)",
+                    backgroundColor: "rgba(28, 32, 42, 0.62)",
+                    opacity: pressed ? 0.78 : 1,
+                    transform: [{ scale: pressed ? 0.94 : 1 }],
+                  },
+                ]}
+              >
+                <ChatBlurBackdrop
+                  targetRef={chatBlurTarget}
+                  intensity={68}
+                  tintColor="rgba(22, 26, 36, 0.45)"
+                  borderRadiusStyle={styles.composerGlassRadius}
+                />
+                <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
+              </Pressable>
+
+              {/* Adaptive-Width Floating Liquid-Glass Profile Pill */}
+              <View style={styles.headerProfileSlot}>
+                <Pressable
+                  onPress={() =>
+                    connected
+                      ? setHeaderMenuOpen(true)
+                      : router.push({ pathname: "/love/[id]", params: { id: profile.id } } as any)
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={`View ${profile.username}'s options and profile`}
+                  style={({ pressed }) => [
+                    styles.profileGlassPill,
+                    {
+                      borderColor: "rgba(255, 255, 255, 0.22)",
+                      backgroundColor: "rgba(28, 32, 42, 0.62)",
+                      opacity: pressed ? 0.84 : 1,
+                      transform: [{ scale: pressed ? 0.98 : 1 }],
+                    },
+                  ]}
+                >
+                  <ChatBlurBackdrop
+                    targetRef={chatBlurTarget}
+                    intensity={68}
+                    tintColor="rgba(22, 26, 36, 0.45)"
+                    borderRadiusStyle={styles.composerGlassRadius}
+                  />
+                  <View style={styles.avatarWrap}>
+                    <Image
+                      source={{ uri: profile.imageUrl }}
+                      style={styles.avatar}
+                      resizeMode="cover"
+                      accessibilityLabel={`Profile photo of ${profile.username}`}
+                    />
+                    <View
+                      style={[
+                        styles.headerPresenceDot,
+                        {
+                          backgroundColor: isPeerOnline ? "#22C55E" : "#EF4444",
+                          borderColor: "#0B0C11",
+                        },
+                      ]}
+                    />
                   </View>
-                </View>
-              ) : undefined
-            }
-            ListEmptyComponent={
-              <View style={styles.emptyChat}>
-                <Ionicons name="chatbubbles-outline" size={34} color={colors.primary} />
-                <Text style={[styles.emptyChatText, { color: colors.mutedForeground }]}>
-                  {connected
-                    ? `Say hello to ${profile.username} 👋`
-                    : `Introduce yourself to ${profile.username}. Your message goes with your connection request.`}
-                </Text>
+                  <View style={styles.profileTextCol}>
+                    <View style={styles.nameRow}>
+                      <Text style={styles.name} numberOfLines={1}>
+                        {profile.username}
+                      </Text>
+                      {profile.verified ? (
+                        <LoveVerifiedBadge type={profile.accountType} size="sm" />
+                      ) : null}
+                      {!USE_FINDLOVE_API ? (
+                        <View style={[styles.demoBadge, { backgroundColor: colors.glass }]}>
+                          <Text style={[styles.demoText, { color: colors.primary }]}>DEMO</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    {peerActivity ? (
+                      <View style={styles.headerActivityRow}>
+                        <Ionicons
+                          name={peerActivity === "recording" ? "mic" : "ellipsis-horizontal"}
+                          size={12}
+                          color={colors.primary}
+                        />
+                        <Text
+                          style={[styles.subtitle, { color: colors.primary, fontFamily: "Inter_600SemiBold" }]}
+                          numberOfLines={1}
+                        >
+                          {peerActivity === "recording" ? "recording audio…" : "typing…"}
+                        </Text>
+                      </View>
+                    ) : (
+                      <Text
+                        style={[
+                          styles.subtitle,
+                          {
+                            color: isPeerOnline ? "#22C55E" : "rgba(226, 232, 240, 0.65)",
+                            fontFamily: isPeerOnline ? "Inter_600SemiBold" : "Inter_400Regular",
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {subtitle}
+                      </Text>
+                    )}
+                  </View>
+                </Pressable>
               </View>
-            }
-            renderItem={({ item, index }) => (
-              <LoveMessageBubble
-                item={item}
-                previous={messages[index - 1]}
-                peerUsername={profile.username}
-                viewerId={user?.id}
-                highlighted={item.id === highlightedId}
-                replyEnabled={connected}
-                onReply={(msg) => {
-                  setEditing(null);
-                  setReply(msg);
-                  setTimeout(() => inputRef.current?.focus(), 40);
-                }}
-                onLongPress={setSelectedMessage}
-                onImagePress={setImagePreview}
-                onCallBack={connected ? (type) => void startCall(type) : undefined}
-              />
-            )}
-          />
+
+              {/* Floating Liquid-Glass Call Pill */}
+              {connected ? (
+                <View
+                  style={[
+                    styles.headerCallPill,
+                    {
+                      borderColor: "rgba(255, 255, 255, 0.22)",
+                      backgroundColor: "rgba(28, 32, 42, 0.62)",
+                      opacity: calling ? 0.5 : 1,
+                    },
+                  ]}
+                >
+                  <ChatBlurBackdrop
+                    targetRef={chatBlurTarget}
+                    intensity={68}
+                    tintColor="rgba(22, 26, 36, 0.45)"
+                    borderRadiusStyle={styles.composerGlassRadius}
+                  />
+                  <Pressable
+                    onPress={() => void startCall("VIDEO")}
+                    disabled={calling}
+                    hitSlop={4}
+                    style={({ pressed }) => [styles.headerActionBtn, pressed && { opacity: 0.65 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Video call ${profile.username}`}
+                  >
+                    <Ionicons name="videocam-outline" size={21} color="#FFFFFF" />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void startCall("VOICE")}
+                    disabled={calling}
+                    hitSlop={4}
+                    style={({ pressed }) => [styles.headerActionBtn, pressed && { opacity: 0.65 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Audio call ${profile.username}`}
+                  >
+                    <Ionicons name="call-outline" size={19} color="#FFFFFF" />
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
+
+            {/* In-Conversation Search Bar */}
+            {searchOpen ? (
+              <View style={[styles.searchRow, { backgroundColor: "rgba(18, 20, 26, 0.90)", borderColor: "rgba(255,255,255,0.14)" }]}>
+                <Ionicons name="search-outline" size={18} color={colors.mutedForeground} style={{ marginRight: 6 }} />
+                <TextInput
+                  autoFocus
+                  value={searchQuery}
+                  onChangeText={(value) => {
+                    setSearchQuery(value);
+                    setMatchIndex(0);
+                  }}
+                  placeholder="Search this conversation"
+                  placeholderTextColor={colors.mutedForeground}
+                  style={[styles.searchInput, { color: colors.foreground }]}
+                  accessibilityLabel="Search messages"
+                />
+                <Text accessibilityLiveRegion="polite" style={{ color: colors.mutedForeground, fontSize: 11 }}>
+                  {searchQuery.trim()
+                    ? searchMatches.length
+                      ? `${Math.min(matchIndex + 1, searchMatches.length)}/${searchMatches.length}`
+                      : "No results"
+                    : ""}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Older match"
+                  disabled={!searchMatches.length || matchIndex >= searchMatches.length - 1}
+                  onPress={() => setMatchIndex((index) => index + 1)}
+                  style={styles.searchArrow}
+                >
+                  <Ionicons
+                    name="chevron-up"
+                    size={20}
+                    color={matchIndex >= searchMatches.length - 1 ? colors.disabled : colors.foreground}
+                  />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Newer match"
+                  disabled={!searchMatches.length || matchIndex === 0}
+                  onPress={() => setMatchIndex((index) => index - 1)}
+                  style={styles.searchArrow}
+                >
+                  <Ionicons
+                    name="chevron-down"
+                    size={20}
+                    color={matchIndex === 0 ? colors.disabled : colors.foreground}
+                  />
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setSearchQuery("");
+                    setSearchOpen(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close search"
+                  style={styles.searchArrow}
+                >
+                  <Ionicons name="close" size={20} color={colors.foreground} />
+                </Pressable>
+              </View>
+            ) : null}
+
+            {/* Notice / Status Banner */}
+            {notice || !connected ? (
+              <View style={styles.verificationNoteWrap}>
+                <View style={styles.verificationNote}>
+                  <ChatBlurBackdrop
+                    targetRef={chatBlurTarget}
+                    intensity={60}
+                    tintColor="rgba(18, 20, 26, 0.72)"
+                    borderRadiusStyle={{ borderRadius: 999 }}
+                  />
+                  <Ionicons
+                    name={notice ? "information-circle-outline" : "shield-checkmark-outline"}
+                    size={14}
+                    color={notice ? colors.primary : colors.success}
+                  />
+                  <Text
+                    style={[styles.verificationText, { color: notice ? "#FFFFFF" : "rgba(255,255,255,0.78)" }]}
+                    accessibilityLiveRegion="polite"
+                  >
+                    {notice ?? "You can send one message before you connect"}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+          </View>
 
           {/* Floating Sticky Date Pill while scrolling */}
           {showStickyDate && stickyDateLabel ? (
-            <View pointerEvents="none" style={styles.floatingDateWrap}>
+            <View pointerEvents="none" style={[styles.floatingDateWrap, { top: topOverlayHeight + 8 }]}>
               <View
                 style={[
                   styles.dayDivider,
@@ -1459,461 +1667,647 @@ export default function LoveChatScreen() {
           {showScrollBottom ? (
             <Pressable
               onPress={() => scrollToLatest(true)}
-              style={[styles.latestFab, { backgroundColor: colors.card, borderColor: colors.border }]}
-              accessibilityRole="button"
-              accessibilityLabel="Scroll to latest messages"
-            >
-              <Ionicons name="chevron-down" size={20} color={colors.foreground} />
-            </Pressable>
-          ) : null}
-        </View>
-
-        {/* Live Typing / Recording Pill */}
-        {peerActivity ? (
-          <View
-            accessibilityLiveRegion="polite"
-            style={[
-              styles.liveActivityPill,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <Ionicons
-              name={peerActivity === "recording" ? "mic" : "ellipsis-horizontal"}
-              size={14}
-              color={colors.primary}
-            />
-            <Text style={[styles.liveActivityText, { color: colors.primary }]}>
-              {peerActivity === "recording"
-                ? `${profile.username} is recording audio…`
-                : `${profile.username} is typing…`}
-            </Text>
-          </View>
-        ) : null}
-
-        {/* Reply / Edit Context Banner */}
-        {connected && (reply || editing) ? (
-          <View
-            style={[
-              styles.composerContext,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <View style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-              <Text style={[styles.contextTitle, { color: colors.primary }]}>
-                {editing ? "Editing message" : `Replying to ${reply?.own ? "yourself" : profile.username}`}
-              </Text>
-              <Text style={[styles.contextBody, { color: colors.mutedForeground }]} numberOfLines={1}>
-                {editing ? (editing.kind === "text" ? editing.text : "") : reply ? loveMessagePreview(reply) : ""}
-              </Text>
-            </View>
-            <Pressable
-              onPress={() => {
-                setReply(null);
-                if (editing) {
-                  setEditing(null);
-                  setComposer("");
-                }
-              }}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel={editing ? "Cancel editing" : "Cancel reply"}
-            >
-              <Ionicons name="close" size={20} color={colors.mutedForeground} />
-            </Pressable>
-          </View>
-        ) : null}
-
-        {/* Pending Photo / Video Preview */}
-        {connected && pendingMedia ? (
-          <View style={[styles.pendingMediaBar, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Image source={{ uri: pendingMedia.uri }} style={styles.pendingThumb} resizeMode="cover" />
-            <View style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-              <Text style={[styles.pendingTitle, { color: colors.foreground }]}>
-                {pendingMedia.kind === "video" ? "Video ready to send" : "Photo ready to send"}
-              </Text>
-              <Text style={[styles.pendingSub, { color: colors.mutedForeground }]}>
-                Add an optional caption below or tap send
-              </Text>
-            </View>
-            <Pressable
-              onPress={() => setPendingMedia(null)}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Remove attachment"
-            >
-              <Ionicons name="close-circle" size={22} color={colors.destructive} />
-            </Pressable>
-          </View>
-        ) : null}
-
-        {/* Composer */}
-        {!connected ? (
-          <View
-            style={[
-              styles.composer,
-              styles.requestComposer,
-              {
-                borderTopColor: colors.border,
-                backgroundColor: colors.surface,
-                paddingBottom: bottomInset + 8,
-              },
-            ]}
-          >
-            {left > 0 ? (
-              <View style={styles.requestRow}>
-                <TextInput
-                  value={composer}
-                  onChangeText={setComposer}
-                  placeholder={status === "received" ? `Reply to ${profile.username}` : `Write a message to ${profile.username}`}
-                  placeholderTextColor={colors.mutedForeground}
-                  style={[styles.requestInput, { backgroundColor: colors.input, color: colors.foreground, borderColor: colors.border }]}
-                  multiline
-                  maxLength={LOVE_REQUEST_MESSAGE_MAX}
-                  accessibilityLabel={`Message ${profile.username}`}
-                />
-                <Pressable
-                  onPress={() => void sendMessage()}
-                  disabled={!canSend || sending}
-                  style={[styles.sendButton, { backgroundColor: colors.primary, opacity: canSend && !sending ? 1 : 0.5 }]}
-                  accessibilityRole="button"
-                  accessibilityLabel={status === "none" ? "Send message and connection request" : "Send message"}
-                >
-                  {sending ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="arrow-up" size={21} color="#FFFFFF" />}
-                </Pressable>
-              </View>
-            ) : (
-              <Text style={[styles.requestText, { color: colors.mutedForeground }]}>
-                {status === "received"
-                  ? `Accept ${profile.username}'s request to keep chatting.`
-                  : `Message sent. You can keep chatting once ${profile.username} accepts.`}
-              </Text>
-            )}
-            {status === "received" ? (
-              <Pressable
-                onPress={() => void accept(chatProfile)}
-                style={({ pressed }) => [styles.acceptButton, { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 }]}
-                accessibilityRole="button"
-              >
-                <Ionicons name="checkmark" size={18} color="#FFFFFF" />
-                <Text style={styles.acceptText}>Accept request</Text>
-              </Pressable>
-            ) : null}
-            {left > 0 ? (
-              <Text style={[styles.requestHint, { color: colors.mutedForeground }]}>
-                {composer.length}/{LOVE_REQUEST_MESSAGE_MAX} · one message until you're connected
-              </Text>
-            ) : null}
-          </View>
-        ) : recording ? (
-          <View
-            style={[
-              styles.composer,
-              {
-                borderTopColor: colors.border,
-                backgroundColor: colors.surface,
-                paddingBottom: bottomInset + 8,
-              },
-            ]}
-          >
-            <Pressable
-              onPress={() => void finishRecording(false)}
-              style={[styles.composerSide, { backgroundColor: colors.secondary }]}
-              accessibilityRole="button"
-              accessibilityLabel="Cancel voice note"
-            >
-              <Ionicons name="trash-outline" size={20} color={colors.destructive} />
-            </Pressable>
-            <View style={[styles.recordingStatus, { backgroundColor: colors.input, borderColor: colors.border }]}>
-              <View
-                style={[
-                  styles.recordingDot,
-                  { backgroundColor: colors.destructive, opacity: Math.floor(recorderState.durationMillis / 500) % 2 ? 0.35 : 1 },
-                ]}
-              />
-              <Text style={[styles.recordingTime, { color: colors.foreground }]} accessibilityLiveRegion="polite">
-                {formatRecordingTime(recorderState.durationMillis)}
-              </Text>
-              <Text style={[styles.recordingHint, { color: colors.mutedForeground }]}>Recording…</Text>
-            </View>
-            <Pressable
-              onPress={() => void finishRecording(true)}
-              style={[styles.sendButton, { backgroundColor: colors.primary }]}
-              accessibilityRole="button"
-              accessibilityLabel="Send voice note"
-            >
-              <Ionicons name="arrow-up" size={21} color="#FFFFFF" />
-            </Pressable>
-          </View>
-        ) : (
-          <View
-            style={[
-              styles.composer,
-              {
-                borderTopColor: "rgba(255, 255, 255, 0.06)",
-                backgroundColor: "#07070B",
-                paddingBottom: attachOpen || emojiOpen || quickReplyOpen ? 8 : bottomInset + 8,
-              },
-            ]}
-          >
-            <Pressable
-              onPressIn={() => {
-                if (sending || editing) return;
-                attachPressInAtRef.current = Date.now();
-                if (attachOpen) {
-                  setAttachOpen(false);
-                  setTimeout(() => inputRef.current?.focus(), 60);
-                  return;
-                }
-                Keyboard.dismiss();
-                setEmojiOpen(false);
-                setQuickReplyOpen(false);
-                setAttachOpen(true);
-              }}
-              onPress={() => {
-                if (Date.now() - attachPressInAtRef.current < 500) return;
-                if (attachOpen) {
-                  setAttachOpen(false);
-                  setTimeout(() => inputRef.current?.focus(), 60);
-                  return;
-                }
-                Keyboard.dismiss();
-                setEmojiOpen(false);
-                setQuickReplyOpen(false);
-                setAttachOpen(true);
-              }}
-              hitSlop={8}
-              disabled={sending || Boolean(editing)}
               style={[
-                styles.composerSide,
+                styles.latestFab,
                 {
-                  backgroundColor: attachOpen ? colors.primary : colors.secondary,
-                  opacity: sending || editing ? 0.5 : 1,
+                  bottom: bottomDockHeight + 12,
+                  backgroundColor: "rgba(28, 32, 42, 0.72)",
+                  borderColor: "rgba(255, 255, 255, 0.20)",
                 },
               ]}
               accessibilityRole="button"
-              accessibilityLabel={attachOpen ? "Switch to keyboard" : "Add attachment"}
+              accessibilityLabel="Scroll to latest messages"
             >
-              {attachOpen ? (
-                <MaterialCommunityIcons name="keyboard-outline" size={21} color="#FFFFFF" />
-              ) : (
-                <Ionicons name="add" size={24} color={colors.primary} />
-              )}
-            </Pressable>
-
-            <View style={[styles.inputPill, { backgroundColor: colors.input, borderColor: colors.border }]}>
-              <TextInput
-                ref={inputRef}
-                value={composer}
-                editable={!sending}
-                onChangeText={(value) => {
-                  setComposer(value);
-                  if (emojiOpen) setEmojiOpen(false);
-                  if (connected) {
-                    const hasText = value.trim().length > 0;
-                    emitActivity(chatProfile.id, "typing", hasText, chatProfile.userId);
-                    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
-                    if (hasText) {
-                      typingTimerRef.current = setTimeout(() => {
-                        emitActivity(chatProfile.id, "typing", false, chatProfile.userId);
-                      }, 3200);
-                    }
-                  }
-                }}
-                onFocus={() => {
-                  if (attachOpen) setAttachOpen(false);
-                  if (emojiOpen) setEmojiOpen(false);
-                  if (quickReplyOpen) setQuickReplyOpen(false);
-                }}
-                placeholder={
-                  editing
-                    ? "Edit message"
-                    : pendingMedia
-                      ? "Add a caption…"
-                      : "Type your message..."
-                }
-                placeholderTextColor={colors.mutedForeground}
-                style={[styles.pillInput, { color: colors.foreground }]}
-                multiline
-                maxLength={2000}
-                accessibilityLabel={`Message ${profile.username}`}
+              <ChatBlurBackdrop
+                targetRef={chatBlurTarget}
+                intensity={64}
+                tintColor="rgba(22, 26, 36, 0.48)"
+                borderRadiusStyle={{ borderRadius: 20 }}
               />
-              <Pressable
-                onPress={toggleEmojiPicker}
-                accessibilityRole="button"
-                accessibilityLabel={emojiOpen ? "Close emoji picker" : "Open emoji picker"}
-                style={styles.pillIconBtn}
-              >
-                <Ionicons
-                  name={emojiOpen ? "keypad-outline" : "happy-outline"}
-                  size={22}
-                  color={emojiOpen ? colors.primary : colors.mutedForeground}
-                />
-              </Pressable>
-              {!composer.trim() && !pendingMedia && !editing ? (
-                <Pressable
-                  onPress={() => void takePhoto()}
-                  disabled={sending}
-                  accessibilityRole="button"
-                  accessibilityLabel="Take a photo"
-                  style={styles.pillIconBtn}
-                >
-                  <Ionicons name="camera-outline" size={22} color={colors.mutedForeground} />
-                </Pressable>
-              ) : null}
-            </View>
+              <Ionicons name="chevron-down" size={20} color="#FFFFFF" />
+            </Pressable>
+          ) : null}
 
-            {canSend || editing ? (
-              <Pressable
-                onPress={() => void sendMessage()}
-                disabled={sending}
-                style={[styles.sendButton, { backgroundColor: colors.primary, opacity: sending ? 0.6 : 1 }]}
-                accessibilityRole="button"
-                accessibilityLabel={editing ? "Save edit" : "Send message"}
-              >
-                {sending ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Ionicons name={editing ? "checkmark" : "send"} size={18} color="#FFFFFF" />
-                )}
-              </Pressable>
-            ) : (
-              <Pressable
-                onPress={() => void startRecording()}
+          {/* Floating Liquid-Glass Bottom Dock (matching Eventis chat) */}
+          <View
+            pointerEvents="box-none"
+            style={styles.bottomDock}
+            onLayout={(event) => {
+              const nextHeight = Math.round(event.nativeEvent.layout.height);
+              if (nextHeight > 0 && Math.abs(nextHeight - bottomDockHeight) > 1) {
+                setBottomDockHeight(nextHeight);
+              }
+            }}
+          >
+            {/* Live Typing / Recording Pill */}
+            {peerActivity ? (
+              <View
+                accessibilityLiveRegion="polite"
                 style={[
-                  styles.sendButton,
+                  styles.liveActivityPill,
                   {
-                    backgroundColor: "rgba(255, 255, 255, 0.08)",
-                    borderWidth: 1,
-                    borderColor: "rgba(255, 255, 255, 0.12)",
+                    backgroundColor: "rgba(28, 32, 42, 0.72)",
+                    borderColor: "rgba(255, 255, 255, 0.16)",
                   },
                 ]}
-                accessibilityRole="button"
-                accessibilityLabel="Record a voice note"
               >
-                <Ionicons name="mic-outline" size={20} color="#FFFFFF" />
-              </Pressable>
+                <Ionicons
+                  name={peerActivity === "recording" ? "mic" : "ellipsis-horizontal"}
+                  size={14}
+                  color={colors.primary}
+                />
+                <Text style={[styles.liveActivityText, { color: colors.primary }]}>
+                  {peerActivity === "recording"
+                    ? `${profile.username} is recording audio…`
+                    : `${profile.username} is typing…`}
+                </Text>
+              </View>
+            ) : null}
+
+            {/* Reply / Edit Context Banner */}
+            {connected && (reply || editing) ? (
+              <View
+                style={[
+                  styles.composerContext,
+                  { borderColor: "rgba(255, 255, 255, 0.16)" },
+                ]}
+              >
+                <ChatBlurBackdrop
+                  targetRef={chatBlurTarget}
+                  intensity={64}
+                  tintColor="rgba(18, 20, 26, 0.74)"
+                  borderRadiusStyle={{ borderRadius: 14 }}
+                />
+                <View style={[styles.composerContextIcon, { backgroundColor: `${colors.primary}24`, borderColor: `${colors.primary}44` }]}>
+                  <MaterialCommunityIcons
+                    name={editing ? "pencil-outline" : "reply"}
+                    size={16}
+                    color={colors.primary}
+                  />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.contextTitle, { color: colors.primary }]}>
+                    {editing ? "Editing message" : `Replying to ${reply?.own ? "yourself" : profile.username}`}
+                  </Text>
+                  <Text style={[styles.contextBody, { color: colors.mutedForeground }]} numberOfLines={1}>
+                    {editing ? (editing.kind === "text" ? editing.text : "") : reply ? loveMessagePreview(reply) : ""}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => {
+                    setReply(null);
+                    if (editing) {
+                      setEditing(null);
+                      setComposer("");
+                    }
+                  }}
+                  hitSlop={8}
+                  style={styles.composerContextClose}
+                  accessibilityRole="button"
+                  accessibilityLabel={editing ? "Cancel editing" : "Cancel reply"}
+                >
+                  <Ionicons name="close" size={16} color="#FFFFFF" />
+                </Pressable>
+              </View>
+            ) : null}
+
+            {/* Pending Photo / Video Preview */}
+            {connected && pendingMedia ? (
+              <View style={[styles.pendingMediaBar, { borderColor: "rgba(255, 255, 255, 0.16)" }]}>
+                <ChatBlurBackdrop
+                  targetRef={chatBlurTarget}
+                  intensity={64}
+                  tintColor="rgba(18, 20, 26, 0.76)"
+                  borderRadiusStyle={{ borderRadius: 14 }}
+                />
+                <Image source={{ uri: pendingMedia.uri }} style={styles.pendingThumb} resizeMode="cover" />
+                <View style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+                  <Text style={[styles.pendingTitle, { color: colors.foreground }]}>
+                    {pendingMedia.kind === "video" ? "Video ready to send" : "Photo ready to send"}
+                  </Text>
+                  <Text style={[styles.pendingSub, { color: colors.mutedForeground }]}>
+                    Add an optional caption below or tap send
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => setPendingMedia(null)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove attachment"
+                >
+                  <Ionicons name="close-circle" size={22} color={colors.destructive} />
+                </Pressable>
+              </View>
+            ) : null}
+
+            {/* Composer */}
+            {!connected ? (
+              <View
+                style={[
+                  styles.composer,
+                  styles.requestComposer,
+                  { paddingBottom: bottomInset + 8 },
+                ]}
+              >
+                {left > 0 ? (
+                  <View style={styles.requestRow}>
+                    <View
+                      style={[
+                        styles.inputPill,
+                        {
+                          backgroundColor: "rgba(28, 32, 42, 0.62)",
+                          borderColor: composer.trim()
+                            ? "rgba(255, 31, 107, 0.45)"
+                            : "rgba(255, 255, 255, 0.22)",
+                        },
+                      ]}
+                    >
+                      <ChatBlurBackdrop
+                        targetRef={chatBlurTarget}
+                        intensity={68}
+                        tintColor="rgba(22, 26, 36, 0.45)"
+                        borderRadiusStyle={styles.composerGlassRadius}
+                      />
+                      <TextInput
+                        value={composer}
+                        onChangeText={setComposer}
+                        placeholder={status === "received" ? `Reply to ${profile.username}` : `Write a message to ${profile.username}`}
+                        placeholderTextColor="rgba(226, 232, 240, 0.56)"
+                        style={[styles.pillInput, { color: "#FFFFFF" }]}
+                        multiline
+                        maxLength={LOVE_REQUEST_MESSAGE_MAX}
+                        accessibilityLabel={`Message ${profile.username}`}
+                      />
+                    </View>
+                    <Pressable
+                      onPress={() => void sendMessage()}
+                      disabled={!canSend || sending}
+                      style={({ pressed }) => [
+                        styles.sendButton,
+                        {
+                          backgroundColor: colors.primary,
+                          shadowColor: colors.primary,
+                          opacity: canSend && !sending ? (pressed ? 0.85 : 1) : 0.45,
+                        },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={status === "none" ? "Send message and connection request" : "Send message"}
+                    >
+                      {sending ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="send" size={18} color="#FFFFFF" style={{ marginLeft: 2 }} />}
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View style={styles.requestCard}>
+                    <ChatBlurBackdrop
+                      targetRef={chatBlurTarget}
+                      intensity={68}
+                      tintColor="rgba(18, 20, 26, 0.76)"
+                      borderRadiusStyle={{ borderRadius: 16 }}
+                    />
+                    <Text style={[styles.requestText, { color: colors.mutedForeground }]}>
+                      {status === "received"
+                        ? `Accept ${profile.username}'s request to keep chatting.`
+                        : `Message sent. You can keep chatting once ${profile.username} accepts.`}
+                    </Text>
+                  </View>
+                )}
+                {status === "received" ? (
+                  <Pressable
+                    onPress={() => void accept(chatProfile)}
+                    style={({ pressed }) => [styles.acceptButton, { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 }]}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons name="checkmark" size={18} color="#FFFFFF" />
+                    <Text style={styles.acceptText}>Accept request</Text>
+                  </Pressable>
+                ) : null}
+                {left > 0 ? (
+                  <Text style={[styles.requestHint, { color: colors.mutedForeground }]}>
+                    {composer.length}/{LOVE_REQUEST_MESSAGE_MAX} · one message until you&apos;re connected
+                  </Text>
+                ) : null}
+              </View>
+            ) : recording ? (
+              <View
+                style={[
+                  styles.composer,
+                  { paddingBottom: bottomInset + 8 },
+                ]}
+              >
+                <Pressable
+                  onPress={() => void finishRecording(false)}
+                  style={({ pressed }) => [
+                    styles.composerGlassCircle,
+                    {
+                      borderColor: "rgba(239, 68, 68, 0.35)",
+                      backgroundColor: "rgba(239, 68, 68, 0.18)",
+                      opacity: pressed ? 0.78 : 1,
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel voice note"
+                >
+                  <Ionicons name="trash-outline" size={20} color={colors.destructive} />
+                </Pressable>
+                <View
+                  style={[
+                    styles.recordingStatus,
+                    {
+                      backgroundColor: "rgba(28, 32, 42, 0.72)",
+                      borderColor: "rgba(255, 255, 255, 0.20)",
+                    },
+                  ]}
+                >
+                  <ChatBlurBackdrop
+                    targetRef={chatBlurTarget}
+                    intensity={68}
+                    tintColor="rgba(22, 26, 36, 0.45)"
+                    borderRadiusStyle={styles.composerGlassRadius}
+                  />
+                  <View
+                    style={[
+                      styles.recordingDot,
+                      { backgroundColor: colors.destructive, opacity: Math.floor(recorderState.durationMillis / 500) % 2 ? 0.35 : 1 },
+                    ]}
+                  />
+                  <Text style={[styles.recordingTime, { color: "#FFFFFF" }]} accessibilityLiveRegion="polite">
+                    {formatRecordingTime(recorderState.durationMillis)}
+                  </Text>
+                  <Text style={[styles.recordingHint, { color: "rgba(226, 232, 240, 0.65)" }]}>Recording…</Text>
+                </View>
+                <Pressable
+                  onPress={() => void finishRecording(true)}
+                  style={({ pressed }) => [
+                    styles.sendButton,
+                    { backgroundColor: colors.primary, shadowColor: colors.primary, opacity: pressed ? 0.85 : 1 },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send voice note"
+                >
+                  <Ionicons name="send" size={18} color="#FFFFFF" style={{ marginLeft: 2 }} />
+                </Pressable>
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.composer,
+                  {
+                    paddingBottom: attachOpen || emojiOpen || quickReplyOpen ? 8 : bottomInset + 8,
+                  },
+                ]}
+              >
+                {/* Floating Liquid-Glass "+" Circle */}
+                <Pressable
+                  onPressIn={() => {
+                    if (sending || editing) return;
+                    attachPressInAtRef.current = Date.now();
+                    if (attachOpen) {
+                      setAttachOpen(false);
+                      setTimeout(() => inputRef.current?.focus(), 60);
+                      return;
+                    }
+                    Keyboard.dismiss();
+                    setEmojiOpen(false);
+                    setQuickReplyOpen(false);
+                    setAttachOpen(true);
+                  }}
+                  onPress={() => {
+                    if (Date.now() - attachPressInAtRef.current < 500) return;
+                    if (attachOpen) {
+                      setAttachOpen(false);
+                      setTimeout(() => inputRef.current?.focus(), 60);
+                      return;
+                    }
+                    Keyboard.dismiss();
+                    setEmojiOpen(false);
+                    setQuickReplyOpen(false);
+                    setAttachOpen(true);
+                  }}
+                  hitSlop={8}
+                  disabled={sending || Boolean(editing)}
+                  style={({ pressed }) => [
+                    styles.composerGlassCircle,
+                    {
+                      borderColor: "rgba(255, 255, 255, 0.22)",
+                      backgroundColor:
+                        Platform.OS === "android"
+                          ? "rgba(28, 32, 42, 0.92)"
+                          : "rgba(28, 32, 42, 0.62)",
+                      opacity: sending || editing ? 0.5 : pressed ? 0.78 : 1,
+                      transform: [{ scale: pressed ? 0.94 : 1 }],
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={attachOpen ? "Switch to keyboard" : "Add attachment"}
+                >
+                  {Platform.OS !== "android" ? (
+                    <ChatBlurBackdrop
+                      targetRef={chatBlurTarget}
+                      intensity={68}
+                      tintColor="rgba(22, 26, 36, 0.45)"
+                      borderRadiusStyle={styles.composerGlassRadius}
+                    />
+                  ) : null}
+                  {attachOpen ? (
+                    <MaterialCommunityIcons name="keyboard-outline" size={23} color="#FFFFFF" />
+                  ) : (
+                    <Ionicons name="add" size={27} color="#FFFFFF" />
+                  )}
+                </Pressable>
+
+                {/* Floating Liquid-Glass Message Capsule (matching Eventis chat) */}
+                <View
+                  style={[
+                    styles.inputPill,
+                    {
+                      backgroundColor: "rgba(28, 32, 42, 0.62)",
+                      borderColor: composer.trim()
+                        ? "rgba(255, 31, 107, 0.45)"
+                        : "rgba(255, 255, 255, 0.22)",
+                    },
+                  ]}
+                >
+                  <ChatBlurBackdrop
+                    targetRef={chatBlurTarget}
+                    intensity={68}
+                    tintColor="rgba(22, 26, 36, 0.45)"
+                    borderRadiusStyle={styles.composerGlassRadius}
+                  />
+                  <TextInput
+                    ref={inputRef}
+                    value={composer}
+                    editable={!sending}
+                    onChangeText={(value) => {
+                      setComposer(value);
+                      if (emojiOpen) setEmojiOpen(false);
+                      if (connected) {
+                        const hasText = value.trim().length > 0;
+                        emitActivity(chatProfile.id, "typing", hasText, chatProfile.userId);
+                        if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+                        if (hasText) {
+                          typingTimerRef.current = setTimeout(() => {
+                            emitActivity(chatProfile.id, "typing", false, chatProfile.userId);
+                          }, 3200);
+                        }
+                      }
+                    }}
+                    onFocus={() => {
+                      if (attachOpen) setAttachOpen(false);
+                      if (emojiOpen) setEmojiOpen(false);
+                      if (quickReplyOpen) setQuickReplyOpen(false);
+                    }}
+                    placeholder={
+                      editing
+                        ? "Edit message"
+                        : pendingMedia
+                          ? "Add a caption…"
+                          : "Message"
+                    }
+                    placeholderTextColor="rgba(226, 232, 240, 0.56)"
+                    style={[styles.pillInput, { color: "#FFFFFF" }]}
+                    multiline
+                    numberOfLines={1}
+                    maxLength={2000}
+                    accessibilityLabel={`Message ${profile.username}`}
+                  />
+                </View>
+
+                {canSend || editing ? (
+                  <Pressable
+                    onPress={() => void sendMessage()}
+                    disabled={sending}
+                    hitSlop={6}
+                    style={({ pressed }) => [
+                      styles.sendButton,
+                      {
+                        backgroundColor: colors.primary,
+                        shadowColor: colors.primary,
+                        opacity: sending ? 0.6 : pressed ? 0.85 : 1,
+                        transform: [{ scale: pressed ? 0.94 : 1 }],
+                      },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={editing ? "Save edit" : "Send message"}
+                  >
+                    {sending ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Ionicons
+                        name={editing ? "checkmark" : "send"}
+                        size={editing ? 21 : 18}
+                        color="#FFFFFF"
+                        style={editing ? undefined : { marginLeft: 2 }}
+                      />
+                    )}
+                  </Pressable>
+                ) : (
+                  <View style={styles.composerRightActions}>
+                    {/* Floating Liquid-Glass Camera Circle */}
+                    <Pressable
+                      onPress={() => void takePhoto()}
+                      disabled={sending}
+                      hitSlop={8}
+                      style={({ pressed }) => [
+                        styles.composerGlassCircle,
+                        {
+                          borderColor: "rgba(255, 255, 255, 0.22)",
+                          backgroundColor:
+                            Platform.OS === "android"
+                              ? "rgba(28, 32, 42, 0.92)"
+                              : "rgba(28, 32, 42, 0.62)",
+                          opacity: sending ? 0.5 : pressed ? 0.78 : 1,
+                          transform: [{ scale: pressed ? 0.94 : 1 }],
+                        },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Take a photo"
+                    >
+                      {Platform.OS !== "android" ? (
+                        <ChatBlurBackdrop
+                          targetRef={chatBlurTarget}
+                          intensity={68}
+                          tintColor="rgba(22, 26, 36, 0.45)"
+                          borderRadiusStyle={styles.composerGlassRadius}
+                        />
+                      ) : null}
+                      <Ionicons name="camera-outline" size={22} color="#FFFFFF" />
+                    </Pressable>
+
+                    {/* Floating Solid Rose Microphone Circle */}
+                    <Pressable
+                      onPress={() => void startRecording()}
+                      disabled={sending}
+                      hitSlop={4}
+                      style={({ pressed }) => [
+                        styles.sendButton,
+                        {
+                          backgroundColor: colors.primary,
+                          shadowColor: colors.primary,
+                          opacity: sending ? 0.5 : pressed ? 0.85 : 1,
+                          transform: [{ scale: pressed ? 0.94 : 1 }],
+                        },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Record a voice note"
+                    >
+                      <Ionicons name="mic" size={20} color="#FFFFFF" />
+                    </Pressable>
+                  </View>
+                )}
+              </View>
             )}
+
+            {/* Inline WhatsApp-Style Attachment Drawer */}
+            <WhatsAppAttachmentDrawer
+              visible={attachOpen && connected}
+              allowVideos
+              maxSelection={8}
+              accentColor={colors.primary}
+              onOpenFullGallery={() => void pickPhotoOrVideo(false)}
+              onConfirmAssets={(items) => setPendingMediaItems(items)}
+              onClose={() => setAttachOpen(false)}
+              actions={[
+                {
+                  label: "Photos",
+                  icon: "images",
+                  iconColor: "#FFFFFF",
+                  iconBg: colors.primary,
+                  onPress: () => void pickPhotoOrVideo(false),
+                },
+                {
+                  label: "Camera",
+                  icon: "camera",
+                  iconColor: "#FFFFFF",
+                  iconBg: "#EC4899",
+                  onPress: () => void takePhoto(),
+                },
+                {
+                  label: "Video",
+                  icon: "videocam",
+                  iconColor: "#FFFFFF",
+                  iconBg: "#DB2777",
+                  onPress: () => void pickVideoOnly(),
+                },
+                {
+                  label: "Document",
+                  icon: "document-text",
+                  iconColor: "#FFFFFF",
+                  iconBg: "#8B5CF6",
+                  onPress: () => void attachDocument(),
+                },
+                {
+                  label: "Event",
+                  icon: "calendar",
+                  iconColor: "#FFFFFF",
+                  iconBg: "#F59E0B",
+                  onPress: () => {
+                    setAttachOpen(false);
+                    router.push({
+                      pathname: "/chat/share-event",
+                      params: { loveProfileId: profile.id },
+                    } as never);
+                  },
+                },
+                {
+                  label: "Quick Reply",
+                  icon: "flash",
+                  iconColor: "#FFFFFF",
+                  iconBg: "#0EA5E9",
+                  onPress: () => {
+                    setAttachOpen(false);
+                    setEmojiOpen(false);
+                    setQuickReplyOpen(true);
+                  },
+                },
+                {
+                  label: "Audio",
+                  icon: "mic",
+                  iconColor: "#FFFFFF",
+                  iconBg: "#F97316",
+                  onPress: () => void startRecording(),
+                },
+              ]}
+            />
+
+            {/* Emoji Picker Panel */}
+            <ChatEmojiPicker
+              visible={emojiOpen}
+              onSelect={(emoji) => setComposer((current) => `${current}${emoji}`)}
+              onClose={() => setEmojiOpen(false)}
+            />
+
+            {/* Quick Replies Panel */}
+            <ChatQuickReplyPanel
+              visible={quickReplyOpen}
+              onSelect={(text) => {
+                setComposer((current) => (current.trim() ? `${current.trim()} ${text}` : text));
+                setQuickReplyOpen(false);
+                setTimeout(() => inputRef.current?.focus(), 50);
+              }}
+              onClose={() => setQuickReplyOpen(false)}
+            />
           </View>
-        )}
-
-        {/* Inline WhatsApp-Style Attachment Drawer */}
-        <WhatsAppAttachmentDrawer
-          visible={attachOpen && connected}
-          allowVideos
-          maxSelection={8}
-          accentColor={colors.primary}
-          onOpenFullGallery={() => void pickPhotoOrVideo(false)}
-          onConfirmAssets={(items) => setPendingMediaItems(items)}
-          onClose={() => setAttachOpen(false)}
-          actions={[
-            {
-              label: "Photos",
-              icon: "images",
-              iconColor: "#FFFFFF",
-              iconBg: colors.primary,
-              onPress: () => void pickPhotoOrVideo(false),
-            },
-            {
-              label: "Camera",
-              icon: "camera",
-              iconColor: "#FFFFFF",
-              iconBg: "#EC4899",
-              onPress: () => void takePhoto(),
-            },
-            {
-              label: "Video",
-              icon: "videocam",
-              iconColor: "#FFFFFF",
-              iconBg: "#DB2777",
-              onPress: () => void pickVideoOnly(),
-            },
-            {
-              label: "Document",
-              icon: "document-text",
-              iconColor: "#FFFFFF",
-              iconBg: "#8B5CF6",
-              onPress: () => void attachDocument(),
-            },
-            {
-              label: "Event",
-              icon: "calendar",
-              iconColor: "#FFFFFF",
-              iconBg: "#F59E0B",
-              onPress: () => {
-                setAttachOpen(false);
-                router.push({
-                  pathname: "/chat/share-event",
-                  params: { loveProfileId: profile.id },
-                } as never);
-              },
-            },
-            {
-              label: "Quick Reply",
-              icon: "flash",
-              iconColor: "#FFFFFF",
-              iconBg: "#0EA5E9",
-              onPress: () => {
-                setAttachOpen(false);
-                setEmojiOpen(false);
-                setQuickReplyOpen(true);
-              },
-            },
-            {
-              label: "Audio",
-              icon: "mic",
-              iconColor: "#FFFFFF",
-              iconBg: "#F97316",
-              onPress: () => void startRecording(),
-            },
-          ]}
-        />
-
-        {/* Full-Screen Multi-Select Media Preview Modal */}
-        <MediaPreviewModal
-          visible={pendingMediaItems.length > 0}
-          items={pendingMediaItems}
-          recipientName={profile.username}
-          initialCaption={composer}
-          sending={sendingPreviewMedia}
-          accentColor={colors.primary}
-          onAddMore={() => void pickPhotoOrVideo(true)}
-          onRemoveItem={(removeIndex) => {
-            setPendingMediaItems((current) =>
-              current.filter((_, idx) => idx !== removeIndex),
-            );
-          }}
-          onUpdateItem={(itemIndex, nextItem) => {
-            setPendingMediaItems((current) =>
-              current.map((item, idx) => (idx === itemIndex ? nextItem : item)),
-            );
-          }}
-          onSend={(captionText) => void sendPendingMedia(captionText)}
-          onClose={() => {
-            if (!sendingPreviewMedia) setPendingMediaItems([]);
-          }}
-        />
-
-        {/* Emoji Picker Panel */}
-        <ChatEmojiPicker
-          visible={emojiOpen}
-          onSelect={(emoji) => setComposer((current) => `${current}${emoji}`)}
-          onClose={() => setEmojiOpen(false)}
-        />
-
-        {/* Quick Replies Panel */}
-        <ChatQuickReplyPanel
-          visible={quickReplyOpen}
-          onSelect={(text) => {
-            setComposer((current) => (current.trim() ? `${current.trim()} ${text}` : text));
-            setQuickReplyOpen(false);
-            setTimeout(() => inputRef.current?.focus(), 50);
-          }}
-          onClose={() => setQuickReplyOpen(false)}
-        />
+        </View>
       </KeyboardAvoidingView>
+
+      {/* Full-Screen Multi-Select Media Preview Modal */}
+      <MediaPreviewModal
+        visible={pendingMediaItems.length > 0}
+        items={pendingMediaItems}
+        recipientName={profile.username}
+        initialCaption={composer}
+        sending={sendingPreviewMedia}
+        accentColor={colors.primary}
+        onAddMore={() => void pickPhotoOrVideo(true)}
+        onRemoveItem={(removeIndex) => {
+          setPendingMediaItems((current) =>
+            current.filter((_, idx) => idx !== removeIndex),
+          );
+        }}
+        onUpdateItem={(itemIndex, nextItem) => {
+          setPendingMediaItems((current) =>
+            current.map((item, idx) => (idx === itemIndex ? nextItem : item)),
+          );
+        }}
+        onSend={(captionText) => void sendPendingMedia(captionText)}
+        onClose={() => {
+          if (!sendingPreviewMedia) setPendingMediaItems([]);
+        }}
+      />
+
+      {/* Message Info Modal (Read / Delivered / Sent dates & times) */}
+      <MessageInfoModal
+        visible={Boolean(infoMessage)}
+        info={
+          infoMessage
+            ? {
+                text: loveMessagePreview(infoMessage).replace(/^You:\s*/, ""),
+                sentAt: infoMessage.sentAt,
+                deliveredAt:
+                  infoMessage.deliveredAt ??
+                  (infoMessage.status !== "pending" ? infoMessage.sentAt : null),
+                readAt:
+                  infoMessage.readAt ??
+                  (infoMessage.status === "read"
+                    ? threads[profile.id]?.otherReadAt ?? null
+                    : null),
+                editedAt: infoMessage.editedAt ?? null,
+                status:
+                  infoMessage.status === "pending"
+                    ? "pending"
+                    : infoMessage.status === "read"
+                      ? "read"
+                      : "delivered",
+                recipientLabel: profile.username,
+              }
+            : null
+        }
+        accentColor={colors.primary}
+        readTickColor={colors.outgoingReceipt}
+        outgoingBubbleColor={colors.outgoing}
+        outgoingTextColor={colors.outgoingText}
+        onClose={() => setInfoMessage(null)}
+      />
 
       {/* Call Type Menu (Audio / Video) */}
       <ChatPopupMenu
@@ -2081,91 +2475,159 @@ export default function LoveChatScreen() {
       </Modal>
 
       {upgradePrompt}
+      <PrivateFeaturePrompt
+        feature={lockedFeature}
+        onClose={() => setLockedFeature(null)}
+        onUpgrade={() => {
+          setLockedFeature(null);
+          router.push({ pathname: "/love/membership", params: { from: "upgrade", accountType: "private" } } as any);
+        }}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  chatStage: { flex: 1, position: "relative", minHeight: 0, overflow: "hidden" },
+  canvasFill: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  topOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 20,
+  },
+  bottomDock: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 20,
+    elevation: 20,
+  },
   header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingBottom: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerCircleBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: "rgba(255, 255, 255, 0.06)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.10)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerCallRow: {
+    position: "relative",
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+    paddingHorizontal: 10,
+    paddingBottom: 10,
+    backgroundColor: "transparent",
   },
-  headerOnlineDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: "#22C55E",
-  },
-  headerButton: { width: 38, height: 38, alignItems: "center", justifyContent: "center" },
-  headerProfile: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, minWidth: 0 },
-  avatar: { width: 40, height: 40, borderRadius: 20 },
-  headerCopy: { flex: 1, minWidth: 0 },
-  nameRow: { flexDirection: "row", alignItems: "center", gap: 5 },
-  name: { flexShrink: 1, fontSize: 16, fontFamily: "Inter_700Bold" },
-  demoBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
-  demoText: { fontSize: 9, letterSpacing: 0.6, fontFamily: "Inter_700Bold" },
-  subtitle: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 1 },
-  headerAction: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
-  callPillBar: {
+  headerProfileSlot: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: 999,
+  },
+  profileGlassPill: {
+    flexShrink: 1,
+    maxWidth: "100%",
+    height: 44,
+    borderRadius: 22,
     borderWidth: 1,
-    paddingHorizontal: 3,
+    paddingLeft: 4,
+    paddingRight: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  profileTextCol: {
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  avatarWrap: {
+    position: "relative",
+    width: 36,
     height: 36,
   },
-  callPillBtn: {
+  avatar: {
     width: 36,
-    height: 34,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.18)",
+  },
+  headerPresenceDot: {
+    position: "absolute",
+    right: -1,
+    bottom: -1,
+    width: 11,
+    height: 11,
+    borderRadius: 5.5,
+    borderWidth: 2,
+  },
+  headerCallPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    paddingHorizontal: 5,
+    gap: 2,
+    overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
+  },
+  headerActionBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: "center",
     justifyContent: "center",
   },
-  callPillDivider: {
-    width: StyleSheet.hairlineWidth,
-    height: 18,
-  },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  name: { flexShrink: 1, fontSize: 15, color: "#FFFFFF", fontFamily: "Inter_700Bold" },
+  demoBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
+  demoText: { fontSize: 9, letterSpacing: 0.6, fontFamily: "Inter_700Bold" },
+  subtitle: { fontSize: 11.5, fontFamily: "Inter_400Regular", marginTop: 0 },
   searchRow: {
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 12,
-    marginHorizontal: 12,
-    marginTop: 8,
-    borderRadius: 13,
+    marginHorizontal: 10,
+    marginBottom: 8,
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
   },
   searchInput: { flex: 1, minWidth: 0, minHeight: 42, fontSize: 14, fontFamily: "Inter_400Regular" },
   searchArrow: { width: 32, height: 40, alignItems: "center", justifyContent: "center" },
+  verificationNoteWrap: {
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingBottom: 6,
+  },
   verificationNote: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingVertical: 7,
-    paddingHorizontal: 14,
+    paddingVertical: 6,
+    paddingHorizontal: 13,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    overflow: "hidden",
   },
   verificationText: { flexShrink: 1, fontSize: 12, fontFamily: "Inter_500Medium" },
   keyboardView: { flex: 1 },
-  messages: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 14, gap: 6 },
+  messages: { paddingHorizontal: 14, gap: 6 },
   encryptionWrap: { alignItems: "center", marginBottom: 8 },
   encryptionPill: {
     flexDirection: "row",
@@ -2289,30 +2751,48 @@ const styles = StyleSheet.create({
   latestFab: {
     position: "absolute",
     right: 14,
-    bottom: 14,
     width: 40,
     height: 40,
     borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-    elevation: 3,
+    overflow: "hidden",
+    zIndex: 18,
+    elevation: 4,
   },
   composerContext: {
-    marginHorizontal: 12,
-    marginBottom: 4,
+    marginHorizontal: 10,
+    marginBottom: 6,
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
+    paddingVertical: 8,
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 9,
+    overflow: "hidden",
   },
-  contextTitle: { fontSize: 11, fontFamily: "Inter_700Bold" },
-  contextBody: { fontSize: 11.5, fontFamily: "Inter_400Regular", marginTop: 0 },
+  composerContextIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  composerContextClose: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  contextTitle: { fontSize: 11.5, fontFamily: "Inter_700Bold" },
+  contextBody: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 1 },
   pendingMediaBar: {
-    marginHorizontal: 12,
+    marginHorizontal: 10,
     marginBottom: 6,
     padding: 8,
     borderRadius: 14,
@@ -2320,6 +2800,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
+    overflow: "hidden",
   },
   pendingThumb: { width: 46, height: 46, borderRadius: 10 },
   pendingTitle: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
@@ -2330,39 +2811,56 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 10,
     paddingTop: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    backgroundColor: "transparent",
   },
-  composerSide: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center" },
+  composerGlassRadius: {
+    borderRadius: 22,
+  },
+  composerGlassCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  composerRightActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
   inputPill: {
     flex: 1,
     minHeight: 44,
     borderRadius: 22,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     flexDirection: "row",
-    alignItems: "flex-end",
-    paddingLeft: 14,
-    paddingRight: 6,
+    alignItems: "center",
+    paddingHorizontal: 6,
+    overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
+    elevation: 3,
   },
   pillInput: {
     flex: 1,
+    minWidth: 0,
     minHeight: 42,
-    maxHeight: 120,
-    paddingVertical: 10,
-    fontSize: 15,
+    maxHeight: 128,
+    paddingHorizontal: Platform.OS === "android" ? 10 : 12,
+    paddingTop: Platform.OS === "android" ? 9 : 11,
+    paddingBottom: Platform.OS === "android" ? 9 : 10,
+    fontSize: 15.5,
     fontFamily: "Inter_400Regular",
     textAlignVertical: "center",
-  },
-  pillIconBtn: { width: 34, height: 42, alignItems: "center", justifyContent: "center" },
-  requestInput: {
-    flex: 1,
-    minHeight: 44,
-    maxHeight: 112,
-    borderRadius: 22,
-    borderWidth: 1,
-    paddingHorizontal: 15,
-    paddingVertical: 10,
-    fontSize: 15,
-    fontFamily: "Inter_400Regular",
   },
   recordingStatus: {
     flex: 1,
@@ -2373,13 +2871,32 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+    overflow: "hidden",
   },
   recordingDot: { width: 9, height: 9, borderRadius: 5 },
   recordingTime: { fontSize: 14, fontFamily: "Inter_700Bold", fontVariant: ["tabular-nums"] },
   recordingHint: { fontSize: 13, fontFamily: "Inter_400Regular" },
-  sendButton: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center" },
+  sendButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    elevation: 4,
+  },
   requestComposer: { flexDirection: "column", alignItems: "stretch", gap: 8 },
   requestRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
+  requestCard: {
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    overflow: "hidden",
+  },
   requestText: { fontSize: 13, textAlign: "center", paddingVertical: 4, fontFamily: "Inter_500Medium" },
   requestHint: { fontSize: 11, textAlign: "center", fontFamily: "Inter_400Regular" },
   acceptButton: {

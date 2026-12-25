@@ -32,9 +32,18 @@ export type RichGroupEvent = {
   customText?: string;
 };
 
+export type RichPrivateReply = {
+  groupName: string;
+  senderName: string;
+  quotedText: string;
+  groupId?: string;
+  messageId?: string;
+};
+
 const STORY_TAG_REGEX = /\n?\[\[EVENTIS_STORY:([^\]]+)\]\]\s*$/;
 const CALL_TAG_REGEX = /\n?\[\[EVENTIS_CALL:(VOICE|VIDEO):(MISSED|ENDED|REJECTED|CANCELLED)(?::(\d+))?\]\]\s*$/;
 const GROUP_EVENT_TAG_REGEX = /\n?\[\[EVENTIS_GROUP_EVENT:([^\]]+)\]\]\s*$/;
+const PRIVATE_REPLY_TAG_REGEX = /\n?\[\[EVENTIS_PRIVATE_REPLY:([^\]]+)\]\]\s*$/;
 
 const B64_CHARS =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -188,14 +197,58 @@ export function encodeCallLogContent(callInfo: RichCallInfo): string {
   return `${humanText}\n[[EVENTIS_CALL:${callInfo.type}:${callInfo.status}${dur}]]`;
 }
 
-/** Extracts structured storyReply, callInfo, or groupEvent metadata from raw server message content and returns clean display text. */
+/** Encodes a private reply to a group message so both sender and recipient see the quoted group message card in their 1:1 chat. */
+export function encodePrivateReplyContent(
+  text: string,
+  privateReply: RichPrivateReply,
+): string {
+  const cleanText = text.trim();
+  const compact: Record<string, string> = {
+    g: (privateReply.groupName || "Group").slice(0, 60),
+    s: (privateReply.senderName || "Member").slice(0, 60),
+    q: (privateReply.quotedText || "Message").slice(0, 180),
+  };
+  if (privateReply.groupId) compact.gid = privateReply.groupId;
+  if (privateReply.messageId) compact.mid = privateReply.messageId;
+  const encoded = encodeUtf8Base64Url(JSON.stringify(compact));
+  return `${cleanText}\n[[EVENTIS_PRIVATE_REPLY:${encoded}]]`;
+}
+
+/** Extracts structured storyReply, callInfo, groupEvent, or privateReply metadata from raw server message content and returns clean display text. */
 export function parseRichMessageContent(raw: string | null | undefined): {
   text: string;
   storyReply?: RichStoryReply;
   callInfo?: RichCallInfo;
   groupEvent?: RichGroupEvent;
+  privateReply?: RichPrivateReply;
 } {
   if (!raw) return { text: "" };
+
+  const privateReplyMatch = PRIVATE_REPLY_TAG_REGEX.exec(raw);
+  if (privateReplyMatch) {
+    const cleanText = raw.replace(PRIVATE_REPLY_TAG_REGEX, "").trim();
+    const decoded = decodeUtf8Base64Url(privateReplyMatch[1]);
+    if (decoded) {
+      try {
+        const parsed = JSON.parse(decoded) as Record<string, string>;
+        if (parsed && typeof parsed.q === "string") {
+          return {
+            text: cleanText,
+            privateReply: {
+              groupName: parsed.g || "Group",
+              senderName: parsed.s || "Member",
+              quotedText: parsed.q || "Message",
+              ...(parsed.gid ? { groupId: parsed.gid } : {}),
+              ...(parsed.mid ? { messageId: parsed.mid } : {}),
+            },
+          };
+        }
+      } catch {
+        // Ignore malformed tag.
+      }
+    }
+    return { text: cleanText };
+  }
 
   const groupEventMatch = GROUP_EVENT_TAG_REGEX.exec(raw);
   if (groupEventMatch) {
@@ -286,6 +339,9 @@ export function parseRichMessageContent(raw: string | null | undefined): {
 export function stripRichMessageTags(raw: string | null | undefined): string {
   if (!raw) return "";
   const parsed = parseRichMessageContent(raw);
+  if (parsed.privateReply) {
+    return parsed.text || parsed.privateReply.quotedText;
+  }
   if (parsed.groupEvent) {
     return formatGroupEventText(parsed.groupEvent);
   }

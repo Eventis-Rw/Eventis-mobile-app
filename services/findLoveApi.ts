@@ -3,7 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import type { LoveConnectionStatus, LoveMembership, MyLoveProfileInput } from "@/constants/loveProfiles";
 import { FINDLOVE_LEGAL_VERSION } from "@/constants/findLoveLegal";
-import { api, ApiError } from "@/utils/apiClient";
+import { api, ApiError, EMAIL_DISPATCH_TIMEOUT_MS } from "@/utils/apiClient";
 import { isAnyAgeRange, LOVE_AGE_RANGE_MAX, LOVE_AGE_RANGE_MIN, type LoveAgeRange } from "@/utils/findLoveAgeRange";
 import {
   MAX_AUTOMATIC_ATTEMPTS,
@@ -309,7 +309,8 @@ function photoSlotsOf(row: Record<string, unknown>): string[] {
     if (url && photo.key) photoKeyByUrl.set(url, photo.key);
     slots[position] = url;
   });
-  return Array.from({ length: slots.length }, (_, index) => slots[index] ?? "");
+  if (!slots.length) return [];
+  return [slots[0] ?? "", slots[1] ?? "", ...slots.slice(2).filter(Boolean)].slice(0, 4);
 }
 
 /**
@@ -340,15 +341,16 @@ async function withLocalExtras(userId: string, row: Record<string, unknown>): Pr
 
 /** Create: POST /findlove/profile. Update: PATCH /findlove/profile + PUT /findlove/profile/photos. */
 export async function apiSaveMyProfile(userId: string, input: MyLoveProfileInput, isNew: boolean): Promise<Record<string, unknown>> {
-  const photoKeys = await toPhotoKeys(input.photoUrls);
-  const city = LOVE_NEIGHBORHOODS.find((n) => n.name === input.neighborhood)?.city;
+  const city = LOVE_NEIGHBORHOODS.find((n) => n.name === input.neighborhood)?.city ?? "";
+  const neighborhood = input.neighborhood?.trim() ?? "";
   const fields = {
+    username: input.username,
     gender: GENDER_TO_API[input.gender],
     interestedIn: INTERESTED_IN_TO_API[input.interestedIn],
     dateOfBirth: input.dateOfBirth,
     country: input.country,
-    ...(city ? { city } : {}),
-    ...(input.neighborhood ? { neighborhood: input.neighborhood } : {}),
+    city,
+    neighborhood,
     bio: input.bio?.trim() || null,
     interests: [...new Set(input.interests ?? [])],
     relationshipGoal: input.relationshipGoal ? GOAL_TO_API[input.relationshipGoal] : null,
@@ -357,9 +359,11 @@ export async function apiSaveMyProfile(userId: string, input: MyLoveProfileInput
 
   let row: Record<string, unknown>;
   if (isNew) {
-    row = await api.post<Record<string, unknown>>(`${BASE}/profile`, { username: input.username, accountType: input.accountType === "private" ? "PRIVATE" : "PUBLIC", ...fields, photoKeys });
+    const photoKeys = await toPhotoKeys(input.photoUrls);
+    row = await api.post<Record<string, unknown>>(`${BASE}/profile`, { accountType: input.accountType === "private" ? "PRIVATE" : "PUBLIC", ...fields, photoKeys });
   } else {
     await api.patch<Record<string, unknown>>(`${BASE}/profile`, fields);
+    const photoKeys = await toPhotoKeys(input.photoUrls);
     row = await api.put<Record<string, unknown>>(`${BASE}/profile/photos`, { photoKeys });
   }
 
@@ -666,6 +670,26 @@ export async function apiListNotifications(limit = 50): Promise<{ items: ApiLove
 /** POST /findlove/notifications/:id/read */
 export async function apiMarkNotificationRead(id: string): Promise<void> {
   await api.post(`${BASE}/notifications/${encodeURIComponent(id)}/read`, {});
+}
+
+// ---- Passcode reset ----------------------------------------------------------------
+
+/** POST /findlove/passcode/reset/request -> sends a 6-digit code to the member's Eventis email. */
+export async function apiRequestPasscodeReset(): Promise<{
+  destination: string;
+  resendAfterSeconds: number;
+  expiresInSeconds: number;
+}> {
+  return api.post<{
+    destination: string;
+    resendAfterSeconds: number;
+    expiresInSeconds: number;
+  }>(`${BASE}/passcode/reset/request`, {}, EMAIL_DISPATCH_TIMEOUT_MS);
+}
+
+/** POST /findlove/passcode/reset/verify { code } -> { verified: true } */
+export async function apiVerifyPasscodeReset(code: string): Promise<{ verified: true }> {
+  return api.post<{ verified: true }>(`${BASE}/passcode/reset/verify`, { code });
 }
 
 /** POST /findlove/notifications/read-all */

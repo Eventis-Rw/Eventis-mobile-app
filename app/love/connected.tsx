@@ -1,4 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
+import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "@/utils/haptics";
 import { useRouter } from "expo-router";
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
@@ -18,7 +20,7 @@ import {
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { FilterChoiceSheet, type FilterOption } from "@/components/love/DiscoveryFilters";
 import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
-import { MembershipBadge } from "@/components/love/MembershipBadge";
+import { LoveVerifiedBadge, MembershipBadge } from "@/components/love/MembershipBadge";
 import type { LoveProfile } from "@/constants/loveProfiles";
 import { useFindLoveDemo } from "@/context/FindLoveDemoContext";
 import { useLoveProfilesState } from "@/context/LoveProfilesContext";
@@ -238,9 +240,24 @@ export default function ConnectedDirectoryScreen() {
             <Ionicons name="chevron-back" size={21} color={colors.foreground} />
           </Pressable>
 
-          <Text style={[styles.headerTitle, { color: colors.foreground }]} numberOfLines={1}>
-            Recent connections
-          </Text>
+          <View style={styles.pillHost}>
+            <View style={styles.titlePill}>
+              {Platform.OS === "ios" ? (
+                <BlurView tint="systemChromeMaterialDark" intensity={72} style={StyleSheet.absoluteFill} pointerEvents="none" />
+              ) : null}
+              <LinearGradient
+                colors={["rgba(255, 255, 255, 0.14)", "rgba(255, 255, 255, 0.03)", "rgba(255, 255, 255, 0)"]}
+                locations={[0, 0.45, 1]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={styles.sheen}
+                pointerEvents="none"
+              />
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                Recent connections
+              </Text>
+            </View>
+          </View>
 
           <Pressable
             onPress={() => {
@@ -637,7 +654,7 @@ function ConnectedRowCard({
               {profile.username}
             </Text>
             {profile.verified ? (
-              <Ionicons name="checkmark-circle" size={15} color={colors.primary} />
+              <LoveVerifiedBadge type={profile.accountType} size="sm" />
             ) : null}
             <MembershipBadge type={profile.accountType} size="sm" iconOnly />
           </View>
@@ -721,7 +738,6 @@ function ConnectedRowCard({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   header: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
     paddingBottom: 10,
   },
   headerInner: {
@@ -732,13 +748,42 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
-    gap: 12,
+    gap: 10,
+  },
+  pillHost: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: "center",
+  },
+  titlePill: {
+    maxWidth: "100%",
+    height: 38,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.18)",
+    backgroundColor: Platform.OS === "ios" ? "rgba(28, 30, 42, 0.52)" : "rgba(24, 26, 36, 0.88)",
+    paddingHorizontal: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOpacity: 0.34,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5,
+  },
+  sheen: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 22,
   },
   headerTitle: {
-    flex: 1,
-    fontSize: 19,
+    color: "#FFFFFF",
+    fontSize: 14.5,
     fontFamily: "Inter_700Bold",
-    letterSpacing: -0.3,
+    letterSpacing: -0.2,
     textAlign: "center",
   },
   iconBtn: {

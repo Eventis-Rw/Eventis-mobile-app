@@ -56,6 +56,8 @@ interface FindLoveChatContextValue {
   keepRequestMessage: (profileId: string, text: string) => void;
   /** Called while a chat is open so its messages stop counting as unread. */
   markRead: (profileId: string) => void;
+  /** Silently loads a chat's recent messages for peek preview without marking as read. */
+  peekChat: (profileId: string) => Promise<void>;
   /**
    * Loads a chat's messages and keeps checking for new ones until the returned
    * cleanup runs. Call it while the chat screen is open.
@@ -270,6 +272,8 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
           ...base,
           ...(extra?.replyTo ? { replyTo: extra.replyTo } : {}),
           ...(extra?.editedAt ? { editedAt: extra.editedAt } : {}),
+          ...(base.own ? { deliveredAt: base.sentAt } : {}),
+          ...(read && reply.otherReadAt ? { readAt: reply.otherReadAt } : {}),
           status: base.own ? (read ? ("read" as const) : ("sent" as const)) : undefined,
         };
       });
@@ -830,6 +834,18 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
     [threads, pendingChatIds],
   );
 
+  const peekChat = useCallback(
+    async (profileId: string) => {
+      if (!USE_FINDLOVE_API || !profileId) return;
+      try {
+        await loadChat(profileId);
+      } catch {
+        // Keep whatever cached thread preview exists.
+      }
+    },
+    [loadChat],
+  );
+
   const value = useMemo(
     () => ({
       threads,
@@ -843,6 +859,7 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
       deleteMessageForMe,
       keepRequestMessage,
       markRead,
+      peekChat,
       watchChat,
       refreshChats,
       emitActivity,
@@ -860,6 +877,7 @@ export function FindLoveChatProvider({ children }: { children: React.ReactNode }
       deleteMessageForMe,
       keepRequestMessage,
       markRead,
+      peekChat,
       watchChat,
       refreshChats,
       emitActivity,

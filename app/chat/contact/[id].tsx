@@ -3,8 +3,9 @@ import { BlurView } from "expo-blur";
 import * as Clipboard from "expo-clipboard";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import * as Haptics from "@/utils/haptics";
+import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Image,
   Modal,
@@ -109,6 +110,7 @@ export default function ContactDetails() {
   const dockEnd = dockStart + 90;
 
   const scrollY = useSharedValue(0);
+  const scrollViewRef = useRef<any>(null);
   const ambientPhase = useSharedValue(0);
 
   useEffect(() => {
@@ -385,47 +387,23 @@ export default function ContactDetails() {
         )}
       </Animated.View>
 
-      {/* LAYER 2: STICKY DOCKED MINI-HEADER ON SCROLL (mini circular avatar + name + frosted top bar) */}
+      {/* LAYER 2: SEAMLESS SOFT TOP VEIL ON SCROLL (zero flat dark bar or hard divider) */}
       <Animated.View
         pointerEvents="none"
         style={[
-          styles.dockedHeaderWrap,
-          { paddingTop: topControlsTop + 2 },
+          styles.dockedHeaderVeil,
+          { height: topControlsTop + 76 },
           dockedHeaderStyle,
         ]}
       >
-        {Platform.OS === "ios" ? (
-          <BlurView intensity={58} tint="dark" style={StyleSheet.absoluteFill} />
-        ) : null}
-        <View style={styles.dockedHeaderTint} />
-
-        <Animated.View style={[styles.dockedAvatarRing, dockedAvatarScaleStyle]}>
-          {hasPhoto ? (
-            <Image
-              source={{ uri: contact.avatarUrl }}
-              style={styles.dockedAvatarImg}
-              resizeMode="cover"
-            />
-          ) : (
-            <View style={styles.dockedAvatarFallback}>
-              <Text style={styles.dockedInitials}>{initials}</Text>
-            </View>
-          )}
-        </Animated.View>
-
-        <Text numberOfLines={1} style={styles.dockedEyebrow}>
-          {contact.isEventisUser
-            ? contact.isOnline
-              ? "Active on Eventis"
-              : "Eventis Member"
-            : "Contact"}
-        </Text>
-        <Text numberOfLines={1} style={styles.dockedName}>
-          {contact.name}
-        </Text>
+        <LinearGradient
+          colors={["rgba(8, 10, 16, 0.76)", "rgba(8, 10, 16, 0.36)", "rgba(8, 10, 16, 0)"]}
+          locations={[0, 0.54, 1]}
+          style={StyleSheet.absoluteFill}
+        />
       </Animated.View>
 
-      {/* LAYER 3: ALWAYS-VISIBLE LIQUID GLASS TOP CONTROLS (< Back + Edit Pill) */}
+      {/* LAYER 3: ALWAYS-VISIBLE LIQUID GLASS TOP CONTROLS (< Back + Floating Contact Pill + Edit Pill) */}
       <View
         pointerEvents="box-none"
         style={[styles.topControlsRow, { top: topControlsTop }]}
@@ -442,6 +420,59 @@ export default function ContactDetails() {
         >
           <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
         </Pressable>
+
+        <Animated.View style={[styles.dockedPillHost, dockedHeaderStyle]}>
+          <Pressable
+            onPress={() => {
+              triggerLightHaptic();
+              scrollViewRef.current?.scrollTo?.({ y: 0, animated: true });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Scroll to top of ${contact.name}`}
+            style={({ pressed }) => [
+              styles.dockedContactPill,
+              webGlassStyle,
+              pressed && { opacity: 0.8 },
+            ]}
+          >
+            {Platform.OS === "ios" ? (
+              <BlurView intensity={64} tint="dark" style={StyleSheet.absoluteFill} pointerEvents="none" />
+            ) : null}
+            <Animated.View style={[styles.dockedAvatarWrap, dockedAvatarScaleStyle]}>
+              {hasPhoto ? (
+                <Image
+                  source={{ uri: contact.avatarUrl }}
+                  style={styles.dockedAvatarImg}
+                  resizeMode="cover"
+                />
+              ) : (
+                <View style={styles.dockedAvatarFallback}>
+                  <Text style={styles.dockedInitials}>{initials}</Text>
+                </View>
+              )}
+              {contact.isOnline ? <View style={styles.dockedOnlineDot} /> : null}
+            </Animated.View>
+
+            <View style={styles.dockedPillCopy}>
+              <Text numberOfLines={1} style={styles.dockedName}>
+                {contact.name}
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.dockedEyebrow,
+                  contact.isOnline && { color: "#4ADE80", fontFamily: "Inter_600SemiBold" },
+                ]}
+              >
+                {contact.isEventisUser
+                  ? contact.isOnline
+                    ? "Online"
+                    : "Eventis Member"
+                  : "Contact"}
+              </Text>
+            </View>
+          </Pressable>
+        </Animated.View>
 
         <Pressable
           onPress={() => {
@@ -467,6 +498,7 @@ export default function ContactDetails() {
 
       {/* LAYER 4: SCROLLING POSTER CONTENT & LIQUID GLASS CARDS */}
       <Animated.ScrollView
+        ref={scrollViewRef}
         style={styles.scroll}
         onScroll={onScroll}
         scrollEventThrottle={16}
@@ -1086,68 +1118,85 @@ const styles = StyleSheet.create({
     bottom: 0,
     backgroundColor: "rgba(12, 16, 26, 0.34)",
   },
-  dockedHeaderWrap: {
+  dockedHeaderVeil: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
     zIndex: 18,
+  },
+  dockedPillHost: {
+    flex: 1,
+    minWidth: 0,
     alignItems: "center",
-    paddingBottom: 14,
-    paddingHorizontal: 72,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "rgba(255,255,255,0.14)",
+    paddingHorizontal: 8,
+  },
+  dockedContactPill: {
+    maxWidth: "100%",
+    height: 42,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.24)",
+    backgroundColor: Platform.OS === "ios" ? "rgba(18, 20, 28, 0.44)" : "rgba(18, 20, 28, 0.72)",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingLeft: 6,
+    paddingRight: 13,
     overflow: "hidden",
   },
-  dockedHeaderTint: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: "rgba(14, 18, 28, 0.62)",
-  },
-  dockedAvatarRing: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    padding: 2,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.34)",
-    backgroundColor: "rgba(255,255,255,0.12)",
-    marginBottom: 4,
-    overflow: "hidden",
+  dockedAvatarWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    position: "relative",
   },
   dockedAvatarImg: {
-    width: "100%",
-    height: "100%",
-    borderRadius: 24,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
   },
   dockedAvatarFallback: {
-    width: "100%",
-    height: "100%",
-    borderRadius: 24,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     backgroundColor: "rgba(255, 255, 255, 0.16)",
     alignItems: "center",
     justifyContent: "center",
   },
   dockedInitials: {
-    fontFamily: "Inter_800ExtraBold",
-    fontSize: 18,
-    color: "#FFFFFF",
-    letterSpacing: -0.3,
-  },
-  dockedEyebrow: {
-    fontFamily: "Inter_500Medium",
+    fontFamily: "Inter_700Bold",
     fontSize: 11,
-    color: "rgba(255,255,255,0.74)",
-    marginBottom: 1,
+    color: "#FFFFFF",
+  },
+  dockedOnlineDot: {
+    position: "absolute",
+    right: -1,
+    bottom: -1,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: "#22C55E",
+    borderWidth: 1.5,
+    borderColor: "#14161F",
+  },
+  dockedPillCopy: {
+    flexShrink: 1,
+    minWidth: 0,
+    justifyContent: "center",
   },
   dockedName: {
     fontFamily: "Inter_700Bold",
-    fontSize: 19,
+    fontSize: 13.5,
     color: "#FFFFFF",
     letterSpacing: -0.2,
+    lineHeight: 16,
+  },
+  dockedEyebrow: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 10.5,
+    color: "rgba(255, 255, 255, 0.64)",
+    lineHeight: 13,
   },
   topControlsRow: {
     position: "absolute",

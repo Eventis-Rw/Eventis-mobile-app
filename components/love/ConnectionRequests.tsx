@@ -13,13 +13,14 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { BlurredSheetBackdrop, BlurredSheetModal } from "@/components/BlurredSheet";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
-import { MembershipBadge } from "@/components/love/MembershipBadge";
+import { LoveVerifiedBadge, MembershipBadge } from "@/components/love/MembershipBadge";
 import type { LoveProfile } from "@/constants/loveProfiles";
 import { useFindLoveChat } from "@/context/FindLoveChatContext";
 import { useFindLoveDemo } from "@/context/FindLoveDemoContext";
@@ -83,6 +84,9 @@ export function ConnectionRequestList({
   sent,
   mode,
   onExplore,
+  onAccepted,
+  onCancelled,
+  onDeclined,
 }: {
   received: LoveProfile[];
   sent: LoveProfile[];
@@ -90,10 +94,15 @@ export function ConnectionRequestList({
   mode?: RequestsTab;
   /** Optional CTA handler when the list is empty. */
   onExplore?: () => void;
+  /** Called after a received request is accepted. */
+  onAccepted?: (profile: LoveProfile) => void;
+  /** Called after a sent request is cancelled. */
+  onCancelled?: (profile: LoveProfile) => void;
+  /** Called after a received request is declined. */
+  onDeclined?: (profile: LoveProfile) => void;
 }) {
   const colors = useColors();
-  const { scheme } = useTheme();
-  const isDark = scheme === "dark";
+  const { width } = useWindowDimensions();
   const router = useRouter();
   const { error } = useLoveProfilesState();
   const { threads } = useFindLoveChat();
@@ -105,10 +114,18 @@ export function ConnectionRequestList({
   const [cancelFor, setCancelFor] = useState<LoveProfile | null>(null);
   const [failedHeroIds, setFailedHeroIds] = useState<Record<string, boolean>>({});
 
-  const run = async (profile: LoveProfile, action: (p: LoveProfile) => Promise<boolean>) => {
+  const gridWidth = Math.min(width - 28, 732);
+  const cellWidth = Math.floor((gridWidth - 10) / 2);
+
+  const run = async (
+    profile: LoveProfile,
+    action: (p: LoveProfile) => Promise<boolean>,
+    onSuccess?: (p: LoveProfile) => void,
+  ) => {
     setBusy(profile.id);
-    await action(profile);
+    const ok = await action(profile);
     setBusy(null);
+    if (ok) onSuccess?.(profile);
   };
 
   const openProfile = (profile: LoveProfile) =>
@@ -151,20 +168,18 @@ export function ConnectionRequestList({
 
       {list.length === 0 ? (
         <View style={styles.empty}>
-          <View style={[styles.emptyIcon, { backgroundColor: `${colors.primary}14` }]}>
-            <Ionicons
-              name={activeTab === "received" ? "heart-outline" : "paper-plane-outline"}
-              size={30}
-              color={colors.primary}
-            />
-          </View>
+          <Ionicons
+            name={activeTab === "received" ? "heart-outline" : "paper-plane-outline"}
+            size={30}
+            color="rgba(255, 255, 255, 0.34)"
+          />
           <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-            {activeTab === "received" ? "No incoming requests yet" : "No pending requests sent"}
+            {activeTab === "received" ? "No requests yet" : "No sent requests"}
           </Text>
           <Text style={[styles.emptyBody, { color: colors.mutedForeground }]}>
             {activeTab === "received"
-              ? "When someone wants to connect with you on FindLove, their request will show up here."
-              : "Tap Connect on anyone you'd like to meet — your pending invitations will appear here."}
+              ? "Incoming connection requests will appear here."
+              : "Requests you send will show up here until accepted."}
           </Text>
           {onExplore ? (
             <Pressable
@@ -175,300 +190,159 @@ export function ConnectionRequestList({
                 { backgroundColor: colors.primary, opacity: pressed ? 0.86 : 1 },
               ]}
             >
-              <Ionicons name="compass-outline" size={15} color="#FFFFFF" />
-              <Text style={styles.emptyCtaText}>Explore FindLove</Text>
+              <Text style={styles.emptyCtaText}>Explore Home</Text>
             </Pressable>
           ) : null}
         </View>
       ) : (
-        list.map((profile) => {
-          const thread = threads[profile.id];
-          const sentMessage =
-            activeTab === "sent"
-              ? thread?.messages.find((message) => message.own && message.kind === "text")
-              : undefined;
-          const theirReply =
-            activeTab === "sent"
-              ? [...(thread?.messages ?? [])].reverse().find((message) => !message.own && message.kind === "text")
-              : undefined;
-          const replied = !!theirReply;
-          const online = presenceOf(profile) === "online";
-          const topInterests = profile.interests.slice(0, 3);
-          const heroUri = profile.backgroundImageUrl?.trim() || profile.imageUrl?.trim() || "";
-          const heroFailed = !!failedHeroIds[profile.id];
+        <View style={styles.grid}>
+          {list.map((profile) => {
+            const thread = threads[profile.id];
+            const theirReply =
+              activeTab === "sent"
+                ? [...(thread?.messages ?? [])].reverse().find((message) => !message.own && message.kind === "text")
+                : undefined;
+            const replied = !!theirReply;
+            const online = presenceOf(profile) === "online";
+            const avatarUri = profile.imageUrl?.trim() || profile.backgroundImageUrl?.trim() || "";
+            const avatarFailed = !!failedHeroIds[profile.id];
+            const isPrivate = profile.accountType === "private";
+            const bio = profile.bio?.trim() || profile.occupation?.trim() || "";
 
-          return (
-            <View
-              key={profile.id}
-              style={[
-                styles.card,
-                { backgroundColor: "#12131B", borderColor: "rgba(255, 255, 255, 0.10)" },
-                !isDark && styles.cardLightShadow,
-              ]}
-            >
-              <Pressable
-                onPress={() => openProfile(profile)}
-                style={styles.portraitWrap}
-                accessibilityRole="button"
-                accessibilityLabel={`View ${profile.username}'s profile`}
-              >
-                {heroUri && !heroFailed ? (
-                  <Image
-                    source={{ uri: heroUri }}
-                    style={styles.portraitImage}
-                    resizeMode="cover"
-                    onError={() =>
-                      setFailedHeroIds((prev) => ({ ...prev, [profile.id]: true }))
-                    }
-                  />
-                ) : (
-                  <View style={[styles.portraitImage, styles.avatarFallback, { backgroundColor: "#171824" }]}>
-                    <Text style={[styles.portraitInitials, { color: colors.primary }]}>
-                      {profile.username.slice(0, 2).toUpperCase()}
-                    </Text>
-                  </View>
-                )}
+            return (
+              <View key={profile.id} style={[styles.miniCard, { width: cellWidth }]}>
+                {activeTab === "received" && profile.requestMessage ? (
+                  <Pressable
+                    onPress={() => setMessageFor(profile)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Read note from ${profile.username}`}
+                    style={({ pressed }) => [
+                      styles.miniCornerBtn,
+                      { opacity: pressed ? 0.7 : 1 },
+                    ]}
+                  >
+                    <Ionicons name="chatbubble-ellipses" size={13} color={colors.primary} />
+                  </Pressable>
+                ) : null}
 
-                <LinearGradient
-                  colors={["rgba(7, 7, 11, 0.36)", "rgba(7, 7, 11, 0)"]}
-                  style={styles.portraitTopScrim}
-                  pointerEvents="none"
-                />
-                <LinearGradient
-                  colors={[
-                    "rgba(18, 19, 27, 0)",
-                    "rgba(18, 19, 27, 0.54)",
-                    "rgba(18, 19, 27, 0.96)",
-                  ]}
-                  locations={[0, 0.56, 1]}
-                  style={styles.portraitBottomScrim}
-                  pointerEvents="none"
-                />
-
-                {/* Top badges: Request/Sent Status + Membership */}
-                <View style={styles.portraitTopRow}>
-                  {activeTab === "received" ? (
-                    <View style={styles.portraitStatusPill}>
-                      {online ? (
-                        <View style={styles.portraitOnlineDot} />
-                      ) : (
-                        <Ionicons name="heart" size={11} color={colors.primary} />
-                      )}
-                      <Text style={styles.portraitStatusText}>
-                        {online ? "Online · Wants to connect" : "Wants to connect"}
-                      </Text>
-                    </View>
-                  ) : (
-                    <View
-                      style={[
-                        styles.portraitStatusPill,
-                        replied && {
-                          backgroundColor: "rgba(255, 31, 107, 0.24)",
-                          borderColor: "rgba(255, 31, 107, 0.44)",
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name={replied ? "chatbubble-ellipses" : "time-outline"}
-                        size={11.5}
-                        color={replied ? "#FFFFFF" : colors.accent}
+                <Pressable
+                  onPress={() => openProfile(profile)}
+                  style={styles.miniProfileHit}
+                  accessibilityRole="button"
+                  accessibilityLabel={`View ${profile.username}'s profile`}
+                >
+                  <View
+                    style={[
+                      styles.miniAvatarRing,
+                      {
+                        borderColor: online
+                          ? "#22C55E"
+                          : isPrivate
+                            ? "rgba(245, 184, 46, 0.55)"
+                            : "rgba(255, 255, 255, 0.14)",
+                      },
+                    ]}
+                  >
+                    {avatarUri && !avatarFailed ? (
+                      <Image
+                        source={{ uri: avatarUri }}
+                        style={styles.miniAvatar}
+                        onError={() =>
+                          setFailedHeroIds((prev) => ({ ...prev, [profile.id]: true }))
+                        }
                       />
-                      <Text style={styles.portraitStatusText}>
-                        {replied ? "Replied" : "Pending"}
-                      </Text>
-                    </View>
-                  )}
-
-                  <MembershipBadge type={profile.accountType} size="sm" iconOnly />
-                </View>
-
-                {/* Bottom Identity Overlay */}
-                <View style={styles.portraitBottom}>
-                  <View style={styles.portraitNameRow}>
-                    <Text style={styles.portraitName} numberOfLines={1}>
-                      {profile.username}
-                    </Text>
-                    {profile.verified ? (
-                      <View style={[styles.verifiedDot, { backgroundColor: colors.primary }]}>
-                        <Ionicons name="checkmark" size={11} color="#FFFFFF" />
+                    ) : (
+                      <View style={[styles.miniAvatar, styles.avatarFallback, { backgroundColor: "#171824" }]}>
+                        <Text style={[styles.miniInitials, { color: colors.primary }]}>
+                          {profile.username.slice(0, 2).toUpperCase()}
+                        </Text>
                       </View>
+                    )}
+                    {online ? <View style={styles.miniOnlineDot} /> : null}
+                    {activeTab === "sent" && replied && !online ? (
+                      <View style={[styles.miniOnlineDot, { backgroundColor: colors.primary }]} />
                     ) : null}
                   </View>
 
-                  <View style={styles.portraitMetaRow}>
-                    <Ionicons name="location-outline" size={13} color="rgba(255, 255, 255, 0.78)" />
-                    <Text style={styles.portraitMeta} numberOfLines={1}>
-                      {formatLocation(profile)}
+                  <View style={styles.miniNameRow}>
+                    <Text style={styles.miniName} numberOfLines={1}>
+                      {profile.username}
                     </Text>
+                    {profile.verified ? (
+                      <LoveVerifiedBadge type={profile.accountType} size="sm" />
+                    ) : null}
                   </View>
 
-                  {topInterests.length > 0 ? (
-                    <View style={styles.chipRow}>
-                      {topInterests.map((interest) => (
-                        <View key={interest} style={styles.glassChip}>
-                          <Text style={styles.glassChipText} numberOfLines={1}>
-                            {interest}
-                          </Text>
-                        </View>
-                      ))}
-                    </View>
-                  ) : null}
-                </View>
-              </Pressable>
-
-              <View style={styles.cardFooter}>
-
-              {/* Intro note or reply preview */}
-              {activeTab === "received" && profile.requestMessage ? (
-                <View
-                  style={[
-                    styles.quoteBox,
-                    {
-                      backgroundColor: `${colors.primary}0E`,
-                      borderLeftColor: colors.primary,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.quoteText, { color: colors.foreground }]} numberOfLines={3}>
-                    “{profile.requestMessage}”
+                  <Text style={styles.miniBio} numberOfLines={2}>
+                    {bio || " "}
                   </Text>
-                </View>
-              ) : null}
+                </Pressable>
 
-              {sentMessage?.kind === "text" ? (
-                <View
-                  style={[
-                    styles.quoteBox,
-                    {
-                      backgroundColor: colors.secondary,
-                      borderLeftColor: colors.mutedForeground,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.quoteText, { color: colors.foreground }]} numberOfLines={2}>
-                    <Text style={{ color: colors.mutedForeground, fontFamily: "Inter_600SemiBold" }}>
-                      Your note:{" "}
-                    </Text>
-                    “{sentMessage.text}”
-                  </Text>
-                </View>
-              ) : null}
-
-              {theirReply?.kind === "text" ? (
-                <View
-                  style={[
-                    styles.quoteBox,
-                    {
-                      backgroundColor: `${colors.primary}10`,
-                      borderLeftColor: colors.primary,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.quoteText, { color: colors.foreground }]} numberOfLines={2}>
-                    <Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold" }}>
-                      Reply:{" "}
-                    </Text>
-                    {theirReply.text}
-                  </Text>
-                </View>
-              ) : null}
-
-              {/* Clean, uncrowded action bar */}
-              {busy === profile.id ? (
-                <ActivityIndicator style={styles.busy} color={colors.primary} />
-              ) : activeTab === "received" ? (
-                <View style={styles.actions}>
-                  <Pressable
-                    onPress={() => void run(profile, accept)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Accept ${profile.username}`}
-                    style={({ pressed }) => [
-                      styles.primaryPill,
-                      { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 },
-                    ]}
-                  >
-                    <Ionicons name="heart" size={15} color="#FFFFFF" />
-                    <Text style={styles.primaryPillText}>Accept</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setMessageFor(profile)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Reply to ${profile.username}`}
-                    style={({ pressed }) => [
-                      styles.iconPill,
-                      {
-                        backgroundColor: `${colors.primary}14`,
-                        borderColor: `${colors.primary}30`,
-                        opacity: pressed ? 0.82 : 1,
-                      },
-                    ]}
-                  >
-                    <Ionicons name="chatbubble-ellipses-outline" size={18} color={colors.primary} />
-                  </Pressable>
-                  <Pressable
-                    onPress={() => void run(profile, decline)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Decline ${profile.username}`}
-                    style={({ pressed }) => [
-                      styles.iconPill,
-                      {
-                        backgroundColor: colors.secondary,
-                        borderColor: colors.border,
-                        opacity: pressed ? 0.82 : 1,
-                      },
-                    ]}
-                  >
-                    <Ionicons name="close" size={19} color={colors.mutedForeground} />
-                  </Pressable>
-                </View>
-              ) : (
-                <View style={styles.actions}>
-                  <Pressable
-                    onPress={() => openChat(profile)}
-                    accessibilityRole="button"
-                    accessibilityLabel={sentMessage ? `Open note with ${profile.username}` : `Add note to ${profile.username}`}
-                    style={({ pressed }) => [
-                      styles.softPill,
-                      {
-                        backgroundColor: `${colors.primary}14`,
-                        borderColor: `${colors.primary}2E`,
-                        opacity: pressed ? 0.84 : 1,
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name={replied ? "chatbubble-ellipses" : "create-outline"}
-                      size={15}
-                      color={colors.primary}
-                    />
-                    <Text style={[styles.softPillText, { color: colors.primary }]} numberOfLines={1}>
-                      {replied ? "View reply" : sentMessage ? "View note" : "Add note"}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setCancelFor(profile)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Cancel request to ${profile.username}`}
-                    style={({ pressed }) => [
-                      styles.cancelPill,
-                      {
-                        backgroundColor: colors.secondary,
-                        borderColor: colors.border,
-                        opacity: pressed ? 0.82 : 1,
-                      },
-                    ]}
-                  >
-                    <Ionicons name="close-outline" size={16} color={colors.mutedForeground} />
-                    <Text style={[styles.cancelPillText, { color: colors.mutedForeground }]} numberOfLines={1}>
-                      Cancel
-                    </Text>
-                  </Pressable>
-                </View>
-              )}
+                {busy === profile.id ? (
+                  <ActivityIndicator style={styles.busy} size="small" color={colors.primary} />
+                ) : activeTab === "received" ? (
+                  <View style={styles.actions}>
+                    <Pressable
+                      onPress={() => void run(profile, accept, onAccepted)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Accept ${profile.username}`}
+                      style={({ pressed }) => [
+                        styles.primaryPill,
+                        { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 },
+                      ]}
+                    >
+                      <Text style={styles.primaryPillText} numberOfLines={1}>Accept</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => void run(profile, decline, onDeclined)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Reject ${profile.username}`}
+                      style={({ pressed }) => [
+                        styles.ghostPill,
+                        { opacity: pressed ? 0.8 : 1 },
+                      ]}
+                    >
+                      <Text style={styles.ghostPillText} numberOfLines={1}>Reject</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View style={styles.actions}>
+                    <Pressable
+                      onPress={() => openChat(profile)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Message ${profile.username}`}
+                      style={({ pressed }) => [
+                        styles.softPill,
+                        {
+                          backgroundColor: `${colors.primary}18`,
+                          borderColor: `${colors.primary}34`,
+                          opacity: pressed ? 0.82 : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons name="chatbubble-ellipses-outline" size={13} color={colors.primary} />
+                      <Text style={[styles.softPillText, { color: colors.primary }]} numberOfLines={1}>
+                        Message
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setCancelFor(profile)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Cancel request to ${profile.username}`}
+                      style={({ pressed }) => [
+                        styles.ghostPill,
+                        { opacity: pressed ? 0.8 : 1 },
+                      ]}
+                    >
+                      <Text style={styles.ghostPillText} numberOfLines={1}>Cancel</Text>
+                    </Pressable>
+                  </View>
+                )}
               </View>
-            </View>
-          );
-        })
+            );
+          })}
+        </View>
       )}
 
       <RequestMessageSheet profile={messageFor} onClose={() => setMessageFor(null)} />
@@ -481,7 +355,7 @@ export function ConnectionRequestList({
         onConfirm={() => {
           const profile = cancelFor;
           setCancelFor(null);
-          if (profile) void run(profile, cancel);
+          if (profile) void run(profile, cancel, onCancelled);
         }}
         onClose={() => setCancelFor(null)}
       />
@@ -698,126 +572,96 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   error: { flex: 1, fontSize: 12.5, fontFamily: "Inter_500Medium" },
-  card: {
-    borderWidth: 1,
-    borderRadius: 26,
-    overflow: "hidden",
-    marginBottom: 16,
-  },
-  portraitWrap: {
-    width: "100%",
-    height: 230,
-    position: "relative",
-    overflow: "hidden",
-    backgroundColor: "#14151E",
-  },
-  portraitImage: {
-    width: "100%",
-    height: "100%",
-  },
-  portraitInitials: {
-    fontSize: 44,
-    fontFamily: "Inter_700Bold",
-  },
-  portraitTopScrim: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 74,
-  },
-  portraitBottomScrim: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 150,
-  },
-  portraitTopRow: {
-    position: "absolute",
-    top: 12,
-    left: 12,
-    right: 12,
+  grid: {
     flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
+    flexWrap: "wrap",
+    gap: 10,
   },
-  portraitStatusPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: "rgba(15, 16, 24, 0.58)",
+  miniCard: {
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.24)",
-    paddingHorizontal: 11,
-    paddingVertical: 5.5,
-    borderRadius: 999,
-  },
-  portraitOnlineDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: "#22C55E",
-  },
-  portraitStatusText: {
-    color: "#FFFFFF",
-    fontSize: 11.5,
-    fontFamily: "Inter_600SemiBold",
-  },
-  portraitBottom: {
-    position: "absolute",
-    left: 14,
-    right: 14,
-    bottom: 12,
-    gap: 4,
-  },
-  portraitNameRow: {
-    flexDirection: "row",
+    borderColor: "rgba(255, 255, 255, 0.10)",
+    borderRadius: 16,
+    backgroundColor: "#12131B",
+    paddingHorizontal: 10,
+    paddingTop: 12,
+    paddingBottom: 10,
     alignItems: "center",
-    gap: 6,
+    gap: 10,
+    position: "relative",
   },
-  portraitName: {
-    flexShrink: 1,
-    color: "#FFFFFF",
-    fontSize: 21,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: -0.4,
-  },
-  verifiedDot: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+  miniCornerBtn: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: "rgba(255, 31, 107, 0.14)",
     alignItems: "center",
     justifyContent: "center",
+    zIndex: 2,
   },
-  portraitMetaRow: {
+  miniProfileHit: {
+    width: "100%",
+    alignItems: "center",
+    gap: 7,
+  },
+  miniAvatarRing: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    borderWidth: 1.5,
+    padding: 2,
+    backgroundColor: "#07070B",
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  miniAvatar: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: "#161722",
+  },
+  miniInitials: {
+    fontSize: 16,
+    fontFamily: "Inter_700Bold",
+  },
+  miniOnlineDot: {
+    position: "absolute",
+    right: 0,
+    bottom: 0,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: "#22C55E",
+    borderWidth: 2,
+    borderColor: "#12131B",
+  },
+  miniNameRow: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     gap: 4,
+    maxWidth: "100%",
+    paddingHorizontal: 2,
   },
-  portraitMeta: {
+  miniName: {
     flexShrink: 1,
-    color: "rgba(255, 255, 255, 0.80)",
-    fontSize: 12.5,
-    fontFamily: "Inter_500Medium",
-  },
-  glassChip: {
-    backgroundColor: "rgba(255, 255, 255, 0.14)",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.22)",
-    borderRadius: 999,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-  },
-  glassChipText: {
     color: "#FFFFFF",
-    fontSize: 11,
-    fontFamily: "Inter_600SemiBold",
+    fontSize: 13.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
   },
-  cardFooter: {
-    padding: 14,
-    gap: 12,
+  miniBio: {
+    width: "100%",
+    minHeight: 30,
+    color: "rgba(255, 255, 255, 0.58)",
+    fontSize: 11.5,
+    lineHeight: 15,
+    fontFamily: "Inter_400Regular",
+    textAlign: "center",
+    paddingHorizontal: 2,
   },
   cardLightShadow: {
     shadowColor: "#0F172A",
@@ -875,50 +719,41 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   quoteText: { fontSize: 13, lineHeight: 19, fontFamily: "Inter_400Regular" },
-  actions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  actions: { width: "100%", flexDirection: "row", alignItems: "center", gap: 6 },
   primaryPill: {
     flex: 1,
-    minHeight: 42,
+    height: 32,
     borderRadius: 999,
-    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
-    paddingHorizontal: 14,
+    paddingHorizontal: 6,
   },
-  primaryPillText: { color: "#FFFFFF", fontSize: 13.5, fontFamily: "Inter_700Bold" },
-  iconPill: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  softPill: {
+  primaryPillText: { color: "#FFFFFF", fontSize: 12, fontFamily: "Inter_700Bold" },
+  ghostPill: {
     flex: 1,
-    minHeight: 40,
+    height: 32,
     borderRadius: 999,
-    borderWidth: 1,
-    flexDirection: "row",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
-    paddingHorizontal: 12,
+    paddingHorizontal: 6,
   },
-  softPillText: { fontSize: 13, fontFamily: "Inter_700Bold" },
-  cancelPill: {
-    minHeight: 40,
+  ghostPillText: { color: "rgba(255, 255, 255, 0.78)", fontSize: 12, fontFamily: "Inter_600SemiBold" },
+  softPill: {
+    flex: 1.25,
+    height: 32,
     borderRadius: 999,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 4,
-    paddingHorizontal: 14,
+    paddingHorizontal: 8,
   },
-  cancelPillText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
-  busy: { minHeight: 42 },
+  softPillText: { fontSize: 11.5, fontFamily: "Inter_600SemiBold" },
+  busy: { height: 32 },
   empty: { alignItems: "center", paddingVertical: 54, paddingHorizontal: 26 },
   emptyIcon: {
     width: 68,

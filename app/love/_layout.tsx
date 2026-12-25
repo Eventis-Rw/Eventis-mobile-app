@@ -5,7 +5,7 @@ import { Redirect, Stack, useRouter, useSegments } from "expo-router";
 import React, { useState } from "react";
 import { View } from "react-native";
 
-import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
+import { FindLovePasscodeResetModal } from "@/components/love/FindLovePasscodeResetModal";
 import { FindLovePasscodeScreen } from "@/components/love/FindLovePasscodeScreen";
 import { LoveExitProvider, useExitFindLove } from "@/components/love/LoveHeader";
 import {
@@ -44,16 +44,15 @@ function LoveStack() {
   const segments = useSegments() as string[];
   const {
     myProfile,
+    accountType,
     verification,
     requiresPayment,
     status,
     onboardingStep,
     sessionStatus,
-    signOut,
   } = useMyLoveProfile();
   const passcode = useFindLovePasscode();
   const [confirmForgot, setConfirmForgot] = useState(false);
-  const [resetting, setResetting] = useState(false);
 
   const onOnboarding = segments.includes("onboarding");
   const onPasscode = segments.includes("passcode");
@@ -71,16 +70,10 @@ function LoveStack() {
     return <View style={{ flex: 1, backgroundColor: colors.background }} />;
   }
   if (sessionStatus === "active" && !onOnboarding && passcode.hasPasscode && passcode.isLocked) {
-    const handleResetForgot = async () => {
-      setResetting(true);
-      try {
-        await passcode.removePasscode();
-        await signOut().catch(() => {});
-        setConfirmForgot(false);
-        router.replace("/love/onboarding");
-      } finally {
-        setResetting(false);
-      }
+    const handleVerifiedReset = async () => {
+      await passcode.removePasscode();
+      setConfirmForgot(false);
+      router.push("/love/passcode" as any);
     };
 
     return (
@@ -98,24 +91,21 @@ function LoveStack() {
             return ok ? true : "Incorrect passcode";
           }}
         />
-        <ChatConfirmDialog
+        <FindLovePasscodeResetModal
           visible={confirmForgot}
-          title="Reset FindLove passcode?"
-          description="To protect your privacy, resetting your passcode will log you out of FindLove. You'll stay signed in to Eventis and can sign back in to set a new passcode."
-          confirmLabel="Log out & reset"
-          destructive
-          busy={resetting}
-          onConfirm={() => void handleResetForgot()}
+          mode="reset"
+          onVerified={() => void handleVerifiedReset()}
           onClose={() => setConfirmForgot(false)}
         />
       </View>
     );
   }
 
-  // After age verification completes, offer the 6-digit passcode setup screen once.
+  // After age verification completes, offer the 6-digit passcode setup screen once (Private VIP).
   if (
     sessionStatus === "active" &&
     status === "ready" &&
+    accountType === "private" &&
     isAgeVerified(verification) &&
     !passcode.isLoading &&
     !passcode.hasPasscode &&
@@ -143,13 +133,14 @@ function LoveStack() {
       screenOptions={{
         headerShown: false,
         animation: "slide_from_right",
+        gestureEnabled: true,
         contentStyle: { backgroundColor: colors.background },
       }}
     >
-      <Stack.Screen name="index" options={{ animation: "none" }} />
-      <Stack.Screen name="onboarding" options={{ animation: "fade" }} />
+      <Stack.Screen name="index" options={{ animation: "none", gestureEnabled: false }} />
+      <Stack.Screen name="onboarding" options={{ animation: "fade", gestureEnabled: false }} />
       <Stack.Screen name="passcode" options={{ animation: "fade" }} />
-      <Stack.Screen name="(tabs)" options={{ animation: "fade" }} />
+      <Stack.Screen name="(tabs)" options={{ animation: "fade", gestureEnabled: false }} />
       <Stack.Screen name="create" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="verify" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="wallet" options={{ animation: "slide_from_bottom" }} />

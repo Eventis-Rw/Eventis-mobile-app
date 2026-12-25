@@ -80,7 +80,7 @@ const findLoveLegal = load("constants/findLoveLegal.ts", {}, (name) => {
 function loadApi(env) {
   return load("services/findLoveApi.ts", env, (name) => {
     if (name === "@react-native-async-storage/async-storage") return { __esModule: true, default: storage };
-    if (name === "@/utils/apiClient") return { api, ApiError };
+    if (name === "@/utils/apiClient") return { api, ApiError, EMAIL_DISPATCH_TIMEOUT_MS: 15000 };
     if (name === "@/utils/findLoveAgeRange") return ageRange;
     if (name === "@/utils/findLoveAgeVerification") return ageCheck;
     if (name === "@/utils/findLoveMembership") return membership;
@@ -98,7 +98,7 @@ function loadService(env) {
     if (name === "@react-native-async-storage/async-storage") return { __esModule: true, default: storage };
     if (name === "@/utils/findLoveAgeRange") return ageRange;
     if (name === "@/constants/loveProfiles") return profiles;
-    if (name === "@/utils/apiClient") return { api, ApiError };
+    if (name === "@/utils/apiClient") return { api, ApiError, EMAIL_DISPATCH_TIMEOUT_MS: 15000 };
     if (name === "@/utils/findLoveProfile") return rules;
     if (name === "@/utils/findLoveMembership") return membership;
     if (name === "@/utils/findLoveAgeVerification") return ageCheck;
@@ -492,16 +492,27 @@ test("real mode creates with POST, updates with PATCH + PUT photos and reads the
   assert.equal(created.interestedIn, "Man");
   assert.deepEqual(created.photoUrls, ["https://cdn.example/love/a.jpg", "https://cdn.example/love/background.jpg"]);
 
-  // An unchanged photo goes back as its key, not a new upload.
+  // An unchanged photo goes back as its key, not a new upload, and username edits are sent in PATCH.
   apiCalls = [];
-  await real.saveMyLoveProfile("u1", { ...validInput, photoUrls: created.photoUrls }, false);
+  await real.saveMyLoveProfile("u1", { ...validInput, username: "renamed.member", photoUrls: created.photoUrls }, false);
   assert.deepEqual(apiCalls.map((call) => [call[0], call[1]]), [
     ["PATCH", "/api/v1/findlove/profile"],
     ["PUT", "/api/v1/findlove/profile/photos"],
     ["GET", "/api/v1/findlove/subscription"],
   ]);
-  assert.equal(apiCalls[0][2].username, undefined, "the username can't change");
+  assert.equal(apiCalls[0][2].username, "renamed.member", "username updates are sent in PATCH");
   assert.deepEqual(apiCalls[1][2], { photoKeys: ["love/a.jpg", "love/background.jpg"] });
+
+  // A 409 on PATCH surfaces as a username input error without uploading photos.
+  apiCalls = [];
+  apiHandler = async () => {
+    throw new ApiError(409, "That username is already taken");
+  };
+  await assert.rejects(
+    real.saveMyLoveProfile("u1", { ...validInput, username: "taken.name" }, false),
+    (err) => err.field === "username",
+  );
+  assert.deepEqual(apiCalls.map((call) => call[0]), ["PATCH"], "fails fast before uploading photos");
 
   apiHandler = withUploads(() => ({ unexpected: true }));
   await assert.rejects(real.saveMyLoveProfile("u1", validInput, false), /unexpected reply/);
@@ -550,6 +561,13 @@ test("extras are saved, trimmed and read back; empty ones are dropped", async ()
   assert.equal(patch[2].bio, "Hey");
   assert.equal(patch[2].neighborhood, "Kiyovu");
   assert.equal(patch[2].city, "Kigali", "the city comes from the neighbourhood");
+
+  apiCalls = [];
+  await real.saveMyLoveProfile("u1", { ...validInput, bio: "   ", neighborhood: undefined }, false);
+  const clearPatch = apiCalls.find((call) => call[0] === "PATCH");
+  assert.equal(clearPatch[2].bio, null);
+  assert.equal(clearPatch[2].neighborhood, "", "clearing neighbourhood sends empty string");
+  assert.equal(clearPatch[2].city, "", "clearing neighbourhood clears city");
 });
 // ---- Phase 2: discovery ----
 
@@ -1108,13 +1126,16 @@ test("verified free browsing skips subscription-protected connections and follow
 
 const onboarding = load("utils/findLoveOnboarding.ts", {}, (name) => name === "@/utils/findLoveMembership" ? membership : undefined);
 
-test("onboarding requires ID submission, a profile, and Private payment submission in order", () => {
+test("onboarding requires ID submission, a profile, and payment submission for both Public and Private", () => {
   const pending = { status: "manual_review", attemptsLeft: 3 };
   const publicProfile = { membership: { type: "public", status: "inactive" } };
+  const activePublic = { membership: { type: "public", status: "active", expiresAt: "2099-01-01T00:00:00.000Z" } };
   const privateProfile = { membership: { type: "private", status: "inactive" } };
   assert.equal(onboarding.loveOnboardingStep(null, ageCheck.AGE_VERIFICATION_NOT_STARTED), "verification");
   assert.equal(onboarding.loveOnboardingStep(null, pending), "profile");
-  assert.equal(onboarding.loveOnboardingStep(publicProfile, pending), "complete", "Public skips payment");
+  assert.equal(onboarding.loveOnboardingStep(publicProfile, pending), "payment", "unpaid Public requires payment");
+  assert.equal(onboarding.loveOnboardingStep(publicProfile, pending, true), "complete", "submitted Public payment suffices for browsing");
+  assert.equal(onboarding.loveOnboardingStep(activePublic, pending), "complete", "active Public satisfies payment");
   assert.equal(onboarding.loveOnboardingStep(privateProfile, pending), "payment");
   assert.equal(onboarding.loveOnboardingStep(privateProfile, pending, true), "complete", "pending receipt suffices for browsing");
   for (const status of ["failed", "rejected", "not_started"]) {
@@ -1124,6 +1145,17 @@ test("onboarding requires ID submission, a profile, and Private payment submissi
   assert.equal(onboarding.loveOnboardingRoute("profile"), "/love/create");
   assert.equal(onboarding.loveOnboardingRoute("payment"), "/love/membership");
   assert.equal(onboarding.loveOnboardingRoute("complete"), "/love/(tabs)");
+});
+
+test("Public discovery hides Private profiles while Private discovery shows both with Private priority", () => {
+  const list = [
+    { id: "pub-1", accountType: "public", gender: "Woman", isOnline: true, username: "pub", bio: "", interests: [] },
+    { id: "vip-1", accountType: "private", gender: "Woman", isOnline: false, username: "vip", bio: "", interests: [] },
+  ];
+  const forPublic = discovery.filterProfiles(list, discovery.DEFAULT_DISCOVERY_FILTERS, Date.now(), "public");
+  assert.deepEqual(forPublic.map((p) => p.id), ["pub-1"]);
+  const forPrivate = discovery.filterProfiles(list, discovery.DEFAULT_DISCOVERY_FILTERS, Date.now(), "private");
+  assert.deepEqual(forPrivate.map((p) => p.id), ["vip-1", "pub-1"]);
 });
 
 test("real onboarding API trusts only known steps and propagates server failures", async () => {

@@ -20,13 +20,14 @@ import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { Skeleton } from "@/components/SkeletonLoader";
 import { RequestMessageSheet, useConnectionActions } from "@/components/love/ConnectionRequests";
 import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
-import { MembershipBadge } from "@/components/love/MembershipBadge";
+import { LoveVerifiedBadge, MembershipBadge } from "@/components/love/MembershipBadge";
 import { useLoveConnect } from "@/components/love/UpgradePrompt";
 import type { LoveProfile } from "@/constants/loveProfiles";
 import { useLoveProfiles } from "@/context/LoveProfilesContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import { useLoveMessageNavigation } from "@/hooks/useLoveMessageNavigation";
+import { lastSeenLabel } from "@/utils/findLoveDiscovery";
 import { countryName } from "@/utils/findLoveProfile";
 
 function formatKnownLocation(profile: Pick<LoveProfile, "neighborhood" | "city" | "country">): string {
@@ -37,28 +38,6 @@ function formatKnownLocation(profile: Pick<LoveProfile, "neighborhood" | "city" 
     return `${area}, ${city}`;
   }
   return area || city || country || "";
-}
-
-function formatPresence(profile: Pick<LoveProfile, "isOnline" | "lastActiveAt">): {
-  kind: "online" | "recent" | "away";
-  label: string | null;
-} {
-  const at = profile.lastActiveAt ? Date.parse(profile.lastActiveAt) : Number.NaN;
-  if (!Number.isNaN(at)) {
-    const ageMs = Date.now() - at;
-    if (ageMs <= 5 * 60 * 1000) return { kind: "online", label: "Online now" };
-    if (ageMs <= 24 * 60 * 60 * 1000) {
-      const mins = Math.max(1, Math.floor(ageMs / 60000));
-      return {
-        kind: "recent",
-        label: mins < 60 ? `Active ${mins}m ago` : `Active ${Math.floor(mins / 60)}h ago`,
-      };
-    }
-    return { kind: "away", label: null };
-  }
-  return profile.isOnline
-    ? { kind: "online", label: "Online now" }
-    : { kind: "away", label: null };
 }
 
 export default function LoveProfileDetailScreen() {
@@ -90,19 +69,19 @@ export default function LoveProfileDetailScreen() {
   const openMessage = useLoveMessageNavigation();
 
   const scrollBlurTarget = useRef<ComponentRef<typeof View>>(null);
+  const scrollRef = useRef<any>(null);
   const scrollY = useRef(new Animated.Value(0)).current;
 
-  // Entrance & micro-animations
+  // Entrance & ambient color-wash animations (matching Eventis Event Detail)
   const identityReveal = useRef(new Animated.Value(0)).current;
   const bodyReveal = useRef(new Animated.Value(0)).current;
   const gridReveal = useRef(new Animated.Value(0)).current;
   const dockReveal = useRef(new Animated.Value(0)).current;
   const onlinePulse = useRef(new Animated.Value(0)).current;
-  const heartPulse = useRef(new Animated.Value(1)).current;
-
-  // Hero photo Ken Burns + cinematic crossfade animations
+  const ambientPhase = useRef(new Animated.Value(0)).current;
   const kenBurnsAnim = useRef(new Animated.Value(0)).current;
   const crossfadeAnim = useRef(new Animated.Value(1)).current;
+  const useNative = Platform.OS !== "web";
 
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [prevPhotoIndex, setPrevPhotoIndex] = useState<number | null>(null);
@@ -134,8 +113,8 @@ export default function LoveProfileDetailScreen() {
   const pending = connectionStatus === "pending";
   const received = connectionStatus === "received";
   const connected = connectionStatus === "connected";
-  const presence = profile ? formatPresence(profile) : { kind: "away" as const, label: null };
-  const isOnline = presence.kind === "online";
+  const presence = profile ? lastSeenLabel(profile) : null;
+  const isOnline = Boolean(presence?.online);
 
   // Reset photo index when navigating to a different profile
   useEffect(() => {
@@ -182,7 +161,16 @@ export default function LoveProfileDetailScreen() {
     return () => anim.stop();
   }, [profile?.id, identityReveal, bodyReveal, gridReveal, dockReveal]);
 
-  // Ken Burns slow breathing zoom on the active hero photo
+  // Prefetch all member photos so background crossfades are instant with zero blink
+  useEffect(() => {
+    for (const uri of allPhotos) {
+      if (uri.startsWith("http")) {
+        void Image.prefetch(uri).catch(() => {});
+      }
+    }
+  }, [allPhotos]);
+
+  // Ken Burns slow living zoom & drift on the full-screen background photo
   useEffect(() => {
     if (allPhotos.length === 0) return;
     kenBurnsAnim.setValue(0);
@@ -194,27 +182,50 @@ export default function LoveProfileDetailScreen() {
                 toValue: 1,
                 duration: 6500,
                 easing: Easing.inOut(Easing.sin),
-                useNativeDriver: true,
+                useNativeDriver: useNative,
               }),
               Animated.timing(kenBurnsAnim, {
                 toValue: 0,
                 duration: 6500,
                 easing: Easing.inOut(Easing.sin),
-                useNativeDriver: true,
+                useNativeDriver: useNative,
               }),
-            ])
+            ]),
           )
         : Animated.timing(kenBurnsAnim, {
             toValue: 1,
-            duration: 5200,
+            duration: 5000,
             easing: Easing.out(Easing.quad),
-            useNativeDriver: true,
+            useNativeDriver: useNative,
           });
     loop.start();
     return () => loop.stop();
-  }, [activePhotoIndex, allPhotos.length, kenBurnsAnim]);
+  }, [activePhotoIndex, allPhotos.length, kenBurnsAnim, useNative]);
 
-  // Auto-crossfade between hero photos when member has multiple photos (paused while lightbox is open)
+  // Living ambient multi-tone color mesh (gently breathes behind the page, adopting profile photo colors)
+  useEffect(() => {
+    ambientPhase.setValue(0);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(ambientPhase, {
+          toValue: 1,
+          duration: 12000,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: useNative,
+        }),
+        Animated.timing(ambientPhase, {
+          toValue: 0,
+          duration: 12000,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: useNative,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [ambientPhase, useNative]);
+
+  // Auto-crossfade between background photos when member has multiple photos (paused while lightbox is open)
   useEffect(() => {
     if (allPhotos.length <= 1 || viewerIndex !== null) return;
     const timer = setInterval(() => {
@@ -224,17 +235,17 @@ export default function LoveProfileDetailScreen() {
         crossfadeAnim.setValue(0);
         Animated.timing(crossfadeAnim, {
           toValue: 1,
-          duration: 820,
+          duration: 850,
           easing: Easing.inOut(Easing.cubic),
-          useNativeDriver: true,
+          useNativeDriver: useNative,
         }).start();
         return next;
       });
     }, 4600);
     return () => clearInterval(timer);
-  }, [allPhotos.length, viewerIndex, crossfadeAnim]);
+  }, [allPhotos.length, viewerIndex, crossfadeAnim, useNative]);
 
-  // Live pulse ring around green "Online now" dot
+  // Live pulse ring around green "Online" dot
   useEffect(() => {
     if (!isOnline) {
       onlinePulse.setValue(0);
@@ -251,45 +262,6 @@ export default function LoveProfileDetailScreen() {
     loop.start();
     return () => loop.stop();
   }, [isOnline, onlinePulse]);
-
-  // Gentle heartbeat breathing pulse on the Rose Heart button when ready to connect
-  useEffect(() => {
-    if (connected || pending) {
-      heartPulse.setValue(1);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.delay(1400),
-        Animated.timing(heartPulse, {
-          toValue: 1.07,
-          duration: 240,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(heartPulse, {
-          toValue: 1,
-          duration: 220,
-          easing: Easing.in(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(heartPulse, {
-          toValue: 1.045,
-          duration: 180,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(heartPulse, {
-          toValue: 1,
-          duration: 320,
-          easing: Easing.inOut(Easing.quad),
-          useNativeDriver: true,
-        }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [connected, pending, heartPulse]);
 
   if (isLoading && !profile) {
     return (
@@ -322,7 +294,7 @@ export default function LoveProfileDetailScreen() {
           This profile may no longer be active.
         </Text>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace("/love/(tabs)" as any))}
           style={[styles.notFoundButton, { backgroundColor: colors.primary }]}
         >
           <Text style={styles.notFoundButtonText}>Go back</Text>
@@ -380,16 +352,22 @@ export default function LoveProfileDetailScreen() {
     openMessage(profileId, received ? () => setReplyOpen(true) : undefined);
   }
 
-  // Smooth scroll-triggered frosted top bar + hero parallax
+  // Smooth scroll-triggered frosted top bar + living Eventis-style ambient backdrop
   const stickyHeaderOpacity = scrollY.interpolate({
     inputRange: [Math.max(120, heroHeight - 160), Math.max(180, heroHeight - 75)],
     outputRange: [0, 1],
     extrapolate: "clamp",
   });
 
-  const heroParallaxY = scrollY.interpolate({
-    inputRange: [-120, 0, heroHeight],
-    outputRange: [-28, 0, heroHeight * 0.26],
+  const stickyPillTranslateY = scrollY.interpolate({
+    inputRange: [Math.max(120, heroHeight - 160), Math.max(180, heroHeight - 75)],
+    outputRange: [8, 0],
+    extrapolate: "clamp",
+  });
+
+  const pinnedBlurOpacity = scrollY.interpolate({
+    inputRange: [0, Math.max(80, heroHeight * 0.44)],
+    outputRange: [0.35, 1],
     extrapolate: "clamp",
   });
 
@@ -397,6 +375,21 @@ export default function LoveProfileDetailScreen() {
     inputRange: [-140, 0],
     outputRange: [1.14, 1],
     extrapolateRight: "clamp",
+  });
+
+  const ambientScale = ambientPhase.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1.36, 1.44],
+  });
+
+  const ambientTranslateX = ambientPhase.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-9, 9],
+  });
+
+  const ambientTranslateY = ambientPhase.interpolate({
+    inputRange: [0, 1],
+    outputRange: [6, -6],
   });
 
   const kenBurnsScale = kenBurnsAnim.interpolate({
@@ -443,6 +436,7 @@ export default function LoveProfileDetailScreen() {
 
   const scrollBody = (
     <Animated.ScrollView
+      ref={scrollRef}
       showsVerticalScrollIndicator={false}
       scrollEventThrottle={16}
       onScroll={Animated.event(
@@ -452,11 +446,11 @@ export default function LoveProfileDetailScreen() {
       contentContainerStyle={[
         styles.scrollContent,
         {
-          paddingBottom: Math.max(insets.bottom, 18) + 104,
+          paddingBottom: Math.max(insets.bottom, 18) + 108,
         },
       ]}
     >
-      {/* Full-Bleed Animated Portrait Hero (NO story highlight bars, NO card frame!) */}
+      {/* Transparent Hero Window over the Full-Screen Adaptive Profile Backdrop */}
       <Pressable
         onPress={() => {
           if (allPhotos.length > 0) setViewerIndex(activePhotoIndex);
@@ -465,78 +459,7 @@ export default function LoveProfileDetailScreen() {
         accessibilityLabel={`View ${profile.username}'s photos`}
         style={[styles.heroContainer, { width: contentWidth, height: heroHeight }]}
       >
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              transform: [
-                { translateY: heroParallaxY },
-                { scale: heroPullScale },
-              ],
-            },
-          ]}
-        >
-          {/* Previous photo sits underneath during smooth crossfade */}
-          {prevHeroUri && !failedPhotos[prevHeroUri] ? (
-            <Image
-              source={{ uri: prevHeroUri }}
-              style={StyleSheet.absoluteFill}
-              resizeMode="cover"
-            />
-          ) : null}
-
-          {/* Active photo with smooth Ken Burns zoom/drift + crossfade */}
-          {activeHeroUri && !failedPhotos[activeHeroUri] ? (
-            <Animated.View
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  opacity: crossfadeAnim,
-                  transform: [
-                    { scale: kenBurnsScale },
-                    { translateY: kenBurnsDriftY },
-                    { translateX: kenBurnsDriftX },
-                  ],
-                },
-              ]}
-            >
-              <Image
-                source={{ uri: activeHeroUri }}
-                style={styles.heroImage}
-                resizeMode="cover"
-                onError={() => setFailedPhotos((prev) => ({ ...prev, [activeHeroUri]: true }))}
-              />
-            </Animated.View>
-          ) : (
-            <View style={[styles.heroImage, styles.fallback, { backgroundColor: "#14151D" }]}>
-              <Text style={[styles.initials, { color: colors.primary }]}>
-                {profile.username.slice(0, 2).toUpperCase()}
-              </Text>
-            </View>
-          )}
-        </Animated.View>
-
-        {/* Top subtle vignette for clean back button contrast */}
-        <LinearGradient
-          colors={["rgba(7, 7, 11, 0.48)", "rgba(7, 7, 11, 0)"]}
-          style={styles.heroTopScrim}
-          pointerEvents="none"
-        />
-
-        {/* Seamless bottom fade melting straight into #07070B obsidian canvas */}
-        <LinearGradient
-          colors={[
-            "rgba(7, 7, 11, 0)",
-            "rgba(7, 7, 11, 0.34)",
-            "rgba(7, 7, 11, 0.84)",
-            "#07070B",
-          ]}
-          locations={[0, 0.42, 0.78, 1]}
-          style={styles.heroBottomScrim}
-          pointerEvents="none"
-        />
-
-        {/* Animated Editorial Identity anchored at the seamless bottom of the hero */}
+        {/* Animated Editorial Identity anchored at the bottom of the hero window */}
         <Animated.View
           style={[
             styles.heroIdentity,
@@ -572,17 +495,13 @@ export default function LoveProfileDetailScreen() {
               {profile.username}
             </Text>
             {profile.verified ? (
-              <View style={[styles.verifiedBadge, { backgroundColor: colors.primary }]}>
-                <Ionicons name="checkmark" size={13} color="#FFFFFF" />
-              </View>
+              <LoveVerifiedBadge type={profile.accountType} size="lg" />
             ) : null}
-            {profile.accountType === "private" ? (
-              <MembershipBadge type="private" size="sm" />
-            ) : null}
+            <MembershipBadge type={profile.accountType} size="sm" />
           </View>
 
           <View style={styles.metaLine}>
-            {presence.label ? (
+            {presence?.label ? (
               <View style={styles.metaItem}>
                 <View style={styles.presenceDotHost}>
                   {isOnline ? (
@@ -609,7 +528,7 @@ export default function LoveProfileDetailScreen() {
                   <View
                     style={[
                       styles.presenceDot,
-                      { backgroundColor: isOnline ? "#22C55E" : "#FBBF24" },
+                      { backgroundColor: isOnline ? "#22C55E" : "rgba(255, 255, 255, 0.52)" },
                     ]}
                   />
                 </View>
@@ -624,7 +543,7 @@ export default function LoveProfileDetailScreen() {
               </View>
             ) : null}
 
-            {presence.label && locationText ? (
+            {presence?.label && locationText ? (
               <Text style={styles.metaSeparator}>·</Text>
             ) : null}
 
@@ -819,60 +738,149 @@ export default function LoveProfileDetailScreen() {
   );
 
   const activeViewerUri = viewerIndex !== null ? allPhotos[viewerIndex] : null;
+  const hasBackdropPhoto = Boolean(activeHeroUri && !failedPhotos[activeHeroUri]);
+
+  const adaptiveBackdrop = hasBackdropPhoto && activeHeroUri ? (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.pinnedPhotoLayer,
+        { transform: [{ scale: heroPullScale }] },
+      ]}
+    >
+      {/* Full-screen profile photo with soft atmospheric blur + Ken Burns zoom/drift + crossfade */}
+      {prevHeroUri && !failedPhotos[prevHeroUri] ? (
+        <Image
+          source={{ uri: prevHeroUri }}
+          style={styles.heroImage}
+          resizeMode="cover"
+          blurRadius={Platform.OS === "ios" ? 6 : 3}
+        />
+      ) : null}
+
+      <Animated.View
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            opacity: crossfadeAnim,
+            transform: [
+              { scale: kenBurnsScale },
+              { translateY: kenBurnsDriftY },
+              { translateX: kenBurnsDriftX },
+            ],
+          },
+        ]}
+      >
+        <Image
+          source={{ uri: activeHeroUri }}
+          style={styles.heroImage}
+          resizeMode="cover"
+          blurRadius={Platform.OS === "ios" ? 6 : 3}
+          onError={() => setFailedPhotos((prev) => ({ ...prev, [activeHeroUri]: true }))}
+        />
+      </Animated.View>
+
+      {/* Deep living profile-photo blurred color wash (present softly at rest, deepens smoothly on scroll) */}
+      <Animated.View style={[styles.pinnedBlurLayer, { opacity: pinnedBlurOpacity }]}>
+        {prevHeroUri && !failedPhotos[prevHeroUri] ? (
+          <Animated.Image
+            source={{ uri: prevHeroUri }}
+            style={[
+              styles.heroImage,
+              {
+                transform: [
+                  { scale: ambientScale },
+                  { translateX: ambientTranslateX },
+                  { translateY: ambientTranslateY },
+                ],
+              },
+            ]}
+            resizeMode="cover"
+            blurRadius={Platform.OS === "ios" ? 58 : 38}
+          />
+        ) : null}
+        <Animated.Image
+          source={{ uri: activeHeroUri }}
+          style={[
+            styles.heroImage,
+            {
+              opacity: crossfadeAnim,
+              transform: [
+                { scale: ambientScale },
+                { translateX: ambientTranslateX },
+                { translateY: ambientTranslateY },
+              ],
+            },
+          ]}
+          resizeMode="cover"
+          blurRadius={Platform.OS === "ios" ? 58 : 38}
+        />
+        <View style={styles.pinnedBlurTint} />
+      </Animated.View>
+
+      {/* One single continuous full-height readability gradient — zero seam or horizontal divider */}
+      <LinearGradient
+        colors={[
+          "rgba(8, 8, 12, 0.32)",
+          "rgba(8, 8, 12, 0.08)",
+          "rgba(8, 8, 12, 0.36)",
+          "rgba(8, 8, 12, 0.64)",
+          "rgba(8, 8, 12, 0.80)",
+        ]}
+        locations={[0, 0.24, 0.48, 0.72, 1]}
+        style={StyleSheet.absoluteFill}
+      />
+    </Animated.View>
+  ) : (
+    <LoveAtmosphere />
+  );
+
+  const connectBtnLabel = pending
+    ? "Pending"
+    : connected
+      ? "Disconnect"
+      : received
+        ? "Accept"
+        : "Connect";
+  const connectBtnIcon: keyof typeof Ionicons.glyphMap = pending
+    ? "time-outline"
+    : connected
+      ? "person-remove-outline"
+      : received
+        ? "heart"
+        : "person-add";
+  const connectIsPrimary = !connected && !pending;
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
+    <View style={[styles.root, { backgroundColor: "#08080C" }]}>
       {Platform.OS === "android" ? (
         <BlurTargetView ref={scrollBlurTarget} style={styles.root}>
-          <LoveAtmosphere />
+          {adaptiveBackdrop}
           {scrollBody}
         </BlurTargetView>
       ) : (
         <View style={styles.root}>
-          <LoveAtmosphere />
+          {adaptiveBackdrop}
           {scrollBody}
         </View>
       )}
 
-      {/* Scroll-Reactive Frosted Top Bar */}
+      {/* Seamless Soft Top Feather Veil (replaces flat dark bar — zero hard line) */}
       <Animated.View
         pointerEvents="none"
         style={[
-          styles.stickyHeaderBg,
-          { height: stickyBarHeight, opacity: stickyHeaderOpacity },
+          styles.stickyHeaderVeil,
+          { height: stickyBarHeight + 34, opacity: stickyHeaderOpacity },
         ]}
       >
-        {Platform.OS === "ios" ? (
-          <BlurView
-            intensity={68}
-            tint="systemUltraThinMaterialDark"
-            style={StyleSheet.absoluteFill}
-          />
-        ) : Platform.OS === "android" ? (
-          <BlurView
-            intensity={68}
-            blurTarget={scrollBlurTarget}
-            blurMethod="dimezisBlurViewSdk31Plus"
-            blurReductionFactor={4.0}
-            tint="dark"
-            style={StyleSheet.absoluteFill}
-          />
-        ) : (
-          <View
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                backdropFilter: "blur(24px) saturate(1.5)",
-                WebkitBackdropFilter: "blur(24px) saturate(1.5)",
-              } as any,
-            ]}
-          />
-        )}
-        <View style={styles.stickyHeaderTint} />
-        <View style={styles.stickyHeaderHairline} />
+        <LinearGradient
+          colors={["rgba(8, 8, 12, 0.72)", "rgba(8, 8, 12, 0.36)", "rgba(8, 8, 12, 0)"]}
+          locations={[0, 0.54, 1]}
+          style={StyleSheet.absoluteFill}
+        />
       </Animated.View>
 
-      {/* Floating Minimal Top Overlay Controls */}
+      {/* Floating Liquid-Glass Top Controls */}
       <View
         pointerEvents="box-none"
         style={[
@@ -884,7 +892,7 @@ export default function LoveProfileDetailScreen() {
         ]}
       >
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace("/love/(tabs)" as any))}
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Go back"
@@ -893,35 +901,133 @@ export default function LoveProfileDetailScreen() {
             { opacity: pressed ? 0.72 : 1 },
           ]}
         >
+          <View pointerEvents="none" style={styles.glassBtnClip}>
+            {Platform.OS === "ios" ? (
+              <BlurView intensity={64} tint="systemUltraThinMaterialDark" style={StyleSheet.absoluteFill} />
+            ) : Platform.OS === "android" ? (
+              <BlurView
+                intensity={64}
+                blurTarget={scrollBlurTarget}
+                blurMethod="dimezisBlurViewSdk31Plus"
+                blurReductionFactor={4.0}
+                tint="dark"
+                style={StyleSheet.absoluteFill}
+              />
+            ) : (
+              <View
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    backdropFilter: "blur(20px) saturate(1.5)",
+                    WebkitBackdropFilter: "blur(20px) saturate(1.5)",
+                  } as any,
+                ]}
+              />
+            )}
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(18, 19, 28, 0.44)" }]} />
+          </View>
           <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
         </Pressable>
 
         <Animated.View
-          pointerEvents="none"
-          style={[styles.stickyTitleWrap, { opacity: stickyHeaderOpacity }]}
+          style={[
+            styles.stickyPillHost,
+            {
+              opacity: stickyHeaderOpacity,
+              transform: [{ translateY: stickyPillTranslateY }],
+            },
+          ]}
         >
-          <Text style={styles.stickyTitleText} numberOfLines={1}>
-            {profile.username}
-          </Text>
-          {profile.verified ? (
-            <View style={[styles.verifiedBadgeSm, { backgroundColor: colors.primary }]}>
-              <Ionicons name="checkmark" size={10} color="#FFFFFF" />
+          <Pressable
+            onPress={() => {
+              const scroller = scrollRef.current?.getNode?.() ?? scrollRef.current;
+              scroller?.scrollTo?.({ y: 0, animated: true });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Scroll to top of ${profile.username}'s profile`}
+            style={({ pressed }) => [
+              styles.stickyProfilePill,
+              { opacity: pressed ? 0.8 : 1 },
+            ]}
+          >
+            <View pointerEvents="none" style={styles.glassPillClip}>
+              {Platform.OS === "ios" ? (
+                <BlurView intensity={68} tint="systemUltraThinMaterialDark" style={StyleSheet.absoluteFill} />
+              ) : Platform.OS === "android" ? (
+                <BlurView
+                  intensity={68}
+                  blurTarget={scrollBlurTarget}
+                  blurMethod="dimezisBlurViewSdk31Plus"
+                  blurReductionFactor={4.0}
+                  tint="dark"
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : (
+                <View
+                  style={[
+                    StyleSheet.absoluteFill,
+                    {
+                      backdropFilter: "blur(22px) saturate(1.6)",
+                      WebkitBackdropFilter: "blur(22px) saturate(1.6)",
+                    } as any,
+                  ]}
+                />
+              )}
+              <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(18, 19, 28, 0.52)" }]} />
             </View>
-          ) : null}
+
+            <View style={styles.stickyAvatarWrap}>
+              {(profile.imageUrl?.trim() || activeHeroUri) ? (
+                <Image
+                  source={{ uri: profile.imageUrl?.trim() || activeHeroUri }}
+                  style={styles.stickyAvatar}
+                />
+              ) : (
+                <View style={[styles.stickyAvatar, styles.fallback, { backgroundColor: "#1B1C28" }]}>
+                  <Text style={[styles.stickyAvatarInitials, { color: colors.primary }]}>
+                    {profile.username.slice(0, 2).toUpperCase()}
+                  </Text>
+                </View>
+              )}
+              {isOnline ? <View style={styles.stickyOnlineDot} /> : null}
+            </View>
+
+            <View style={styles.stickyPillCopy}>
+              <View style={styles.stickyNameRow}>
+                <Text style={styles.stickyTitleText} numberOfLines={1}>
+                  {profile.username}
+                </Text>
+                {profile.verified ? (
+                  <LoveVerifiedBadge type={profile.accountType} size="sm" />
+                ) : null}
+              </View>
+              {presence?.label ? (
+                <Text
+                  style={[
+                    styles.stickySubText,
+                    isOnline && { color: "#4ADE80", fontFamily: "Inter_600SemiBold" },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {presence.label}
+                </Text>
+              ) : null}
+            </View>
+          </Pressable>
         </Animated.View>
 
         <View style={styles.topRightPlaceholder} />
       </View>
 
-      {/* Soft Bottom Obsidian Veil */}
+      {/* Soft Bottom Readability Veil */}
       <LinearGradient
         pointerEvents="none"
-        colors={["rgba(7, 7, 11, 0)", "rgba(7, 7, 11, 0.84)", "#07070B"]}
-        locations={[0, 0.58, 1]}
-        style={[styles.bottomVeil, { height: Math.max(insets.bottom, 16) + 92 }]}
+        colors={["rgba(8, 8, 12, 0)", "rgba(8, 8, 12, 0.62)", "rgba(8, 8, 12, 0.88)"]}
+        locations={[0, 0.56, 1]}
+        style={[styles.bottomVeil, { height: Math.max(insets.bottom, 16) + 88 }]}
       />
 
-      {/* Animated Standalone Floating Action Controls */}
+      {/* Equal-Size Floating Action Controls (Connect / Disconnect + Message) */}
       <Animated.View
         pointerEvents="box-none"
         style={[
@@ -941,70 +1047,111 @@ export default function LoveProfileDetailScreen() {
           },
         ]}
       >
-        <Animated.View style={{ transform: [{ scale: heartPulse }] }}>
-          <Pressable
-            onPress={() => void connectAction()}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel={
-              pending
-                ? `Cancel pending request to ${profile.username}`
-                : connected
-                  ? `Disconnect from ${profile.username}`
-                  : received
-                    ? `Accept ${profile.username}`
-                    : `Connect with ${profile.username}`
-            }
-            accessibilityState={{ busy }}
-            style={({ pressed }) => [
-              styles.floatingHeartBtn,
-              connected
-                ? {
-                    backgroundColor: "rgba(255, 31, 107, 0.16)",
-                    borderColor: "rgba(255, 31, 107, 0.42)",
-                  }
-                : pending
-                  ? {
-                      backgroundColor: "rgba(24, 25, 34, 0.88)",
-                      borderColor: "rgba(255, 31, 107, 0.34)",
-                    }
-                  : {
-                      backgroundColor: colors.primary,
-                      borderColor: "rgba(255, 145, 185, 0.45)",
-                      shadowColor: colors.primary,
-                      shadowOpacity: 0.48,
-                      shadowRadius: 16,
-                      shadowOffset: { width: 0, height: 5 },
-                      elevation: 9,
-                    },
-              {
-                opacity: pressed || busy ? 0.82 : 1,
-                transform: [{ scale: pressed ? 0.92 : 1 }],
-              },
-            ]}
-          >
-            {pending ? (
-              <Ionicons name="time-outline" size={22} color={colors.accent} />
-            ) : connected ? (
-              <Ionicons name="person-remove-outline" size={20} color={colors.accent} />
+        <Pressable
+          onPress={() => void connectAction()}
+          disabled={busy}
+          accessibilityRole="button"
+          accessibilityLabel={
+            pending
+              ? `Cancel pending request to ${profile.username}`
+              : connected
+                ? `Disconnect from ${profile.username}`
+                : received
+                  ? `Accept ${profile.username}`
+                  : `Connect with ${profile.username}`
+          }
+          accessibilityState={{ busy }}
+          style={({ pressed }) => [
+            styles.equalActionBtn,
+            connectIsPrimary
+              ? { borderColor: "rgba(255, 145, 185, 0.42)" }
+              : connected
+                ? { borderColor: "rgba(255, 77, 109, 0.40)" }
+                : { borderColor: "rgba(255, 255, 255, 0.22)" },
+            {
+              opacity: pressed || busy ? 0.82 : 1,
+              transform: [{ scale: pressed ? 0.97 : 1 }],
+            },
+          ]}
+        >
+          <View pointerEvents="none" style={styles.messageBlurClip}>
+            {connectIsPrimary ? (
+              <LinearGradient
+                colors={[colors.primary, "#D91459"]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
             ) : (
-              <Ionicons name="person-add" size={22} color="#FFFFFF" />
+              <>
+                {Platform.OS === "ios" ? (
+                  <BlurView
+                    intensity={70}
+                    tint="systemUltraThinMaterialDark"
+                    style={StyleSheet.absoluteFill}
+                  />
+                ) : Platform.OS === "android" ? (
+                  <BlurView
+                    intensity={70}
+                    blurTarget={scrollBlurTarget}
+                    blurMethod="dimezisBlurViewSdk31Plus"
+                    blurReductionFactor={4.0}
+                    tint="dark"
+                    style={StyleSheet.absoluteFill}
+                  />
+                ) : (
+                  <View
+                    style={[
+                      StyleSheet.absoluteFill,
+                      {
+                        backdropFilter: "blur(24px) saturate(1.5)",
+                        WebkitBackdropFilter: "blur(24px) saturate(1.5)",
+                      } as any,
+                    ]}
+                  />
+                )}
+                <View
+                  style={[
+                    StyleSheet.absoluteFill,
+                    {
+                      backgroundColor: connected
+                        ? "rgba(26, 14, 20, 0.68)"
+                        : "rgba(18, 19, 28, 0.66)",
+                    },
+                  ]}
+                />
+              </>
             )}
-          </Pressable>
-        </Animated.View>
+          </View>
+
+          <Ionicons
+            name={connectBtnIcon}
+            size={17}
+            color={connectIsPrimary ? "#FFFFFF" : connected ? "#FF6B8A" : colors.accent}
+          />
+          <Text
+            style={[
+              styles.equalActionLabel,
+              { color: connectIsPrimary ? "#FFFFFF" : connected ? "#FFD6DF" : "#FFFFFF" },
+            ]}
+            numberOfLines={1}
+          >
+            {connectBtnLabel}
+          </Text>
+        </Pressable>
 
         <Pressable
           onPress={messageAction}
           accessibilityRole="button"
           accessibilityLabel={`Message ${profile.username}`}
           style={({ pressed }) => [
-            styles.floatingMessageBtn,
-            connected && {
-              borderColor: "rgba(255, 31, 107, 0.45)",
-            },
+            styles.equalActionBtn,
+            connected
+              ? { borderColor: "rgba(255, 145, 185, 0.42)" }
+              : { borderColor: "rgba(255, 255, 255, 0.22)" },
             {
-              opacity: pressed ? 0.85 : 1,
-              transform: [{ scale: pressed ? 0.98 : 1 }],
+              opacity: pressed ? 0.84 : 1,
+              transform: [{ scale: pressed ? 0.97 : 1 }],
             },
           ]}
         >
@@ -1020,13 +1167,13 @@ export default function LoveProfileDetailScreen() {
               <>
                 {Platform.OS === "ios" ? (
                   <BlurView
-                    intensity={72}
+                    intensity={70}
                     tint="systemUltraThinMaterialDark"
                     style={StyleSheet.absoluteFill}
                   />
                 ) : Platform.OS === "android" ? (
                   <BlurView
-                    intensity={72}
+                    intensity={70}
                     blurTarget={scrollBlurTarget}
                     blurMethod="dimezisBlurViewSdk31Plus"
                     blurReductionFactor={4.0}
@@ -1038,8 +1185,8 @@ export default function LoveProfileDetailScreen() {
                     style={[
                       StyleSheet.absoluteFill,
                       {
-                        backdropFilter: "blur(24px) saturate(1.6)",
-                        WebkitBackdropFilter: "blur(24px) saturate(1.6)",
+                        backdropFilter: "blur(24px) saturate(1.5)",
+                        WebkitBackdropFilter: "blur(24px) saturate(1.5)",
                       } as any,
                     ]}
                   />
@@ -1047,7 +1194,7 @@ export default function LoveProfileDetailScreen() {
                 <View
                   style={[
                     StyleSheet.absoluteFill,
-                    { backgroundColor: "rgba(18, 19, 28, 0.68)" },
+                    { backgroundColor: "rgba(18, 19, 28, 0.66)" },
                   ]}
                 />
               </>
@@ -1055,18 +1202,12 @@ export default function LoveProfileDetailScreen() {
           </View>
 
           <Ionicons
-            name={connected ? "chatbubble-ellipses" : "paper-plane"}
+            name={connected ? "chatbubble-ellipses" : "paper-plane-outline"}
             size={17}
-            color={connected ? "#FFFFFF" : colors.primary}
+            color={connected ? "#FFFFFF" : "#FFFFFF"}
           />
-          <Text
-            style={[
-              styles.floatingMessageLabel,
-              connected && { color: "#FFFFFF", fontFamily: "Inter_700Bold" },
-            ]}
-            numberOfLines={1}
-          >
-            {connected ? `Message ${profile.username}` : "Send a message"}
+          <Text style={styles.equalActionLabel} numberOfLines={1}>
+            Message
           </Text>
         </Pressable>
       </Animated.View>
@@ -1166,6 +1307,31 @@ export default function LoveProfileDetailScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  pinnedPhotoLayer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "#08080C",
+    overflow: "hidden",
+    zIndex: 0,
+  },
+  pinnedBlurLayer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  pinnedBlurTint: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(8, 8, 12, 0.42)",
+  },
   scrollContent: {
     width: "100%",
     maxWidth: 720,
@@ -1175,9 +1341,14 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     position: "relative",
     overflow: "hidden",
-    backgroundColor: "#0E0F15",
+    backgroundColor: "transparent",
   },
   heroImage: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     width: "100%",
     height: "100%",
   },
@@ -1238,6 +1409,9 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontFamily: "Inter_700Bold",
     letterSpacing: -0.7,
+    textShadowColor: "rgba(0, 0, 0, 0.45)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 6,
   },
   verifiedBadge: {
     width: 22,
@@ -1317,19 +1491,19 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   sectionEyebrow: {
-    color: "rgba(255, 255, 255, 0.44)",
+    color: "rgba(255, 255, 255, 0.62)",
     fontSize: 11,
     fontFamily: "Inter_700Bold",
     letterSpacing: 1.2,
   },
   photoCountLabel: {
-    color: "rgba(255, 255, 255, 0.44)",
+    color: "rgba(255, 255, 255, 0.60)",
     fontSize: 12,
     fontFamily: "Inter_500Medium",
   },
   hairline: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
     marginTop: 10,
   },
   requestAccent: {
@@ -1406,7 +1580,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   basicLabel: {
-    color: "rgba(255, 255, 255, 0.44)",
+    color: "rgba(255, 255, 255, 0.62)",
     fontSize: 11.5,
     fontFamily: "Inter_500Medium",
   },
@@ -1459,29 +1633,12 @@ const styles = StyleSheet.create({
     width: "100%",
     height: "100%",
   },
-  stickyHeaderBg: {
+  stickyHeaderVeil: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
     zIndex: 18,
-    overflow: "hidden",
-  },
-  stickyHeaderTint: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: "rgba(7, 7, 11, 0.56)",
-  },
-  stickyHeaderHairline: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
   },
   topControlsRow: {
     position: "absolute",
@@ -1499,26 +1656,98 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: "rgba(12, 13, 20, 0.52)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.22)",
+    borderColor: "rgba(255, 255, 255, 0.24)",
     alignItems: "center",
     justifyContent: "center",
+    overflow: "hidden",
   },
-  stickyTitleWrap: {
+  glassBtnClip: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: 20,
+    overflow: "hidden",
+  },
+  glassPillClip: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: 999,
+    overflow: "hidden",
+  },
+  stickyPillHost: {
     flex: 1,
     minWidth: 0,
+    alignItems: "center",
+  },
+  stickyProfilePill: {
+    maxWidth: "100%",
+    height: 42,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
     flexDirection: "row",
     alignItems: "center",
+    gap: 8,
+    paddingLeft: 6,
+    paddingRight: 13,
+    overflow: "hidden",
+  },
+  stickyAvatarWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    position: "relative",
+  },
+  stickyAvatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "#1A1B26",
+  },
+  stickyAvatarInitials: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+  },
+  stickyOnlineDot: {
+    position: "absolute",
+    right: -1,
+    bottom: -1,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: "#22C55E",
+    borderWidth: 1.5,
+    borderColor: "#14151E",
+  },
+  stickyPillCopy: {
+    flexShrink: 1,
+    minWidth: 0,
     justifyContent: "center",
-    gap: 6,
+  },
+  stickyNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
   },
   stickyTitleText: {
     flexShrink: 1,
     color: "#FFFFFF",
-    fontSize: 16.5,
+    fontSize: 13.5,
     fontFamily: "Inter_700Bold",
-    letterSpacing: -0.3,
+    letterSpacing: -0.2,
+    lineHeight: 16,
+  },
+  stickySubText: {
+    color: "rgba(255, 255, 255, 0.62)",
+    fontSize: 10.5,
+    fontFamily: "Inter_400Regular",
+    lineHeight: 13,
   },
   topRightPlaceholder: {
     width: 40,
@@ -1540,32 +1769,23 @@ const styles = StyleSheet.create({
     zIndex: 25,
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    gap: 10,
   },
-  floatingHeartBtn: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  floatingMessageBtn: {
+  equalActionBtn: {
     flex: 1,
-    height: 54,
+    height: 50,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.18)",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 9,
-    paddingHorizontal: 20,
+    gap: 8,
+    paddingHorizontal: 14,
     shadowColor: "#000000",
-    shadowOpacity: 0.42,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 10,
+    shadowOpacity: 0.34,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 8,
   },
   messageBlurClip: {
     position: "absolute",
@@ -1576,10 +1796,10 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     overflow: "hidden",
   },
-  floatingMessageLabel: {
+  equalActionLabel: {
     color: "#FFFFFF",
-    fontSize: 15,
-    fontFamily: "Inter_600SemiBold",
+    fontSize: 14.5,
+    fontFamily: "Inter_700Bold",
     letterSpacing: -0.2,
   },
   viewer: {

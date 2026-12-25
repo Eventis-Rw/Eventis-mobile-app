@@ -1,10 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurTargetView, BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import React, { type ComponentRef, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  BackHandler,
   FlatList,
   Image,
   Platform,
@@ -23,7 +24,7 @@ import { useConnectionActions } from "@/components/love/ConnectionRequests";
 import { DiscoveryFilters, FilterChoiceSheet, type FilterOption } from "@/components/love/DiscoveryFilters";
 import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
 import { ReviewBanner } from "@/components/love/ReviewBanner";
-import { useLoveConnect } from "@/components/love/UpgradePrompt";
+import { PrivateFeaturePrompt, useLoveConnect } from "@/components/love/UpgradePrompt";
 import { LoveProfileCard } from "@/components/LoveProfileCard";
 import { Skeleton } from "@/components/SkeletonLoader";
 import type { LoveProfile } from "@/constants/loveProfiles";
@@ -53,6 +54,7 @@ import {
 export default function HomeScreen() {
   const colors = useColors();
   const router = useRouter();
+  const navigation = useNavigation();
   const insets = useAppSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { profiles, isLoading, error, refreshProfiles, getConnectionStatus, cancelRequest, unconnect } = useLoveProfiles();
@@ -60,11 +62,13 @@ export default function HomeScreen() {
   const { accept } = useConnectionActions();
   const openMessage = useLoveMessageNavigation();
   const { accountType, myProfile } = useMyLoveProfile();
+  const isPrivate = accountType === "private";
   const defaultFilters = useMemo(() => defaultFiltersFor(undefined), []);
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [ageSheetOpen, setAgeSheetOpen] = useState(false);
   const [activeSheet, setActiveSheet] = useState<"goal" | "country" | "area" | "interest" | null>(null);
+  const [lockedFeature, setLockedFeature] = useState<{ title: string; description: string } | null>(null);
   const [filters, setFilters] = useState<Filters>(defaultFilters);
   const [slideshowTick, setSlideshowTick] = useState(0);
   const [disconnectTarget, setDisconnectTarget] = useState<{
@@ -76,6 +80,28 @@ export default function HomeScreen() {
   // Pinned translucent frosted-glass header height + Android BlurTarget ref for live scroll-through blur.
   const [headerHeight, setHeaderHeight] = useState(() => insets.top + 64);
   const feedBlurTarget = useRef<ComponentRef<typeof View>>(null);
+
+  // Keep Android edge-swipe / hardware back inside FindLove (use the Eventis tab to exit FindLove).
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== "android") return;
+      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+        if (searchOpen) {
+          setSearchOpen(false);
+          setQuery("");
+          return true;
+        }
+        // Let LoveTabs navigate back when there is previous tab history (e.g., Connect -> Home -> back -> Connect).
+        const tabState = navigation.getState() as { history?: unknown[] } | undefined;
+        if ((tabState?.history?.length ?? 0) > 1) {
+          return false;
+        }
+        // Otherwise stay at FindLove Home instead of popping the whole /love stack back to Eventis.
+        return true;
+      });
+      return () => sub.remove();
+    }, [navigation, searchOpen]),
+  );
 
   // Single shared slideshow clock so every visible card switches its background photo at the exact same time,
   // with a randomized interval so the moment of switching stays fresh and unpredictable.
@@ -112,10 +138,10 @@ export default function HomeScreen() {
   }, [cellWidth]);
 
   const filteredProfiles = useMemo(() => {
-    const shown = filterProfiles(profiles, { ...filters, query: deferredQuery });
+    const shown = filterProfiles(profiles, { ...filters, query: deferredQuery }, Date.now(), accountType);
     if (!filters.ageRange) return shown;
     return ageSearch.ids ? shown.filter((profile) => ageSearch.ids!.has(profile.id)) : [];
-  }, [profiles, filters, deferredQuery, ageSearch.ids]);
+  }, [profiles, filters, deferredQuery, ageSearch.ids, accountType]);
   const filtering = activeFilterCount(filters, defaultFilters) > 0 || !!query.trim();
   const ageSearching = !!filters.ageRange && ageSearch.loading;
 
@@ -208,10 +234,6 @@ export default function HomeScreen() {
       .sort((a, b) => (counts.get(b.value) ?? 0) - (counts.get(a.value) ?? 0) || a.label.localeCompare(b.label));
   }, [profiles]);
 
-  const openUpgrade = () => {
-    router.push({ pathname: "/love/membership", params: { from: "upgrade" } } as any);
-  };
-
   const openNotifications = () => {
     router.push("/love/notifications" as any);
   };
@@ -294,14 +316,12 @@ export default function HomeScreen() {
       <HomeTopBar
         username={myProfile?.username}
         avatarUrl={myProfile?.photoUrls?.[0]}
-        accountType={accountType}
         searchOpen={searchOpen}
         query={query}
         onChangeQuery={setQuery}
         onSearchToggle={toggleSearch}
         onAvatarPress={() => router.push("/love/(tabs)/me" as any)}
         onNotifications={openNotifications}
-        onMembershipPress={openUpgrade}
       />
 
       <ReviewBanner />
@@ -309,16 +329,32 @@ export default function HomeScreen() {
   );
 
   // Clean Frosted Glass Discovery Filter Strip right above the 2-column grid (replaces Discover | Online Now)
+  const promptAdvancedFilter = (label: string) =>
+    setLockedFeature({
+      title: `${label} filter is Private VIP`,
+      description:
+        "Upgrade to Private VIP to filter by age range, relationship goal, neighbourhood, and interests — plus discover Private members and keep your profile hidden from Public accounts.",
+    });
+
   const feedControls = (
     <View style={styles.feedControls}>
       <DiscoveryFilters
         filters={filters}
         onChange={setFilters}
-        onOpenAgeRange={() => setAgeSheetOpen(true)}
-        onOpenGoal={() => setActiveSheet("goal")}
+        privateUnlocked={isPrivate}
+        onOpenAgeRange={() =>
+          isPrivate ? setAgeSheetOpen(true) : promptAdvancedFilter("Age range")
+        }
+        onOpenGoal={() =>
+          isPrivate ? setActiveSheet("goal") : promptAdvancedFilter("Relationship goal")
+        }
         onOpenCountry={() => setActiveSheet("country")}
-        onOpenArea={() => setActiveSheet("area")}
-        onOpenInterest={() => setActiveSheet("interest")}
+        onOpenArea={() =>
+          isPrivate ? setActiveSheet("area") : promptAdvancedFilter("Area / City")
+        }
+        onOpenInterest={() =>
+          isPrivate ? setActiveSheet("interest") : promptAdvancedFilter("Interests")
+        }
         hasActiveFilters={filtering}
         onClear={clearFilters}
       />
@@ -539,38 +575,43 @@ export default function HomeScreen() {
         onClose={() => setDisconnectTarget(null)}
       />
       {upgradePrompt}
+      <PrivateFeaturePrompt
+        feature={lockedFeature}
+        onClose={() => setLockedFeature(null)}
+        onUpgrade={() => {
+          setLockedFeature(null);
+          router.push({ pathname: "/love/membership", params: { from: "upgrade", accountType: "private" } } as any);
+        }}
+      />
     </View>
   );
 }
 
-/** Clean Eventis-style single-row frosted glass header: Avatar + Greeting | Privacy Status (Public/Private) + Search Icon + Bell Icon (expands search in-place). */
+/** Clean Eventis-style single-row frosted glass header: Avatar + Greeting | Search Icon + Bell Icon (expands search in-place). */
 function HomeTopBar({
   username,
   avatarUrl,
-  accountType,
   searchOpen,
   query,
   onChangeQuery,
   onSearchToggle,
   onAvatarPress,
   onNotifications,
-  onMembershipPress,
 }: {
   username?: string;
   avatarUrl?: string;
-  accountType: "public" | "private";
   searchOpen: boolean;
   query: string;
   onChangeQuery: (text: string) => void;
   onSearchToggle: () => void;
   onAvatarPress: () => void;
   onNotifications: () => void;
-  onMembershipPress: () => void;
 }) {
   const { unreadCount } = useFindLoveNotifications();
   const colors = useColors();
   const insets = useAppSafeAreaInsets();
-  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const showAvatar = Boolean(avatarUrl && failedAvatarUrl !== avatarUrl);
 
   const initials = (username?.trim().slice(0, 2) || "FL").toUpperCase();
 
@@ -630,12 +671,12 @@ function HomeTopBar({
         ]}
       >
         <View style={styles.headerAvatarWrap}>
-          {avatarUrl && !avatarFailed ? (
+          {showAvatar ? (
             <Image
               source={{ uri: avatarUrl }}
               style={styles.headerAvatar}
               resizeMode="cover"
-              onError={() => setAvatarFailed(true)}
+              onError={() => setFailedAvatarUrl(avatarUrl ?? null)}
             />
           ) : (
             <View style={[styles.headerAvatar, styles.headerAvatarFallback]}>
@@ -656,39 +697,6 @@ function HomeTopBar({
       </Pressable>
 
       <View style={styles.headerActions}>
-        <Pressable
-          onPress={onMembershipPress}
-          hitSlop={6}
-          style={({ pressed }) => [
-            styles.upgrade,
-            accountType === "private"
-              ? {
-                  backgroundColor: "rgba(255, 31, 107, 0.16)",
-                  borderColor: "rgba(255, 31, 107, 0.36)",
-                }
-              : {
-                  backgroundColor: "rgba(255, 255, 255, 0.10)",
-                  borderColor: "rgba(255, 255, 255, 0.22)",
-                },
-            { opacity: pressed ? 0.82 : 1 },
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel={
-            accountType === "private"
-              ? "Private account — manage membership"
-              : "Public account — tap to upgrade to Private"
-          }
-        >
-          <Ionicons
-            name={accountType === "private" ? "diamond" : "globe-outline"}
-            size={13}
-            color={accountType === "private" ? colors.primary : "#FFFFFF"}
-          />
-          <Text style={styles.upgradeText} numberOfLines={1}>
-            {accountType === "private" ? "Private" : "Public"}
-          </Text>
-        </Pressable>
-
         <Pressable
           onPress={onSearchToggle}
           hitSlop={6}
@@ -791,12 +799,15 @@ const styles = StyleSheet.create({
     height: 40,
     borderRadius: 20,
     borderWidth: 1.5,
-    borderColor: "rgba(255, 255, 255, 0.18)",
+    borderColor: "rgba(255, 255, 255, 0.22)",
     overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
   },
   headerAvatar: {
-    width: "100%",
-    height: "100%",
+    width: 37,
+    height: 37,
+    borderRadius: 18.5,
   },
   headerAvatarFallback: {
     backgroundColor: "rgba(255, 31, 107, 0.14)",
@@ -836,16 +847,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
   },
   bellBadgeText: { color: "#FFFFFF", fontSize: 9, fontFamily: "Inter_700Bold" },
-  upgrade: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    height: 36,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  upgradeText: { fontSize: 12, color: "#FFFFFF", fontFamily: "Inter_700Bold" },
   headerActions: {
     flexDirection: "row",
     alignItems: "center",

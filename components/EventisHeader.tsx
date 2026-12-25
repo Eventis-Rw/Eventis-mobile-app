@@ -53,18 +53,28 @@ export function EventisIconButton({
         {
           backgroundColor: active
             ? `${colors.primary}22`
-            : EVENTIS_TOKENS.surfaceElevated,
-          borderColor: active ? colors.primary : EVENTIS_TOKENS.borderSubtle,
-          opacity: pressed ? 0.75 : 1,
+            : Platform.OS === "ios"
+              ? "rgba(18, 19, 28, 0.44)"
+              : "rgba(18, 19, 28, 0.72)",
+          borderColor: active ? colors.primary : "rgba(255, 255, 255, 0.22)",
+          opacity: pressed ? 0.74 : 1,
           transform: [{ scale: pressed ? 0.94 : 1 }],
         },
         style,
       ]}
     >
+      {Platform.OS !== "web" ? (
+        <BlurView
+          intensity={60}
+          tint="dark"
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+      ) : null}
       <Ionicons
         name={icon}
         size={size}
-        color={iconColor ?? (active ? colors.primary : colors.foreground)}
+        color={iconColor ?? (active ? colors.primary : "#FFFFFF")}
       />
       {badgeCount !== undefined && badgeCount > 0 ? (
         <View
@@ -185,24 +195,34 @@ export function EventisHeader({
             <View style={styles.sideSlot}>{leftNode}</View>
             <View style={styles.centerTitleWrap}>
               {title ? (
-                <Text
-                  numberOfLines={1}
-                  accessibilityRole="header"
-                  style={[styles.centerTitle, { color: colors.foreground }]}
-                >
-                  {title}
-                </Text>
-              ) : null}
-              {titleBadge ? (
-                <View style={[styles.titleBadge, { backgroundColor: colors.primary }]}>
+                <View style={styles.centerTitlePill}>
+                  {Platform.OS !== "web" ? (
+                    <BlurView
+                      intensity={60}
+                      tint="dark"
+                      style={StyleSheet.absoluteFill}
+                      pointerEvents="none"
+                    />
+                  ) : null}
                   <Text
-                    style={[
-                      styles.titleBadgeText,
-                      { color: colors.primaryForeground },
-                    ]}
+                    numberOfLines={1}
+                    accessibilityRole="header"
+                    style={[styles.centerTitle, { color: colors.foreground }]}
                   >
-                    {titleBadge}
+                    {title}
                   </Text>
+                  {titleBadge ? (
+                    <View style={[styles.titleBadge, { backgroundColor: colors.primary }]}>
+                      <Text
+                        style={[
+                          styles.titleBadgeText,
+                          { color: colors.primaryForeground },
+                        ]}
+                      >
+                        {titleBadge}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
               ) : null}
             </View>
@@ -279,15 +299,30 @@ const styles = StyleSheet.create({
   },
   centerTitleWrap: {
     flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
+  },
+  centerTitlePill: {
+    maxWidth: "100%",
+    height: 40,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.20)",
+    backgroundColor: Platform.OS === "ios" ? "rgba(18, 19, 28, 0.44)" : "rgba(18, 19, 28, 0.72)",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    paddingHorizontal: 16,
+    overflow: "hidden",
   },
   centerTitle: {
-    fontSize: 18,
+    flexShrink: 1,
+    fontSize: 14.5,
     fontFamily: "Inter_700Bold",
-    letterSpacing: -0.3,
+    letterSpacing: -0.2,
   },
   leftTitleGroup: {
     flex: 1,
@@ -318,9 +353,10 @@ const styles = StyleSheet.create({
     width: EVENTIS_TOKENS.iconBtnSize,
     height: EVENTIS_TOKENS.iconBtnSize,
     borderRadius: EVENTIS_TOKENS.iconBtnSize / 2,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
+    overflow: "hidden",
   },
   badge: {
     position: "absolute",

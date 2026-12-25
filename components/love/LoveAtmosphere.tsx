@@ -7,7 +7,7 @@ import { StyleSheet, View } from "react-native";
  * slate-indigo top sheen with a whisper of rose warmth near the crown.
  * Place as the first child inside a full-screen `position: relative` container.
  */
-export function LoveAtmosphere({
+export const LoveAtmosphere = React.memo(function LoveAtmosphere({
   variant = "default",
 }: {
   variant?: "default" | "hero" | "chat";
@@ -20,7 +20,12 @@ export function LoveAtmosphere({
         : ["rgba(38, 42, 62, 0.62)", "rgba(20, 22, 34, 0.30)", "rgba(7, 7, 11, 0)"];
 
   return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+    <View
+      pointerEvents="none"
+      renderToHardwareTextureAndroid
+      shouldRasterizeIOS
+      style={StyleSheet.absoluteFill}
+    >
       <LinearGradient
         colors={topColors}
         locations={[0, 0.42, 1]}
@@ -33,7 +38,7 @@ export function LoveAtmosphere({
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   topWash: {

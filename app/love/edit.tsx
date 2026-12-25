@@ -23,14 +23,19 @@ import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { useColors } from "@/hooks/useColors";
 import { describeError } from "@/services/organiserService";
 import { LoveProfileInputError } from "@/services/findLoveService";
-import type { LoveAgeRange } from "@/utils/findLoveAgeRange";
+import { validateLoveAgeRange, type LoveAgeRange } from "@/utils/findLoveAgeRange";
 import {
   ageOn,
   formatDateOfBirth,
   neighborhoodsFor,
+  validateLoveBio,
   validateLoveCountry,
   validateLoveGender,
   validateLoveInterestedIn,
+  validateLoveInterests,
+  validateLoveLookingFor,
+  validateLoveNeighborhood,
+  validateLoveRelationshipGoal,
   validateLoveUsername,
 } from "@/utils/findLoveProfile";
 
@@ -44,6 +49,7 @@ export default function EditLoveProfileScreen() {
   const { user } = useAuth();
   const { myProfile, status, error, reload, save, accountType, phoneConfirmation } = useMyLoveProfile();
   const [allowLeave, setAllowLeave] = useState(false);
+  const [leavingAfterSave, setLeavingAfterSave] = useState(false);
 
   const initial = useMemo<EditValues | null>(
     () =>
@@ -79,6 +85,15 @@ export default function EditLoveProfileScreen() {
     if (initial && !values) setValues(initial);
   }, [initial, values]);
 
+  const back = () => (router.canGoBack() ? router.back() : router.replace("/love" as any));
+
+  // Wait for `allowLeave` to commit before leaving so `usePreventRemove` never prompts "Discard changes?" right after saving.
+  useEffect(() => {
+    if (!leavingAfterSave || !allowLeave) return;
+    setLeavingAfterSave(false);
+    back();
+  }, [leavingAfterSave, allowLeave]);
+
   const isDirty = !!values && JSON.stringify(values) !== JSON.stringify(initial);
 
   usePreventRemove(isDirty && !saving && !allowLeave, (options) => {
@@ -100,8 +115,6 @@ export default function EditLoveProfileScreen() {
       photoUrls: serverErrors.photoUrls ?? (shown("photoUrls") ? validateLovePhotos(values.photoUrls) : undefined),
     };
   }, [values, touched, submitAttempted, serverErrors]);
-
-  const back = () => (router.canGoBack() ? router.back() : router.replace("/love" as any));
 
   if (!user || status === "error" || !myProfile || !values) {
     return (
@@ -136,16 +149,44 @@ export default function EditLoveProfileScreen() {
   const submit = async () => {
     setSubmitAttempted(true);
     setSaveError(null);
-    if (
-      validateLovePhotos(values.photoUrls) ||
-      validateLoveUsername(values.username) ||
-      validateLoveGender(values.gender) ||
-      validateLoveInterestedIn(values.interestedIn) ||
-      validateLoveCountry(values.country) ||
-      !values.gender ||
-      !values.interestedIn ||
-      !values.country
-    ) {
+    const photoErr = validateLovePhotos(values.photoUrls);
+    const usernameErr = validateLoveUsername(values.username);
+    const genderErr = validateLoveGender(values.gender);
+    const interestedErr = validateLoveInterestedIn(values.interestedIn);
+    const countryErr = validateLoveCountry(values.country);
+    const bioErr = validateLoveBio(values.bio);
+    const interestsErr = validateLoveInterests(values.interests);
+    const goalErr = validateLoveRelationshipGoal(values.relationshipGoal);
+    const lookingForErr = validateLoveLookingFor(values.lookingFor);
+    const neighborhoodErr = validateLoveNeighborhood(values.neighborhood, values.country);
+    const ageRangeErr = validateLoveAgeRange(values.ageRange);
+
+    if (bioErr || interestsErr || goalErr || lookingForErr || neighborhoodErr) {
+      setExtrasErrors({
+        ...(bioErr ? { bio: bioErr } : {}),
+        ...(interestsErr ? { interests: interestsErr } : {}),
+        ...(goalErr ? { relationshipGoal: goalErr } : {}),
+        ...(lookingForErr ? { lookingFor: lookingForErr } : {}),
+        ...(neighborhoodErr ? { neighborhood: neighborhoodErr } : {}),
+      });
+    }
+    if (ageRangeErr) setAgeRangeError(ageRangeErr);
+
+    const firstError =
+      photoErr ||
+      usernameErr ||
+      genderErr ||
+      interestedErr ||
+      countryErr ||
+      bioErr ||
+      interestsErr ||
+      goalErr ||
+      lookingForErr ||
+      neighborhoodErr ||
+      ageRangeErr;
+
+    if (firstError || !values.gender || !values.interestedIn || !values.country) {
+      setSaveError(firstError ?? "Please check the highlighted fields above.");
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       return;
     }
@@ -155,7 +196,7 @@ export default function EditLoveProfileScreen() {
     }
     setSaving(true);
     try {
-      await save({
+      const saved = await save({
         username: values.username,
         gender: values.gender,
         interestedIn: values.interestedIn,
@@ -169,17 +210,33 @@ export default function EditLoveProfileScreen() {
         neighborhood: values.neighborhood,
         ageRange: values.ageRange,
       });
+      setValues({
+        username: saved.username,
+        gender: saved.gender,
+        interestedIn: saved.interestedIn,
+        country: saved.country,
+        photoUrls: saved.photoUrls,
+        bio: saved.bio ?? "",
+        interests: saved.interests,
+        relationshipGoal: saved.relationshipGoal,
+        lookingFor: saved.lookingFor ?? "",
+        neighborhood: saved.neighborhood,
+        ageRange: saved.ageRange,
+      });
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setAllowLeave(true);
-      back();
+      setLeavingAfterSave(true);
     } catch (err) {
       if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       if (err instanceof LoveProfileInputError && (err.field === "username" || err.field === "country" || err.field === "photoUrls")) {
         setServerErrors({ [err.field]: err.message });
+        setSaveError(err.message);
       } else if (err instanceof LoveProfileInputError && ["bio", "interests", "relationshipGoal", "lookingFor", "neighborhood"].includes(err.field)) {
         setExtrasErrors({ [err.field]: err.message });
+        setSaveError(err.message);
       } else if (err instanceof LoveProfileInputError && err.field === "ageRange") {
         setAgeRangeError(err.message);
+        setSaveError(err.message);
       } else {
         setSaveError(describeError(err, "We couldn't save your changes. Please try again."));
       }
@@ -246,7 +303,7 @@ export default function EditLoveProfileScreen() {
           isPrivate={accountType === "private"}
           awaitingPayment={myProfile.membership.type === "private" && myProfile.membership.status !== "active"}
           expiresAt={myProfile.membership.expiresAt}
-          onUpgrade={() => router.push({ pathname: "/love/membership", params: { from: "upgrade" } } as any)}
+          onUpgrade={() => router.push({ pathname: "/love/membership", params: { from: "upgrade", accountType: "private" } } as any)}
         />
 
         <Section title="Your age" hint="Other members never see your age or date of birth. Contact support if it is wrong.">
@@ -258,6 +315,8 @@ export default function EditLoveProfileScreen() {
             <Ionicons name="lock-closed-outline" size={14} color={colors.mutedForeground} />
           </View>
         </Section>
+
+        {saveError ? <InlineError message={saveError} /> : null}
 
         <Pressable
           onPress={() => void submit()}

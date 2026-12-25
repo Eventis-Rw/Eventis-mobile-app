@@ -20,13 +20,11 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
-  withSequence,
   withSpring,
   withTiming,
 } from "react-native-reanimated";
 
-import { MembershipBadge } from "@/components/love/MembershipBadge";
+import { LoveVerifiedBadge } from "@/components/love/MembershipBadge";
 import type { LoveProfile } from "@/constants/loveProfiles";
 import { useColors } from "@/hooks/useColors";
 import { countryName } from "@/utils/findLoveProfile";
@@ -45,24 +43,12 @@ function formatLocation(profile: Pick<LoveProfile, "neighborhood" | "city" | "co
   return area || city || country || "FindLove member";
 }
 
-function formatPresence(profile: Pick<LoveProfile, "isOnline" | "lastActiveAt">): {
-  online: boolean;
-  label: string | null;
-} {
+function isOnlineNow(profile: Pick<LoveProfile, "isOnline" | "lastActiveAt">): boolean {
   const at = profile.lastActiveAt ? Date.parse(profile.lastActiveAt) : Number.NaN;
   if (!Number.isNaN(at)) {
-    const ageMs = Date.now() - at;
-    if (ageMs <= 5 * 60 * 1000) return { online: true, label: "Online now" };
-    if (ageMs <= 24 * 60 * 60 * 1000) {
-      const mins = Math.max(1, Math.floor(ageMs / 60000));
-      return {
-        online: false,
-        label: mins < 60 ? `Active ${mins}m ago` : `Active ${Math.floor(mins / 60)}h ago`,
-      };
-    }
-    return { online: false, label: null };
+    return Date.now() - at <= 5 * 60 * 1000;
   }
-  return profile.isOnline ? { online: true, label: "Online now" } : { online: false, label: null };
+  return Boolean(profile.isOnline);
 }
 
 export interface LoveSwipeDeckProps {
@@ -70,7 +56,10 @@ export interface LoveSwipeDeckProps {
   canUndo: boolean;
   /** Incrementing token triggered when the user taps Undo so the restored card flies smoothly back in. */
   undoToken: number;
-  onConnect: (profile: LoveProfile) => void;
+  /** Available vertical space above the tab bar so the card and action row always fit without clipping. */
+  availableHeight?: number;
+  /** Resolves false if the request was blocked/cancelled/failed so the card springs cleanly back. */
+  onConnect: (profile: LoveProfile) => Promise<boolean> | boolean | void;
   onPass: (profile: LoveProfile) => void;
   onUndo: () => void;
   onMessage: (profile: LoveProfile) => void;
@@ -82,15 +71,15 @@ export interface LoveSwipeDeckProps {
 
 /**
  * Endless O(1)-memory Gesture Swipe Deck:
- * - Mounts at most 3 cards in the tree at any time (scales effortlessly to 100,000+ users).
- * - Synchronous `useLayoutEffect` handoff eliminates 1-frame flicker on card promotion.
- * - Swiping left rotates endlessly through the deck; Undo flies the previous card smoothly back in.
- * - Subtle living Ken Burns motion on the top portrait + smooth 3D stack depth & stamps.
+ * - Mounts at most 3 cards in the tree at any time.
+ * - Fits cleanly inside the measured viewport height so controls never clip behind the floating tab bar.
+ * - Recovers smoothly if Connect is blocked/failed or if only 1 profile remains (never freezes off-screen).
  */
 export function LoveSwipeDeck({
   profiles,
   canUndo,
   undoToken,
+  availableHeight,
   onConnect,
   onPass,
   onUndo,
@@ -103,28 +92,51 @@ export function LoveSwipeDeck({
   const rose = colors.primary ?? VIVID_ROSE;
   const { width, height: screenHeight } = useWindowDimensions();
 
-  const cardWidth = Math.min(width - 32, 420);
-  const cardHeight = Math.round(
-    Math.min(Math.max(cardWidth * 1.18, 360), Math.max(380, screenHeight * 0.49))
+  const cardWidth = Math.min(width - 28, 420);
+  // Reserve 96pt for stack depth (14), gap (14), controls row (58), and subtle vertical margin (10).
+  const maxPortraitHeight = Math.round(cardWidth * 1.32);
+  const fallbackHeight = Math.round(
+    Math.min(Math.max(cardWidth * 1.14, 340), Math.max(350, screenHeight * 0.48)),
   );
+  const cardHeight =
+    availableHeight && availableHeight > 220
+      ? Math.round(Math.min(Math.max(availableHeight - 96, 260), maxPortraitHeight))
+      : fallbackHeight;
+
   const swipeThreshold = Math.min(cardWidth * 0.26, 108);
-  const flyOutX = Math.max(width * 1.38, 540);
+  const flyOutX = Math.max(width * 1.35, 520);
 
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
   const grabScale = useSharedValue(1);
   const cardOpacity = useSharedValue(1);
-  const portraitBreath = useSharedValue(0);
   const isLeaving = useSharedValue(false);
 
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const lowWaterFiredFor = useRef<string | null>(null);
   const lastUndoTokenRef = useRef(undoToken);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const topProfile = profiles[0];
   const visibleCards = profiles.slice(0, MAX_MOUNTED_CARDS);
+  const hasMultipleCards = profiles.length > 1;
 
-  // Synchronous pre-paint reset when top card changes so there is ZERO 1-frame jump or blink.
+  const snapBackToCenter = useCallback(() => {
+    isLeaving.value = false;
+    cardOpacity.value = withTiming(1, { duration: 180 });
+    grabScale.value = withSpring(1, { damping: 18, stiffness: 240 });
+    translateX.value = withSpring(0, { damping: 17, stiffness: 220, mass: 0.85 });
+    translateY.value = withSpring(0, { damping: 17, stiffness: 220, mass: 0.85 });
+  }, [isLeaving, cardOpacity, grabScale, translateX, translateY]);
+
+  // Synchronous pre-paint reset when top card changes so there is zero 1-frame flicker.
   useLayoutEffect(() => {
     const isUndoReveal = undoToken !== lastUndoTokenRef.current;
     lastUndoTokenRef.current = undoToken;
@@ -133,9 +145,8 @@ export function LoveSwipeDeck({
     grabScale.value = 1;
 
     if (isUndoReveal) {
-      // Smooth reverse fly-in from the left when bringing back the last passed card
-      translateX.value = -cardWidth * 0.95;
-      translateY.value = -12;
+      translateX.value = -cardWidth * 0.92;
+      translateY.value = -10;
       translateX.value = withSpring(0, { damping: 18, stiffness: 210, mass: 0.85 });
       translateY.value = withSpring(0, { damping: 18, stiffness: 210, mass: 0.85 });
     } else {
@@ -144,21 +155,7 @@ export function LoveSwipeDeck({
     }
   }, [topProfile?.id, undoToken, cardWidth, translateX, translateY, grabScale, cardOpacity, isLeaving]);
 
-  // Gentle living Ken Burns breathing motion on the active portrait
-  useEffect(() => {
-    if (!topProfile) return;
-    portraitBreath.value = 0;
-    portraitBreath.value = withRepeat(
-      withSequence(
-        withTiming(1, { duration: 5400, easing: Easing.inOut(Easing.sin) }),
-        withTiming(0, { duration: 5400, easing: Easing.inOut(Easing.sin) })
-      ),
-      -1,
-      false
-    );
-  }, [topProfile?.id, portraitBreath]);
-
-  // Prefetch the next 5 portraits in the background for instant zero-flicker reveal
+  // Prefetch the next 5 portraits in the background for instant zero-flicker reveal.
   useEffect(() => {
     const upcoming = profiles.slice(0, PREFETCH_AHEAD);
     for (const p of upcoming) {
@@ -169,7 +166,7 @@ export function LoveSwipeDeck({
     }
   }, [profiles]);
 
-  // Trigger silent background refresh when pool runs low
+  // Trigger silent background refresh when pool runs low.
   useEffect(() => {
     if (!onRunningLow || profiles.length === 0 || profiles.length > 5) return;
     const key = `${profiles[0]?.id}:${profiles.length}`;
@@ -188,33 +185,48 @@ export function LoveSwipeDeck({
         }
       }
       if (direction === "right") {
-        onConnect(profile);
+        Promise.resolve(onConnect(profile))
+          .then((result) => {
+            if (!mountedRef.current) return;
+            // If Connect was blocked (upgrade/verify prompt) or failed, bring the card cleanly back.
+            if (result === false) {
+              snapBackToCenter();
+            }
+          })
+          .catch(() => {
+            if (mountedRef.current) snapBackToCenter();
+          });
       } else {
         onPass(profile);
       }
     },
-    [onConnect, onPass]
+    [onConnect, onPass, snapBackToCenter],
   );
 
   const triggerProgrammaticSwipe = useCallback(
     (direction: "left" | "right") => {
       if (!topProfile || isLeaving.value) return;
+      if (direction === "left" && !hasMultipleCards) {
+        if (Platform.OS !== "web") void Haptics.selectionAsync().catch(() => {});
+        translateX.value = withSpring(0, { damping: 14, stiffness: 240, velocity: -520 });
+        return;
+      }
       isLeaving.value = true;
       const targetX = direction === "right" ? flyOutX : -flyOutX;
-      grabScale.value = withTiming(1.02, { duration: 120 });
-      translateY.value = withTiming(-24, { duration: 280, easing: Easing.out(Easing.quad) });
-      cardOpacity.value = withTiming(0.25, { duration: 280, easing: Easing.out(Easing.quad) });
+      grabScale.value = withTiming(1.015, { duration: 110 });
+      translateY.value = withTiming(-20, { duration: 250, easing: Easing.out(Easing.quad) });
+      cardOpacity.value = withTiming(0.25, { duration: 250, easing: Easing.out(Easing.quad) });
       translateX.value = withTiming(
         targetX,
-        { duration: 280, easing: Easing.bezier(0.22, 1, 0.36, 1) },
+        { duration: 250, easing: Easing.bezier(0.22, 1, 0.36, 1) },
         (finished) => {
           if (finished) {
             runOnJS(finishSwipe)(direction, topProfile);
           }
-        }
+        },
       );
     },
-    [topProfile, isLeaving, flyOutX, grabScale, translateX, translateY, cardOpacity, finishSwipe]
+    [topProfile, hasMultipleCards, isLeaving, flyOutX, grabScale, translateX, translateY, cardOpacity, finishSwipe],
   );
 
   const openTopProfile = useCallback(() => {
@@ -224,38 +236,39 @@ export function LoveSwipeDeck({
 
   const panGesture = Gesture.Pan()
     .activeOffsetX([-10, 10])
-    .failOffsetY([-18, 18])
+    .failOffsetY([-22, 22])
     .onBegin(() => {
       if (isLeaving.value) return;
-      grabScale.value = withSpring(1.015, { damping: 20, stiffness: 280 });
+      grabScale.value = withSpring(1.01, { damping: 20, stiffness: 280 });
     })
     .onUpdate((e) => {
       if (isLeaving.value) return;
       translateX.value = e.translationX;
-      translateY.value = e.translationY * 0.22;
+      translateY.value = e.translationY * 0.2;
     })
     .onEnd((e) => {
       if (isLeaving.value || !topProfile) return;
       const shouldConnect =
         e.translationX > swipeThreshold || (e.velocityX > 650 && e.translationX > 24);
       const shouldPass =
-        e.translationX < -swipeThreshold || (e.velocityX < -650 && e.translationX < -24);
+        hasMultipleCards &&
+        (e.translationX < -swipeThreshold || (e.velocityX < -650 && e.translationX < -24));
 
       if (shouldConnect || shouldPass) {
         const direction = shouldConnect ? "right" : "left";
         const targetX = shouldConnect ? flyOutX : -flyOutX;
         isLeaving.value = true;
-        cardOpacity.value = withTiming(0.2, { duration: 240, easing: Easing.out(Easing.quad) });
-        translateY.value = withTiming(e.translationY * 0.35 - 18, {
-          duration: 240,
+        cardOpacity.value = withTiming(0.2, { duration: 230, easing: Easing.out(Easing.quad) });
+        translateY.value = withTiming(e.translationY * 0.32 - 16, {
+          duration: 230,
           easing: Easing.out(Easing.quad),
         });
         translateX.value = withTiming(
           targetX,
-          { duration: 240, easing: Easing.out(Easing.cubic) },
+          { duration: 230, easing: Easing.out(Easing.cubic) },
           (finished) => {
             if (finished) runOnJS(finishSwipe)(direction, topProfile);
-          }
+          },
         );
         return;
       }
@@ -280,13 +293,12 @@ export function LoveSwipeDeck({
 
   const composedGesture = Gesture.Exclusive(panGesture, tapGesture);
 
-  // Smooth native-thread transition styles for all 3 visible layers of the stack
   const topCardStyle = useAnimatedStyle(() => {
     const rotateDeg = interpolate(
       translateX.value,
       [-240, 0, 240],
-      [-14, 0, 14],
-      Extrapolation.CLAMP
+      [-12, 0, 12],
+      Extrapolation.CLAMP,
     );
     return {
       opacity: cardOpacity.value,
@@ -304,13 +316,13 @@ export function LoveSwipeDeck({
       Math.abs(translateX.value),
       [0, swipeThreshold * 1.4],
       [0, 1],
-      Extrapolation.CLAMP
+      Extrapolation.CLAMP,
     );
     return {
-      opacity: interpolate(progress, [0, 1], [0.74, 1]),
+      opacity: interpolate(progress, [0, 1], [0.72, 1]),
       transform: [
-        { scale: interpolate(progress, [0, 1], [0.93, 1]) },
-        { translateY: interpolate(progress, [0, 1], [15, 0]) },
+        { scale: interpolate(progress, [0, 1], [0.95, 1]) },
+        { translateY: interpolate(progress, [0, 1], [10, 0]) },
       ],
     };
   });
@@ -320,71 +332,62 @@ export function LoveSwipeDeck({
       Math.abs(translateX.value),
       [0, swipeThreshold * 1.4],
       [0, 1],
-      Extrapolation.CLAMP
+      Extrapolation.CLAMP,
     );
     return {
-      opacity: interpolate(progress, [0, 1], [0.34, 0.74]),
+      opacity: interpolate(progress, [0, 1], [0.3, 0.72]),
       transform: [
-        { scale: interpolate(progress, [0, 1], [0.87, 0.93]) },
-        { translateY: interpolate(progress, [0, 1], [28, 15]) },
+        { scale: interpolate(progress, [0, 1], [0.9, 0.95]) },
+        { translateY: interpolate(progress, [0, 1], [18, 10]) },
       ],
     };
   });
 
-  const portraitBreathStyle = useAnimatedStyle(() => {
-    const scale = interpolate(portraitBreath.value, [0, 1], [1, 1.05]);
-    const driftY = interpolate(portraitBreath.value, [0, 1], [0, -6]);
-    return {
-      transform: [{ scale }, { translateY: driftY }],
-    };
-  });
-
   const connectStampStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(translateX.value, [22, swipeThreshold * 0.9], [0, 1], Extrapolation.CLAMP),
+    opacity: interpolate(translateX.value, [24, swipeThreshold * 0.9], [0, 1], Extrapolation.CLAMP),
     transform: [
       {
         scale: interpolate(
           translateX.value,
-          [22, swipeThreshold],
-          [0.82, 1.02],
-          Extrapolation.CLAMP
+          [24, swipeThreshold],
+          [0.86, 1],
+          Extrapolation.CLAMP,
         ),
       },
-      { rotate: "-10deg" },
+      { rotate: "-8deg" },
     ],
   }));
 
   const passStampStyle = useAnimatedStyle(() => ({
     opacity: interpolate(
       translateX.value,
-      [-swipeThreshold * 0.9, -22],
+      [-swipeThreshold * 0.9, -24],
       [1, 0],
-      Extrapolation.CLAMP
+      Extrapolation.CLAMP,
     ),
     transform: [
       {
         scale: interpolate(
           translateX.value,
-          [-swipeThreshold, -22],
-          [1.02, 0.82],
-          Extrapolation.CLAMP
+          [-swipeThreshold, -24],
+          [1, 0.86],
+          Extrapolation.CLAMP,
         ),
       },
-      { rotate: "10deg" },
+      { rotate: "8deg" },
     ],
   }));
 
-  // Subtle tint glow along card border while swiping right (Rose) or left (cool slate)
   const connectGlowOverlay = useAnimatedStyle(() => ({
-    opacity: interpolate(translateX.value, [20, swipeThreshold * 1.2], [0, 0.22], Extrapolation.CLAMP),
+    opacity: interpolate(translateX.value, [20, swipeThreshold * 1.2], [0, 0.18], Extrapolation.CLAMP),
   }));
 
   const passGlowOverlay = useAnimatedStyle(() => ({
     opacity: interpolate(
       translateX.value,
       [-swipeThreshold * 1.2, -20],
-      [0.24, 0],
-      Extrapolation.CLAMP
+      [0.2, 0],
+      Extrapolation.CLAMP,
     ),
   }));
 
@@ -392,8 +395,8 @@ export function LoveSwipeDeck({
 
   return (
     <View style={styles.root}>
-      {/* O(1) Stacked Card Stage (only 3 cards mounted in DOM at any scale) */}
-      <View style={[styles.stage, { width: cardWidth, height: cardHeight + 22 }]}>
+      {/* O(1) Stacked Card Stage */}
+      <View style={[styles.stage, { width: cardWidth, height: cardHeight + 14 }]}>
         {[...visibleCards].reverse().map((profile, revIdx) => {
           const stackIndex = visibleCards.length - 1 - revIdx;
           const isTop = stackIndex === 0;
@@ -406,13 +409,10 @@ export function LoveSwipeDeck({
 
           const photoUri = profile.backgroundImageUrl?.trim() || profile.imageUrl?.trim() || "";
           const failed = !!failedImages[profile.id];
-          const presence = formatPresence(profile);
+          const online = isOnlineNow(profile);
           const location = formatLocation(profile);
           const summary = profile.bio?.trim() || profile.occupation?.trim() || "";
           const chips = profile.interests.slice(0, 3);
-          const topPill = presence.online
-            ? "Online now"
-            : profile.relationshipGoal?.trim() || presence.label || null;
 
           const cardNode = (
             <Animated.View
@@ -429,16 +429,14 @@ export function LoveSwipeDeck({
               ]}
             >
               {photoUri && !failed ? (
-                <Animated.View style={[StyleSheet.absoluteFill, isTop && portraitBreathStyle]}>
-                  <Image
-                    source={{ uri: photoUri }}
-                    style={styles.cardImage}
-                    resizeMode="cover"
-                    onError={() =>
-                      setFailedImages((prev) => ({ ...prev, [profile.id]: true }))
-                    }
-                  />
-                </Animated.View>
+                <Image
+                  source={{ uri: photoUri }}
+                  style={styles.cardImage}
+                  resizeMode="cover"
+                  onError={() =>
+                    setFailedImages((prev) => ({ ...prev, [profile.id]: true }))
+                  }
+                />
               ) : (
                 <View style={[styles.cardImage, styles.fallback]}>
                   <Text style={[styles.initials, { color: rose }]}>
@@ -447,20 +445,20 @@ export function LoveSwipeDeck({
                 </View>
               )}
 
-              {/* Subtle Top Vignette & Rich Bottom Obsidian Fade */}
+              {/* Subtle Top Vignette & Rich Bottom Scrim */}
               <LinearGradient
-                colors={["rgba(7, 7, 11, 0.42)", "rgba(7, 7, 11, 0)"]}
+                colors={["rgba(7, 7, 11, 0.36)", "rgba(7, 7, 11, 0)"]}
                 style={styles.topScrim}
                 pointerEvents="none"
               />
               <LinearGradient
                 colors={[
                   "rgba(7, 7, 11, 0)",
-                  "rgba(7, 7, 11, 0.36)",
-                  "rgba(7, 7, 11, 0.86)",
+                  "rgba(7, 7, 11, 0.32)",
+                  "rgba(7, 7, 11, 0.84)",
                   "rgba(7, 7, 11, 0.96)",
                 ]}
-                locations={[0, 0.42, 0.78, 1]}
+                locations={[0, 0.44, 0.78, 1]}
                 style={styles.bottomScrim}
                 pointerEvents="none"
               />
@@ -487,50 +485,41 @@ export function LoveSwipeDeck({
                 </>
               ) : null}
 
-              {/* Top Overlay: Presence/Goal Pill + Private Badge + Options */}
+              {/* Minimal Top Row: Online indicator (only when online) + Overflow Menu */}
               <View style={styles.topRow}>
-                {topPill ? (
-                  <View style={styles.glassPill}>
+                {online ? (
+                  <View style={styles.onlinePill}>
                     {Platform.OS === "ios" ? (
                       <BlurView
-                        intensity={36}
+                        intensity={30}
                         tint="systemUltraThinMaterialDark"
                         style={StyleSheet.absoluteFill}
                       />
                     ) : null}
-                    {presence.online ? (
-                      <View style={styles.onlineDot} />
-                    ) : (
-                      <Ionicons name="heart" size={11} color={colors.accent} />
-                    )}
-                    <Text style={styles.glassPillText} numberOfLines={1}>
-                      {topPill}
-                    </Text>
+                    <View style={styles.onlineDot} />
+                    <Text style={styles.onlinePillText}>Online</Text>
                   </View>
                 ) : (
                   <View />
                 )}
 
-                <View style={styles.topRight}>
-                  <MembershipBadge type={profile.accountType} size="sm" iconOnly />
-                  {isTop ? (
-                    <Pressable
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        onOpenMenu(profile);
-                      }}
-                      hitSlop={10}
-                      accessibilityRole="button"
-                      accessibilityLabel={`More options for ${profile.username}`}
-                      style={({ pressed }) => [
-                        styles.moreBtn,
-                        { opacity: pressed ? 0.72 : 1 },
-                      ]}
-                    >
-                      <Ionicons name="ellipsis-horizontal" size={17} color="#FFFFFF" />
-                    </Pressable>
-                  ) : null}
-                </View>
+                {isTop ? (
+                  <Pressable
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      onOpenMenu(profile);
+                    }}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel={`More options for ${profile.username}`}
+                    style={({ pressed }) => [
+                      styles.moreBtn,
+                      { opacity: pressed ? 0.72 : 1 },
+                    ]}
+                  >
+                    <Ionicons name="ellipsis-horizontal" size={17} color="#FFFFFF" />
+                  </Pressable>
+                ) : null}
               </View>
 
               {/* Dynamic Swipe Stamps */}
@@ -541,42 +530,42 @@ export function LoveSwipeDeck({
                     style={[
                       styles.stampBase,
                       styles.connectStamp,
-                      { borderColor: rose },
+                      { backgroundColor: rose },
                       connectStampStyle,
                     ]}
                   >
-                    <Ionicons name="person-add" size={18} color="#FFFFFF" />
-                    <Text style={styles.connectStampText}>CONNECT</Text>
+                    <Ionicons name="person-add" size={15} color="#FFFFFF" />
+                    <Text style={styles.stampText}>CONNECT</Text>
                   </Animated.View>
 
-                  <Animated.View
-                    pointerEvents="none"
-                    style={[styles.stampBase, styles.passStamp, passStampStyle]}
-                  >
-                    <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
-                    <Text style={styles.passStampText}>NEXT</Text>
-                  </Animated.View>
+                  {hasMultipleCards ? (
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[styles.stampBase, styles.passStamp, passStampStyle]}
+                    >
+                      <Text style={styles.stampText}>NEXT</Text>
+                      <Ionicons name="arrow-forward" size={15} color="#FFFFFF" />
+                    </Animated.View>
+                  ) : null}
                 </>
               ) : null}
 
-              {/* Clean Editorial Identity anchored at the bottom of the portrait */}
+              {/* Editorial Identity Anchored at Bottom */}
               <View style={styles.bottomIdentity} pointerEvents="none">
-                <View style={styles.locationRow}>
-                  <Ionicons name="location-outline" size={13.5} color="rgba(255, 255, 255, 0.84)" />
-                  <Text style={styles.locationText} numberOfLines={1}>
-                    {location}
-                  </Text>
-                </View>
-
                 <View style={styles.nameRow}>
                   <Text style={styles.nameText} numberOfLines={1}>
                     {profile.username}
                   </Text>
                   {profile.verified ? (
-                    <View style={[styles.verifiedDot, { backgroundColor: rose }]}>
-                      <Ionicons name="checkmark" size={12} color="#FFFFFF" />
-                    </View>
+                    <LoveVerifiedBadge type={profile.accountType} size="md" />
                   ) : null}
+                </View>
+
+                <View style={styles.locationRow}>
+                  <Ionicons name="location-outline" size={13} color="rgba(255, 255, 255, 0.78)" />
+                  <Text style={styles.locationText} numberOfLines={1}>
+                    {location}
+                  </Text>
                 </View>
 
                 {summary ? (
@@ -610,7 +599,7 @@ export function LoveSwipeDeck({
         })}
       </View>
 
-      {/* Clean Floating Controls underneath the Stack: Undo · Next · Connect (person-add) · Message */}
+      {/* Balanced 4-Button Tactile Control Bar */}
       <View style={styles.controlsRow}>
         <Pressable
           onPress={() => {
@@ -625,29 +614,29 @@ export function LoveSwipeDeck({
           style={({ pressed }) => [
             styles.smallCircleBtn,
             {
-              opacity: !canUndo ? 0.30 : pressed ? 0.75 : 1,
+              opacity: !canUndo ? 0.28 : pressed ? 0.72 : 1,
               transform: [{ scale: pressed && canUndo ? 0.92 : 1 }],
             },
           ]}
         >
-          <Ionicons name="arrow-undo" size={19} color="rgba(255, 255, 255, 0.86)" />
+          <Ionicons name="arrow-undo" size={18} color="rgba(255, 255, 255, 0.86)" />
         </Pressable>
 
         <Pressable
           onPress={() => triggerProgrammaticSwipe("left")}
+          disabled={!hasMultipleCards}
           hitSlop={6}
           accessibilityRole="button"
           accessibilityLabel={`Next profile after ${topProfile.username}`}
           style={({ pressed }) => [
             styles.mediumCircleBtn,
-            styles.passCircleBtn,
             {
-              opacity: pressed ? 0.78 : 1,
-              transform: [{ scale: pressed ? 0.92 : 1 }],
+              opacity: !hasMultipleCards ? 0.34 : pressed ? 0.78 : 1,
+              transform: [{ scale: pressed && hasMultipleCards ? 0.92 : 1 }],
             },
           ]}
         >
-          <Ionicons name="close" size={26} color="#FFFFFF" />
+          <Ionicons name="close" size={24} color="#FFFFFF" />
         </Pressable>
 
         <Pressable
@@ -665,7 +654,7 @@ export function LoveSwipeDeck({
             },
           ]}
         >
-          <Ionicons name="person-add" size={26} color="#FFFFFF" />
+          <Ionicons name="person-add" size={24} color="#FFFFFF" />
         </Pressable>
 
         <Pressable
@@ -677,12 +666,12 @@ export function LoveSwipeDeck({
             styles.smallCircleBtn,
             styles.messageCircleBtn,
             {
-              opacity: pressed ? 0.78 : 1,
+              opacity: pressed ? 0.76 : 1,
               transform: [{ scale: pressed ? 0.92 : 1 }],
             },
           ]}
         >
-          <Ionicons name="chatbubble-ellipses-outline" size={20} color={rose} />
+          <Ionicons name="chatbubble-ellipses-outline" size={19} color="#FFFFFF" />
         </Pressable>
       </View>
     </View>
@@ -693,7 +682,6 @@ const styles = StyleSheet.create({
   root: {
     width: "100%",
     alignItems: "center",
-    paddingTop: 4,
     gap: 14,
   },
   stage: {
@@ -704,16 +692,16 @@ const styles = StyleSheet.create({
   card: {
     position: "absolute",
     top: 0,
-    borderRadius: 28,
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.13)",
+    borderRadius: 24,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.12)",
     overflow: "hidden",
     backgroundColor: "#12131B",
     shadowColor: "#000000",
-    shadowOpacity: 0.48,
-    shadowRadius: 22,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 10,
+    shadowOpacity: 0.38,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 7,
   },
   cardImage: {
     width: "100%",
@@ -725,7 +713,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   initials: {
-    fontSize: 58,
+    fontSize: 54,
     fontFamily: "Inter_700Bold",
   },
   topScrim: {
@@ -733,14 +721,14 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    height: 92,
+    height: 82,
   },
   bottomScrim: {
     position: "absolute",
     left: 0,
     right: 0,
     bottom: 0,
-    height: "58%",
+    height: "56%",
   },
   topRow: {
     position: "absolute",
@@ -752,83 +740,82 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 8,
   },
-  glassPill: {
+  onlinePill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "rgba(14, 15, 23, 0.56)",
+    backgroundColor: "rgba(14, 15, 23, 0.54)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.24)",
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    borderColor: "rgba(255, 255, 255, 0.18)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 999,
     overflow: "hidden",
-    maxWidth: "70%",
   },
   onlineDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 3.25,
     backgroundColor: "#22C55E",
   },
-  glassPillText: {
+  onlinePillText: {
     color: "#FFFFFF",
     fontSize: 11.5,
     fontFamily: "Inter_600SemiBold",
-  },
-  topRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
   },
   moreBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: "rgba(14, 15, 23, 0.56)",
+    backgroundColor: "rgba(14, 15, 23, 0.52)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.24)",
+    borderColor: "rgba(255, 255, 255, 0.18)",
     alignItems: "center",
     justifyContent: "center",
   },
   stampBase: {
     position: "absolute",
-    top: 72,
+    top: 64,
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 14,
-    borderWidth: 2,
+    gap: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 999,
   },
   connectStamp: {
-    left: 20,
-    backgroundColor: "rgba(255, 31, 107, 0.90)",
-  },
-  connectStampText: {
-    color: "#FFFFFF",
-    fontSize: 15,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: 1.4,
+    left: 18,
   },
   passStamp: {
-    right: 20,
-    borderColor: "rgba(255, 255, 255, 0.62)",
-    backgroundColor: "rgba(15, 16, 24, 0.84)",
+    right: 18,
+    backgroundColor: "rgba(14, 15, 23, 0.86)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.34)",
   },
-  passStampText: {
+  stampText: {
     color: "#FFFFFF",
-    fontSize: 15,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: 1.4,
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 1.0,
   },
   bottomIdentity: {
     position: "absolute",
     left: 18,
     right: 18,
     bottom: 18,
-    gap: 6,
+    gap: 5,
+  },
+  nameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  nameText: {
+    flexShrink: 1,
+    color: "#FFFFFF",
+    fontSize: 26,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.5,
   },
   locationRow: {
     flexDirection: "row",
@@ -837,98 +824,75 @@ const styles = StyleSheet.create({
   },
   locationText: {
     flexShrink: 1,
-    color: "rgba(255, 255, 255, 0.86)",
+    color: "rgba(255, 255, 255, 0.80)",
     fontSize: 13,
     fontFamily: "Inter_500Medium",
   },
-  nameRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  nameText: {
-    flexShrink: 1,
-    color: "#FFFFFF",
-    fontSize: 27,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: -0.6,
-  },
-  verifiedDot: {
-    width: 21,
-    height: 21,
-    borderRadius: 10.5,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   summaryText: {
-    color: "rgba(255, 255, 255, 0.80)",
+    color: "rgba(255, 255, 255, 0.78)",
     fontSize: 13.5,
     lineHeight: 19,
     fontFamily: "Inter_400Regular",
+    marginTop: 1,
   },
   chipRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 6,
-    marginTop: 2,
+    marginTop: 4,
   },
   chip: {
-    paddingHorizontal: 11,
-    paddingVertical: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4.5,
     borderRadius: 999,
-    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    backgroundColor: "rgba(255, 255, 255, 0.13)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.22)",
+    borderColor: "rgba(255, 255, 255, 0.20)",
   },
   chipText: {
     color: "#FFFFFF",
     fontSize: 11.5,
-    fontFamily: "Inter_600SemiBold",
+    fontFamily: "Inter_500Medium",
   },
   controlsRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 16,
-    paddingTop: 2,
   },
   smallCircleBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: "rgba(255, 255, 255, 0.06)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.12)",
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
   mediumCircleBtn: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    borderWidth: 1,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: "rgba(255, 255, 255, 0.09)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.18)",
     alignItems: "center",
     justifyContent: "center",
-  },
-  passCircleBtn: {
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
-    borderColor: "rgba(255, 255, 255, 0.16)",
   },
   heroConnectBtn: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    borderWidth: 1,
-    borderColor: "rgba(255, 145, 185, 0.45)",
+    width: 58,
+    height: 58,
+    borderRadius: 29,
     alignItems: "center",
     justifyContent: "center",
-    shadowOpacity: 0.48,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 10,
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5,
   },
   messageCircleBtn: {
-    backgroundColor: "rgba(255, 31, 107, 0.14)",
-    borderColor: "rgba(255, 31, 107, 0.36)",
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    borderColor: "rgba(255, 255, 255, 0.14)",
   },
 });

@@ -38,69 +38,45 @@ export function OrganiserPortalHeader({
   };
 
   return (
-    <View
-      style={[
-        styles.header,
-        {
-          paddingTop: insets.top + 8,
-          backgroundColor: isIOS
-            ? "transparent"
-            : "rgba(8, 8, 10, 0.90)",
-          borderBottomColor: palette.dark
-            ? "rgba(255, 255, 255, 0.09)"
-            : "rgba(10, 16, 34, 0.07)",
-          ...(isWeb
-            ? ({ backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)" } as any)
-            : {}),
-        },
-      ]}
-    >
-      {isIOS ? (
-        <BlurView
-          intensity={85}
-          tint={palette.dark ? "dark" : "light"}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
-      ) : null}
-
+    <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
       <View style={styles.workspaceRow}>
-        <Pressable
-          disabled={loading && !mine}
-          accessibilityRole="button"
-          accessibilityLabel={
-            mine
-              ? `View your stories, ${mine.hasUnwatched ? "unwatched" : "watched"}`
-              : "Add to your story"
-          }
-          onPress={() =>
-            mine ? openStories(mine.id, true) : router.push("/business/create-story")
-          }
-          style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}
-        >
-          <StoryAvatar
-            name={orgName}
-            uri={logoUrl || mine?.organizerAvatar || user?.avatarUrl}
-            size={40}
-            surfaceColor={palette.canvas}
-            ring={mine ? (mine.hasUnwatched ? "new" : "watched") : undefined}
-            add={!mine && !loading}
-          />
-        </Pressable>
-
-        <View style={styles.identity}>
-          <Text
-            style={[styles.title, { color: palette.text }]}
-            accessibilityRole="header"
-            numberOfLines={1}
+        <View style={styles.workspacePill}>
+          {!isWeb ? (
+            <BlurView intensity={64} tint="dark" style={StyleSheet.absoluteFill} pointerEvents="none" />
+          ) : null}
+          <Pressable
+            disabled={loading && !mine}
+            accessibilityRole="button"
+            accessibilityLabel={
+              mine
+                ? `View your stories, ${mine.hasUnwatched ? "unwatched" : "watched"}`
+                : "Add to your story"
+            }
+            onPress={() =>
+              mine ? openStories(mine.id, true) : router.push("/business/create-story")
+            }
+            style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}
           >
-            {title}
-          </Text>
-          <View style={styles.orgRow}>
-            <View style={[styles.activeDot, { backgroundColor: palette.positive }]} />
-            <Text style={[styles.orgName, { color: palette.muted }]} numberOfLines={1}>
-              {orgName}
+            <StoryAvatar
+              name={orgName}
+              uri={logoUrl || mine?.organizerAvatar || user?.avatarUrl}
+              size={34}
+              surfaceColor={palette.canvas}
+              ring={mine ? (mine.hasUnwatched ? "new" : "watched") : undefined}
+              add={!mine && !loading}
+            />
+          </Pressable>
+
+          <View style={styles.identity}>
+            <Text style={styles.title} accessibilityRole="header" numberOfLines={1}>
+              {title}
             </Text>
+            <View style={styles.orgRow}>
+              <View style={[styles.activeDot, { backgroundColor: palette.positive }]} />
+              <Text style={styles.orgName} numberOfLines={1}>
+                {orgName}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -109,12 +85,6 @@ export function OrganiserPortalHeader({
           style={({ pressed }) => [
             styles.exitPill,
             {
-              backgroundColor: palette.dark
-                ? "rgba(255, 255, 255, 0.08)"
-                : "rgba(10, 16, 34, 0.05)",
-              borderColor: palette.dark
-                ? "rgba(255, 255, 255, 0.12)"
-                : "rgba(10, 16, 34, 0.09)",
               opacity: pressed ? 0.78 : 1,
               transform: [{ scale: pressed ? 0.96 : 1 }],
             },
@@ -122,8 +92,11 @@ export function OrganiserPortalHeader({
           accessibilityRole="button"
           accessibilityLabel="Return to Home"
         >
+          {!isWeb ? (
+            <BlurView intensity={60} tint="dark" style={StyleSheet.absoluteFill} pointerEvents="none" />
+          ) : null}
           <Ionicons name="home-outline" size={15} color={palette.blue} />
-          <Text style={[styles.exitText, { color: palette.text }]}>Home</Text>
+          <Text style={styles.exitText}>Home</Text>
         </Pressable>
       </View>
 
@@ -134,27 +107,42 @@ export function OrganiserPortalHeader({
 
 const styles = StyleSheet.create({
   header: {
-    paddingHorizontal: 18,
-    paddingBottom: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 12,
-    overflow: "hidden",
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    gap: 10,
   },
   workspaceRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 11,
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  workspacePill: {
+    flex: 1,
+    minWidth: 0,
+    height: 46,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.20)",
+    backgroundColor: Platform.OS === "ios" ? "rgba(18, 19, 28, 0.44)" : "rgba(18, 19, 28, 0.72)",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingLeft: 6,
+    paddingRight: 14,
+    overflow: "hidden",
   },
   identity: {
     flex: 1,
     minWidth: 0,
-    gap: 2,
+    gap: 1,
   },
   title: {
-    fontSize: 20,
-    lineHeight: 24,
+    color: "#FFFFFF",
+    fontSize: 14,
+    lineHeight: 17,
     fontFamily: "Inter_700Bold",
-    letterSpacing: -0.4,
+    letterSpacing: -0.2,
   },
   orgRow: {
     flexDirection: "row",
@@ -168,21 +156,26 @@ const styles = StyleSheet.create({
   },
   orgName: {
     flex: 1,
-    fontSize: 12,
-    lineHeight: 16,
+    color: "rgba(255, 255, 255, 0.62)",
+    fontSize: 11,
+    lineHeight: 14,
     fontFamily: "Inter_500Medium",
   },
   exitPill: {
-    height: 36,
+    height: 40,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 13,
+    borderColor: "rgba(255, 255, 255, 0.20)",
+    backgroundColor: Platform.OS === "ios" ? "rgba(18, 19, 28, 0.44)" : "rgba(18, 19, 28, 0.72)",
+    paddingHorizontal: 14,
+    overflow: "hidden",
   },
   exitText: {
+    color: "#FFFFFF",
     fontSize: 12.5,
     fontFamily: "Inter_600SemiBold",
   },

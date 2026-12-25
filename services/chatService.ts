@@ -152,6 +152,16 @@ export interface ChatPoll {
   totalVotes: number;
 }
 
+export interface ChatMessageReceipt {
+  participantId: string;
+  userId?: string | null;
+  name?: string | null;
+  avatarUrl?: string | null;
+  status: "SENT" | "DELIVERED" | "READ";
+  deliveredAt?: string | null;
+  readAt?: string | null;
+}
+
 export interface ChatMessage {
   reactions?: MessageReaction[];
   deleted?: boolean;
@@ -159,6 +169,9 @@ export interface ChatMessage {
   conversationId: string;
   text: string;
   sentAt: string;
+  deliveredAt?: string | null;
+  readAt?: string | null;
+  receipts?: ChatMessageReceipt[];
   direction: "incoming" | "outgoing";
   status: "pending" | "sent" | "delivered" | "read";
   senderId?: string;
@@ -197,6 +210,13 @@ export interface ChatMessage {
     expiresAt?: number;
   };
   groupEvent?: GroupEventInfo;
+  privateReply?: {
+    groupName: string;
+    senderName: string;
+    quotedText: string;
+    groupId?: string;
+    messageId?: string;
+  };
 }
 
 export interface SendMessageOptions {
@@ -216,6 +236,13 @@ export interface SendMessageOptions {
   callInfo?: ChatMessage["callInfo"];
   storyReply?: ChatMessage["storyReply"];
   groupEvent?: GroupEventInfo;
+  privateReply?: {
+    groupName: string;
+    senderName: string;
+    quotedText: string;
+    groupId?: string;
+    messageId?: string;
+  };
 }
 
 export function chatMessagePreview(
@@ -353,6 +380,7 @@ export interface ChatUserSearchPage {
 
 export interface ChatService {
   load(reuseDirectory?: boolean): Promise<ChatSnapshot>;
+  getCachedContact?(contactId: string): ChatContact | undefined;
   getMessages(conversationId: string, deferAttachments?: boolean): Promise<ChatMessage[]>;
   loadAttachment?(messageId: string): Promise<Partial<ChatMessage>>;
   startConversation(contactId: string): Promise<ChatConversation>;

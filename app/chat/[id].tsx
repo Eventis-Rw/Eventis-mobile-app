@@ -44,13 +44,11 @@ import {
   KeyboardAvoidingView,
   useKeyboardState,
 } from "@/components/KeyboardCompat";
-import ReanimatedSwipeable, {
-  type SwipeableMethods,
-} from "react-native-gesture-handler/ReanimatedSwipeable";
-import Animated, {
-  useAnimatedStyle,
-  type SharedValue,
-} from "react-native-reanimated";
+import {
+  MessageInfoModal,
+  type MessageInfoPayload,
+} from "@/components/MessageInfoModal";
+import { SwipeToReplyRow } from "@/components/SwipeToReplyRow";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
 import { BlurredSheetBackdrop } from "@/components/BlurredSheet";
@@ -123,7 +121,13 @@ import { useChat } from "@/context/ChatContext";
 import { useCall } from "@/context/CallContext";
 import { useStoriesOptional } from "@/context/StoriesContext";
 import { useChatColors } from "@/hooks/useChatColors";
-import { formatGroupEventText } from "@/utils/chatRichMessages";
+import {
+  encodePrivateReplyContent,
+  formatCallDurationLabel,
+  formatGroupEventText,
+  parseRichMessageContent,
+  type RichPrivateReply,
+} from "@/utils/chatRichMessages";
 import {
   findRecentGroupCallInvite,
   formatGroupCallDuration,
@@ -151,7 +155,6 @@ import {
   formatShortMonthDay,
   groupSenderColor,
 } from "@/utils/chatDates";
-import { formatCallDurationLabel } from "@/utils/chatRichMessages";
 
 function dayLabel(value: string) {
   return formatChatDayLabel(value);
@@ -202,32 +205,6 @@ function nameInitials(name?: string | null): string {
   return parts[0]?.charAt(0).toUpperCase() || "?";
 }
 
-const SwipeReplyAction = React.memo(function SwipeReplyAction({
-  progress,
-  accent,
-  grouped,
-}: {
-  progress: SharedValue<number>;
-  accent: string;
-  grouped: boolean;
-}) {
-  const animStyle = useAnimatedStyle(() => {
-    const p = Math.min(1, Math.max(0, progress.value));
-    return {
-      opacity: p < 0.08 ? 0 : p,
-      transform: [{ scale: 0.5 + 0.5 * p }],
-    };
-  });
-
-  return (
-    <View style={[styles.swipeReply, { paddingTop: grouped ? 2 : 9 }]}>
-      <Animated.View style={[styles.swipeReplyBadge, animStyle]}>
-        <MaterialCommunityIcons name="reply" size={18} color={accent} />
-      </Animated.View>
-    </View>
-  );
-});
-
 const MessageBubble = React.memo(function MessageBubble({
   message: summary,
   previous,
@@ -239,6 +216,8 @@ const MessageBubble = React.memo(function MessageBubble({
   loadAttachment,
   highlighted,
   onReply,
+  onInfo,
+  onOpenGroupQuote,
   replyEnabled,
   contactName,
   onCallBack,
@@ -280,6 +259,8 @@ const MessageBubble = React.memo(function MessageBubble({
   loadAttachment: (id: string) => Promise<Partial<ChatMessage>>;
   highlighted: boolean;
   onReply: (message: ChatMessage) => void;
+  onInfo?: (message: ChatMessage) => void;
+  onOpenGroupQuote?: (groupId: string, messageId?: string) => void;
   replyEnabled: boolean;
   contactName: string;
   onCallBack?: (type: "VOICE" | "VIDEO") => void;
@@ -368,20 +349,37 @@ const MessageBubble = React.memo(function MessageBubble({
       summary.attachmentDeferred,
     ],
   );
-  const displayMessageText = useMemo(() => {
-    const base = sharedEventId ? stripSharedEventBoilerplate(message.text) : message.text;
-    return stripViewOnceTag(stripChatListTags(base));
-  }, [message.text, sharedEventId]);
-  const groupCallInvite = useMemo(() => parseGroupCallInvite(message.text), [message.text]);
-  const groupCallEndedEvent = useMemo(
-    () => parseGroupCallEnded(message.text),
+  const parsedRich = useMemo(
+    () => parseRichMessageContent(message.text),
     [message.text],
   );
-  const showActions = () => {
+  const resolvedPrivateReply = message.privateReply ?? parsedRich.privateReply;
+  const displayMessageText = useMemo(() => {
+    const cleanText = parsedRich.privateReply ? parsedRich.text : message.text;
+    const base = sharedEventId ? stripSharedEventBoilerplate(cleanText) : cleanText;
+    return stripViewOnceTag(stripChatListTags(base));
+  }, [message.text, parsedRich.privateReply, parsedRich.text, sharedEventId]);
+  const groupCallInvite = useMemo(
+    () => (isGroupChat ? parseGroupCallInvite(message.text) : null),
+    [isGroupChat, message.text],
+  );
+  const groupCallEndedEvent = useMemo(
+    () => (isGroupChat ? parseGroupCallEnded(message.text) : null),
+    [isGroupChat, message.text],
+  );
+  const showActions = useCallback(() => {
     hapticLight();
     onActions(message);
-  };
-  const swipe = useRef<SwipeableMethods>(null);
+  }, [message, onActions]);
+  const handleSwipeReply = useCallback(() => {
+    hapticLight();
+    onReply(message);
+  }, [message, onReply]);
+  const handleSwipeInfo = useCallback(() => {
+    if (!onInfo) return;
+    hapticLight();
+    onInfo(message);
+  }, [message, onInfo]);
   const own = message.direction === "outgoing";
   const sameDay =
     previous && dayLabel(previous.sentAt) === dayLabel(message.sentAt);
@@ -701,28 +699,12 @@ const MessageBubble = React.memo(function MessageBubble({
           </View>
         </View>
       ) : null}
-      <ReanimatedSwipeable
-        ref={swipe}
+      <SwipeToReplyRow
         enabled={replyEnabled && !message.deleted}
-        friction={2.2}
-        dragOffsetFromLeft={28}
-        dragOffsetFromRight={-999}
-        leftThreshold={56}
-        overshootLeft={false}
-        overshootRight={false}
-        renderLeftActions={(progress) => (
-          <SwipeReplyAction
-            progress={progress}
-            accent={chatTheme.accent}
-            grouped={Boolean(grouped)}
-          />
-        )}
-        onSwipeableOpen={(direction) => {
-          swipe.current?.close();
-          if (direction !== "left") return;
-          hapticLight();
-          onReply(message);
-        }}
+        accentColor={chatTheme.accent}
+        onReply={handleSwipeReply}
+        infoEnabled={own && !message.deleted && message.status !== "pending" && Boolean(onInfo)}
+        onInfo={handleSwipeInfo}
       >
         <View
           style={[
@@ -1119,6 +1101,52 @@ const MessageBubble = React.memo(function MessageBubble({
                 </Pressable>
               );
             })() : null}
+            {resolvedPrivateReply ? (
+              <Pressable
+                disabled={!resolvedPrivateReply.groupId || !onOpenGroupQuote}
+                onPress={() => {
+                  if (resolvedPrivateReply.groupId && onOpenGroupQuote) {
+                    onOpenGroupQuote(
+                      resolvedPrivateReply.groupId,
+                      resolvedPrivateReply.messageId,
+                    );
+                  }
+                }}
+                accessibilityRole={resolvedPrivateReply.groupId ? "button" : undefined}
+                accessibilityLabel={`Private reply from ${resolvedPrivateReply.groupName}`}
+                style={({ pressed }) => [
+                  styles.quote,
+                  pressed && resolvedPrivateReply.groupId ? { opacity: 0.78 } : null,
+                ]}
+              >
+                <View style={styles.quoteAuthorRow}>
+                  <Ionicons
+                    name="people-outline"
+                    size={12}
+                    color={own ? chatTheme.accent : colors.primary}
+                    style={{ marginRight: 4 }}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.quoteAuthor,
+                      { color: own ? chatTheme.accent : colors.primary, flexShrink: 1 },
+                    ]}
+                  >
+                    {resolvedPrivateReply.senderName} · {resolvedPrivateReply.groupName}
+                  </Text>
+                </View>
+                <Text
+                  numberOfLines={3}
+                  style={[
+                    styles.quoteText,
+                    { color: "rgba(248, 250, 252, 0.86)" },
+                  ]}
+                >
+                  {stripChatListTags(resolvedPrivateReply.quotedText) || "Message"}
+                </Text>
+              </Pressable>
+            ) : null}
             {message.replyTo ? (
               <View style={styles.quote}>
                 <View style={styles.quoteAuthorRow}>
@@ -1355,18 +1383,34 @@ const MessageBubble = React.memo(function MessageBubble({
             </Pressable>
           ) : null}
         </View>
-      </ReanimatedSwipeable>
+      </SwipeToReplyRow>
     </View>
   );
 });
 
 export default function ConversationScreen() {
-  const { id, messageId, openSearch, openAddMembers, openCreateList } = useLocalSearchParams<{
+  const {
+    id,
+    messageId,
+    openSearch,
+    openAddMembers,
+    openCreateList,
+    privateReplyGroup,
+    privateReplySender,
+    privateReplyText,
+    privateReplyGroupId,
+    privateReplyMessageId,
+  } = useLocalSearchParams<{
     id: string;
     messageId?: string;
     openSearch?: string;
     openAddMembers?: string;
     openCreateList?: string;
+    privateReplyGroup?: string;
+    privateReplySender?: string;
+    privateReplyText?: string;
+    privateReplyGroupId?: string;
+    privateReplyMessageId?: string;
   }>();
   const router = useRouter();
   const colors = useChatColors();
@@ -1405,29 +1449,30 @@ export default function ConversationScreen() {
   const [bottomDockHeight, setBottomDockHeight] = useState(() => bottomInset + 56);
   const sendPressInAtRef = useRef(0);
   const yourUserId = chat.isDemoMode ? DEMO_SELF_ID : user?.id;
+  const { getContact: chatGetContact, votePoll: chatVotePoll, retractPollVote: chatRetractPollVote } = chat;
   const resolveVoterName = useCallback(
-    (userId: string) => chat.getContact(userId)?.name ?? "Someone",
-    [chat],
+    (userId: string) => chatGetContact(userId)?.name ?? "Someone",
+    [chatGetContact],
   );
   const votePollOption = useCallback(
     (messageId: string, pollOptionId: string) => {
-      void chat.votePoll(id, messageId, pollOptionId).catch((error) => {
+      void chatVotePoll(id, messageId, pollOptionId).catch((error) => {
         setNotice(
           error instanceof Error ? error.message : "Could not vote on this poll.",
         );
       });
     },
-    [chat, id],
+    [chatVotePoll, id],
   );
   const retractPollVote = useCallback(
     (messageId: string) => {
-      void chat.retractPollVote(id, messageId).catch((error) => {
+      void chatRetractPollVote(id, messageId).catch((error) => {
         setNotice(
           error instanceof Error ? error.message : "Could not update your vote.",
         );
       });
     },
-    [chat, id],
+    [chatRetractPollVote, id],
   );
   const callActions = useCall();
   const audioRecorder = useAudioRecorder({
@@ -1688,7 +1733,30 @@ export default function ConversationScreen() {
   const recordingSessionActive = useRef(false);
   const [draftReady, setDraftReady] = useState(false);
   const [reply, setReply] = useState<ChatMessage | null>(null);
+  const [privateReply, setPrivateReply] = useState<RichPrivateReply | null>(null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
+
+  useEffect(() => {
+    if (!privateReplyText || !privateReplyGroup) return;
+    setPrivateReply({
+      groupName: privateReplyGroup,
+      senderName: privateReplySender || "Member",
+      quotedText: privateReplyText,
+      groupId: privateReplyGroupId || undefined,
+      messageId: privateReplyMessageId || undefined,
+    });
+    setReply(null);
+    setEditing(null);
+    const timer = setTimeout(() => input.current?.focus(), 140);
+    return () => clearTimeout(timer);
+  }, [
+    id,
+    privateReplyGroup,
+    privateReplyGroupId,
+    privateReplyMessageId,
+    privateReplySender,
+    privateReplyText,
+  ]);
   const [media, setMedia] = useState<ComposerMedia | null>(null);
   const [pendingMediaItems, setPendingMediaItems] = useState<PreviewMediaItem[]>([]);
   const [sendingPreviewMedia, setSendingPreviewMedia] = useState(false);
@@ -1729,6 +1797,7 @@ export default function ConversationScreen() {
   const [openingDocId, setOpeningDocId] = useState<string | null>(null);
   const [docViewer, setDocViewer] = useState<ViewingChatDocument | null>(null);
   const [selected, setSelected] = useState<ChatMessage | null>(null);
+  const [infoMessage, setInfoMessage] = useState<ChatMessage | null>(null);
   const [reactionPickerExpanded, setReactionPickerExpanded] = useState(false);
   const [deleteStepActive, setDeleteStepActive] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -2263,11 +2332,17 @@ export default function ConversationScreen() {
       return;
     hapticLight();
     const text = composer.trim();
+    const outgoingPrivateReply = privateReply;
+    const outboundText =
+      !editing && outgoingPrivateReply
+        ? encodePrivateReplyContent(text, outgoingPrivateReply)
+        : text;
     if (id) setChatActivity(id, null);
     setBusy(true);
     setError(null);
     setComposer("");
     setReply(null);
+    setPrivateReply(null);
     setEditing(null);
     setMedia(null);
     setEmojiOpen(false);
@@ -2275,7 +2350,7 @@ export default function ConversationScreen() {
     try {
       if (editing) await chat.editMessage(id, editing.id, text);
       else
-        await chat.sendMessage(id, text, {
+        await chat.sendMessage(id, outboundText, {
           imageUri: media?.kind === "image" ? media.uri : undefined,
           videoUri: media?.kind === "video" ? media.uri : undefined,
           videoDurationMs:
@@ -2293,12 +2368,14 @@ export default function ConversationScreen() {
                 direction: reply.direction,
               }
             : undefined,
+          privateReply: outgoingPrivateReply ?? undefined,
         });
     } catch (cause) {
       setComposer(current => current || composer);
       setMedia(current => current ?? media);
       setEditing(editing);
       setReply(reply);
+      setPrivateReply(outgoingPrivateReply);
       setError(
         cause instanceof Error
           ? cause.message
@@ -2953,10 +3030,46 @@ export default function ConversationScreen() {
             setAttachOpen(false);
             setQuickReplyOpen(false);
             setReply(selected);
+            setPrivateReply(null);
             setEditing(null);
             setTimeout(() => input.current?.focus(), 60);
           },
         },
+        ...(isGroupChat &&
+        selected.direction === "incoming" &&
+        selected.senderId &&
+        !selected.deleted &&
+        selected.status !== "pending"
+          ? [
+              {
+                label: "Reply privately",
+                icon: "chatbubble-ellipses-outline" as const,
+                onPress: () => {
+                  const targetUserId = selected.senderId!;
+                  const senderDisplay =
+                    selected.senderName ||
+                    chat.getContact(targetUserId)?.name ||
+                    "Member";
+                  const quotedPreview = chatMessagePreview(selected);
+                  const groupTitle = contactDisplayName || "Group";
+                  void run(async () => {
+                    const dm = await chat.startConversation(targetUserId);
+                    router.push({
+                      pathname: "/chat/[id]",
+                      params: {
+                        id: dm.id,
+                        privateReplyGroup: groupTitle,
+                        privateReplySender: senderDisplay,
+                        privateReplyText: quotedPreview,
+                        privateReplyGroupId: id,
+                        privateReplyMessageId: selected.id,
+                      },
+                    });
+                  });
+                },
+              },
+            ]
+          : []),
         ...(selectedCopyableText
           ? [
               {
@@ -2991,6 +3104,17 @@ export default function ConversationScreen() {
                 icon: "share-outline" as const,
                 onPress: () =>
                   void run(() => Share.share({ message: selectedCopyableText })),
+              },
+            ]
+          : []),
+        ...(selected.direction === "outgoing" &&
+        !selected.deleted &&
+        selected.status !== "pending"
+          ? [
+              {
+                label: "Message info",
+                icon: "information-circle-outline" as const,
+                onPress: () => setInfoMessage(selected),
               },
             ]
           : []),
@@ -3091,6 +3215,13 @@ export default function ConversationScreen() {
     if (message.status !== "pending") setSelected(message);
   }, []);
 
+  const handleBubbleInfo = useCallback((message: ChatMessage) => {
+    if (isScrollingListRef.current) return;
+    if (message.direction === "outgoing" && !message.deleted && message.status !== "pending") {
+      setInfoMessage(message);
+    }
+  }, []);
+
   const handleBubbleOpenDocument = useCallback(
     (msg: ChatMessage) => {
       void openDocument(msg);
@@ -3103,6 +3234,19 @@ export default function ConversationScreen() {
       void handleOpenViewOnce(msg);
     },
     [handleOpenViewOnce],
+  );
+
+  const handleOpenGroupQuote = useCallback(
+    (groupId: string, quotedMessageId?: string) => {
+      router.push({
+        pathname: "/chat/[id]",
+        params: {
+          id: groupId,
+          ...(quotedMessageId ? { messageId: quotedMessageId } : {}),
+        },
+      });
+    },
+    [router],
   );
 
   const keyExtractorMessage = useCallback((message: ChatMessage) => message.id, []);
@@ -3135,9 +3279,11 @@ export default function ConversationScreen() {
     [showFloatingDateBriefly],
   );
 
+  const storyCheckNow = useMemo(() => Date.now(), [activeStoryIds]);
+
   const renderMessageItem = useCallback(
     ({ item, index }: { item: ChatMessage; index: number }) => {
-      const invite = parseGroupCallInvite(item.text);
+      const invite = isGroupChat ? parseGroupCallInvite(item.text) : null;
       const endedInfo = invite ? endedGroupCallRooms.get(invite.roomName) : undefined;
       const inThisCall = Boolean(
         invite && callActions.call?.roomName === invite.roomName,
@@ -3160,6 +3306,8 @@ export default function ConversationScreen() {
         highlighted={item.id === highlightedId}
         replyEnabled={!contact?.blocked && item.status !== "pending"}
         onReply={handleBubbleReply}
+        onInfo={handleBubbleInfo}
+        onOpenGroupQuote={handleOpenGroupQuote}
         onActions={handleBubbleActions}
         onImage={setImagePreview}
         loadAttachment={chat.loadAttachment}
@@ -3192,7 +3340,7 @@ export default function ConversationScreen() {
             !(
               typeof item.storyReply.expiresAt === "number" &&
               Number.isFinite(item.storyReply.expiresAt) &&
-              item.storyReply.expiresAt <= Date.now()
+              item.storyReply.expiresAt <= storyCheckNow
             ),
         )}
         storiesLoading={Boolean(item.storyReply && stories?.loading)}
@@ -3214,10 +3362,12 @@ export default function ConversationScreen() {
       conversation?.myRole,
       endedGroupCallRooms,
       handleBubbleActions,
+      handleBubbleInfo,
       handleBubbleOpenDocument,
       handleBubbleOpenViewOnce,
       handleBubbleReply,
       handleInlineSaveListEntry,
+      handleOpenGroupQuote,
       handleOpenListSheet,
       handleOpenStory,
       handleQuickToggleListStatus,
@@ -3236,6 +3386,7 @@ export default function ConversationScreen() {
       stableJoinGroupCallInvite,
       stableStartCall,
       stories?.loading,
+      storyCheckNow,
       textMetrics.fontSize,
       textMetrics.lineHeight,
       votePollOption,
@@ -3244,6 +3395,178 @@ export default function ConversationScreen() {
       yourUserId,
     ],
   );
+
+  const listContentContainerStyle = useMemo(
+    () => [
+      styles.messages,
+      {
+        justifyContent: "flex-end" as const,
+        paddingTop: bottomDockHeight + 8,
+        paddingBottom: topOverlayHeight + 10,
+      },
+    ],
+    [bottomDockHeight, topOverlayHeight],
+  );
+
+  const listHeaderComponent = useMemo(
+    () =>
+      activityHint && !contact?.blocked ? (
+        <ChatActivityBubble
+          kind={activityHint.kind}
+          label={activityHint.label}
+          actors={activityActors}
+        />
+      ) : undefined,
+    [activityActors, activityHint, contact?.blocked],
+  );
+
+  const listFooterComponent = useMemo(
+    () => (
+      <View style={styles.encryptionHeaderWrap}>
+        <View style={styles.encryptionCard}>
+          <View style={styles.encryptionTitleRow}>
+            <Ionicons name="lock-closed" size={11} color={chatTheme.accent} />
+            <Text style={styles.encryptionCardTitle}>Private chat</Text>
+          </View>
+          <Text style={styles.encryptionCardText}>
+            Messages are private between you and this chat. Eventis only reviews messages if reported.
+          </Text>
+        </View>
+      </View>
+    ),
+    [chatTheme.accent],
+  );
+
+  const handleListContentSizeChange = useCallback(() => {
+    if (nearBottom.current && !highlightedId) {
+      list.current?.scrollToOffset({ offset: 0, animated: false });
+    }
+  }, [highlightedId]);
+
+  const handleListLayout = useCallback(() => {
+    if (nearBottom.current && !highlightedId) {
+      list.current?.scrollToOffset({ offset: 0, animated: false });
+    }
+  }, [highlightedId]);
+
+  const handleScrollToIndexFailed = useCallback(
+    ({ index, averageItemLength }: { index: number; averageItemLength: number }) => {
+      list.current?.scrollToOffset({
+        offset: averageItemLength * index,
+        animated: false,
+      });
+      // Variable-height rows are measured in batches. Give the list
+      // time to mount earlier history before requesting an exact jump.
+      if (jumpAttempts.current++ < 20) {
+        jumpRetry.current = setTimeout(jumpToTarget, 250);
+      }
+    },
+    [jumpToTarget],
+  );
+
+  const liveInfoMessage = useMemo(
+    () =>
+      infoMessage
+        ? (allMessages.find((m) => m.id === infoMessage.id) ?? infoMessage)
+        : null,
+    [allMessages, infoMessage],
+  );
+
+  useEffect(() => {
+    if (!infoMessage || !id) return;
+    void loadMessages(id).catch(() => {});
+  }, [id, infoMessage, loadMessages]);
+
+  const messageInfoPayload = useMemo<MessageInfoPayload | null>(() => {
+    if (!liveInfoMessage) return null;
+    const receipts = liveInfoMessage.receipts ?? [];
+    const readReceipts = receipts.filter((r) => r.status === "READ");
+    const deliveredReceipts = receipts.filter(
+      (r) => r.status === "DELIVERED" || r.status === "READ",
+    );
+    const resolveReceiptPerson = (
+      r: NonNullable<ChatMessage["receipts"]>[number],
+      timestamp: string | null | undefined,
+    ) => {
+      const member = r.userId
+        ? groupMembers.find((m) => m.userId === r.userId)
+        : undefined;
+      const peerContact = r.userId ? chatGetContact(r.userId) : undefined;
+      const resolvedName =
+        r.name ||
+        member?.name ||
+        peerContact?.name ||
+        (!isGroupChat ? contactDisplayName || contact?.name : undefined) ||
+        "Member";
+      const resolvedAvatar =
+        r.avatarUrl || member?.avatarUrl || peerContact?.avatarUrl || null;
+      return {
+        id: r.userId || r.participantId,
+        name: resolvedName,
+        avatarUrl: resolvedAvatar,
+        timestamp: timestamp ?? null,
+      };
+    };
+    const readBy = [...readReceipts]
+      .sort((a, b) => Date.parse(b.readAt ?? "") - Date.parse(a.readAt ?? ""))
+      .map((r) => resolveReceiptPerson(r, r.readAt));
+    // "Delivered to" shows everyone who received it (sorted newest first), matching WhatsApp.
+    const deliveredTo = [...deliveredReceipts]
+      .sort(
+        (a, b) =>
+          Date.parse(b.deliveredAt ?? b.readAt ?? "") -
+          Date.parse(a.deliveredAt ?? a.readAt ?? ""),
+      )
+      .map((r) => resolveReceiptPerson(r, r.deliveredAt ?? r.readAt));
+
+    const latestReadAt = readReceipts
+      .map((r) => r.readAt)
+      .filter((v): v is string => Boolean(v))
+      .sort()
+      .at(-1);
+    const latestDeliveredAt = deliveredReceipts
+      .map((r) => r.deliveredAt ?? r.readAt)
+      .filter((v): v is string => Boolean(v))
+      .sort()
+      .at(-1);
+    const totalRecipients = Math.max(
+      receipts.length,
+      isGroupChat ? Math.max(1, (conversation?.memberIds?.length ?? 2) - 1) : 1,
+    );
+    return {
+      text: liveInfoMessage.deleted
+        ? "This message was deleted"
+        : chatMessagePreview(liveInfoMessage),
+      sentAt: liveInfoMessage.sentAt,
+      deliveredAt: liveInfoMessage.deliveredAt ?? latestDeliveredAt ?? null,
+      readAt: liveInfoMessage.readAt ?? latestReadAt ?? null,
+      editedAt: liveInfoMessage.editedAt ?? null,
+      status: liveInfoMessage.status,
+      recipientLabel: contactDisplayName || contact?.name || "Chat",
+      recipientAvatarUrl: headerAvatarUri || null,
+      isGroup: isGroupChat,
+      groupReceipts: isGroupChat
+        ? {
+            readCount: readReceipts.length,
+            deliveredCount: deliveredReceipts.length,
+            totalRecipients,
+            latestReadAt: latestReadAt ?? null,
+            latestDeliveredAt: latestDeliveredAt ?? null,
+            readBy,
+            deliveredTo,
+          }
+        : undefined,
+    };
+  }, [
+    chatGetContact,
+    contact?.name,
+    contactDisplayName,
+    conversation?.memberIds?.length,
+    groupMembers,
+    headerAvatarUri,
+    isGroupChat,
+    liveInfoMessage,
+  ]);
 
   if (chat.isLoading && (!contact || !conversation))
     return (
@@ -3310,50 +3633,17 @@ export default function ConversationScreen() {
                 ref={list}
                 style={{ flex: 1 }}
                 inverted
-                initialNumToRender={12}
-                maxToRenderPerBatch={6}
-                updateCellsBatchingPeriod={50}
-                windowSize={5}
+                initialNumToRender={18}
+                maxToRenderPerBatch={16}
+                updateCellsBatchingPeriod={16}
+                windowSize={13}
                 removeClippedSubviews={Platform.OS === "android"}
                 data={messages}
                 keyExtractor={keyExtractorMessage}
                 renderItem={renderMessageItem}
-                ListHeaderComponent={
-                  activityHint && !contact.blocked ? (
-                    <ChatActivityBubble
-                      kind={activityHint.kind}
-                      label={activityHint.label}
-                      actors={activityActors}
-                    />
-                  ) : undefined
-                }
-                ListFooterComponent={
-                  <View style={styles.encryptionHeaderWrap}>
-                    <View style={styles.encryptionCard}>
-                      <View style={styles.encryptionTitleRow}>
-                        <Ionicons
-                          name="lock-closed"
-                          size={11}
-                          color={chatTheme.accent}
-                        />
-                        <Text style={styles.encryptionCardTitle}>
-                          Private chat
-                        </Text>
-                      </View>
-                      <Text style={styles.encryptionCardText}>
-                        Messages are private between you and this chat. Eventis only reviews messages if reported.
-                      </Text>
-                    </View>
-                  </View>
-                }
-                contentContainerStyle={[
-                  styles.messages,
-                  {
-                    justifyContent: "flex-end",
-                    paddingTop: bottomDockHeight + 8,
-                    paddingBottom: topOverlayHeight + 10,
-                  },
-                ]}
+                ListHeaderComponent={listHeaderComponent}
+                ListFooterComponent={listFooterComponent}
+                contentContainerStyle={listContentContainerStyle}
                 automaticallyAdjustContentInsets={false}
                 contentInsetAdjustmentBehavior="never"
                 keyboardShouldPersistTaps="always"
@@ -3365,26 +3655,10 @@ export default function ConversationScreen() {
                 onMomentumScrollBegin={handleListScrollBeginDrag}
                 onMomentumScrollEnd={handleListScrollEnd}
                 onScroll={handleListScroll}
-                scrollEventThrottle={150}
-                onContentSizeChange={() => {
-                  if (nearBottom.current && !highlightedId)
-                    list.current?.scrollToOffset({ offset: 0, animated: false });
-                }}
-                onLayout={() => {
-                  if (nearBottom.current && !highlightedId)
-                    list.current?.scrollToOffset({ offset: 0, animated: false });
-                }}
-                onScrollToIndexFailed={({ index, averageItemLength }) => {
-                  list.current?.scrollToOffset({
-                    offset: averageItemLength * index,
-                    animated: false,
-                  });
-                  // Variable-height rows are measured in batches. Give the list
-                  // time to mount earlier history before requesting an exact jump.
-                  if (jumpAttempts.current++ < 20) {
-                    jumpRetry.current = setTimeout(jumpToTarget, 250);
-                  }
-                }}
+                scrollEventThrottle={100}
+                onContentSizeChange={handleListContentSizeChange}
+                onLayout={handleListLayout}
+                onScrollToIndexFailed={handleScrollToIndexFailed}
                 ListEmptyComponent={loadingHistory && !error ? <ActivityIndicator accessibilityLabel="Loading messages" color={chatTheme.accent} /> :
                   <View style={styles.center}>
                     <Ionicons
@@ -4146,7 +4420,7 @@ export default function ConversationScreen() {
                 }
               }}
             >
-              {reply || editing ? (
+              {reply || privateReply || editing ? (
                 <View
                   style={[
                     styles.composerContext,
@@ -4169,23 +4443,28 @@ export default function ConversationScreen() {
                     />
                   </View>
                   <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={[styles.quoteAuthor, { color: chatTheme.accent }]}>
+                    <Text style={[styles.quoteAuthor, { color: chatTheme.accent }]} numberOfLines={1}>
                       {editing
                         ? "Editing your message"
-                        : `Replying to ${reply?.direction === "outgoing" ? "yourself" : contact.name}`}
+                        : privateReply
+                          ? `Replying privately · ${privateReply.groupName}`
+                          : `Replying to ${reply?.direction === "outgoing" ? "yourself" : contact.name}`}
                     </Text>
                     <Text
                       numberOfLines={1}
                       style={[styles.smallText, { color: colors.mutedForeground }]}
                     >
-                      {editing ?? reply
-                        ? chatMessagePreview(editing ?? reply!)
-                        : "Message"}
+                      {privateReply
+                        ? privateReply.quotedText
+                        : editing ?? reply
+                          ? chatMessagePreview(editing ?? reply!)
+                          : "Message"}
                     </Text>
                   </View>
                   <Pressable
                     onPress={() => {
                       setReply(null);
+                      setPrivateReply(null);
                       if (editing) setComposer("");
                       setEditing(null);
                     }}
@@ -4725,6 +5004,15 @@ export default function ConversationScreen() {
           </View>
         </KeyboardAvoidingView>
       </View>
+      <MessageInfoModal
+        visible={Boolean(infoMessage)}
+        info={messageInfoPayload}
+        accentColor={chatTheme.accent}
+        readTickColor={chatTheme.outgoingReceipt}
+        outgoingBubbleColor={chatTheme.outgoingGradient[0]}
+        outgoingTextColor={chatTheme.outgoingText}
+        onClose={() => setInfoMessage(null)}
+      />
       <ChatActionSheet
         visible={Boolean(selected)}
         layout="list"

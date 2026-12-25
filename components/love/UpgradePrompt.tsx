@@ -78,6 +78,62 @@ export function UpgradePrompt({
   );
 }
 
+/** Bottom sheet shown when a Public member taps a Private VIP feature (filters, calls, voice notes, passcode). */
+export function PrivateFeaturePrompt({
+  feature,
+  onUpgrade,
+  onClose,
+}: {
+  feature: { title: string; description: string } | null;
+  onUpgrade: () => void;
+  onClose: () => void;
+}) {
+  const colors = useColors();
+  const insets = useAppSafeAreaInsets();
+  return (
+    <BlurredSheetModal visible={!!feature} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <Pressable style={styles.overlay} onPress={onClose} accessibilityLabel="Close" accessibilityRole="button">
+        <Pressable
+          accessibilityViewIsModal
+          onPress={() => undefined}
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: "transparent",
+              borderColor: colors.border,
+              paddingBottom: insets.bottom + 20,
+              overflow: "hidden",
+            },
+          ]}
+        >
+          <BlurredSheetBackdrop />
+          <View style={[styles.handle, { backgroundColor: colors.border }]} />
+          <View style={[styles.iconWrap, { backgroundColor: "rgba(255, 31, 107, 0.16)" }]}>
+            <Ionicons name="diamond" size={28} color={colors.primary} />
+          </View>
+          <Text style={[styles.title, { color: colors.foreground }]} accessibilityRole="header">
+            {feature?.title ?? "Private VIP feature"}
+          </Text>
+          <Text style={[styles.text, styles.center, { color: colors.mutedForeground }]}>
+            {feature?.description ??
+              "Upgrade to Private VIP to unlock Private-only visibility, advanced discovery filters, voice & video calls, and passcode lock."}
+          </Text>
+          <Pressable
+            onPress={onUpgrade}
+            style={({ pressed }) => [styles.primary, { backgroundColor: colors.primary, opacity: pressed ? 0.85 : 1 }]}
+            accessibilityRole="button"
+          >
+            <Text style={styles.primaryText}>Upgrade to Private VIP</Text>
+          </Pressable>
+          <Pressable onPress={onClose} style={styles.secondary} accessibilityRole="button">
+            <Text style={[styles.secondaryText, { color: colors.mutedForeground }]}>Not now</Text>
+          </Pressable>
+        </Pressable>
+      </Pressable>
+    </BlurredSheetModal>
+  );
+}
+
 /**
  * Asks for an optional note before a connection request is sent. The note is
  * the sender's one message before the other member answers.
@@ -302,14 +358,16 @@ export function useLoveConnect() {
   /**
    * Instant 1-tap Connect: sends immediately without blocking scrolling, then
    * offers a lightweight "Add note" toast for the optional 1 intro message.
+   * Resolves true if the request was sent (or accepted), false if blocked/failed.
    */
   const connectWithNote = useCallback(
-    async (profile: LoveProfile): Promise<void> => {
+    async (profile: LoveProfile): Promise<boolean> => {
       const accepting = getConnectionStatus(profile.id) === "received";
       const sent = await connect(profile);
       if (sent && !accepting) {
         setSentToastFor(profile);
       }
+      return sent;
     },
     [connect, getConnectionStatus],
   );

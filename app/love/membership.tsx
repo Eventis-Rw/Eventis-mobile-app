@@ -59,8 +59,8 @@ const SHOW_DEMO_CONTROLS = __DEV__ && !USE_FINDLOVE_API;
 const TYPE_LABEL: Record<LoveAccountType, string> = { public: "Public", private: "Private" };
 
 const TYPE_DESCRIPTION: Record<LoveAccountType, string> = {
-  public: "Discover everyone and connect with Public members.",
-  private: "Connect with anyone, including Private members.",
+  public: "Affordable tier · Discover & connect with Public members, basic filters & text/photo chat.",
+  private: "VIP tier · Hidden from Public accounts, discover everyone, advanced filters, calls & passcode lock.",
 };
 
 const PROVIDER_LABEL: Record<ManualPaymentMethod["provider"], string> = { mtn_momo: "MTN MoMo", airtel_money: "Airtel Money" };
@@ -174,28 +174,34 @@ function ManualMembershipCheckout({ onPaymentModeMaybeChanged }: { onPaymentMode
   const palette = useOrganiserPalette();
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
-  const { from, interval } = useLocalSearchParams<{ from?: string; interval?: string; accountType?: string }>();
+  const { from, interval, accountType: accountTypeParam } = useLocalSearchParams<{ from?: string; interval?: string; accountType?: string }>();
   const { user } = useAuth();
   const { myProfile, status, error, hasMembership, reload, sessionStatus, sessionError, retrySession } = useMyLoveProfile();
 
+  const [selectedType, setSelectedType] = useState<LoveAccountType>(
+    accountTypeParam === "public" ? "public" : accountTypeParam === "private" || from === "upgrade" ? "private" : "public",
+  );
   const [period, setPeriod] = useState<MembershipInterval>(
     MEMBERSHIP_INTERVALS.find((option) => option.id === interval)?.id ?? "month",
   );
   const [step, setStep] = useState<RealStep>("plan");
   // Once the profile is in, start on the plan the member has (or last had) — unless the
-  // link that opened this screen already chose a period.
+  // link that opened this screen already chose a period or tier.
   const presetPeriodDone = React.useRef(false);
   useEffect(() => {
     if (presetPeriodDone.current || !myProfile) return;
     presetPeriodDone.current = true;
     const current = membershipPlanInterval(myProfile.membership);
     if (!MEMBERSHIP_INTERVALS.some((option) => option.id === interval) && current) setPeriod(current);
-  }, [myProfile, interval]);
+    if (!accountTypeParam && from !== "upgrade") {
+      setSelectedType(myProfile.membership.type === "private" ? "private" : "public");
+    }
+  }, [myProfile, interval, accountTypeParam, from]);
   const [resolvingPlan, setResolvingPlan] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
   const [realPlan, setRealPlan] = useState<ApiInstallmentPlan | null>(null);
 
-  // Live plans from backend (GET /api/v1/installments?account_type=private)
+  // Live plans from backend for BOTH Public and Private tiers
   const [planCatalog, setPlanCatalog] = useState<Record<LoveAccountType, ApiInstallmentPlan[]>>({
     public: [],
     private: [],
@@ -207,8 +213,14 @@ function ManualMembershipCheckout({ onPaymentModeMaybeChanged }: { onPaymentMode
     setPlanCatalogLoading(true);
     setPlanCatalogError(null);
     try {
-      const privatePlans = await apiFetchInstallmentPlans("private");
-      setPlanCatalog({ public: [], private: privatePlans });
+      const [publicPlans, privatePlans] = await Promise.all([
+        apiFetchInstallmentPlans("public").catch(() => []),
+        apiFetchInstallmentPlans("private").catch(() => []),
+      ]);
+      if (publicPlans.length === 0 && privatePlans.length === 0) {
+        throw new Error("No membership plans are available right now.");
+      }
+      setPlanCatalog({ public: publicPlans, private: privatePlans });
     } catch (err) {
       setPlanCatalogError(describeError(err, "We couldn't load membership prices."));
     } finally {
@@ -331,7 +343,7 @@ function ManualMembershipCheckout({ onPaymentModeMaybeChanged }: { onPaymentMode
     );
   }
 
-  const type: LoveAccountType = "private";
+  const type: LoveAccountType = selectedType;
   const plan = planFor(type, period);
   const periodLabel = periodLabelFor(period);
 
@@ -516,11 +528,11 @@ function ManualMembershipCheckout({ onPaymentModeMaybeChanged }: { onPaymentMode
               We've received your payment of{" "}
               <Text style={{ fontFamily: "Inter_700Bold", color: palette.text }}>{formattedAmount}</Text> for{" "}
               <Text style={{ fontFamily: "Inter_600SemiBold", color: palette.text }}>
-                {submission.plan.name || `Private ${periodLabel}`}
+                {submission.plan.name || `${TYPE_LABEL[type]} ${periodLabel}`}
               </Text>
               !
               {"\n\n"}
-              Our team is reviewing your confirmation right now, and we'll let you know as soon as your FindLove Private membership is activated.
+              Our team is reviewing your confirmation right now, and we'll let you know as soon as your FindLove {TYPE_LABEL[type]} membership is activated.
               {"\n\n"}
               <Text style={{ fontSize: 13, color: palette.muted }}>Reference: #{submission.reference}</Text>
             </Text>
@@ -645,7 +657,7 @@ function ManualMembershipCheckout({ onPaymentModeMaybeChanged }: { onPaymentMode
                     </Text>
                   </View>
                   <Text style={[styles.invoicePlanName, { color: palette.muted }]}>
-                    Private · {MEMBERSHIP_INTERVALS.find((i) => i.id === realPlan.interval)?.label ?? realPlan.interval}
+                    {TYPE_LABEL[type]} · {MEMBERSHIP_INTERVALS.find((i) => i.id === realPlan.interval)?.label ?? realPlan.interval}
                   </Text>
                 </View>
 
@@ -981,13 +993,47 @@ function ManualMembershipCheckout({ onPaymentModeMaybeChanged }: { onPaymentMode
 
         <View style={styles.orgHeaderBlock}>
           <Text style={[styles.orgHeading, { color: palette.text }]}>
-            {hasMembership ? "Extend or change your plan" : currentInterval ? "Renew your Private access" : "Choose your Private access"}
+            {hasMembership
+              ? "Extend or switch your plan"
+              : currentInterval
+                ? `Renew your ${TYPE_LABEL[type]} access`
+                : "Choose your FindLove plan"}
           </Text>
           <Text style={[styles.orgSubtitle, { color: palette.muted }]}>
-            {hasMembership
-              ? "Pick any period below. It starts when your current plan ends."
-              : "Public accounts connect with Public members for free. Upgrade to Private with Mobile Money to connect with anyone."}
+            {TYPE_DESCRIPTION[type]}
           </Text>
+        </View>
+
+        {/* Public vs Private Tier Selector */}
+        <View style={[styles.tierTrack, { backgroundColor: palette.surface, borderColor: palette.line }]} accessibilityRole="radiogroup">
+          {(["public", "private"] as LoveAccountType[]).map((tierOption) => {
+            const active = selectedType === tierOption;
+            return (
+              <Pressable
+                key={tierOption}
+                onPress={() => {
+                  if (Platform.OS !== "web") void Haptics.selectionAsync().catch(() => {});
+                  setSelectedType(tierOption);
+                  setPlanError(null);
+                }}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: active }}
+                style={[
+                  styles.tierTab,
+                  active && { backgroundColor: colors.primary },
+                ]}
+              >
+                <Ionicons
+                  name={tierOption === "private" ? "diamond" : "globe-outline"}
+                  size={14}
+                  color={active ? "#FFFFFF" : palette.muted}
+                />
+                <Text style={[styles.tierTabText, { color: active ? "#FFFFFF" : palette.text }]}>
+                  {tierOption === "private" ? "Private VIP" : "Public"}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
 
         {planCatalogLoading ? (
@@ -1116,11 +1162,13 @@ function ManualMembershipCheckout({ onPaymentModeMaybeChanged }: { onPaymentMode
         {/* Included Benefits Card */}
         <View style={[styles.benefitsCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
           <View style={styles.benefitsHeaderRow}>
-            <MembershipBadge type="private" size="sm" />
-            <Text style={[styles.benefitsHeaderText, { color: palette.muted }]}>Included with every plan</Text>
+            <MembershipBadge type={type} size="sm" />
+            <Text style={[styles.benefitsHeaderText, { color: palette.muted }]}>
+              Included with {TYPE_LABEL[type]}
+            </Text>
           </View>
           <View style={styles.benefits}>
-            {MEMBERSHIP_BENEFITS.private.map((benefit) => (
+            {MEMBERSHIP_BENEFITS[type].map((benefit) => (
               <View key={benefit} style={styles.benefit}>
                 <Ionicons name="checkmark-circle" size={17} color={palette.accent} />
                 <Text style={[styles.benefitText, { color: palette.text, fontSize: 13 }]}>{benefit}</Text>
@@ -1662,4 +1710,7 @@ const styles = StyleSheet.create({
   timelineLine: { flex: 1, height: 2, marginHorizontal: 8, marginBottom: 16, borderRadius: 1 },
   trackTextLink: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 8 },
   trackTextLinkText: { fontSize: 14, fontFamily: "Inter_500Medium" },
+  tierTrack: { flexDirection: "row", borderRadius: 999, borderWidth: 1, padding: 4, gap: 4 },
+  tierTab: { flex: 1, height: 40, borderRadius: 999, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
+  tierTabText: { fontSize: 13.5, fontFamily: "Inter_700Bold" },
 });

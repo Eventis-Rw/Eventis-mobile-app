@@ -1,4 +1,3 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "@/utils/haptics";
@@ -21,30 +20,22 @@ import {
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { ConnectionRequestList } from "@/components/love/ConnectionRequests";
 import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
-import { LoveSwipeDeck } from "@/components/love/LoveSwipeDeck";
-import { useLoveConnect } from "@/components/love/UpgradePrompt";
+import { LoveVerifiedBadge } from "@/components/love/MembershipBadge";
 import type { LoveProfile } from "@/constants/loveProfiles";
 import { mainTabBarHeight } from "@/constants/tabLayout";
-import { useAuth } from "@/context/AuthContext";
 import { useFindLoveDemo } from "@/context/FindLoveDemoContext";
 import { useLoveProfiles } from "@/context/LoveProfilesContext";
-import { useTheme } from "@/context/ThemeContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
-import { useLoveMessageNavigation } from "@/hooks/useLoveMessageNavigation";
 import { presenceOf } from "@/utils/findLoveDiscovery";
 import { countryName } from "@/utils/findLoveProfile";
 
-const HIDDEN_SUGGESTIONS_PREFIX = "@eventis_love_hidden_suggestions_v1:";
-
-type ConnectSubTab = "connect" | "received" | "sent";
+type ConnectSubTab = "received" | "connected" | "sent";
 
 function parseConnectTab(tab: string | undefined): ConnectSubTab | null {
   if (tab === "sent") return "sent";
-  if (tab === "pending" || tab === "received") return "received";
-  if (tab === "connect" || tab === "discover" || tab === "connected" || tab === "connections") {
-    return "connect";
-  }
+  if (tab === "connected" || tab === "connections") return "connected";
+  if (tab === "pending" || tab === "received" || tab === "requests") return "received";
   return null;
 }
 
@@ -96,102 +87,50 @@ function matchesQuery(profile: LoveProfile, normalizedQuery: string): boolean {
 
 /**
  * FindLove Connect tab:
- * - Top strip: everyone you're already connected together with (tap to chat, or "See all" to manage).
- * - Main view: only people to connect with so you can rapidly 1-tap Connect to as many as you want,
- *   plus clean pill tabs for incoming Requests and Sent invitations.
+ * Clean relationship hub with three focused tabs:
+ * - Requests: incoming requests (matches the Connect tab badge)
+ * - Connected: everyone you're connected with (message, inspect, or disconnect)
+ * - Sent: pending outgoing requests (view note/reply or cancel)
  */
 export default function LoveConnectionsScreen() {
   const { tab, at } = useLocalSearchParams<{ tab?: string; at?: string }>();
   const router = useRouter();
   const colors = useColors();
-  const { scheme } = useTheme();
-  const isDark = scheme === "dark";
   const insets = useAppSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const { user } = useAuth();
-  const openMessage = useLoveMessageNavigation();
   const { connections, receivedRequests, sentRequests } = useFindLoveDemo();
-  const { profiles, error: profilesError, refreshProfiles, getConnectionStatus, cancelRequest, unconnect } =
-    useLoveProfiles();
-  const { connectWithNote, upgradePrompt } = useLoveConnect();
+  const { error: profilesError, refreshProfiles, unconnect } = useLoveProfiles();
 
-  const [activeTab, setActiveTab] = useState<ConnectSubTab>(
-    () => parseConnectTab(tab) ?? "connect",
-  );
+  const gridWidth = Math.min(width - 28, 732);
+  const cellWidth = Math.floor((gridWidth - 10) / 2);
+
+  const [activeTab, setActiveTab] = useState<ConnectSubTab>(() => {
+    const fromParam = parseConnectTab(tab);
+    if (fromParam) return fromParam;
+    if (receivedRequests.length > 0) return "received";
+    if (connections.length > 0) return "connected";
+    return "received";
+  });
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
   const [refreshing, setRefreshing] = useState(false);
-  // Endless queue state: passed cards rotate smoothly to the back of the deck; Undo brings them right back.
-  const [deckOrder, setDeckOrder] = useState<string[]>([]);
-  const [passHistory, setPassHistory] = useState<string[]>([]);
-  const [undoToken, setUndoToken] = useState(0);
-  const [hiddenIds, setHiddenIds] = useState<Record<string, true>>({});
   const [menuProfile, setMenuProfile] = useState<LoveProfile | null>(null);
-  const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
-  const [confirmTarget, setConfirmTarget] = useState<{
-    profile: LoveProfile;
-    mode: "cancel" | "unconnect";
+  const [disconnectTarget, setDisconnectTarget] = useState<LoveProfile | null>(null);
+  const [notice, setNotice] = useState<{
+    text: string;
+    actionLabel?: string;
+    onAction?: () => void;
   } | null>(null);
 
-  const hiddenStorageKey = `${HIDDEN_SUGGESTIONS_PREFIX}${user?.id ?? "guest"}`;
-
-  useEffect(() => {
-    let active = true;
-    AsyncStorage.getItem(hiddenStorageKey)
-      .then((raw) => {
-        if (!active || !raw) return;
-        const parsed = JSON.parse(raw) as unknown;
-        if (Array.isArray(parsed)) {
-          const map: Record<string, true> = {};
-          for (const id of parsed) {
-            if (typeof id === "string" && id) map[id] = true;
-          }
-          setHiddenIds(map);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [hiddenStorageKey]);
-
-  const showNotice = useCallback((text: string) => {
-    setFeedbackNotice(text);
-    setTimeout(() => {
-      setFeedbackNotice((current) => (current === text ? null : current));
-    }, 2600);
-  }, []);
-
-  const hideSuggestion = useCallback(
-    (profile: LoveProfile, { silent = false }: { silent?: boolean } = {}) => {
-      if (!silent && Platform.OS !== "web") void Haptics.selectionAsync();
-      setHiddenIds((prev) => {
-        const next: Record<string, true> = { ...prev, [profile.id]: true };
-        void AsyncStorage.setItem(hiddenStorageKey, JSON.stringify(Object.keys(next))).catch(() => {});
-        return next;
-      });
-      setDeckOrder((prev) => prev.filter((id) => id !== profile.id));
-      setPassHistory((prev) => prev.filter((id) => id !== profile.id));
-      if (!silent) showNotice(`Hidden ${profile.username} from suggestions`);
+  const showNotice = useCallback(
+    (text: string, action?: { label: string; onPress: () => void }) => {
+      setNotice({ text, actionLabel: action?.label, onAction: action?.onPress });
+      setTimeout(() => {
+        setNotice((current) => (current?.text === text ? null : current));
+      }, 3400);
     },
-    [hiddenStorageKey, showNotice],
-  );
-
-  const restoreHiddenSuggestions = useCallback(() => {
-    if (Platform.OS !== "web") void Haptics.selectionAsync();
-    setHiddenIds({});
-    void AsyncStorage.removeItem(hiddenStorageKey).catch(() => {});
-    showNotice("Restored hidden suggestions");
-  }, [hiddenStorageKey, showNotice]);
-
-  const copyUsername = useCallback(
-    async (profile: LoveProfile) => {
-      await Clipboard.setStringAsync(`@${profile.username}`);
-      if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      showNotice(`Copied @${profile.username}`);
-    },
-    [showNotice],
+    [],
   );
 
   useEffect(() => {
@@ -212,109 +151,31 @@ export default function LoveConnectionsScreen() {
     }
   }, [refreshProfiles]);
 
-  // Connected circle shown together at the top (online first).
   const sortedConnections = useMemo(() => {
-    return [...connections].sort((a, b) => {
-      const aOnline = presenceOf(a) === "online" ? 1 : 0;
-      const bOnline = presenceOf(b) === "online" ? 1 : 0;
-      return bOnline - aOnline;
-    });
+    const rank = (p: LoveProfile) => {
+      const state = presenceOf(p);
+      return state === "online" ? 2 : state === "recent" ? 1 : 0;
+    };
+    return [...connections].sort((a, b) => rank(b) - rank(a));
   }, [connections]);
 
-  // Ranked base pool of members available to connect with.
-  const basePeopleToConnect = useMemo(() => {
-    const rank = (p: LoveProfile) => {
-      const presence = presenceOf(p);
-      const presenceScore = presence === "online" ? 2 : presence === "recent" ? 1 : 0;
-      return presenceScore * 2 + (p.verified ? 1 : 0);
-    };
-    return profiles
-      .filter((p) => {
-        if (hiddenIds[p.id]) return false;
-        return getConnectionStatus(p.id) === "none";
-      })
-      .sort((a, b) => rank(b) - rank(a));
-  }, [profiles, getConnectionStatus, hiddenIds]);
-
-  // Keep the endless deck order synced when new profiles arrive or connect statuses change.
-  useEffect(() => {
-    const validIds = basePeopleToConnect.map((p) => p.id);
-    const validSet = new Set(validIds);
-    setDeckOrder((prev) => {
-      const kept = prev.filter((id) => validSet.has(id));
-      const keptSet = new Set(kept);
-      const additions = validIds.filter((id) => !keptSet.has(id));
-      if (kept.length === prev.length && additions.length === 0) return prev;
-      return [...kept, ...additions];
-    });
-  }, [basePeopleToConnect]);
-
-  // Endless rotated deck profiles
-  const peopleToConnect = useMemo(() => {
-    if (deckOrder.length === 0) return basePeopleToConnect;
-    const byId = new Map(basePeopleToConnect.map((p) => [p.id, p]));
-    const ordered: LoveProfile[] = [];
-    for (const id of deckOrder) {
-      const p = byId.get(id);
-      if (p) ordered.push(p);
-    }
-    return ordered.length > 0 ? ordered : basePeopleToConnect;
-  }, [basePeopleToConnect, deckOrder]);
-
-  // Swipe left rotates the top card smoothly to the back of the endless deck.
-  const handlePassCard = useCallback((profile: LoveProfile) => {
-    setPassHistory((prev) => [profile.id, ...prev.filter((id) => id !== profile.id)].slice(0, 40));
-    setDeckOrder((prev) => {
-      const base = prev.length > 0 ? prev : basePeopleToConnect.map((p) => p.id);
-      const rest = base.filter((id) => id !== profile.id);
-      return [...rest, profile.id];
-    });
-  }, [basePeopleToConnect]);
-
-  // Undo flies the previously passed card smoothly back to the top of the stack.
-  const handleUndoPass = useCallback(() => {
-    setPassHistory((prev) => {
-      if (prev.length === 0) return prev;
-      const [restoredId, ...restHistory] = prev;
-      setDeckOrder((order) => {
-        const base = order.length > 0 ? order : basePeopleToConnect.map((p) => p.id);
-        return [restoredId, ...base.filter((id) => id !== restoredId)];
-      });
-      setUndoToken((n) => n + 1);
-      return restHistory;
-    });
-  }, [basePeopleToConnect]);
-
-  const hasHiddenSuggestions = Object.keys(hiddenIds).length > 0;
-
-  const filteredToConnect = useMemo(
-    () => peopleToConnect.filter((p) => matchesQuery(p, deferredQuery)),
-    [peopleToConnect, deferredQuery],
-  );
   const filteredReceived = useMemo(
     () => receivedRequests.filter((p) => matchesQuery(p, deferredQuery)),
     [receivedRequests, deferredQuery],
+  );
+  const filteredConnected = useMemo(
+    () => sortedConnections.filter((p) => matchesQuery(p, deferredQuery)),
+    [sortedConnections, deferredQuery],
   );
   const filteredSent = useMemo(
     () => sentRequests.filter((p) => matchesQuery(p, deferredQuery)),
     [sentRequests, deferredQuery],
   );
 
-  // Always display up to 5 recent connections cleanly across one balanced row.
-  const recentConnections = useMemo(
-    () => sortedConnections.slice(0, 5),
-    [sortedConnections],
-  );
-  const containerWidth = Math.min(width, 760);
-  const railSlotWidth = Math.floor((containerWidth - 32 - 8 * 4) / 5);
-  const railRingSize = Math.min(54, Math.max(46, railSlotWidth - 6));
-
-  const subtitle = "Find and grow your FindLove circle";
-
   const segments = useMemo(
     () => [
-      { id: "connect" as const, label: "To connect" },
       { id: "received" as const, label: "Requests" },
+      { id: "connected" as const, label: "Connected" },
       { id: "sent" as const, label: "Sent" },
     ],
     [],
@@ -331,71 +192,89 @@ export default function LoveConnectionsScreen() {
     setSearchOpen((open) => !open);
   };
 
-  const handleQuickConnect = (profile: LoveProfile) => {
-    void connectWithNote(profile);
-  };
-
-  const openDiscover = () => {
+  const openHome = useCallback(() => {
     router.navigate("/love" as any);
-  };
+  }, [router]);
 
-  const openProfile = (profile: LoveProfile) => {
-    router.push({ pathname: "/love/[id]", params: { id: profile.id } } as any);
-  };
+  const openProfile = useCallback(
+    (profile: LoveProfile) => {
+      router.push({ pathname: "/love/[id]", params: { id: profile.id } } as any);
+    },
+    [router],
+  );
 
-  const openChat = (profile: LoveProfile) => {
-    router.push({ pathname: "/love/chat/[id]", params: { id: profile.id } } as any);
-  };
+  const openChat = useCallback(
+    (profile: LoveProfile) => {
+      router.push({ pathname: "/love/chat/[id]", params: { id: profile.id } } as any);
+    },
+    [router],
+  );
+
+  const copyUsername = useCallback(
+    async (profile: LoveProfile) => {
+      await Clipboard.setStringAsync(`@${profile.username}`);
+      if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      showNotice(`Copied @${profile.username}`);
+    },
+    [showNotice],
+  );
+
+  const handleConfirmDisconnect = useCallback(async () => {
+    const target = disconnectTarget;
+    setDisconnectTarget(null);
+    if (!target) return;
+    const removed = await unconnect(target.id);
+    if (removed) {
+      if (Platform.OS !== "web") void Haptics.selectionAsync();
+      showNotice(`Disconnected from ${target.username}`, {
+        label: "Home",
+        onPress: openHome,
+      });
+    }
+  }, [disconnectTarget, unconnect, showNotice, openHome]);
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <LoveAtmosphere />
-      {/* Clean Editorial Header */}
-      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
-        <View style={styles.headerCopy}>
-          <Text style={[styles.headerTitle, { color: colors.foreground }]}>Connect</Text>
-          <Text style={[styles.headerSubtitle, { color: colors.mutedForeground }]} numberOfLines={1}>
-            {subtitle}
-          </Text>
-        </View>
+
+      {/* Minimal Editorial Header */}
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+        <Text style={[styles.headerTitle, { color: colors.foreground }]}>Connect</Text>
         <Pressable
           onPress={toggleSearch}
-          hitSlop={6}
+          hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel={searchOpen ? "Close search" : "Search people to connect"}
+          accessibilityLabel={searchOpen ? "Close search" : "Search connections"}
           style={({ pressed }) => [
             styles.headerIconBtn,
             {
-              backgroundColor: searchOpen ? colors.primary : colors.card,
-              borderColor: searchOpen ? colors.primary : colors.border,
-              opacity: pressed ? 0.82 : 1,
+              backgroundColor: searchOpen
+                ? colors.primary
+                : "rgba(255, 255, 255, 0.06)",
+              borderColor: searchOpen
+                ? colors.primary
+                : "rgba(255, 255, 255, 0.10)",
+              opacity: pressed ? 0.78 : 1,
             },
-            !isDark && !searchOpen && styles.subtleShadow,
           ]}
         >
           <Ionicons
             name={searchOpen ? "close" : "search-outline"}
-            size={20}
-            color={searchOpen ? "#FFFFFF" : colors.foreground}
+            size={19}
+            color="#FFFFFF"
           />
         </Pressable>
       </View>
 
-      {/* Collapsible Pill Search */}
+      {/* Collapsible Search */}
       {searchOpen ? (
         <View style={styles.searchWrap}>
-          <View
-            style={[
-              styles.searchBox,
-              { backgroundColor: colors.card, borderColor: colors.border },
-              !isDark && styles.subtleShadow,
-            ]}
-          >
+          <View style={styles.searchBox}>
             <Ionicons name="search-outline" size={17} color={colors.mutedForeground} />
             <TextInput
               value={query}
               onChangeText={setQuery}
-              placeholder="Search by name, area, or interest..."
+              placeholder="Search name, area, or interest"
               placeholderTextColor={colors.mutedForeground}
               style={[styles.searchInput, { color: colors.foreground }]}
               autoFocus
@@ -403,12 +282,81 @@ export default function LoveConnectionsScreen() {
             />
             {query ? (
               <Pressable onPress={() => setQuery("")} hitSlop={8} accessibilityLabel="Clear search">
-                <Ionicons name="close-circle" size={18} color={colors.mutedForeground} />
+                <Ionicons name="close-circle" size={17} color={colors.mutedForeground} />
               </Pressable>
             ) : null}
           </View>
         </View>
       ) : null}
+
+      {/* Open-Canvas Underline Tab Bar: Requests · Connected · Sent */}
+      <View style={styles.tabBarWrap}>
+        <View accessibilityRole="tablist" style={styles.tabBar}>
+          {segments.map((item) => {
+            const selected = activeTab === item.id;
+            const requestCount = item.id === "received" ? receivedRequests.length : 0;
+            const mutedCount =
+              item.id === "connected"
+                ? connections.length
+                : item.id === "sent"
+                  ? sentRequests.length
+                  : 0;
+            return (
+              <Pressable
+                key={item.id}
+                onPress={() => selectTab(item.id)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected }}
+                style={styles.tabItem}
+              >
+                <View style={styles.tabLabelRow}>
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      {
+                        color: selected ? "#FFFFFF" : "rgba(255, 255, 255, 0.48)",
+                        fontFamily: selected ? "Inter_700Bold" : "Inter_500Medium",
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {item.label}
+                  </Text>
+                  {requestCount > 0 ? (
+                    <View style={[styles.requestBadge, { backgroundColor: colors.primary }]}>
+                      <Text style={styles.requestBadgeText}>
+                        {requestCount > 99 ? "99+" : requestCount}
+                      </Text>
+                    </View>
+                  ) : mutedCount > 0 ? (
+                    <View
+                      style={[
+                        styles.mutedBadge,
+                        selected && styles.mutedBadgeActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.mutedBadgeText,
+                          selected && styles.mutedBadgeTextActive,
+                        ]}
+                      >
+                        {mutedCount > 99 ? "99+" : mutedCount}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+                <View
+                  style={[
+                    styles.tabIndicator,
+                    selected && { backgroundColor: colors.primary },
+                  ]}
+                />
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
 
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -422,115 +370,14 @@ export default function LoveConnectionsScreen() {
         }
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: mainTabBarHeight(insets.bottom) + 28 },
+          { paddingBottom: mainTabBarHeight(insets.bottom) + 24 },
         ]}
       >
-        {/* TOP SECTION: Recent Connections (always up to 5 cleanly fitting in one row) */}
-        {!searchOpen ? (
-          <View style={styles.connectedSection}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                Recent connections
-              </Text>
-              {sortedConnections.length > 0 ? (
-                <Pressable
-                  onPress={() => router.push("/love/connected" as any)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="See all recent connections"
-                >
-                  <Text style={[styles.seeAllText, { color: colors.primary }]}>See all</Text>
-                </Pressable>
-              ) : null}
-            </View>
-
-            {recentConnections.length > 0 ? (
-              <View style={styles.railRow}>
-                {recentConnections.map((profile) => (
-                  <ConnectedRailAvatar
-                    key={profile.id}
-                    profile={profile}
-                    slotWidth={railSlotWidth}
-                    ringSize={railRingSize}
-                    onPress={() => openChat(profile)}
-                    onLongPress={() => openProfile(profile)}
-                  />
-                ))}
-              </View>
-            ) : (
-              <View
-                style={[
-                  styles.emptyConnectedStrip,
-                  { backgroundColor: colors.card, borderColor: colors.border },
-                  !isDark && styles.subtleShadow,
-                ]}
-              >
-                <View style={[styles.emptyStripIcon, { backgroundColor: `${colors.primary}14` }]}>
-                  <Ionicons name="people-outline" size={18} color={colors.primary} />
-                </View>
-                <Text style={[styles.emptyStripText, { color: colors.mutedForeground }]}>
-                  People you connect with will appear here.
-                </Text>
-              </View>
-            )}
-          </View>
-        ) : null}
-
-        {/* Modern Rounded Segmented Pill Switcher */}
-        <View style={styles.segmentWrap}>
-          <View
-            accessibilityRole="tablist"
-            style={[
-              styles.segmentBar,
-              { backgroundColor: colors.secondary, borderColor: colors.border },
-            ]}
-          >
-            {segments.map((item) => {
-              const selected = activeTab === item.id;
-              const requestCount = item.id === "received" ? receivedRequests.length : 0;
-              return (
-                <Pressable
-                  key={item.id}
-                  onPress={() => selectTab(item.id)}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected }}
-                  style={[
-                    styles.segmentBtn,
-                    selected && [
-                      { backgroundColor: isDark ? "rgba(255,255,255,0.12)" : colors.card },
-                      !isDark && styles.segmentLightShadow,
-                    ],
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.segmentLabel,
-                      { color: selected ? colors.foreground : colors.mutedForeground },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {item.label}
-                  </Text>
-                  {requestCount > 0 ? (
-                    <View style={[styles.requestBadge, { backgroundColor: colors.primary }]}>
-                      <Text style={styles.requestBadgeText}>
-                        {requestCount > 9 ? "9+" : requestCount}
-                      </Text>
-                    </View>
-                  ) : null}
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-
-        {/* Main Content Area */}
-        <View style={activeTab === "connect" ? styles.connectBodyWrap : styles.bodyWrap}>
-          {activeTab === "connect" && profilesError ? (
+        <View style={styles.bodyWrap}>
+          {profilesError && activeTab === "connected" ? (
             <View
               style={[
                 styles.errorBanner,
-                styles.connectInlineBanner,
                 {
                   backgroundColor: `${colors.destructive}14`,
                   borderColor: `${colors.destructive}30`,
@@ -544,78 +391,28 @@ export default function LoveConnectionsScreen() {
             </View>
           ) : null}
 
-          {activeTab === "connect" && feedbackNotice ? (
-            <View
-              style={[
-                styles.noticeBanner,
-                styles.connectInlineBanner,
-                {
-                  backgroundColor: `${colors.primary}14`,
-                  borderColor: `${colors.primary}30`,
-                },
-              ]}
-            >
-              <Ionicons name="checkmark-circle" size={16} color={colors.primary} />
+          {notice ? (
+            <View style={styles.noticeBanner}>
+              <Ionicons name="checkmark-circle" size={15} color={colors.primary} />
               <Text style={[styles.noticeBannerText, { color: colors.foreground }]}>
-                {feedbackNotice}
+                {notice.text}
               </Text>
-            </View>
-          ) : null}
-
-          {activeTab === "connect" ? (
-            filteredToConnect.length > 0 ? (
-              <View style={styles.deckSection}>
-                <LoveSwipeDeck
-                  profiles={filteredToConnect}
-                  canUndo={passHistory.length > 0}
-                  undoToken={undoToken}
-                  onConnect={(profile) => handleQuickConnect(profile)}
-                  onPass={handlePassCard}
-                  onUndo={handleUndoPass}
-                  onMessage={(profile) => openMessage(profile.id)}
-                  onOpenProfile={(profile) => openProfile(profile)}
-                  onOpenMenu={(profile) => setMenuProfile(profile)}
-                  onRunningLow={() => void refreshProfiles()}
-                />
-              </View>
-            ) : deferredQuery ? (
-              <View style={styles.empty}>
-                <View style={[styles.emptyIcon, { backgroundColor: colors.secondary }]}>
-                  <Ionicons name="search-outline" size={28} color={colors.mutedForeground} />
-                </View>
-                <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-                  No matches found
-                </Text>
-                <Text style={[styles.emptyBody, { color: colors.mutedForeground }]}>
-                  No people to connect match “{query.trim()}”.
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.empty}>
-                <View style={[styles.emptyIcon, { backgroundColor: `${colors.primary}14` }]}>
-                  <Ionicons name="checkmark-done" size={30} color={colors.primary} />
-                </View>
-                <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-                  You&apos;re all caught up
-                </Text>
-                <Text style={[styles.emptyBody, { color: colors.mutedForeground }]}>
-                  You&apos;ve already reached out to everyone currently listed. Pull down to refresh or explore the Home feed.
-                </Text>
+              {notice.actionLabel && notice.onAction ? (
                 <Pressable
-                  onPress={hasHiddenSuggestions ? restoreHiddenSuggestions : openDiscover}
+                  onPress={() => {
+                    const run = notice.onAction;
+                    setNotice(null);
+                    run?.();
+                  }}
+                  hitSlop={8}
                   accessibilityRole="button"
-                  style={({ pressed }) => [
-                    styles.emptyCta,
-                    { backgroundColor: colors.primary, opacity: pressed ? 0.86 : 1 },
-                  ]}
                 >
-                  <Ionicons name={hasHiddenSuggestions ? "refresh-outline" : "sparkles"} size={15} color="#FFFFFF" />
-                  <Text style={styles.emptyCtaText}>
-                    {hasHiddenSuggestions ? "Show hidden suggestions" : "Back to Home"}
+                  <Text style={[styles.noticeActionText, { color: colors.primary }]}>
+                    {notice.actionLabel}
                   </Text>
                 </Pressable>
-              </View>
-            )
+              ) : null}
+            </View>
           ) : null}
 
           {activeTab === "received" ? (
@@ -623,8 +420,62 @@ export default function LoveConnectionsScreen() {
               received={filteredReceived}
               sent={filteredSent}
               mode="received"
-              onExplore={deferredQuery ? undefined : () => selectTab("connect")}
+              onExplore={deferredQuery ? undefined : openHome}
+              onAccepted={(profile) =>
+                showNotice(`Connected with ${profile.username}`, {
+                  label: "Message",
+                  onPress: () => openChat(profile),
+                })
+              }
+              onDeclined={(profile) => showNotice(`Declined ${profile.username}`)}
             />
+          ) : null}
+
+          {activeTab === "connected" ? (
+            filteredConnected.length > 0 ? (
+              <View style={styles.connectedGrid}>
+                {filteredConnected.map((profile) => (
+                  <ConnectedGridCard
+                    key={profile.id}
+                    profile={profile}
+                    cardWidth={cellWidth}
+                    onOpenChat={() => openChat(profile)}
+                    onOpenProfile={() => openProfile(profile)}
+                    onOpenMenu={() => setMenuProfile(profile)}
+                  />
+                ))}
+              </View>
+            ) : deferredQuery ? (
+              <View style={styles.empty}>
+                <Ionicons name="search-outline" size={30} color="rgba(255,255,255,0.34)" />
+                <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
+                  No connections match “{query.trim()}”
+                </Text>
+                <Text style={[styles.emptyBody, { color: colors.mutedForeground }]}>
+                  Try another name, neighbourhood, or interest.
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.empty}>
+                <Ionicons name="people-outline" size={32} color="rgba(255,255,255,0.34)" />
+                <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
+                  No connections yet
+                </Text>
+                <Text style={[styles.emptyBody, { color: colors.mutedForeground }]}>
+                  People you connect with on Home will appear here.
+                </Text>
+                <Pressable
+                  onPress={openHome}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.emptyCta,
+                    { backgroundColor: colors.primary, opacity: pressed ? 0.86 : 1 },
+                  ]}
+                >
+                  <Text style={styles.emptyCtaText}>Explore Home</Text>
+                </Pressable>
+              </View>
+            )
           ) : null}
 
           {activeTab === "sent" ? (
@@ -632,13 +483,19 @@ export default function LoveConnectionsScreen() {
               received={filteredReceived}
               sent={filteredSent}
               mode="sent"
-              onExplore={deferredQuery ? undefined : () => selectTab("connect")}
+              onExplore={deferredQuery ? undefined : openHome}
+              onCancelled={(profile) =>
+                showNotice(`Cancelled request to ${profile.username}`, {
+                  label: "Home",
+                  onPress: openHome,
+                })
+              }
             />
           ) : null}
         </View>
       </ScrollView>
 
-      {/* To Connect Management Sheet (100% working actions) */}
+      {/* Connected Member Options Sheet */}
       <Modal
         visible={!!menuProfile}
         transparent
@@ -679,16 +536,29 @@ export default function LoveConnectionsScreen() {
                   onPress={() => {
                     const target = menuProfile;
                     setMenuProfile(null);
+                    openChat(target);
+                  }}
+                  style={({ pressed }) => [styles.menuRow, { opacity: pressed ? 0.65 : 1 }]}
+                >
+                  <Ionicons name="chatbubble-ellipses-outline" size={20} color="#FFFFFF" />
+                  <Text style={[styles.menuRowText, { color: colors.foreground }]}>
+                    Message
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => {
+                    const target = menuProfile;
+                    setMenuProfile(null);
                     openProfile(target);
                   }}
                   style={({ pressed }) => [
                     styles.menuRow,
-                    { backgroundColor: pressed ? colors.secondary : "transparent" },
+                    styles.menuRowHairline,
+                    { opacity: pressed ? 0.65 : 1 },
                   ]}
                 >
-                  <View style={[styles.menuRowIcon, { backgroundColor: `${colors.primary}14` }]}>
-                    <Ionicons name="person-outline" size={18} color={colors.primary} />
-                  </View>
+                  <Ionicons name="person-outline" size={20} color="#FFFFFF" />
                   <Text style={[styles.menuRowText, { color: colors.foreground }]}>
                     View full profile
                   </Text>
@@ -698,79 +568,35 @@ export default function LoveConnectionsScreen() {
                   onPress={() => {
                     const target = menuProfile;
                     setMenuProfile(null);
-                    openMessage(target.id);
-                  }}
-                  style={({ pressed }) => [
-                    styles.menuRow,
-                    { backgroundColor: pressed ? colors.secondary : "transparent" },
-                  ]}
-                >
-                  <View style={[styles.menuRowIcon, { backgroundColor: `${colors.primary}14` }]}>
-                    <Ionicons name="chatbubble-ellipses-outline" size={18} color={colors.primary} />
-                  </View>
-                  <Text style={[styles.menuRowText, { color: colors.foreground }]}>
-                    Send intro message
-                  </Text>
-                </Pressable>
-
-                {getConnectionStatus(menuProfile.id) === "none" ? (
-                  <Pressable
-                    onPress={() => {
-                      const target = menuProfile;
-                      setMenuProfile(null);
-                      handleQuickConnect(target);
-                    }}
-                    style={({ pressed }) => [
-                      styles.menuRow,
-                      { backgroundColor: pressed ? colors.secondary : "transparent" },
-                    ]}
-                  >
-                    <View style={[styles.menuRowIcon, { backgroundColor: `${colors.primary}14` }]}>
-                      <Ionicons name="person-add-outline" size={18} color={colors.primary} />
-                    </View>
-                    <Text style={[styles.menuRowText, { color: colors.foreground }]}>
-                      Connect now
-                    </Text>
-                  </Pressable>
-                ) : null}
-
-                <Pressable
-                  onPress={() => {
-                    const target = menuProfile;
-                    setMenuProfile(null);
                     void copyUsername(target);
                   }}
                   style={({ pressed }) => [
                     styles.menuRow,
-                    { backgroundColor: pressed ? colors.secondary : "transparent" },
+                    styles.menuRowHairline,
+                    { opacity: pressed ? 0.65 : 1 },
                   ]}
                 >
-                  <View style={[styles.menuRowIcon, { backgroundColor: colors.secondary }]}>
-                    <Ionicons name="copy-outline" size={18} color={colors.foreground} />
-                  </View>
+                  <Ionicons name="copy-outline" size={20} color="rgba(255,255,255,0.72)" />
                   <Text style={[styles.menuRowText, { color: colors.foreground }]}>
                     Copy username
                   </Text>
                 </Pressable>
 
-                <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
-
                 <Pressable
                   onPress={() => {
                     const target = menuProfile;
                     setMenuProfile(null);
-                    hideSuggestion(target);
+                    setDisconnectTarget(target);
                   }}
                   style={({ pressed }) => [
                     styles.menuRow,
-                    { backgroundColor: pressed ? `${colors.destructive}12` : "transparent" },
+                    styles.menuRowHairline,
+                    { opacity: pressed ? 0.65 : 1 },
                   ]}
                 >
-                  <View style={[styles.menuRowIcon, { backgroundColor: `${colors.destructive}16` }]}>
-                    <Ionicons name="eye-off-outline" size={18} color={colors.destructive} />
-                  </View>
+                  <Ionicons name="person-remove-outline" size={20} color={colors.destructive} />
                   <Text style={[styles.menuRowText, { color: colors.destructive }]}>
-                    Hide from suggestions
+                    Disconnect
                   </Text>
                 </Pressable>
               </>
@@ -780,112 +606,125 @@ export default function LoveConnectionsScreen() {
       </Modal>
 
       <ChatConfirmDialog
-        visible={!!confirmTarget}
-        title={
-          confirmTarget?.mode === "unconnect"
-            ? `Disconnect from ${confirmTarget.profile.username}?`
-            : "Cancel this request?"
-        }
+        visible={!!disconnectTarget}
+        title={disconnectTarget ? `Disconnect from ${disconnectTarget.username}?` : "Disconnect?"}
         description={
-          confirmTarget?.mode === "unconnect"
-            ? `You and ${confirmTarget.profile.username} will no longer be connected on FindLove. You can connect again later.`
-            : `${confirmTarget?.profile.username ?? "This member"} will no longer see your connection request.`
+          disconnectTarget
+            ? `You and ${disconnectTarget.username} will no longer be connected on FindLove. You can reconnect anytime from Home.`
+            : ""
         }
-        confirmLabel={confirmTarget?.mode === "unconnect" ? "Disconnect" : "Cancel request"}
+        confirmLabel="Disconnect"
         destructive
-        onConfirm={() => {
-          const target = confirmTarget;
-          setConfirmTarget(null);
-          if (!target) return;
-          if (target.mode === "unconnect") {
-            void unconnect(target.profile.id);
-          } else {
-            void cancelRequest(target.profile.id);
-          }
-        }}
-        onClose={() => setConfirmTarget(null)}
+        onConfirm={() => void handleConfirmDisconnect()}
+        onClose={() => setDisconnectTarget(null)}
       />
-
-      {upgradePrompt}
     </View>
   );
 }
 
-function ConnectedRailAvatar({
+function ConnectedGridCard({
   profile,
-  slotWidth,
-  ringSize,
-  onPress,
-  onLongPress,
+  cardWidth,
+  onOpenChat,
+  onOpenProfile,
+  onOpenMenu,
 }: {
   profile: LoveProfile;
-  slotWidth: number;
-  ringSize: number;
-  onPress: () => void;
-  onLongPress: () => void;
+  cardWidth: number;
+  onOpenChat: () => void;
+  onOpenProfile: () => void;
+  onOpenMenu: () => void;
 }) {
   const colors = useColors();
   const [failed, setFailed] = useState(false);
-  const online = presenceOf(profile) === "online";
-  const avatarSize = ringSize - 6;
+  const presence = formatPresenceLabel(profile);
+  const avatarUri = profile.imageUrl?.trim() || profile.backgroundImageUrl?.trim() || "";
+  const isPrivate = profile.accountType === "private";
+  const bio = profile.bio?.trim() || profile.occupation?.trim() || "";
 
   return (
-    <Pressable
-      onPress={onPress}
-      onLongPress={onLongPress}
-      accessibilityRole="button"
-      accessibilityLabel={`Message connected member ${profile.username}`}
-      style={({ pressed }) => [
-        styles.railItem,
-        { width: slotWidth, transform: [{ scale: pressed ? 0.94 : 1 }] },
-      ]}
-    >
-      <View
-        style={[
-          styles.railRing,
+    <View style={[styles.miniCard, { width: cardWidth }]}>
+      <Pressable
+        onPress={onOpenMenu}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={`More options for ${profile.username}`}
+        style={({ pressed }) => [
+          styles.miniMoreBtn,
+          { opacity: pressed ? 0.65 : 1 },
+        ]}
+      >
+        <Ionicons name="ellipsis-horizontal" size={14} color="rgba(255, 255, 255, 0.56)" />
+      </Pressable>
+
+      <Pressable
+        onPress={onOpenProfile}
+        onLongPress={onOpenMenu}
+        accessibilityRole="button"
+        accessibilityLabel={`View ${profile.username}'s profile`}
+        style={styles.miniProfileHit}
+      >
+        <View
+          style={[
+            styles.miniAvatarRing,
+            {
+              borderColor: presence.online
+                ? "#22C55E"
+                : isPrivate
+                  ? "rgba(245, 184, 46, 0.55)"
+                  : "rgba(255, 255, 255, 0.14)",
+            },
+          ]}
+        >
+          {avatarUri && !failed ? (
+            <Image
+              source={{ uri: avatarUri }}
+              style={styles.miniAvatar}
+              onError={() => setFailed(true)}
+            />
+          ) : (
+            <View style={[styles.miniAvatar, styles.avatarFallback]}>
+              <Text style={[styles.miniInitials, { color: colors.primary }]}>
+                {profile.username.slice(0, 2).toUpperCase()}
+              </Text>
+            </View>
+          )}
+          {presence.online ? <View style={styles.miniOnlineDot} /> : null}
+        </View>
+
+        <View style={styles.memberNameRow}>
+          <Text style={styles.miniName} numberOfLines={1}>
+            {profile.username}
+          </Text>
+          {profile.verified ? (
+            <LoveVerifiedBadge type={profile.accountType} size="sm" />
+          ) : null}
+        </View>
+
+        <Text style={styles.miniBio} numberOfLines={2}>
+          {bio || " "}
+        </Text>
+      </Pressable>
+
+      <Pressable
+        onPress={onOpenChat}
+        accessibilityRole="button"
+        accessibilityLabel={`Message ${profile.username}`}
+        style={({ pressed }) => [
+          styles.gridMessagePill,
           {
-            width: ringSize,
-            height: ringSize,
-            borderRadius: ringSize / 2,
-            borderColor: online ? colors.primary : colors.border,
-            backgroundColor: colors.card,
+            backgroundColor: `${colors.primary}18`,
+            borderColor: `${colors.primary}34`,
+            opacity: pressed ? 0.8 : 1,
           },
         ]}
       >
-        {profile.imageUrl && !failed ? (
-          <Image
-            source={{ uri: profile.imageUrl }}
-            style={{
-              width: avatarSize,
-              height: avatarSize,
-              borderRadius: avatarSize / 2,
-              backgroundColor: "#E5E7EB",
-            }}
-            onError={() => setFailed(true)}
-          />
-        ) : (
-          <View
-            style={[
-              styles.avatarFallback,
-              {
-                width: avatarSize,
-                height: avatarSize,
-                borderRadius: avatarSize / 2,
-                backgroundColor: colors.secondary,
-              },
-            ]}
-          >
-            <Text style={[styles.railInitials, { color: colors.primary }]}>
-              {profile.username.slice(0, 2).toUpperCase()}
-            </Text>
-          </View>
-        )}
-        {online ? <View style={[styles.railOnlineDot, { borderColor: colors.card }]} /> : null}
-      </View>
-      <Text style={[styles.railName, { color: colors.foreground }]} numberOfLines={1}>
-        {profile.username}
-      </Text>
-    </Pressable>
+        <Ionicons name="chatbubble-ellipses-outline" size={13} color={colors.primary} />
+        <Text style={[styles.gridMessageText, { color: colors.primary }]} numberOfLines={1}>
+          Message
+        </Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -899,49 +738,38 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 18,
-    paddingBottom: 10,
+    paddingBottom: 6,
     gap: 12,
   },
-  headerCopy: { flex: 1, minWidth: 0 },
   headerTitle: {
-    fontSize: 24,
+    fontSize: 26,
     fontFamily: "Inter_700Bold",
-    letterSpacing: -0.5,
-  },
-  headerSubtitle: {
-    fontSize: 12.5,
-    fontFamily: "Inter_500Medium",
-    marginTop: 2,
+    letterSpacing: -0.6,
   },
   headerIconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-  },
-  subtleShadow: {
-    shadowColor: "#0F172A",
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
   },
   searchWrap: {
     width: "100%",
     maxWidth: 760,
     alignSelf: "center",
     paddingHorizontal: 16,
-    paddingBottom: 10,
+    paddingBottom: 8,
   },
   searchBox: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    height: 44,
+    height: 42,
     borderRadius: 999,
     borderWidth: 1,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderColor: "rgba(255, 255, 255, 0.10)",
     paddingHorizontal: 14,
   },
   searchInput: {
@@ -950,165 +778,39 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     paddingVertical: 0,
   },
-  scrollContent: {
+  tabBarWrap: {
     width: "100%",
     maxWidth: 760,
     alignSelf: "center",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255, 255, 255, 0.08)",
+    paddingHorizontal: 16,
   },
-  connectedSection: {
-    paddingTop: 4,
-    paddingBottom: 14,
-  },
-  sectionHeaderRow: {
+  tabBar: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 18,
-    marginBottom: 10,
-    gap: 8,
   },
-  sectionTitleGroup: {
+  tabItem: {
+    flex: 1,
+    alignItems: "center",
+    paddingTop: 6,
+  },
+  tabLabelRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    flexShrink: 1,
+    height: 22,
+    gap: 6,
+    marginBottom: 8,
   },
-  sectionTitle: {
+  tabLabel: {
     fontSize: 14,
-    fontFamily: "Inter_700Bold",
     letterSpacing: -0.1,
-  },
-  sectionCountPill: {
-    minWidth: 22,
-    height: 20,
-    borderRadius: 10,
-    paddingHorizontal: 6,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sectionCountText: {
-    fontSize: 11,
-    fontFamily: "Inter_700Bold",
-  },
-  onlineSummaryPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "rgba(34, 197, 94, 0.14)",
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-    borderRadius: 999,
-  },
-  onlineSummaryDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: "#22C55E",
-  },
-  onlineSummaryText: {
-    color: "#16A34A",
-    fontSize: 10.5,
-    fontFamily: "Inter_600SemiBold",
-  },
-  seeAllText: {
-    fontSize: 13,
-    fontFamily: "Inter_700Bold",
-  },
-  railRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    paddingHorizontal: 16,
-    gap: 8,
-  },
-  railItem: {
-    alignItems: "center",
-  },
-  railRing: {
-    borderWidth: 2,
-    alignItems: "center",
-    justifyContent: "center",
-    position: "relative",
-  },
-  railInitials: {
-    fontSize: 15,
-    fontFamily: "Inter_700Bold",
-  },
-  railOnlineDot: {
-    position: "absolute",
-    right: 0,
-    bottom: 0,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: "#22C55E",
-    borderWidth: 2.5,
-  },
-  railName: {
-    marginTop: 5,
-    fontSize: 11.5,
-    fontFamily: "Inter_600SemiBold",
-    textAlign: "center",
-  },
-  emptyConnectedStrip: {
-    marginHorizontal: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    borderWidth: 1,
-    borderRadius: 18,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-  },
-  emptyStripIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  emptyStripText: {
-    flex: 1,
-    fontSize: 12.5,
-    fontFamily: "Inter_500Medium",
-  },
-  segmentWrap: {
-    paddingHorizontal: 16,
-    paddingBottom: 14,
-  },
-  segmentBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderRadius: 999,
-    borderWidth: 1,
-    padding: 4,
-    gap: 4,
-  },
-  segmentBtn: {
-    flex: 1,
-    minHeight: 38,
-    borderRadius: 999,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    paddingHorizontal: 6,
-  },
-  segmentLightShadow: {
-    shadowColor: "#0F172A",
-    shadowOpacity: 0.08,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
-  },
-  segmentLabel: {
-    fontSize: 12.5,
-    fontFamily: "Inter_600SemiBold",
   },
   requestBadge: {
     minWidth: 19,
     height: 19,
     borderRadius: 9.5,
-    paddingHorizontal: 5,
+    paddingHorizontal: 5.5,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1116,253 +818,47 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 10.5,
     fontFamily: "Inter_700Bold",
+    lineHeight: 13,
+    fontVariant: ["tabular-nums"],
+    includeFontPadding: false,
   },
-  segmentBadge: {
+  mutedBadge: {
     minWidth: 19,
     height: 19,
     borderRadius: 9.5,
+    paddingHorizontal: 5.5,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 5,
   },
-  segmentBadgeText: {
+  mutedBadgeActive: {
+    backgroundColor: "rgba(255, 255, 255, 0.16)",
+  },
+  mutedBadgeText: {
+    color: "rgba(255, 255, 255, 0.56)",
     fontSize: 10.5,
-    fontFamily: "Inter_700Bold",
+    fontFamily: "Inter_600SemiBold",
+    lineHeight: 13,
+    fontVariant: ["tabular-nums"],
+    includeFontPadding: false,
+  },
+  mutedBadgeTextActive: {
+    color: "#FFFFFF",
+  },
+  tabIndicator: {
+    width: 36,
+    height: 2.5,
+    borderRadius: 1.5,
+    backgroundColor: "transparent",
+  },
+  scrollContent: {
+    width: "100%",
+    maxWidth: 760,
+    alignSelf: "center",
   },
   bodyWrap: {
-    paddingHorizontal: 16,
-  },
-  connectBodyWrap: {
-    paddingHorizontal: 0,
-  },
-  connectInlineBanner: {
-    marginHorizontal: 16,
-  },
-  deckSection: {
-    width: "100%",
-  },
-  swipeCard: {
-    borderRadius: 28,
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.12)",
-    overflow: "hidden",
-    backgroundColor: "#12131B",
-    shadowColor: "#000000",
-    shadowOpacity: 0.44,
-    shadowRadius: 22,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 10,
-  },
-  swipeCardImage: {
-    width: "100%",
-    height: "100%",
-  },
-  swipeInitials: {
-    fontSize: 56,
-    fontFamily: "Inter_700Bold",
-  },
-  swipeTopScrim: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 92,
-  },
-  swipeBottomScrim: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: "62%",
-  },
-  swipeTopRow: {
-    position: "absolute",
-    top: 14,
-    left: 14,
-    right: 14,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-  swipeGlassPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: "rgba(15, 16, 24, 0.54)",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.24)",
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 999,
-    overflow: "hidden",
-    maxWidth: "70%",
-  },
-  swipeOnlineDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: "#22C55E",
-  },
-  swipeGlassPillText: {
-    color: "#FFFFFF",
-    fontSize: 11.5,
-    fontFamily: "Inter_600SemiBold",
-  },
-  swipeTopRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-  },
-  swipeMoreBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: "rgba(15, 16, 24, 0.56)",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.24)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  swipeBottomContent: {
-    position: "absolute",
-    left: 16,
-    right: 16,
-    bottom: 16,
-    gap: 6,
-  },
-  swipeLocationRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  swipeLocationText: {
-    flexShrink: 1,
-    color: "rgba(255, 255, 255, 0.84)",
-    fontSize: 12.5,
-    fontFamily: "Inter_500Medium",
-  },
-  swipeNameRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-  },
-  swipeName: {
-    flexShrink: 1,
-    color: "#FFFFFF",
-    fontSize: 25,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: -0.5,
-  },
-  swipeVerifiedDot: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  swipeSummary: {
-    color: "rgba(255, 255, 255, 0.78)",
-    fontSize: 13,
-    lineHeight: 18.5,
-    fontFamily: "Inter_400Regular",
-  },
-  swipeChipRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-    marginTop: 2,
-  },
-  swipeChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: "rgba(255, 255, 255, 0.14)",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.22)",
-  },
-  swipeChipText: {
-    color: "#FFFFFF",
-    fontSize: 11.5,
-    fontFamily: "Inter_600SemiBold",
-  },
-  swipeActionRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginTop: 8,
-  },
-  swipeCircleAction: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  swipeSkipBtn: {
-    backgroundColor: "rgba(255, 255, 255, 0.10)",
-    borderColor: "rgba(255, 255, 255, 0.18)",
-  },
-  swipeMessageBtn: {
-    backgroundColor: "rgba(255, 31, 107, 0.16)",
-    borderColor: "rgba(255, 31, 107, 0.36)",
-  },
-  swipeConnectPill: {
-    flex: 1,
-    height: 46,
-    borderRadius: 999,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-    paddingHorizontal: 16,
-  },
-  swipePendingPill: {
-    backgroundColor: "rgba(255, 255, 255, 0.10)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 31, 107, 0.34)",
-  },
-  swipeConnectText: {
-    color: "#FFFFFF",
-    fontSize: 14.5,
-    fontFamily: "Inter_700Bold",
-  },
-  deckFooter: {
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    gap: 7,
-  },
-  deckIndicatorRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  deckDots: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-  },
-  deckDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  deckDotActive: {
-    width: 18,
-    borderRadius: 3,
-  },
-  deckCounterText: {
-    color: "rgba(255, 255, 255, 0.56)",
-    fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
-  },
-  deckHintText: {
-    color: "rgba(255, 255, 255, 0.42)",
-    fontSize: 12,
-    fontFamily: "Inter_500Medium",
-    textAlign: "center",
+    paddingHorizontal: 14,
+    paddingTop: 14,
   },
   errorBanner: {
     flexDirection: "row",
@@ -1371,7 +867,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 14,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 9,
     marginBottom: 12,
   },
   errorBannerText: {
@@ -1380,142 +876,6 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     fontFamily: "Inter_500Medium",
   },
-  list: {
-    gap: 11,
-  },
-  personCard: {
-    borderWidth: 1,
-    borderRadius: 22,
-    padding: 12,
-  },
-  cardLightShadow: {
-    shadowColor: "#0F172A",
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 2,
-  },
-  personRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 11,
-  },
-  avatarRing: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    borderWidth: 2,
-    alignItems: "center",
-    justifyContent: "center",
-    position: "relative",
-  },
-  avatar: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: "#E5E7EB",
-  },
-  avatarFallback: {
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarInitials: {
-    fontSize: 16,
-    fontFamily: "Inter_700Bold",
-  },
-  onlineDot: {
-    position: "absolute",
-    right: -1,
-    bottom: -1,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: "#22C55E",
-    borderWidth: 2.5,
-  },
-  memberCopy: {
-    flex: 1,
-    minWidth: 0,
-  },
-  nameRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4.5,
-  },
-  name: {
-    flexShrink: 1,
-    fontSize: 15,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: -0.2,
-  },
-  metaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    marginTop: 2,
-  },
-  metaOnlineDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: "#22C55E",
-  },
-  metaOnlineText: {
-    fontSize: 11.5,
-    fontFamily: "Inter_600SemiBold",
-    color: "#16A34A",
-  },
-  metaDot: {
-    fontSize: 11.5,
-  },
-  meta: {
-    flexShrink: 1,
-    fontSize: 12,
-    fontFamily: "Inter_500Medium",
-  },
-  chipRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 5,
-    marginTop: 6,
-  },
-  chip: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 999,
-    paddingHorizontal: 7.5,
-    paddingVertical: 2,
-  },
-  chipText: {
-    fontSize: 10,
-    fontFamily: "Inter_600SemiBold",
-  },
-  connectBtn: {
-    height: 36,
-    borderRadius: 999,
-    borderWidth: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    paddingHorizontal: 12,
-  },
-  connectBtnText: {
-    fontSize: 12.5,
-    fontFamily: "Inter_700Bold",
-  },
-  cardRightActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  moreBtn: {
-    width: 34,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   noticeBanner: {
     flexDirection: "row",
     alignItems: "center",
@@ -1523,129 +883,166 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 14,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 9,
     marginBottom: 12,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderColor: "rgba(255, 255, 255, 0.12)",
   },
   noticeBannerText: {
     flex: 1,
     fontSize: 12.5,
     fontFamily: "Inter_600SemiBold",
   },
-  restoreHiddenBtn: {
-    marginTop: 4,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingVertical: 11,
-    paddingHorizontal: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-  },
-  restoreHiddenText: {
-    fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
-  },
-  menuSheetCard: {
-    width: "100%",
-    maxWidth: 520,
-    alignSelf: "center",
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    borderWidth: 1,
-    paddingHorizontal: 18,
-    paddingTop: 10,
-  },
-  menuHead: {
-    paddingHorizontal: 6,
-    paddingBottom: 10,
-  },
-  menuTitle: {
-    fontSize: 17,
+  noticeActionText: {
+    fontSize: 12.5,
     fontFamily: "Inter_700Bold",
   },
-  menuSub: {
-    fontSize: 12.5,
-    fontFamily: "Inter_500Medium",
-    marginTop: 2,
-  },
-  menuRow: {
+  connectedGrid: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 12,
-    borderRadius: 14,
+    flexWrap: "wrap",
+    gap: 10,
   },
-  menuRowIcon: {
-    width: 36,
-    height: 36,
+  miniCard: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.10)",
+    borderRadius: 16,
+    backgroundColor: "#12131B",
+    paddingHorizontal: 10,
+    paddingTop: 12,
+    paddingBottom: 10,
+    alignItems: "center",
+    gap: 10,
+    position: "relative",
+  },
+  miniMoreBtn: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 24,
+    height: 24,
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
+    zIndex: 2,
   },
-  menuRowText: {
-    fontSize: 15,
-    fontFamily: "Inter_600SemiBold",
-  },
-  menuDivider: {
-    height: StyleSheet.hairlineWidth,
-    marginVertical: 6,
-  },
-  empty: {
+  miniProfileHit: {
+    width: "100%",
     alignItems: "center",
-    paddingVertical: 54,
-    paddingHorizontal: 26,
+    gap: 7,
   },
-  emptyIcon: {
-    width: 68,
-    height: 68,
-    borderRadius: 24,
+  miniAvatarRing: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    borderWidth: 1.5,
+    padding: 2,
+    backgroundColor: "#07070B",
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  miniAvatar: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: "#161722",
+  },
+  avatarFallback: {
+    backgroundColor: "#171824",
     alignItems: "center",
     justifyContent: "center",
   },
-  emptyTitle: {
-    fontSize: 17.5,
+  miniInitials: {
+    fontSize: 16,
     fontFamily: "Inter_700Bold",
-    marginTop: 15,
+  },
+  miniOnlineDot: {
+    position: "absolute",
+    right: 0,
+    bottom: 0,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: "#22C55E",
+    borderWidth: 2,
+    borderColor: "#12131B",
+  },
+  memberNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    maxWidth: "100%",
+    paddingHorizontal: 2,
+  },
+  miniName: {
+    flexShrink: 1,
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
+  },
+  miniBio: {
+    width: "100%",
+    minHeight: 30,
+    color: "rgba(255, 255, 255, 0.58)",
+    fontSize: 11.5,
+    lineHeight: 15,
+    fontFamily: "Inter_400Regular",
     textAlign: "center",
+    paddingHorizontal: 2,
+  },
+  gridMessagePill: {
+    width: "100%",
+    height: 32,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+  },
+  gridMessageText: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+  },
+  empty: {
+    alignItems: "center",
+    paddingVertical: 64,
+    paddingHorizontal: 28,
+  },
+  emptyTitle: {
+    fontSize: 16.5,
+    fontFamily: "Inter_700Bold",
+    marginTop: 12,
+    textAlign: "center",
+    letterSpacing: -0.2,
   },
   emptyBody: {
     fontSize: 13.5,
     lineHeight: 20,
     fontFamily: "Inter_400Regular",
     textAlign: "center",
-    marginTop: 6,
+    marginTop: 5,
   },
   emptyCta: {
     marginTop: 18,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
     paddingHorizontal: 20,
-    paddingVertical: 11,
+    height: 40,
     borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
   },
   emptyCtaText: {
     color: "#FFFFFF",
     fontSize: 13.5,
-    fontFamily: "Inter_700Bold",
+    fontFamily: "Inter_600SemiBold",
   },
   sheetOverlay: {
     flex: 1,
     justifyContent: "flex-end",
-    backgroundColor: "rgba(0,0,0,0.45)",
-  },
-  sheetCard: {
-    width: "100%",
-    maxWidth: 560,
-    maxHeight: "78%",
-    alignSelf: "center",
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    borderWidth: 1,
-    paddingHorizontal: 18,
-    paddingTop: 10,
+    backgroundColor: "rgba(0,0,0,0.48)",
   },
   sheetHandle: {
     alignSelf: "center",
@@ -1654,98 +1051,45 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     marginBottom: 12,
   },
-  sheetHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 12,
+  menuSheetCard: {
+    width: "100%",
+    maxWidth: 520,
+    alignSelf: "center",
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: 0,
+    paddingHorizontal: 20,
+    paddingTop: 10,
   },
-  sheetTitleGroup: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  sheetTitle: {
-    fontSize: 18,
-    fontFamily: "Inter_700Bold",
-  },
-  sheetCloseBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sheetScroll: {
-    flexGrow: 0,
-  },
-  sheetList: {
-    gap: 9,
+  menuHead: {
     paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255, 255, 255, 0.08)",
   },
-  sheetMemberRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    borderWidth: 1,
-    borderRadius: 18,
-    padding: 10,
-    gap: 10,
-  },
-  sheetMemberLeft: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  smallAvatarRing: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    borderWidth: 2,
-    alignItems: "center",
-    justifyContent: "center",
-    position: "relative",
-  },
-  smallAvatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "#E5E7EB",
-  },
-  smallInitials: {
-    fontSize: 14,
+  menuTitle: {
+    fontSize: 16.5,
     fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
   },
-  smallOnlineDot: {
-    position: "absolute",
-    right: -1,
-    bottom: -1,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: "#22C55E",
-    borderWidth: 2,
+  menuSub: {
+    fontSize: 12.5,
+    fontFamily: "Inter_400Regular",
+    marginTop: 2,
   },
-  sheetMemberActions: {
+  menuRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
+    gap: 13,
+    minHeight: 50,
+    paddingVertical: 4,
   },
-  sheetMsgBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
+  menuRowHairline: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255, 255, 255, 0.07)",
   },
-  sheetDisconnectBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
+  menuRowText: {
+    fontSize: 15,
+    fontFamily: "Inter_500Medium",
   },
 });

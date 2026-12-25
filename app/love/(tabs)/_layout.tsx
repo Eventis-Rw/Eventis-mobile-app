@@ -137,7 +137,7 @@ function LoveTabIcon({
               styles.tabBadge,
               {
                 backgroundColor: colors.primary,
-                borderColor: isDark ? "#121216" : "#FFFFFF",
+                borderColor: "#111219",
               },
             ]}
           >
@@ -151,7 +151,7 @@ function LoveTabIcon({
               styles.tabBadgeDot,
               {
                 backgroundColor: colors.primary,
-                borderColor: isDark ? "#121216" : "#FFFFFF",
+                borderColor: "#111219",
               },
             ]}
           />
@@ -310,8 +310,13 @@ function FloatingLoveTabBar({
                   activeIcon={tab.activeIcon}
                   color={tint}
                   label={tab.title}
-                  badgeCount={tab.name === "messages" ? inboxCount : undefined}
-                  showDot={tab.name === "connections" && connectionsCount > 0}
+                  badgeCount={
+                    tab.name === "messages"
+                      ? inboxCount
+                      : tab.name === "connections"
+                        ? connectionsCount
+                        : undefined
+                  }
                   avatarUrl={tab.name === "me" ? meAvatarUrl : undefined}
                 />
               </Pressable>
@@ -339,7 +344,7 @@ function LoveTabs() {
 
   return (
     <Tabs
-      backBehavior="firstRoute"
+      backBehavior="history"
       safeAreaInsets={{ ...insets, bottom: 0 }}
       tabBar={(props) => (
         <FloatingLoveTabBar
@@ -450,8 +455,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   tabAvatar: {
-    width: "100%",
-    height: "100%",
+    width: 21,
+    height: 21,
+    borderRadius: 10.5,
   },
   iconLabel: {
     fontSize: 10.5,
@@ -465,22 +471,24 @@ const styles = StyleSheet.create({
   },
   tabBadge: {
     position: "absolute",
-    top: -3,
-    right: -8,
-    minWidth: 17,
-    height: 17,
-    borderRadius: 8.5,
+    top: -4,
+    right: -9,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 4,
+    paddingHorizontal: 4.5,
     borderWidth: 1.5,
   },
   tabBadgeText: {
     color: "#FFFFFF",
-    fontSize: 9,
+    fontSize: 10,
     fontFamily: "Inter_700Bold",
-    lineHeight: 11,
+    lineHeight: 12,
     textAlign: "center",
+    fontVariant: ["tabular-nums"],
+    includeFontPadding: false,
   },
   tabBadgeDot: {
     position: "absolute",

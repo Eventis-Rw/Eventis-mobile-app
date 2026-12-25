@@ -326,7 +326,7 @@ export function MyLoveProfileProvider({ children }: { children: React.ReactNode 
 
   const accountType = activeAccountType(myProfile?.membership);
   const hasMembership = hasActiveMembership(myProfile?.membership);
-  const requiresPayment = myProfile?.membership.type === "private" && !hasMembership;
+  const requiresPayment = !hasMembership;
   const canInteract = sessionStatus === "active" && onboardingStep === "complete" && !!myProfile && verification.status === "verified" && !requiresPayment;
 
   const value = useMemo(

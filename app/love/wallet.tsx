@@ -1,10 +1,15 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "@/utils/haptics";
 import { useRouter } from "expo-router";
-import React, { useMemo, useState } from "react";
+import React, { type ComponentRef, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 
+import {
+  FloatingGlassHeader,
+  floatingHeaderClearance,
+} from "@/components/FloatingGlassHeader";
+import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
 import { useFindLoveDemo } from "@/context/FindLoveDemoContext";
 import { useColors } from "@/hooks/useColors";
 
@@ -31,6 +36,9 @@ export default function LoveWalletScreen() {
   const selectedPackage = TOKEN_PACKAGES.find((item) => item.amount === selectedAmount) ?? TOKEN_PACKAGES[1];
   const transactions = useMemo(() => activity.filter((item) => item.type === "purchase" || item.type === "gift"), [activity]);
 
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const headerClearance = floatingHeaderClearance(insets.top);
+
   function completeDemoPurchase() {
     purchaseTokens(selectedPackage.amount, selectedPackage.price);
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -39,15 +47,15 @@ export default function LoveWalletScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
-        <Pressable onPress={() => router.back()} style={[styles.backButton, { backgroundColor: colors.card }]} accessibilityRole="button" accessibilityLabel="Go back">
-          <Ionicons name="chevron-back" size={23} color={colors.foreground} />
-        </Pressable>
-        <Text style={[styles.headerTitle, { color: colors.foreground }]}>Gift tokens</Text>
-        <View style={[styles.demoBadge, { backgroundColor: colors.glass }]}><Text style={[styles.demoText, { color: colors.primary }]}>DEMO</Text></View>
-      </View>
-
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 34 }]} showsVerticalScrollIndicator={false}>
+      <LoveAtmosphere />
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: headerClearance, paddingBottom: insets.bottom + 34 },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={[styles.balanceCard, { backgroundColor: colors.primary }]}>
           <View style={styles.balanceTop}>
             <View style={styles.giftMark}><Ionicons name="gift" size={25} color="#FFFFFF" /></View>
@@ -121,18 +129,27 @@ export default function LoveWalletScreen() {
           )) : <Text style={[styles.noHistory, { color: colors.mutedForeground }]}>Your token purchases and gifts will appear here.</Text>}
         </View>
       </ScrollView>
+
+      <FloatingGlassHeader
+        title="Gift tokens"
+        topInset={insets.top}
+        onBack={() => router.back()}
+        onTitlePress={() => scrollRef.current?.scrollTo({ y: 0, animated: true })}
+        right={
+          <View style={[styles.demoBadge, { backgroundColor: colors.glass }]}>
+            <Text style={[styles.demoText, { color: colors.primary }]}>DEMO</Text>
+          </View>
+        }
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  header: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 18, paddingBottom: 12 },
-  backButton: { width: 42, height: 42, borderRadius: 15, alignItems: "center", justifyContent: "center" },
-  headerTitle: { flex: 1, fontSize: 21, fontFamily: "Inter_700Bold" },
   demoBadge: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 99 },
   demoText: { fontSize: 9, letterSpacing: 1, fontFamily: "Inter_700Bold" },
-  content: { width: "100%", maxWidth: 720, alignSelf: "center", padding: 18 },
+  content: { width: "100%", maxWidth: 720, alignSelf: "center", paddingHorizontal: 18 },
   balanceCard: { borderRadius: 25, padding: 22, overflow: "hidden" },
   balanceTop: { flexDirection: "row", alignItems: "center", gap: 10 },
   giftMark: { width: 42, height: 42, borderRadius: 15, backgroundColor: "rgba(255,255,255,0.16)", alignItems: "center", justifyContent: "center" },
