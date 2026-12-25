@@ -103,6 +103,7 @@ export default function EventDetailScreen() {
   const dockScrollY = Math.max(1, heroHeight - topBarHeight);
   const collapseScrollY = dockScrollY + 14;
   const scrollY = useSharedValue(0);
+  const scrollViewRef = useRef<any>(null);
   const dockedShared = useSharedValue(false);
   const [isCollapsedDocked, setIsCollapsedDocked] = useState(false);
   const ambientPhase = useSharedValue(0);
@@ -675,6 +676,7 @@ export default function EventDetailScreen() {
 
       {/* LAYER 2: FULL-SCREEN SCROLLVIEW (content scrolls UP right over the full-screen blurred photo) */}
       <Animated.ScrollView
+        ref={scrollViewRef}
         style={styles.scroll}
         contentContainerStyle={[
           styles.scrollContent,
@@ -1331,12 +1333,41 @@ export default function EventDetailScreen() {
           onPress={() => router.back()}
         />
 
-        <Animated.Text
-          numberOfLines={1}
-          style={[styles.pinnedTopTitle, topBarBackdropStyle]}
+        <Animated.View
+          pointerEvents={isCollapsedDocked ? "auto" : "none"}
+          style={[styles.pinnedPillHost, topBarBackdropStyle]}
         >
-          {event.title}
-        </Animated.Text>
+          <Pressable
+            onPress={() => {
+              triggerLightHaptic();
+              scrollViewRef.current?.scrollTo?.({ y: 0, animated: true });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Scroll to top of ${event.title}`}
+            style={({ pressed }) => [
+              styles.pinnedEventPill,
+              webBlurStyle,
+              pressed && { opacity: 0.8 },
+            ]}
+          >
+            {Platform.OS === "ios" ? (
+              <BlurView tint="dark" intensity={62} style={StyleSheet.absoluteFill} pointerEvents="none" />
+            ) : null}
+            <Image
+              source={getEventImage(event.image)}
+              style={styles.pinnedEventThumb}
+              resizeMode="cover"
+            />
+            <View style={styles.pinnedEventCopy}>
+              <Text numberOfLines={1} style={styles.pinnedEventTitle}>
+                {event.title}
+              </Text>
+              <Text numberOfLines={1} style={styles.pinnedEventSub}>
+                {formatDate(event.date)} · {event.time}
+              </Text>
+            </View>
+          </Pressable>
+        </Animated.View>
 
         <View style={styles.heroTopActions}>
           <FrostedIconButton
@@ -2039,15 +2070,48 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     paddingBottom: 8,
     gap: 10,
   },
-  pinnedTopTitle: {
+  pinnedPillHost: {
     flex: 1,
+    minWidth: 0,
+    alignItems: "center",
+  },
+  pinnedEventPill: {
+    maxWidth: "100%",
+    height: 42,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+    backgroundColor: Platform.OS === "ios" ? "rgba(18, 19, 28, 0.42)" : "rgba(18, 19, 28, 0.72)",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingLeft: 6,
+    paddingRight: 13,
+    overflow: "hidden",
+  },
+  pinnedEventThumb: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "#181922",
+  },
+  pinnedEventCopy: {
+    flexShrink: 1,
+    minWidth: 0,
+    justifyContent: "center",
+  },
+  pinnedEventTitle: {
     color: "#FFFFFF",
-    fontSize: 16,
+    fontSize: 13.5,
     fontFamily: "Inter_700Bold",
     letterSpacing: -0.2,
-    textShadowColor: "rgba(0,0,0,0.38)",
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
+    lineHeight: 16,
+  },
+  pinnedEventSub: {
+    color: "rgba(255, 255, 255, 0.64)",
+    fontSize: 10.5,
+    fontFamily: "Inter_400Regular",
+    lineHeight: 13,
   },
   heroBannerImg: {
     position: "absolute",

@@ -65,6 +65,7 @@ export default function VerifyAgeScreen() {
   const { hasPasscode, hasSeenSetupPrompt, isLoading: passcodeLoading } = useFindLovePasscode();
   const {
     myProfile,
+    accountType,
     onboardingStep,
     status,
     error: loadError,
@@ -92,28 +93,38 @@ export default function VerifyAgeScreen() {
   }, [sending]);
 
   useEffect(() => {
-    if (from !== "interaction" && status === "ready" && !passcodeLoading && isAgeVerified(verification)) {
-      if (!hasPasscode && !hasSeenSetupPrompt) {
+    if (
+      from !== "interaction" &&
+      from !== "profile" &&
+      status === "ready" &&
+      !passcodeLoading &&
+      isAgeVerified(verification)
+    ) {
+      if (accountType === "private" && !hasPasscode && !hasSeenSetupPrompt) {
         router.replace("/love/passcode?mode=setup" as any);
       } else {
         router.replace(loveOnboardingRoute(onboardingStep) as any);
       }
     }
-  }, [from, status, passcodeLoading, hasPasscode, hasSeenSetupPrompt, verification, onboardingStep, router]);
+  }, [from, status, passcodeLoading, accountType, hasPasscode, hasSeenSetupPrompt, verification, onboardingStep, router]);
 
   const leave = () => {
-    if (from === "interaction") {
+    if (from === "interaction" || from === "profile") {
       if (router.canGoBack()) router.back();
-      else router.replace("/love/(tabs)");
+      else router.replace(from === "profile" ? "/love/(tabs)/me" : "/love/(tabs)");
       return;
     }
     if (from === "create" || !router.canGoBack()) router.replace("/love" as any);
     else router.back();
   };
 
-  // Verified: offer 6-digit privacy passcode once, then continue to profile or Home.
+  // Verified: offer 6-digit privacy passcode once (Private VIP), then continue to profile or Home.
   const continueAfterVerified = () => {
-    if (!hasPasscode && !hasSeenSetupPrompt) {
+    if (from === "profile") {
+      leave();
+      return;
+    }
+    if (accountType === "private" && !hasPasscode && !hasSeenSetupPrompt) {
       router.replace("/love/passcode?mode=setup" as any);
       return;
     }
@@ -277,7 +288,13 @@ export default function VerifyAgeScreen() {
           <View style={styles.statusActions}>
             {verification.status === "verified" ? (
               <PrimaryButton
-                label={myProfile ? "Continue to FindLove" : "Continue to profile setup"}
+                label={
+                  from === "profile"
+                    ? "Back to profile"
+                    : myProfile
+                      ? "Continue to FindLove"
+                      : "Continue to profile setup"
+                }
                 onPress={continueAfterVerified}
               />
             ) : verification.status === "failed" ? (

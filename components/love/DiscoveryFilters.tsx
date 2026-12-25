@@ -67,6 +67,7 @@ export function DiscoveryFilters({
   onOpenCountry,
   onOpenArea,
   onOpenInterest,
+  privateUnlocked = true,
   hasActiveFilters,
   onClear,
 }: {
@@ -82,6 +83,8 @@ export function DiscoveryFilters({
   onOpenArea?: () => void;
   /** Opens the interest sheet. */
   onOpenInterest?: () => void;
+  /** Private members unlock Age, Goal, Area, and Interests filters; Public members see a lock badge. */
+  privateUnlocked?: boolean;
   hasActiveFilters?: boolean;
   onClear?: () => void;
 }) {
@@ -126,7 +129,7 @@ export function DiscoveryFilters({
       icon: "calendar-outline",
       iconSize: 13,
       selected: ageSet,
-      trailingIcon: ageSet ? undefined : "chevron-down",
+      trailingIcon: !privateUnlocked ? "lock-closed" : ageSet ? undefined : "chevron-down",
       onPress: onOpenAgeRange,
       onClearOne: ageSet ? () => onChange({ ...filters, ageRange: undefined }) : undefined,
     },
@@ -138,7 +141,11 @@ export function DiscoveryFilters({
             icon: "heart-outline" as const,
             iconSize: 13,
             selected: Boolean(filters.relationshipGoal),
-            trailingIcon: filters.relationshipGoal ? undefined : ("chevron-down" as const),
+            trailingIcon: !privateUnlocked
+              ? ("lock-closed" as const)
+              : filters.relationshipGoal
+                ? undefined
+                : ("chevron-down" as const),
             onPress: onOpenGoal,
             onClearOne: filters.relationshipGoal
               ? () => onChange({ ...filters, relationshipGoal: undefined })
@@ -170,7 +177,11 @@ export function DiscoveryFilters({
             icon: "location-outline" as const,
             iconSize: 13,
             selected: Boolean(filters.neighborhood),
-            trailingIcon: filters.neighborhood ? undefined : ("chevron-down" as const),
+            trailingIcon: !privateUnlocked
+              ? ("lock-closed" as const)
+              : filters.neighborhood
+                ? undefined
+                : ("chevron-down" as const),
             onPress: onOpenArea,
             onClearOne: filters.neighborhood
               ? () => onChange({ ...filters, neighborhood: undefined })
@@ -186,7 +197,11 @@ export function DiscoveryFilters({
             icon: "pricetag-outline" as const,
             iconSize: 13,
             selected: Boolean(filters.interest),
-            trailingIcon: filters.interest ? undefined : ("chevron-down" as const),
+            trailingIcon: !privateUnlocked
+              ? ("lock-closed" as const)
+              : filters.interest
+                ? undefined
+                : ("chevron-down" as const),
             onPress: onOpenInterest,
             onClearOne: filters.interest
               ? () => onChange({ ...filters, interest: undefined })

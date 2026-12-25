@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
-import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -20,6 +20,7 @@ import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { ChatListRow } from "@/components/ChatListRow";
+import { ChatPeekModal, type ChatPeekAction, type PeekMessageItem } from "@/components/ChatPeekModal";
 import {
   ChatPopupMenu,
   type ChatMenuAnchor,
@@ -28,11 +29,145 @@ import {
   ChatSettingsModal,
   type ChatSettingsSection,
 } from "@/components/ChatSettingsModal";
+import {
+  SwipeableInboxRow,
+  type InboxSwipeAction,
+} from "@/components/SwipeableInboxRow";
 import { useChat } from "@/context/ChatContext";
 import { useChatColors } from "@/hooks/useChatColors";
-import type { ChatContact, ChatConversation, ChatGroupSummary } from "@/services/chatService";
+import {
+  chatMessagePreview,
+  type ChatContact,
+  type ChatConversation,
+  type ChatGroupSummary,
+} from "@/services/chatService";
 import { useAwayReplySettings } from "@/utils/chatAwayReply";
-import { hapticRefreshDone, hapticRefreshStart } from "@/utils/haptics";
+import { hapticLight, hapticRefreshDone, hapticRefreshStart } from "@/utils/haptics";
+
+function formatPeekTime(iso?: string): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+const InboxConversationRow = React.memo(function InboxConversationRow({
+  item,
+  contact,
+  activityHint,
+  rowBackgroundColor,
+  activeSwipeId,
+  onSwipeOpen,
+  onOpen,
+  onPeek,
+  onMarkRead,
+  onToggleMute,
+  onDelete,
+}: {
+  item: ChatConversation;
+  contact: ChatContact;
+  activityHint?: ReturnType<ReturnType<typeof useChat>["getActivityHint"]>;
+  rowBackgroundColor: string;
+  activeSwipeId: string | null;
+  onSwipeOpen: (id: string | null) => void;
+  onOpen: (id: string) => void;
+  onPeek: (conversation: ChatConversation) => void;
+  onMarkRead: (conversation: ChatConversation) => void;
+  onToggleMute: (conversation: ChatConversation) => void;
+  onDelete: (conversation: ChatConversation) => void;
+}) {
+  const rowContact = useMemo(
+    () =>
+      item.avatarUrl && !contact.avatarUrl
+        ? { ...contact, avatarUrl: item.avatarUrl }
+        : contact,
+    [contact, item.avatarUrl],
+  );
+  const handlePress = useCallback(() => {
+    if (activeSwipeId === item.id) {
+      onSwipeOpen(null);
+      return;
+    }
+    onOpen(item.id);
+  }, [activeSwipeId, item.id, onOpen, onSwipeOpen]);
+  const handleLongPress = useCallback(() => {
+    onSwipeOpen(null);
+    onPeek(item);
+  }, [item, onPeek, onSwipeOpen]);
+
+  const leftActions = useMemo<InboxSwipeAction[]>(() => {
+    if (item.unreadCount > 0) {
+      return [
+        {
+          key: "read",
+          label: "Read",
+          icon: "checkmark-done-outline",
+          backgroundColor: "#2563EB",
+          onPress: () => onMarkRead(item),
+        },
+      ];
+    }
+    return [
+      {
+        key: "mute",
+        label: item.muted ? "Unmute" : "Mute",
+        icon: item.muted ? "notifications-outline" : "notifications-off-outline",
+        backgroundColor: "#B45309",
+        onPress: () => onToggleMute(item),
+      },
+    ];
+  }, [item, onMarkRead, onToggleMute]);
+
+  const rightActions = useMemo<InboxSwipeAction[]>(
+    () => [
+      {
+        key: "more",
+        label: "More",
+        icon: "ellipsis-horizontal",
+        backgroundColor: "#334155",
+        onPress: () => onPeek(item),
+      },
+      {
+        key: "mute",
+        label: item.muted ? "Unmute" : "Mute",
+        icon: item.muted ? "notifications-outline" : "notifications-off-outline",
+        backgroundColor: "#B45309",
+        onPress: () => onToggleMute(item),
+      },
+      {
+        key: "delete",
+        label: "Delete",
+        icon: "trash-outline",
+        backgroundColor: "#DC2626",
+        onPress: () => onDelete(item),
+      },
+    ],
+    [item, onDelete, onPeek, onToggleMute],
+  );
+
+  return (
+    <SwipeableInboxRow
+      rowId={item.id}
+      activeOpenId={activeSwipeId}
+      onSwipeOpen={onSwipeOpen}
+      leftActions={leftActions}
+      rightActions={rightActions}
+      rowBackgroundColor={rowBackgroundColor}
+    >
+      <ChatListRow
+        contact={rowContact}
+        subtitle={item.lastMessage || "Start a conversation"}
+        activityHint={activityHint}
+        lastMessageStatus={item.lastMessageStatus}
+        time={item.lastMessageAt}
+        unreadCount={item.unreadCount}
+        muted={item.muted}
+        onPress={handlePress}
+        onLongPress={handleLongPress}
+      />
+    </SwipeableInboxRow>
+  );
+});
 
 export default function ChatScreen() {
   const colors = useChatColors();
@@ -52,6 +187,8 @@ export default function ChatScreen() {
   const [filter, setFilter] = useState<"all" | "unread" | "groups">("all");
   const [refreshing, setRefreshing] = useState(false);
   const [options, setOptions] = useState<ChatConversation | null>(null);
+  const [peekLoading, setPeekLoading] = useState(false);
+  const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ChatConversation | null>(
     null,
   );
@@ -412,6 +549,179 @@ export default function ChatScreen() {
     return chat.conversations;
   }, [chat.conversations, filter]);
 
+  const {
+    getContact: chatGetContact,
+    getActivityHint: chatGetActivityHint,
+    loadMessages: chatLoadMessages,
+    markConversationRead: chatMarkConversationRead,
+    setMuted: chatSetMuted,
+  } = chat;
+
+  const openConversation = useCallback(
+    (conversationId: string) => {
+      setOpenSwipeId(null);
+      router.navigate({
+        pathname: "/chat/[id]",
+        params: { id: conversationId },
+      });
+    },
+    [router],
+  );
+
+  const handlePeekConversation = useCallback(
+    (conversation: ChatConversation) => {
+      hapticLight();
+      setOpenSwipeId(null);
+      setOptions(conversation);
+      setPeekLoading(true);
+      void chatLoadMessages(conversation.id)
+        .catch(() => {})
+        .finally(() => setPeekLoading(false));
+    },
+    [chatLoadMessages],
+  );
+
+  const handleSwipeMarkRead = useCallback(
+    (conversation: ChatConversation) => {
+      void chatMarkConversationRead(conversation.id).catch(() => {});
+    },
+    [chatMarkConversationRead],
+  );
+
+  const handleSwipeToggleMute = useCallback(
+    (conversation: ChatConversation) => {
+      void chatSetMuted(conversation.id, !conversation.muted).catch(() => {});
+    },
+    [chatSetMuted],
+  );
+
+  const keyExtractorConversation = useCallback(
+    (item: ChatConversation) => item.id,
+    [],
+  );
+
+  const renderConversationItem = useCallback(
+    ({ item }: { item: ChatConversation }) => {
+      const contact = chatGetContact(item.contactId);
+      if (!contact) return null;
+      return (
+        <InboxConversationRow
+          item={item}
+          contact={contact}
+          activityHint={chatGetActivityHint(item.id, Boolean(item.isGroup))}
+          rowBackgroundColor={colors.background}
+          activeSwipeId={openSwipeId}
+          onSwipeOpen={setOpenSwipeId}
+          onOpen={openConversation}
+          onPeek={handlePeekConversation}
+          onMarkRead={handleSwipeMarkRead}
+          onToggleMute={handleSwipeToggleMute}
+          onDelete={setConfirmDelete}
+        />
+      );
+    },
+    [
+      chatGetActivityHint,
+      chatGetContact,
+      colors.background,
+      handlePeekConversation,
+      handleSwipeMarkRead,
+      handleSwipeToggleMute,
+      openConversation,
+      openSwipeId,
+    ],
+  );
+
+  const handleInboxScrollBeginDrag = useCallback(() => {
+    setOpenSwipeId((current) => (current ? null : current));
+  }, []);
+
+  const peekContact = options ? chatGetContact(options.contactId) : undefined;
+  const peekIsGroup = Boolean(
+    options?.isGroup || peekContact?.isGroup || peekContact?.id.startsWith("group:"),
+  );
+  const peekMessages = useMemo<PeekMessageItem[]>(() => {
+    if (!options) return [];
+    const list = chat.messagesByConversation[options.id] ?? [];
+    // ChatContext stores messages oldest->newest (or newest->oldest depending on source); sort chronologically so bottom is latest.
+    const sorted = [...list].sort(
+      (a, b) => Date.parse(a.sentAt) - Date.parse(b.sentAt),
+    );
+    return sorted.slice(-7).map((msg) => {
+      const sender =
+        peekIsGroup && msg.direction === "incoming" && msg.senderId
+          ? chatGetContact(msg.senderId)?.name
+          : undefined;
+      return {
+        id: msg.id,
+        text: msg.deleted ? "This message was deleted" : chatMessagePreview(msg),
+        own: msg.direction === "outgoing",
+        timeLabel: formatPeekTime(msg.sentAt),
+        senderName: sender,
+      };
+    });
+  }, [chat.messagesByConversation, chatGetContact, options, peekIsGroup]);
+
+  const peekActions = useMemo<ChatPeekAction[]>(() => {
+    if (!options) return [];
+    const target = options;
+    const list: ChatPeekAction[] = [
+      {
+        label: "Open chat",
+        icon: "chatbubble-outline",
+        onPress: () => openConversation(target.id),
+      },
+    ];
+    if (target.unreadCount > 0) {
+      list.push({
+        label: "Mark as read",
+        icon: "checkmark-done-outline",
+        onPress: () => void run(() => chat.markConversationRead(target.id)),
+      });
+    }
+    list.push({
+      label: target.muted ? "Unmute notifications" : "Mute notifications",
+      icon: target.muted ? "notifications-outline" : "notifications-off-outline",
+      onPress: () => void run(() => chat.setMuted(target.id, !target.muted)),
+    });
+    if (peekContact) {
+      list.push({
+        label: peekIsGroup ? "Group info" : "View contact",
+        icon: peekIsGroup ? "people-outline" : "person-circle-outline",
+        onPress: () =>
+          peekIsGroup
+            ? router.push({ pathname: "/chat/group-info", params: { id: target.id } })
+            : router.push({
+                pathname: "/chat/contact/[id]",
+                params: { id: peekContact.id, conversationId: target.id },
+              }),
+      });
+    }
+    if (chat.isDemoMode) {
+      list.push({
+        label: "Receive a demo message",
+        icon: "flask-outline",
+        onPress: () => void run(() => chat.simulateIncoming(target.id)),
+      });
+    }
+    list.push({
+      label: "Delete conversation",
+      icon: "trash-outline",
+      destructive: true,
+      onPress: () => setConfirmDelete(target),
+    });
+    return list;
+  }, [chat, openConversation, options, peekContact, peekIsGroup, router]);
+
+  const inboxListContentStyle = useMemo(
+    () => ({
+      paddingTop: 4,
+      paddingBottom: insets.bottom + 98,
+      flexGrow: 1,
+    }),
+    [insets.bottom],
+  );
+
   const onRefreshInbox = useCallback(async () => {
     hapticRefreshStart();
     setRefreshing(true);
@@ -722,12 +1032,14 @@ export default function ChatScreen() {
         ) : (
           <FlatList
             data={conversations}
-            keyExtractor={(item) => item.id}
-            initialNumToRender={12}
-            maxToRenderPerBatch={8}
-            updateCellsBatchingPeriod={50}
-            windowSize={7}
+            extraData={openSwipeId}
+            keyExtractor={keyExtractorConversation}
+            initialNumToRender={16}
+            maxToRenderPerBatch={14}
+            updateCellsBatchingPeriod={16}
+            windowSize={11}
             removeClippedSubviews={Platform.OS === "android"}
+            onScrollBeginDrag={handleInboxScrollBeginDrag}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
@@ -737,34 +1049,8 @@ export default function ChatScreen() {
                 progressBackgroundColor="#151519"
               />
             }
-            contentContainerStyle={{
-              paddingTop: 4,
-              paddingBottom: insets.bottom + 98,
-              flexGrow: 1,
-            }}
-            renderItem={({ item }) => {
-              const contact = chat.getContact(item.contactId);
-              if (!contact) return null;
-              const rowContact = item.avatarUrl && !contact.avatarUrl ? { ...contact, avatarUrl: item.avatarUrl } : contact;
-              return (
-                <ChatListRow
-                  contact={rowContact}
-                  subtitle={item.lastMessage || "Start a conversation"}
-                  activityHint={chat.getActivityHint(item.id, Boolean(item.isGroup))}
-                  lastMessageStatus={item.lastMessageStatus}
-                  time={item.lastMessageAt}
-                  unreadCount={item.unreadCount}
-                  muted={item.muted}
-                  onPress={() =>
-                    router.navigate({
-                      pathname: "/chat/[id]",
-                      params: { id: item.id },
-                    })
-                  }
-                  onLongPress={() => setOptions(item)}
-                />
-              );
-            }}
+            contentContainerStyle={inboxListContentStyle}
+            renderItem={renderConversationItem}
             ListHeaderComponent={
               chat.justJoinedContacts.length > 0 ? (
                 <View style={[styles.newlyJoinedSection, { borderBottomColor: colors.border }]}>
@@ -1820,36 +2106,35 @@ export default function ChatScreen() {
         ]}
         onClose={() => setAbout(false)}
       />
-      <ChatPopupMenu
+      <ChatPeekModal
         visible={Boolean(options)}
-        actions={
-          options
-            ? [
-                {
-                  label: options.muted ? "Unmute" : "Mute",
-                  icon: "notifications-off-outline",
-                  onPress: () =>
-                    void run(() => chat.setMuted(options.id, !options.muted)),
-                },
-                ...(chat.isDemoMode
-                  ? [
-                      {
-                        label: "Receive a demo message",
-                        icon: "flask-outline" as const,
-                        onPress: () =>
-                          void run(() => chat.simulateIncoming(options.id)),
-                      },
-                    ]
-                  : []),
-                {
-                  label: "Delete conversation",
-                  icon: "trash-outline",
-                  destructive: true,
-                  onPress: () => setConfirmDelete(options),
-                },
-              ]
-            : []
+        title={
+          peekIsGroup
+            ? options?.title || peekContact?.name || "Group chat"
+            : peekContact?.isInAddressBook === false && peekContact.phone
+              ? peekContact.phone
+              : peekContact?.name || "Conversation"
         }
+        subtitle={
+          peekIsGroup
+            ? `${options?.memberIds?.length ?? 0} members`
+            : peekContact?.isOnline
+              ? "Online"
+              : "Offline"
+        }
+        avatarUrl={options?.avatarUrl || peekContact?.avatarUrl}
+        isGroup={peekIsGroup}
+        isOnline={Boolean(peekContact?.isOnline)}
+        showPresenceDot={!peekIsGroup && !peekContact?.blocked}
+        accentColor={colors.primary}
+        outgoingBubbleColor="#2A2616"
+        outgoingTextColor="#FFFDF5"
+        messages={peekMessages}
+        loading={peekLoading}
+        actions={peekActions}
+        onOpenChat={() => {
+          if (options) openConversation(options.id);
+        }}
         onClose={() => setOptions(null)}
       />
       <ChatConfirmDialog

@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "@/utils/haptics";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
@@ -27,7 +27,7 @@ import {
   pollPaymentStatus,
   type AutomaticPaymentStatus,
 } from "@/services/automaticPaymentsService";
-import { MEMBERSHIP_INTERVALS } from "@/utils/findLoveMembership";
+import { MEMBERSHIP_BENEFITS, MEMBERSHIP_INTERVALS, type LoveAccountType } from "@/utils/findLoveMembership";
 
 /** Splits a stored number like "+250 788 587 420" into a known country and the local digits. */
 function splitPhone(phone?: string): { country: Country; local: string } {
@@ -52,16 +52,22 @@ type ResultKind = Exclude<AutomaticPaymentStatus, "pending"> | "timeout";
 export function AutomaticFindLoveCheckout() {
   const palette = useOrganiserPalette();
   const router = useRouter();
+  const { from, accountType: accountTypeParam } = useLocalSearchParams<{ from?: string; accountType?: string }>();
   const { user } = useAuth();
   const { myProfile, status, error, hasMembership, reload, sessionStatus, sessionError, retrySession } = useMyLoveProfile();
 
+  const [selectedType, setSelectedType] = useState<LoveAccountType>(
+    accountTypeParam === "public" ? "public" : accountTypeParam === "private" || from === "upgrade" ? "private" : "public",
+  );
   const [step, setStep] = useState<Step>("plan");
   const [checkingPending, setCheckingPending] = useState(true);
   const [processingInfo, setProcessingInfo] = useState<{ amountLabel: string; phone: string } | null>(null);
-  const [plans, setPlans] = useState<ApiInstallmentPlan[]>([]);
+  const [catalog, setCatalog] = useState<Record<LoveAccountType, ApiInstallmentPlan[]>>({ public: [], private: [] });
   const [plansLoading, setPlansLoading] = useState(true);
   const [plansError, setPlansError] = useState<string | null>(null);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+
+  const plans = catalog[selectedType];
 
   const initialPhone = splitPhone(user?.phone);
   const [country, setCountry] = useState<Country>(initialPhone.country);
@@ -82,10 +88,14 @@ export function AutomaticFindLoveCheckout() {
       setPlansLoading(true);
       setPlansError(null);
       try {
-        const list = await apiFetchInstallmentPlans("private");
+        const [publicPlans, privatePlans] = await Promise.all([
+          apiFetchInstallmentPlans("public").catch(() => []),
+          apiFetchInstallmentPlans("private").catch(() => []),
+        ]);
         if (cancelled) return;
-        setPlans(list);
-        setSelectedPlanId((current) => current ?? list.find((p) => p.interval === "month")?.id ?? list[0]?.id ?? null);
+        setCatalog({ public: publicPlans, private: privatePlans });
+        const initialList = selectedType === "private" ? privatePlans : publicPlans;
+        setSelectedPlanId((current) => current ?? initialList.find((p) => p.interval === "month")?.id ?? initialList[0]?.id ?? null);
       } catch (error) {
         if (!cancelled) setPlansError(describeError(error, "We couldn't load membership prices."));
       } finally {
@@ -96,6 +106,13 @@ export function AutomaticFindLoveCheckout() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    const list = catalog[selectedType];
+    if (!list.some((p) => p.id === selectedPlanId)) {
+      setSelectedPlanId(list.find((p) => p.interval === "month")?.id ?? list[0]?.id ?? null);
+    }
+  }, [catalog, selectedType, selectedPlanId]);
 
   useEffect(() => {
     return () => {
@@ -202,7 +219,7 @@ export function AutomaticFindLoveCheckout() {
     try {
       const phoneNumber = `${country.code}${digits}`;
       const created = await createFindLovePayment({
-        accountType: "private",
+        accountType: selectedType,
         installmentId: activePlan.id,
         paymentMethod: method,
         phoneNumber,
@@ -288,6 +305,8 @@ export function AutomaticFindLoveCheckout() {
         {step === "plan" ? (
           <PlanStep
             plans={plans}
+            selectedType={selectedType}
+            onSelectType={setSelectedType}
             loading={plansLoading}
             error={plansError}
             selectedPlanId={selectedPlanId}
@@ -347,6 +366,8 @@ function formatPlanAmount(plan: ApiInstallmentPlan): string {
 
 function PlanStep({
   plans,
+  selectedType,
+  onSelectType,
   loading,
   error,
   selectedPlanId,
@@ -359,6 +380,8 @@ function PlanStep({
   palette,
 }: {
   plans: ApiInstallmentPlan[];
+  selectedType: LoveAccountType;
+  onSelectType: (type: LoveAccountType) => void;
   loading: boolean;
   error: string | null;
   selectedPlanId: string | null;
@@ -383,6 +406,24 @@ function PlanStep({
   return (
     <Animated.View entering={FadeIn}>
       <CurrentPlanCard membership={membership} hasMembership={hasMembership} onRenew={onRenew} />
+      <View style={[styles.tierTrack, { backgroundColor: palette.surface, borderColor: palette.line }]} accessibilityRole="radiogroup">
+        {(["public", "private"] as LoveAccountType[]).map((tierOption) => {
+          const active = selectedType === tierOption;
+          return (
+            <Pressable
+              key={tierOption}
+              onPress={() => onSelectType(tierOption)}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: active }}
+              style={[styles.tierTab, active && { backgroundColor: palette.accent }]}
+            >
+              <Text style={[styles.tierTabText, { color: active ? "#FFFFFF" : palette.text }]}>
+                {tierOption === "private" ? "Private VIP" : "Public"}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
       {currentPlanId || hasMembership ? (
         <Text style={[styles.planName, { color: palette.text, marginBottom: 8 }]}>
           {hasMembership ? "Extend or change your plan" : "Renew or pick a different plan"}
@@ -399,7 +440,7 @@ function PlanStep({
           >
             <View style={{ flex: 1 }}>
               <Text style={[styles.planName, { color: palette.text }]}>
-                Private Membership
+                {selectedType === "private" ? "Private VIP Membership" : "Public Membership"}
                 {plan.id === currentPlanId ? (
                   <Text style={{ color: hasMembership ? palette.positive : palette.muted }}>
                     {hasMembership ? "  · Current" : "  · Last plan"}
@@ -416,6 +457,13 @@ function PlanStep({
           </Pressable>
         );
       })}
+      <View style={[styles.planCard, { backgroundColor: palette.surface, borderColor: palette.line, flexDirection: "column", alignItems: "flex-start", gap: 6 }]}>
+        {MEMBERSHIP_BENEFITS[selectedType].map((b) => (
+          <Text key={b} style={{ color: palette.muted, fontSize: 12.5, fontFamily: "Inter_500Medium" }}>
+            • {b}
+          </Text>
+        ))}
+      </View>
       <Pressable
         disabled={!selectedPlanId}
         onPress={onContinue}
@@ -587,4 +635,7 @@ const styles = StyleSheet.create({
   statusText: { fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 21, textAlign: "center" },
   promptTip: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 20, padding: 12, borderRadius: 12, borderWidth: 1 },
   promptTipText: { flex: 1, fontSize: 12, fontFamily: "Inter_400Regular", lineHeight: 17 },
+  tierTrack: { flexDirection: "row", borderRadius: 999, borderWidth: 1, padding: 4, gap: 4, marginBottom: 14 },
+  tierTab: { flex: 1, height: 38, borderRadius: 999, alignItems: "center", justifyContent: "center" },
+  tierTabText: { fontSize: 13.5, fontFamily: "Inter_700Bold" },
 });

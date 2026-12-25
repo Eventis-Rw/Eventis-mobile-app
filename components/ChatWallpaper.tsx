@@ -1,4 +1,4 @@
-import { BlurTargetView, BlurView } from "expo-blur";
+import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { useEffect, useState, type ComponentRef, type RefObject } from "react";
 import {
@@ -30,9 +30,11 @@ export type ChatBlurTargetRef = RefObject<ComponentRef<typeof View> | null>;
 
 /**
  * Cross-platform blur target container for the chat canvas.
- * On Android (Expo SDK 58), wrapping the wallpaper + message list in a sibling
- * `<BlurTargetView>` unlocks real hardware-accelerated Gaussian blur on the floating
- * header, composer bar, and date pills above it.
+ * Note: Android `<BlurTargetView>` forces an offscreen snapshot + multi-pass Gaussian
+ * blur of the entire scrolling FlatList on every single scroll frame across all floating
+ * chrome pills, crushing fast-scroll FPS on Android. Using a plain `<View>` on Android
+ * paired with translucent liquid-glass pills in `ChatBlurBackdrop` keeps scrolling at a
+ * locked 60fps while iOS keeps native hardware-composited `BlurView`.
  */
 export function ChatBlurTarget({
   targetRef,
@@ -43,14 +45,11 @@ export function ChatBlurTarget({
   style?: StyleProp<ViewStyle>;
   children: React.ReactNode;
 }) {
-  if (Platform.OS === "android") {
-    return (
-      <BlurTargetView ref={targetRef} style={style}>
-        {children}
-      </BlurTargetView>
-    );
-  }
-  return <View style={style}>{children}</View>;
+  return (
+    <View ref={targetRef} style={style}>
+      {children}
+    </View>
+  );
 }
 
 /**
@@ -58,7 +57,7 @@ export function ChatBlurTarget({
  * floating date pill, and jump-to-latest control.
  */
 export const ChatBlurBackdrop = React.memo(function ChatBlurBackdrop({
-  targetRef,
+  targetRef: _targetRef,
   intensity = 68,
   tintColor = EVENTIS_CHAT_THEME.barTint,
   isLight = false,
@@ -72,6 +71,10 @@ export const ChatBlurBackdrop = React.memo(function ChatBlurBackdrop({
   borderRadiusStyle?: StyleProp<ViewStyle>;
   showTopSheen?: boolean;
 }) {
+  const androidSurfaceColor = isLight
+    ? "rgba(255, 255, 255, 0.92)"
+    : "rgba(20, 24, 34, 0.90)";
+
   return (
     <View
       pointerEvents="none"
@@ -81,15 +84,6 @@ export const ChatBlurBackdrop = React.memo(function ChatBlurBackdrop({
         <BlurView
           intensity={intensity}
           tint={isLight ? "systemThinMaterialLight" : "systemUltraThinMaterialDark"}
-          style={StyleSheet.absoluteFill}
-        />
-      ) : Platform.OS === "android" && targetRef ? (
-        <BlurView
-          intensity={Math.min(intensity, 88)}
-          blurTarget={targetRef}
-          blurMethod="dimezisBlurViewSdk31Plus"
-          blurReductionFactor={4.0}
-          tint={isLight ? "light" : "dark"}
           style={StyleSheet.absoluteFill}
         />
       ) : Platform.OS === "web" ? (
@@ -107,7 +101,10 @@ export const ChatBlurBackdrop = React.memo(function ChatBlurBackdrop({
       <View
         style={[
           StyleSheet.absoluteFill,
-          { backgroundColor: tintColor },
+          {
+            backgroundColor:
+              Platform.OS === "android" ? androidSurfaceColor : tintColor,
+          },
         ]}
       />
 
@@ -181,6 +178,8 @@ export const ChatWallpaper = React.memo(function ChatWallpaper({
   return (
     <View
       pointerEvents="none"
+      renderToHardwareTextureAndroid
+      shouldRasterizeIOS
       style={[styles.root, { backgroundColor: theme.wallpaperBase }]}
     >
       <View style={[styles.fill, { opacity: clampedOpacity }]}>

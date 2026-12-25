@@ -22,6 +22,10 @@ export type LoveChatMessage = {
   id: string;
   /** ISO timestamp. */
   sentAt: string;
+  /** ISO timestamp when delivered to recipient (or confirmed by server). */
+  deliveredAt?: string;
+  /** ISO timestamp when read by recipient. */
+  readAt?: string;
   /** Sent by the signed-in member. */
   own: boolean;
   replyTo?: LoveChatReplyRef;

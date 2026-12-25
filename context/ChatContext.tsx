@@ -737,8 +737,78 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const upsertContacts = useCallback((incoming: ChatContact[]) => {
+    if (!incoming.length) return;
+    setContacts((current) => {
+      const byId = new Map(current.map((c) => [c.id, c]));
+      let changed = false;
+      for (const next of incoming) {
+        const existing = byId.get(next.id);
+        if (!existing) {
+          byId.set(next.id, next);
+          changed = true;
+        } else {
+          const merged: ChatContact = {
+            ...next,
+            ...existing,
+            // Preserve richer address-book name/phone while hydrating newly fetched username/avatar/status
+            name:
+              existing.isInAddressBook && existing.name
+                ? existing.name
+                : next.name || existing.name,
+            phone: existing.phone || next.phone,
+            username: next.username ?? existing.username,
+            avatarUrl:
+              existing.avatarUrl && !existing.avatarUrl.startsWith("data:")
+                ? existing.avatarUrl
+                : next.avatarUrl || existing.avatarUrl,
+            headline: existing.headline || next.headline,
+            isEventisUser: existing.isEventisUser || next.isEventisUser,
+            isOnline:
+              typeof next.isOnline === "boolean"
+                ? next.isOnline
+                : existing.isOnline,
+            lastSeenAt: pickLatestIso(existing.lastSeenAt, next.lastSeenAt),
+          };
+          if (
+            merged.name !== existing.name ||
+            merged.username !== existing.username ||
+            merged.avatarUrl !== existing.avatarUrl ||
+            merged.isOnline !== existing.isOnline ||
+            merged.lastSeenAt !== existing.lastSeenAt ||
+            merged.isEventisUser !== existing.isEventisUser
+          ) {
+            byId.set(next.id, merged);
+            changed = true;
+          }
+        }
+      }
+      return changed ? Array.from(byId.values()) : current;
+    });
+  }, []);
+
   const startConversation = useCallback(async (contactId: string) => {
     const conversation = await serviceRef.current.startConversation(contactId);
+    const cachedContact =
+      serviceRef.current.getCachedContact?.(conversation.contactId) ??
+      serviceRef.current.getCachedContact?.(contactId);
+    if (cachedContact) {
+      upsertContacts([cachedContact]);
+    } else if (
+      !contactsRef.current.some((c) => c.id === conversation.contactId)
+    ) {
+      upsertContacts([
+        {
+          id: conversation.contactId,
+          name: conversation.title?.trim() || "Eventis user",
+          phone: "",
+          avatarUrl: conversation.avatarUrl || "",
+          headline: "On Eventis",
+          isEventisUser: true,
+          isInAddressBook: false,
+        },
+      ]);
+    }
     setConversations((current) =>
       current.some((item) => item.id === conversation.id)
         ? current
@@ -751,7 +821,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       return next;
     });
     return conversation;
-  }, []);
+  }, [upsertContacts]);
 
   const createGroup = useCallback(
     async (title: string, memberContactIds: string[], settings?: GroupSettingsInput) => {
@@ -760,6 +830,25 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         memberContactIds,
         settings,
       );
+      const cachedGroup = serviceRef.current.getCachedContact?.(
+        conversation.contactId,
+      );
+      if (cachedGroup) {
+        upsertContacts([cachedGroup]);
+      } else {
+        upsertContacts([
+          {
+            id: conversation.contactId,
+            name: conversation.title?.trim() || title.trim() || "Group chat",
+            phone: "",
+            avatarUrl: conversation.avatarUrl || "",
+            headline: `${conversation.memberCount ?? memberContactIds.length + 1} members`,
+            isEventisUser: true,
+            isGroup: true,
+            memberCount: conversation.memberCount ?? memberContactIds.length + 1,
+          },
+        ]);
+      }
       // The mutation response already is the authoritative new conversation;
       // upsert it locally (like startConversation) instead of blocking on a
       // full-list refetch.
@@ -770,7 +859,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       );
       return conversation;
     },
-    [],
+    [upsertContacts],
   );
 
   const myActorName = useCallback(() => {
@@ -1550,8 +1639,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const searchUsers = useCallback(
-    (query: string, page = 1) => serviceRef.current.searchUsers(query, page),
-    [],
+    async (query: string, page = 1) => {
+      const result = await serviceRef.current.searchUsers(query, page);
+      if (result.items.length > 0) {
+        upsertContacts(result.items);
+      }
+      return result;
+    },
+    [upsertContacts],
   );
 
   const markConversationRead = useCallback(async (conversationId: string) => {

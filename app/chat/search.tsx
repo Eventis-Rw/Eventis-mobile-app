@@ -123,21 +123,43 @@ export default function ChatSearchScreen() {
   };
   const rows = useMemo(() => {
     const result: SearchRow[] = [];
+    const cleanNeedle = normalized.replace(/^@+/, "");
     const digits = normalized.replace(/\D/g, "");
     const directoryById = new Map(directoryUsers.map((contact) => [contact.id, contact]));
     const addressBook = chat.contacts.map((contact) => {
       const serverProfile = directoryById.get(contact.id);
-      return serverProfile ? { ...contact, username: serverProfile.username, headline: serverProfile.headline } : contact;
+      return serverProfile
+        ? {
+            ...contact,
+            username: serverProfile.username ?? contact.username,
+            headline: serverProfile.headline || contact.headline,
+          }
+        : contact;
     });
-    const addressBookIds = new Set(addressBook.filter((contact) => contact.isEventisUser).map((contact) => contact.id));
-    const serverOnly = directoryUsers.filter((contact) => !addressBookIds.has(contact.id));
-    const contacts = addressBook
+    const conversationContactIds = new Set(
+      chat.conversations.map((conversation) => conversation.contactId),
+    );
+    const knownLocalContacts = addressBook.filter(
+      (contact) =>
+        contact.isInAddressBook !== false ||
+        contact.isGroup ||
+        conversationContactIds.has(contact.id),
+    );
+    const knownLocalEventisIds = new Set(
+      knownLocalContacts
+        .filter((contact) => contact.isEventisUser)
+        .map((contact) => contact.id),
+    );
+    const serverOnly = directoryUsers.filter(
+      (contact) => !knownLocalEventisIds.has(contact.id),
+    );
+    const contacts = knownLocalContacts
       .filter(
         (contact) =>
-          !normalized ||
-          `${contact.name} ${contact.username ?? ""} ${contact.headline} ${contact.phone}`
+          !cleanNeedle ||
+          `${contact.name} ${contact.username ?? ""} @${contact.username ?? ""} ${contact.headline} ${contact.phone}`
             .toLowerCase()
-            .includes(normalized) ||
+            .includes(cleanNeedle) ||
           (digits.length >= 3 &&
             /^[+\d\s()-]+$/.test(normalized) &&
             contact.phone.replace(/\D/g, "").includes(digits)),
@@ -152,13 +174,13 @@ export default function ChatSearchScreen() {
       if (!group.length) continue;
       result.push({
         kind: "heading",
-        id: groupInfo.id,
+        id: `heading:${groupInfo.id}`,
         title: groupInfo.title,
       });
       result.push(
         ...group.map((contact) => ({
           kind: "contact" as const,
-          id: contact.id,
+          id: `contact:${groupInfo.id}:${contact.id}`,
           contact,
         })),
       );
@@ -181,11 +203,11 @@ export default function ChatSearchScreen() {
         );
         const preview = chatMessagePreview(message);
         if (contact && preview.toLowerCase().includes(normalized))
-          matches.push({ kind: "message", id: message.id, message, contact });
+          matches.push({ kind: "message", id: `message:${message.id}`, message, contact });
       }
       if (matches.length)
         result.push(
-          { kind: "heading", id: "messages", title: "Messages" },
+          { kind: "heading", id: "heading:messages", title: "Messages" },
           ...matches,
         );
     }
@@ -193,6 +215,15 @@ export default function ChatSearchScreen() {
   }, [chat.contacts, chat.conversations, chat.allMessages, normalized, callMode, directoryUsers]);
 
   function openContact(contact: ChatContact) {
+    if (contact.isGroup || contact.id.startsWith("group:")) {
+      Keyboard.dismiss();
+      const groupConversation = chat.conversations.find(
+        (c) => c.contactId === contact.id || `group:${c.id}` === contact.id,
+      );
+      const groupId = groupConversation?.id ?? contact.id.replace(/^group:/, "");
+      router.navigate({ pathname: "/chat/[id]", params: { id: groupId } });
+      return;
+    }
     if (callMode) {
       Keyboard.dismiss();
       void run(() => Linking.openURL(`tel:${contact.phone.replace(/\s/g, "")}`));
@@ -354,9 +385,10 @@ export default function ChatSearchScreen() {
                   contact={item.contact}
                   subtitle={
                     item.contact.isEventisUser
-                      ? item.contact.isInAddressBook === false
-                        ? "Registered Eventis user · Tap to message"
-                        : item.contact.headline
+                      ? item.contact.headline ||
+                        (item.contact.isInAddressBook === false
+                          ? "On Eventis · Tap to message"
+                          : "On Eventis")
                       : item.contact.invited
                         ? "Invited · Tap to invite again"
                         : "Invite via any app"
@@ -421,7 +453,7 @@ export default function ChatSearchScreen() {
           }
           ListFooterComponent={
             <View>
-            {directoryHasMore && normalized.length >= 2 && !callMode ? (
+            {directoryHasMore && normalized.length >= 1 && !callMode ? (
               <Pressable disabled={directoryLoading} onPress={() => void loadMoreUsers()} style={[styles.lookup, { backgroundColor: colors.secondary, marginHorizontal: 18, marginTop: 12 }]}>
                 {directoryLoading ? <ActivityIndicator size="small" color={colors.primary} /> : <Ionicons name="people-outline" size={18} color={colors.primary} />}
                 <Text style={{ color: colors.primary }}>Load more Eventis users</Text>

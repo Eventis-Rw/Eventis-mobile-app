@@ -1,9 +1,11 @@
 import { api } from "@/utils/apiClient";
 
 export type OrganiserApplicationStatus = "PENDING_PAYMENT" | "IN_REVIEW" | "APPROVED" | "REJECTED";
+export type OrganiserPosterKind = "INDIVIDUAL" | "BUSINESS";
 export interface OrganiserApplication {
   id: string;
   status: OrganiserApplicationStatus;
+  posterKind?: OrganiserPosterKind;
   name: string;
   description: string;
   activities: string;
@@ -13,7 +15,10 @@ export interface OrganiserApplication {
   submittedAt: string | null;
   rejectionReason: string | null;
 }
-export type OrganiserApplicationInput = Pick<OrganiserApplication, "name" | "description" | "activities" | "location"> & { website?: string };
+export type OrganiserApplicationInput = Pick<OrganiserApplication, "name" | "description" | "activities" | "location"> & {
+  website?: string;
+  posterKind?: OrganiserPosterKind;
+};
 
 const VALID_STATUSES: ReadonlySet<OrganiserApplicationStatus> = new Set([
   "PENDING_PAYMENT",
@@ -35,9 +40,13 @@ export function normalizeOrganiserApplication(raw: unknown): OrganiserApplicatio
   const statusRaw = typeof record.status === "string" ? record.status.trim().toUpperCase() : "";
   if (!id || !VALID_STATUSES.has(statusRaw as OrganiserApplicationStatus)) return null;
 
+  const posterKindRaw = typeof record.posterKind === "string" ? record.posterKind.trim().toUpperCase() : "";
+  const posterKind: OrganiserPosterKind = posterKindRaw === "BUSINESS" ? "BUSINESS" : "INDIVIDUAL";
+
   return {
     id,
     status: statusRaw as OrganiserApplicationStatus,
+    posterKind,
     name: typeof record.name === "string" ? record.name : "",
     description: typeof record.description === "string" ? record.description : "",
     activities: typeof record.activities === "string" ? record.activities : "",

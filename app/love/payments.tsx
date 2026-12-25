@@ -1,8 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import React, { useCallback, useEffect, useState } from "react";
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
 
+import {
+  FloatingGlassHeader,
+  floatingHeaderClearance,
+} from "@/components/FloatingGlassHeader";
 import { LoveAtmosphere } from "@/components/love/LoveAtmosphere";
 import { SectionState } from "@/components/profile/ProfileSection";
 import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
@@ -74,21 +78,17 @@ export default function LoveFindLovePaymentsScreen() {
     else setLoading(false);
   }, [load]);
 
+  const listRef = useRef<FlatList<ManualPaymentSubmission>>(null);
+  const headerClearance = floatingHeaderClearance(insets.top);
+
   const leave = () => (router.canGoBack() ? router.back() : router.replace("/love" as any));
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <LoveAtmosphere />
-      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
-        <Pressable onPress={leave} style={[styles.backButton, { backgroundColor: colors.card }]} accessibilityRole="button" accessibilityLabel="Go back">
-          <Ionicons name="chevron-back" size={23} color={colors.foreground} />
-        </Pressable>
-        <Text style={[styles.headerTitle, { color: colors.foreground }]}>Payment history</Text>
-        <View style={styles.backButton} />
-      </View>
 
       {!USE_FINDLOVE_API ? (
-        <View style={styles.content}>
+        <View style={[styles.content, { paddingTop: headerClearance }]}>
           <SectionState
             kind="empty"
             icon="receipt-outline"
@@ -97,19 +97,32 @@ export default function LoveFindLovePaymentsScreen() {
           />
         </View>
       ) : loading ? (
-        <View style={styles.content}>
+        <View style={[styles.content, { paddingTop: headerClearance }]}>
           <SectionState kind="loading" message="Loading your payments…" />
         </View>
       ) : error ? (
-        <View style={styles.content}>
+        <View style={[styles.content, { paddingTop: headerClearance }]}>
           <SectionState kind="error" message={error} onRetry={() => void load(false)} />
         </View>
       ) : (
         <FlatList
+          ref={listRef}
           data={items}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 30 }, items.length === 0 ? { flexGrow: 1 } : null]}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.primary} />}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.content,
+            { paddingTop: headerClearance, paddingBottom: insets.bottom + 30 },
+            items.length === 0 ? { flexGrow: 1 } : null,
+          ]}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void load(true)}
+              tintColor={colors.primary}
+              progressViewOffset={headerClearance}
+            />
+          }
           ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
           ListEmptyComponent={
             <SectionState
@@ -158,16 +171,20 @@ export default function LoveFindLovePaymentsScreen() {
           }}
         />
       )}
+
+      <FloatingGlassHeader
+        title="Payment history"
+        topInset={insets.top}
+        onBack={leave}
+        onTitlePress={() => listRef.current?.scrollToOffset({ offset: 0, animated: true })}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  header: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 18, paddingBottom: 12 },
-  backButton: { width: 42, height: 42, borderRadius: 15, alignItems: "center", justifyContent: "center" },
-  headerTitle: { flex: 1, fontSize: 21, fontFamily: "Inter_700Bold" },
-  content: { width: "100%", maxWidth: 720, alignSelf: "center", padding: 18 },
+  content: { width: "100%", maxWidth: 720, alignSelf: "center", paddingHorizontal: 18 },
   card: { borderWidth: 1, borderRadius: 18, padding: 14, gap: 10 },
   cardHead: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   plan: { fontSize: 15, fontFamily: "Inter_700Bold" },

@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "@/utils/haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -53,7 +53,32 @@ export default function ForwardMessageScreen() {
   const chat = useChat();
 
   const [query, setQuery] = useState("");
+  const [directoryUsers, setDirectoryUsers] = useState<
+    import("@/services/chatService").ChatContact[]
+  >([]);
+  const directoryReq = useRef(0);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (chat.isDemoMode || !trimmed) {
+      directoryReq.current += 1;
+      setDirectoryUsers([]);
+      return;
+    }
+    const reqId = ++directoryReq.current;
+    const timer = setTimeout(() => {
+      void chat
+        .searchUsers(trimmed, 1)
+        .then((res) => {
+          if (reqId === directoryReq.current) setDirectoryUsers(res.items);
+        })
+        .catch(() => {
+          if (reqId === directoryReq.current) setDirectoryUsers([]);
+        });
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [chat.isDemoMode, chat.searchUsers, query]);
   const [sending, setSending] = useState(false);
   const [sendProgress, setSendProgress] = useState<{
     done: number;
@@ -100,15 +125,20 @@ export default function ForwardMessageScreen() {
       }
     }
 
-    const contactTargets: ForwardTarget[] = chat.contacts
-      .filter(
-        (contact) =>
-          contact.isEventisUser &&
-          !contact.blocked &&
-          !contact.isGroup &&
-          !contact.id.startsWith("group:"),
-      )
-      .map((contact) => ({
+    const seenContactIds = new Set<string>();
+    const contactTargets: ForwardTarget[] = [];
+    for (const contact of [...chat.contacts, ...directoryUsers]) {
+      if (
+        !contact.isEventisUser ||
+        contact.blocked ||
+        contact.isGroup ||
+        contact.id.startsWith("group:") ||
+        seenContactIds.has(contact.id)
+      ) {
+        continue;
+      }
+      seenContactIds.add(contact.id);
+      contactTargets.push({
         key: `contact:${contact.id}`,
         kind: "contact" as const,
         targetId: contact.id,
@@ -118,15 +148,16 @@ export default function ForwardMessageScreen() {
             : contact.name,
         subtitle: contact.headline || contact.phone || "On Eventis",
         avatarUrl: contact.avatarUrl || undefined,
-        searchText: `${contact.name} ${contact.phone} ${contact.headline || ""}`.toLowerCase(),
+        searchText: `${contact.name} ${contact.username ?? ""} @${contact.username ?? ""} ${contact.phone} ${contact.headline || ""}`.toLowerCase(),
         recentTs: lastTsByContactId.get(contact.id) ?? 0,
-      }));
+      });
+    }
 
     return [...groupTargets, ...contactTargets].sort((a, b) => {
       if (b.recentTs !== a.recentTs) return b.recentTs - a.recentTs;
       return a.name.localeCompare(b.name);
     });
-  }, [chat.contacts, chat.conversations]);
+  }, [chat.contacts, chat.conversations, directoryUsers]);
 
   const targetsByKey = useMemo(() => {
     const map = new Map<string, ForwardTarget>();
@@ -135,7 +166,7 @@ export default function ForwardMessageScreen() {
   }, [allTargets]);
 
   const filteredTargets = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = query.trim().toLowerCase().replace(/^@+/, "");
     if (!q) return allTargets;
     return allTargets.filter((item) => item.searchText.includes(q));
   }, [allTargets, query]);

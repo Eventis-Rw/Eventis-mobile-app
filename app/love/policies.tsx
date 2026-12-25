@@ -32,7 +32,10 @@ export default function LovePoliciesScreen() {
   const [tab, setTab] = useState<FindLoveLegalKey>(isKey(doc) ? doc : "terms");
 
   return (
-    <LoveScreenShell title="FindLove policies" onBack={() => router.back()}>
+    <LoveScreenShell
+      title="FindLove policies"
+      onBack={() => (router.canGoBack() ? router.back() : router.replace("/love/(tabs)/me" as any))}
+    >
       <View style={styles.tabs} accessibilityRole="tablist">
         {TABS.map((item) => {
           const active = item.key === tab;

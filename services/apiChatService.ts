@@ -84,7 +84,12 @@ interface ApiAttachment {
 
 interface ApiReceipt {
   participantId: string;
+  userId?: string | null;
+  name?: string | null;
+  avatarUrl?: string | null;
   status: string;
+  deliveredAt?: string | null;
+  readAt?: string | null;
 }
 
 interface ApiPollOption {
@@ -511,6 +516,10 @@ export class ApiChatService implements ChatService {
         this.mapMessage(message, undefined, deferAttachments),
       ),
     );
+  }
+
+  getCachedContact(contactId: string): ChatContact | undefined {
+    return this.contacts.get(contactId);
   }
 
   async startConversation(contactId: string): Promise<ChatConversation> {
@@ -2036,6 +2045,34 @@ export class ApiChatService implements ChatService {
       ? rich.storyReply ?? message.storyReply
       : undefined;
 
+    const mappedReceipts = (message.receipts ?? []).map((r) => ({
+      participantId: r.participantId,
+      ...(r.userId ? { userId: r.userId } : {}),
+      ...(r.name ? { name: r.name } : {}),
+      ...(r.avatarUrl ? { avatarUrl: resolveAvatarUrl(r.avatarUrl) } : {}),
+      status: (r.status === "READ"
+        ? "READ"
+        : r.status === "DELIVERED"
+          ? "DELIVERED"
+          : "SENT") as "SENT" | "DELIVERED" | "READ",
+      deliveredAt: r.deliveredAt ?? null,
+      readAt: r.readAt ?? null,
+    }));
+    const readTimestamps = mappedReceipts
+      .map((r) => r.readAt)
+      .filter((v): v is string => Boolean(v))
+      .sort();
+    const deliveredTimestamps = mappedReceipts
+      .map((r) => r.deliveredAt ?? r.readAt)
+      .filter((v): v is string => Boolean(v))
+      .sort();
+    const resolvedReadAt = readTimestamps.length
+      ? readTimestamps[readTimestamps.length - 1]
+      : null;
+    const resolvedDeliveredAt = deliveredTimestamps.length
+      ? deliveredTimestamps[deliveredTimestamps.length - 1]
+      : null;
+
     const result: ChatMessage = {
       reactions: isDeleted ? [] : (message.reactions ?? []),
       deleted: isDeleted,
@@ -2043,6 +2080,9 @@ export class ApiChatService implements ChatService {
       conversationId: message.conversationId,
       text: isDeleted ? "" : rich.text,
       sentAt: message.createdAt,
+      ...(resolvedDeliveredAt ? { deliveredAt: resolvedDeliveredAt } : {}),
+      ...(resolvedReadAt ? { readAt: resolvedReadAt } : {}),
+      ...(mappedReceipts.length ? { receipts: mappedReceipts } : {}),
       direction:
         message.senderId === this.currentUserId() ? "outgoing" : "incoming",
       status: this.receiptStatus(message),
@@ -2054,6 +2094,7 @@ export class ApiChatService implements ChatService {
       ...(resolvedStoryReply ? { storyReply: resolvedStoryReply } : {}),
       ...(rich.callInfo ? { callInfo: rich.callInfo } : {}),
       ...(resolvedGroupEvent ? { groupEvent: resolvedGroupEvent } : {}),
+      ...(rich.privateReply ? { privateReply: rich.privateReply } : {}),
       ...(!isDeleted && reply
         ? {
             replyTo: {

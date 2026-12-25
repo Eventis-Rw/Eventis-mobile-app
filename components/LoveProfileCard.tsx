@@ -15,7 +15,7 @@ import {
 } from "react-native";
 
 import type { LoveConnectionStatus, LoveProfile } from "@/constants/loveProfiles";
-import { MembershipBadge } from "@/components/love/MembershipBadge";
+import { LoveVerifiedBadge, MembershipBadge } from "@/components/love/MembershipBadge";
 import { useColors } from "@/hooks/useColors";
 
 interface LoveProfileCardProps {
@@ -431,9 +431,7 @@ function LoveProfileCardComponent({
               {profile.username}
             </Text>
             {profile.verified ? (
-              <View style={[styles.verifiedDot, { backgroundColor: colors.primary }]}>
-                <Ionicons name="checkmark" size={9.5} color="#FFFFFF" />
-              </View>
+              <LoveVerifiedBadge type={profile.accountType} size="sm" />
             ) : null}
           </View>
 

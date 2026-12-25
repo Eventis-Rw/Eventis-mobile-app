@@ -3,6 +3,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
+import { FindLovePasscodeResetModal } from "@/components/love/FindLovePasscodeResetModal";
 import { FindLovePasscodeScreen } from "@/components/love/FindLovePasscodeScreen";
 import { LoveScreenShell } from "@/components/love/LoveScreenShell";
 import { useFindLovePasscode } from "@/context/FindLovePasscodeContext";
@@ -44,6 +45,21 @@ export default function FindLovePasscodeRoute() {
   );
   const [firstPin, setFirstPin] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [resetMode, setResetMode] = useState<"reset" | "disable" | null>(null);
+
+  const handleVerifiedReset = async () => {
+    const mode = resetMode;
+    setResetMode(null);
+    await removePasscode();
+    if (mode === "disable") {
+      if (router.canGoBack()) router.back();
+      else router.replace("/love/(tabs)/me" as any);
+      return;
+    }
+    setFirstPin("");
+    setNotice("Old passcode cleared — set a new one below.");
+    setStep("create");
+  };
 
   const finishSetup = () => {
     if (isPostVerifySetup) {
@@ -125,40 +141,60 @@ export default function FindLovePasscodeRoute() {
 
   if (step === "verify-change") {
     return (
-      <FindLovePasscodeScreen
-        stepKey="verify-change"
-        icon="key-outline"
-        title="Current Passcode"
-        backLabel="Back"
-        onBack={handleBackFromPad}
-        onComplete={async (pin) => {
-          const ok = await verifyPin(pin);
-          if (!ok) return "Incorrect passcode";
-          setFirstPin("");
-          setStep("create");
-          return true;
-        }}
-      />
+      <>
+        <FindLovePasscodeScreen
+          stepKey="verify-change"
+          icon="key-outline"
+          title="Current Passcode"
+          backLabel="Back"
+          onBack={handleBackFromPad}
+          auxiliaryLabel="Forgot?"
+          onAuxiliaryPress={() => setResetMode("reset")}
+          onComplete={async (pin) => {
+            const ok = await verifyPin(pin);
+            if (!ok) return "Incorrect passcode";
+            setFirstPin("");
+            setStep("create");
+            return true;
+          }}
+        />
+        <FindLovePasscodeResetModal
+          visible={resetMode !== null}
+          mode={resetMode ?? "reset"}
+          onVerified={() => void handleVerifiedReset()}
+          onClose={() => setResetMode(null)}
+        />
+      </>
     );
   }
 
   if (step === "verify-disable") {
     return (
-      <FindLovePasscodeScreen
-        stepKey="verify-disable"
-        icon="lock-open-outline"
-        title="Current Passcode"
-        backLabel="Back"
-        onBack={handleBackFromPad}
-        onComplete={async (pin) => {
-          const ok = await verifyPin(pin);
-          if (!ok) return "Incorrect passcode";
-          await removePasscode();
-          if (router.canGoBack()) router.back();
-          else router.replace("/love/(tabs)/me" as any);
-          return true;
-        }}
-      />
+      <>
+        <FindLovePasscodeScreen
+          stepKey="verify-disable"
+          icon="lock-open-outline"
+          title="Current Passcode"
+          backLabel="Back"
+          onBack={handleBackFromPad}
+          auxiliaryLabel="Forgot?"
+          onAuxiliaryPress={() => setResetMode("disable")}
+          onComplete={async (pin) => {
+            const ok = await verifyPin(pin);
+            if (!ok) return "Incorrect passcode";
+            await removePasscode();
+            if (router.canGoBack()) router.back();
+            else router.replace("/love/(tabs)/me" as any);
+            return true;
+          }}
+        />
+        <FindLovePasscodeResetModal
+          visible={resetMode !== null}
+          mode={resetMode ?? "disable"}
+          onVerified={() => void handleVerifiedReset()}
+          onClose={() => setResetMode(null)}
+        />
+      </>
     );
   }
 
@@ -222,6 +258,26 @@ export default function FindLovePasscodeRoute() {
             </Text>
             <Ionicons name="chevron-forward" size={16} color={colors.mutedForeground} />
           </Pressable>
+          <Pressable
+            onPress={() => {
+              setNotice(null);
+              setResetMode("reset");
+            }}
+            accessibilityRole="button"
+            style={[
+              styles.row,
+              {
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: colors.border,
+              },
+            ]}
+          >
+            <Ionicons name="mail-outline" size={20} color={colors.primary} />
+            <Text style={[styles.rowLabel, { color: colors.foreground }]}>
+              Forgot passcode? Reset via email
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.mutedForeground} />
+          </Pressable>
         </View>
 
         <Pressable
@@ -246,6 +302,13 @@ export default function FindLovePasscodeRoute() {
           </Text>
         </Pressable>
       </View>
+
+      <FindLovePasscodeResetModal
+        visible={resetMode !== null}
+        mode={resetMode ?? "reset"}
+        onVerified={() => void handleVerifiedReset()}
+        onClose={() => setResetMode(null)}
+      />
     </LoveScreenShell>
   );
 }

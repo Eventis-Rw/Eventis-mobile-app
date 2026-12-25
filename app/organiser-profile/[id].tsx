@@ -3,14 +3,14 @@ import { BlurView } from "expo-blur";
 import * as Haptics from "@/utils/haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   Image,
   Linking,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -138,10 +138,37 @@ export default function OrganiserProfileScreen() {
   const isEmptyLoad = eventsLoading && !events.length;
   const coverHeight = insets.top + 148;
   const visibleEvents = activeTab === "upcoming" ? upcoming : past;
+  const scrollY = useRef(new Animated.Value(0)).current;
+  const scrollRef = useRef<any>(null);
+  const stickyOpacity = scrollY.interpolate({
+    inputRange: [130, 195],
+    outputRange: [0, 1],
+    extrapolate: "clamp",
+  });
+  const stickyTranslateY = scrollY.interpolate({
+    inputRange: [130, 195],
+    outputRange: [8, 0],
+    extrapolate: "clamp",
+  });
 
   return (
     <View style={styles.root}>
-      {/* Floating Top Back Button */}
+      {/* Soft top feather veil on scroll */}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.stickyVeil,
+          { height: insets.top + 82, opacity: stickyOpacity },
+        ]}
+      >
+        <LinearGradient
+          colors={["rgba(8, 8, 10, 0.78)", "rgba(8, 8, 10, 0.36)", "rgba(8, 8, 10, 0)"]}
+          locations={[0, 0.56, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
+
+      {/* Floating Top Back Button + Scrolled Liquid-Glass Organiser Pill */}
       <View
         pointerEvents="box-none"
         style={[styles.topBar, { paddingTop: insets.top + 8 }]}
@@ -160,9 +187,61 @@ export default function OrganiserProfileScreen() {
           ) : null}
           <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
         </Pressable>
+
+        <Animated.View
+          style={[
+            styles.stickyPillHost,
+            { opacity: stickyOpacity, transform: [{ translateY: stickyTranslateY }] },
+          ]}
+        >
+          <Pressable
+            onPress={() => {
+              const scroller = scrollRef.current?.getNode?.() ?? scrollRef.current;
+              scroller?.scrollTo?.({ y: 0, animated: true });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Scroll to top of ${name}`}
+            style={({ pressed }) => [
+              styles.stickyHostPill,
+              pressed && { opacity: 0.8 },
+            ]}
+          >
+            {Platform.OS !== "web" ? (
+              <BlurView tint="dark" intensity={62} style={StyleSheet.absoluteFill} pointerEvents="none" />
+            ) : null}
+            <View style={styles.stickyHostAvatar}>
+              {avatarUrl && !avatarFailed ? (
+                <Image source={{ uri: avatarUrl }} style={styles.stickyHostAvatarImg} />
+              ) : (
+                <Text style={[styles.stickyHostInitials, { color: colors.primary }]}>
+                  {name.slice(0, 2).toUpperCase()}
+                </Text>
+              )}
+            </View>
+            <View style={styles.stickyHostCopy}>
+              <View style={styles.stickyHostNameRow}>
+                <Text numberOfLines={1} style={styles.stickyHostName}>
+                  {name}
+                </Text>
+                <MaterialIcons name="verified" size={14} color={colors.primary} />
+              </View>
+              <Text numberOfLines={1} style={styles.stickyHostSub}>
+                {upcoming.length} upcoming {upcoming.length === 1 ? "event" : "events"}
+              </Text>
+            </View>
+          </Pressable>
+        </Animated.View>
+
+        <View style={styles.topSpacer} />
       </View>
 
-      <ScrollView
+      <Animated.ScrollView
+        ref={scrollRef}
+        scrollEventThrottle={16}
+        onScroll={Animated.event(
+          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+          { useNativeDriver: Platform.OS !== "web" },
+        )}
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 28 }}
         showsVerticalScrollIndicator={false}
       >
@@ -361,7 +440,7 @@ export default function OrganiserProfileScreen() {
             )}
           </View>
         )}
-      </ScrollView>
+      </Animated.ScrollView>
     </View>
   );
 }
@@ -385,6 +464,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: OBSIDIAN,
   },
+  stickyVeil: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 18,
+  },
   topBar: {
     position: "absolute",
     top: 0,
@@ -395,6 +481,72 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 10,
+  },
+  stickyPillHost: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: "center",
+  },
+  stickyHostPill: {
+    maxWidth: "100%",
+    height: 42,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+    backgroundColor: Platform.OS === "ios" ? "rgba(18, 19, 26, 0.44)" : "rgba(18, 19, 26, 0.72)",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingLeft: 6,
+    paddingRight: 13,
+    overflow: "hidden",
+  },
+  stickyHostAvatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "#1A1B24",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  stickyHostAvatarImg: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+  },
+  stickyHostInitials: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+  },
+  stickyHostCopy: {
+    flexShrink: 1,
+    minWidth: 0,
+    justifyContent: "center",
+  },
+  stickyHostNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  stickyHostName: {
+    flexShrink: 1,
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
+    lineHeight: 16,
+  },
+  stickyHostSub: {
+    color: "rgba(255, 255, 255, 0.62)",
+    fontSize: 10.5,
+    fontFamily: "Inter_400Regular",
+    lineHeight: 13,
+  },
+  topSpacer: {
+    width: 42,
+    height: 42,
   },
   backBtn: {
     width: 42,

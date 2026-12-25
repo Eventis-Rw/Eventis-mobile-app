@@ -378,18 +378,14 @@ export default function CreateLoveProfileScreen() {
       if (Platform.OS !== "web") {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-      router.replace(
-        values.accountType === "private"
-          ? ({
-              pathname: "/love/membership",
-              params: {
-                from: "create",
-                interval: values.membershipInterval ?? "month",
-                accountType: "private",
-              },
-            } as any)
-          : "/love/(tabs)"
-      );
+      router.replace({
+        pathname: "/love/membership",
+        params: {
+          from: "create",
+          interval: values.membershipInterval ?? "month",
+          accountType: values.accountType,
+        },
+      } as any);
     } catch (err) {
       if (Platform.OS !== "web") {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
@@ -462,12 +458,7 @@ export default function CreateLoveProfileScreen() {
     </Pressable>
   ) : undefined;
 
-  const ctaLabel =
-    step < 4
-      ? "Continue"
-      : values.accountType === "private"
-        ? "Continue to payment"
-        : "Create profile";
+  const ctaLabel = step < 4 ? "Continue" : "Continue to payment";
 
   return (
     <KeyboardAvoidingView

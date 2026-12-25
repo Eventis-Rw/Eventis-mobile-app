@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
+import { BlurView } from "expo-blur";
 import { Redirect, useRouter } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -94,7 +95,9 @@ export default function OrganiserApplicationScreen() {
         })
       : organisationFormValues(),
   );
-  const [hostType, setHostType] = useState<HostType>("individual");
+  const [hostType, setHostType] = useState<HostType>(() =>
+    existingPending?.posterKind === "BUSINESS" ? "organisation" : "individual",
+  );
   const isIndividual = hostType === "individual";
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -130,6 +133,7 @@ export default function OrganiserApplicationScreen() {
       website: existingPending.website ?? "",
     });
     setValues(nextValues);
+    setHostType(existingPending.posterKind === "BUSINESS" ? "organisation" : "individual");
     const parsed = parseActivities(nextValues.activities);
     setSelectedCategories(parsed.cats);
     setOtherCategory(parsed.other);
@@ -269,7 +273,9 @@ export default function OrganiserApplicationScreen() {
     setBusy(true);
     setError(null);
     try {
-      const { logoUri: _logo, ...input } = toOrganisationInput(values);
+      const { logoUri: _logo, ...baseInput } = toOrganisationInput(values);
+      const posterKind = hostType === "organisation" ? "BUSINESS" : "INDIVIDUAL";
+      const input = { ...baseInput, posterKind } as const;
       let application = created;
 
       if (existingPending) {
@@ -278,7 +284,8 @@ export default function OrganiserApplicationScreen() {
           input.description === existingPending.description &&
           input.activities === existingPending.activities &&
           input.location === existingPending.location &&
-          (input.website ?? "") === (existingPending.website ?? "");
+          (input.website ?? "") === (existingPending.website ?? "") &&
+          input.posterKind === (existingPending.posterKind ?? "INDIVIDUAL");
 
         if (unchanged) {
           router.replace(
@@ -362,17 +369,27 @@ export default function OrganiserApplicationScreen() {
         <View style={styles.headerRow}>
           <Pressable
             onPress={handleBack}
-            style={({ pressed }) => [styles.backBtn, { opacity: pressed ? 0.6 : 1 }]}
+            style={({ pressed }) => [styles.backBtn, { opacity: pressed ? 0.72 : 1 }]}
             accessibilityRole="button"
             accessibilityLabel="Go back"
             hitSlop={10}
           >
-            <Ionicons name="chevron-back" size={24} color={palette.text} />
+            {Platform.OS !== "web" ? (
+              <BlurView tint="dark" intensity={60} style={StyleSheet.absoluteFill} pointerEvents="none" />
+            ) : null}
+            <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
           </Pressable>
 
-          <Text style={[styles.headerTitle, { color: palette.text }]}>
-            {existingPending ? "Edit details" : "Become an organiser"}
-          </Text>
+          <View style={styles.headerPillHost}>
+            <View style={styles.headerTitlePill}>
+              {Platform.OS !== "web" ? (
+                <BlurView tint="dark" intensity={64} style={StyleSheet.absoluteFill} pointerEvents="none" />
+              ) : null}
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                {existingPending ? "Edit details" : "Become an organiser"}
+              </Text>
+            </View>
+          </View>
 
           <View style={styles.headerSpacer} />
         </View>
@@ -684,21 +701,45 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     paddingBottom: 10,
+    gap: 10,
   },
   backBtn: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+    backgroundColor: Platform.OS === "ios" ? "rgba(18, 19, 28, 0.44)" : "rgba(18, 19, 28, 0.72)",
     alignItems: "center",
     justifyContent: "center",
+    overflow: "hidden",
+  },
+  headerPillHost: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: "center",
+  },
+  headerTitlePill: {
+    maxWidth: "100%",
+    height: 40,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.20)",
+    backgroundColor: Platform.OS === "ios" ? "rgba(18, 19, 28, 0.44)" : "rgba(18, 19, 28, 0.72)",
+    paddingHorizontal: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
   },
   headerTitle: {
-    fontSize: 16.5,
+    color: "#FFFFFF",
+    fontSize: 14.5,
     fontFamily: "Inter_700Bold",
     letterSpacing: -0.2,
   },
-  headerSpacer: { width: 36 },
+  headerSpacer: { width: 40, height: 40 },
 
   tabRow: {
     flexDirection: "row",
