@@ -45,6 +45,12 @@ export interface SubscriptionPlan {
   durations: number[];
   badge?: string;
   description?: string;
+  /** Exclusive VAT percentage configured by admin (0 when VAT is disabled). */
+  vatRatePercent?: number;
+  /** Computed VAT amount in whole RWF for the default plan price. */
+  vatAmount?: number;
+  /** Final checkout total (price + vatAmount) in whole RWF. */
+  totalWithVat?: number;
 }
 
 export type PaymentMethod = "mtn_momo" | "airtel_money";
@@ -234,36 +240,64 @@ const INTERVAL_FROM_API: Record<string, SubscriptionInterval> = {
   YEARLY: "year",
 };
 
-function normalizeRemotePlan(value: unknown): SubscriptionPlan | null {
+function normalizeRemotePlan(
+  value: unknown,
+  rootVat?: { enabled?: boolean; ratePercent?: number } | null,
+): SubscriptionPlan | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
   const id = String(row.id ?? "");
   const interval = INTERVAL_FROM_API[String(row.interval)];
   if (!id || !interval) return null;
+  const price = Number(BigInt(String(row.priceMinor ?? "0")));
+  const vatRatePercent =
+    typeof row.vatRatePercent === "number" && Number.isFinite(row.vatRatePercent)
+      ? row.vatRatePercent
+      : rootVat?.enabled && typeof rootVat.ratePercent === "number"
+        ? rootVat.ratePercent
+        : 0;
+  const vatAmount =
+    row.vatAmountMinor !== undefined && row.vatAmountMinor !== null
+      ? Number(BigInt(String(row.vatAmountMinor)))
+      : vatRatePercent > 0
+        ? Math.round((price * vatRatePercent) / 100)
+        : 0;
+  const totalWithVat =
+    row.totalMinor !== undefined && row.totalMinor !== null
+      ? Number(BigInt(String(row.totalMinor)))
+      : price + vatAmount;
   return {
     id,
     name: String(row.name ?? "Organiser plan"),
     // Despite the field's name, priceMinor is the whole RWF price (e.g. 2180
     // means RWF 2,180), not cents — same convention as FindLove's installment
     // plans (see services/manualPaymentsService.ts's formatMinorAmount).
-    price: Number(BigInt(String(row.priceMinor ?? "0"))),
+    price,
     interval,
     features: Array.isArray(row.features) ? row.features.map(String) : [],
     recommended: Boolean(row.recommended) || interval === "month",
     // The real plan has one fixed term; the demo's multi-duration bundles don't apply.
     durations: [1],
     badge: typeof row.badge === "string" && row.badge ? row.badge : (interval === "month" ? "Recommended" : undefined),
+    vatRatePercent,
+    vatAmount,
+    totalWithVat,
   };
 }
 
-// GET /api/v1/organisations/plans (public) -> { items: OrganiserPlan[] }
+// GET /api/v1/organisations/plans (public) -> { items: OrganiserPlan[], vat?: { enabled, ratePercent } }
 export async function fetchSubscriptionPlans(): Promise<SubscriptionPlan[]> {
   if (!USE_ORGANISER_API) {
     await wait(500);
     return DEMO_PLANS;
   }
-  const reply = await api.get<{ items?: unknown[] }>("/api/v1/organisations/plans");
-  return (reply?.items ?? []).map(normalizeRemotePlan).filter((plan): plan is SubscriptionPlan => plan !== null);
+  const reply = await api.get<{
+    items?: unknown[];
+    vat?: { enabled?: boolean; ratePercent?: number } | null;
+  }>("/api/v1/organisations/plans");
+  return (reply?.items ?? [])
+    .map((item) => normalizeRemotePlan(item, reply?.vat))
+    .filter((plan): plan is SubscriptionPlan => plan !== null);
 }
 
 export interface RemoteOrganiserSubscription {
@@ -429,6 +463,30 @@ export function describeError(error: unknown, fallback: string): string {
 export function planTotal(plan: Pick<SubscriptionPlan, "price" | "bundlePrices">, duration: number = 1): number {
   const count = Math.max(1, duration);
   return plan.bundlePrices?.[count] ?? plan.price * count;
+}
+
+/** Checkout subtotal, exclusive VAT, and total due in whole RWF. */
+export function planCheckoutBreakdown(
+  plan: Pick<SubscriptionPlan, "price" | "bundlePrices" | "vatRatePercent" | "vatAmount" | "totalWithVat">,
+  duration: number = 1,
+): { subtotal: number; vatRatePercent: number; vatAmount: number; total: number } {
+  const subtotal = planTotal(plan, duration);
+  const vatRatePercent =
+    typeof plan.vatRatePercent === "number" && plan.vatRatePercent > 0
+      ? plan.vatRatePercent
+      : 0;
+  if (vatRatePercent <= 0) {
+    return { subtotal, vatRatePercent: 0, vatAmount: 0, total: subtotal };
+  }
+  const vatAmount =
+    duration <= 1 && typeof plan.vatAmount === "number"
+      ? plan.vatAmount
+      : Math.round((subtotal * vatRatePercent) / 100);
+  const total =
+    duration <= 1 && typeof plan.totalWithVat === "number"
+      ? plan.totalWithVat
+      : subtotal + vatAmount;
+  return { subtotal, vatRatePercent, vatAmount, total };
 }
 
 export function formatPlanPrice(
