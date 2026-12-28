@@ -15,6 +15,7 @@ import {
   describeError,
   fetchMyOrganiserSubscriptions,
   fetchSubscriptionPlans,
+  planCheckoutBreakdown,
   type OrganiserSubscription,
   type PaymentMethod,
   type SubscriptionPlan,
@@ -203,9 +204,10 @@ export function AutomaticOrganiserCheckout() {
     setSubmitting(true);
     try {
       const phoneNumber = `${country.code}${digits}`;
+      const breakdown = planCheckoutBreakdown(activePlan);
       const created = await createOrganiserAutomaticSubscription({ planId: activePlan.id, paymentMethod: method, phoneNumber });
       setSubscriptionId(created.subscriptionId);
-      setProcessingInfo({ amountLabel: `FRw ${activePlan.price.toLocaleString("en-US")}`, phone: phoneNumber });
+      setProcessingInfo({ amountLabel: `FRw ${breakdown.total.toLocaleString("en-US")}`, phone: phoneNumber });
       setStep("processing");
       pollAbort.current = { aborted: false };
 
@@ -427,14 +429,15 @@ function PlanStep({
     return <Text style={[styles.errorText, { color: palette.danger }]}>{error}</Text>;
   }
   const selectedPlan = plans.find((p) => p.id === selectedPlanId) ?? null;
+  const selectedTotal = selectedPlan ? planCheckoutBreakdown(selectedPlan).total : 0;
   const ctaLabel = !selectedPlan
     ? "Continue"
     : isRenewingSame
-      ? `Renew ${selectedPlan.name} · FRw ${selectedPlan.price.toLocaleString("en-US")}`
+      ? `Renew ${selectedPlan.name} · FRw ${selectedTotal.toLocaleString("en-US")}`
       : isUpgradingSelected
-        ? `Upgrade to ${selectedPlan.name} · FRw ${selectedPlan.price.toLocaleString("en-US")}`
+        ? `Upgrade to ${selectedPlan.name} · FRw ${selectedTotal.toLocaleString("en-US")}`
         : currentSub
-          ? `Switch to ${selectedPlan.name} · FRw ${selectedPlan.price.toLocaleString("en-US")}`
+          ? `Switch to ${selectedPlan.name} · FRw ${selectedTotal.toLocaleString("en-US")}`
           : "Continue";
   return (
     <Animated.View entering={FadeIn}>
@@ -513,11 +516,19 @@ function PhoneStep({
   onSubmit: () => void;
   palette: Palette;
 }) {
+  const breakdown = planCheckoutBreakdown(plan);
   return (
     <Animated.View entering={FadeInDown}>
       <OrganiserSurface style={styles.summaryCard}>
         <Text style={[styles.summaryLabel, { color: palette.muted }]}>{plan.name}</Text>
-        <Text style={[styles.summaryAmount, { color: palette.text }]}>FRw {plan.price.toLocaleString("en-US")}</Text>
+        <Text style={[styles.summaryAmount, { color: palette.text }]}>
+          FRw {breakdown.total.toLocaleString("en-US")}
+        </Text>
+        {breakdown.vatAmount > 0 ? (
+          <Text style={[styles.summaryLabel, { color: palette.muted, marginTop: 4 }]}>
+            Plan FRw {breakdown.subtotal.toLocaleString("en-US")} + {breakdown.vatRatePercent}% VAT (FRw {breakdown.vatAmount.toLocaleString("en-US")})
+          </Text>
+        ) : null}
       </OrganiserSurface>
 
       <Text style={[styles.sectionLabel, { color: palette.muted }]}>Payment method</Text>

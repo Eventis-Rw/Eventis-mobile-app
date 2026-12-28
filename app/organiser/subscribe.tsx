@@ -42,6 +42,7 @@ import {
   fetchSubscriptionPlans,
   formatPlanPrice,
   intervalUnit,
+  planCheckoutBreakdown,
   planTotal,
   USE_ORGANISER_API,
   type DemoOutcome,
@@ -521,9 +522,13 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
   };
 
   if (step === "result" && submission) {
-    const formattedAmount = activePlan
-      ? `${activePlan.price.toLocaleString("en-US")} RWF`
-      : formatMinorAmount(submission.amountMinor, submission.currency || "RWF");
+    const submittedTotal = activePlan ? planCheckoutBreakdown(activePlan).total : null;
+    const formattedAmount =
+      submission.amountMinor && Number(submission.amountMinor) > 0
+        ? formatMinorAmount(submission.amountMinor, submission.currency || "RWF")
+        : submittedTotal !== null
+          ? `${submittedTotal.toLocaleString("en-US")} RWF`
+          : formatMinorAmount(submission.amountMinor, submission.currency || "RWF");
 
     const isPaymentRejected = submission.status === "rejected";
     const isPaymentApproved = submission.status === "approved";
@@ -918,35 +923,43 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
           ) : null}
 
           {/* Top Amount to Pay to Travelis Rwanda Ltd Banner */}
-          {activePlan ? (
-            <View style={[styles.invoiceCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
-              <View style={styles.invoiceRow}>
-                <View style={styles.invoiceColLeft}>
-                  <Text style={[styles.invoiceLabel, { color: palette.muted }]}>Amount to pay</Text>
-                  <View style={styles.invoiceAmountRow}>
-                    <Text style={[styles.invoiceCurrencyTag, { color: palette.accent }]}>RWF</Text>
-                    <Text style={[styles.invoiceAmountValue, { color: palette.text }]}>
-                      {activePlan.price.toLocaleString()}
-                    </Text>
+          {activePlan ? (() => {
+            const breakdown = planCheckoutBreakdown(activePlan);
+            return (
+              <View style={[styles.invoiceCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+                <View style={styles.invoiceRow}>
+                  <View style={styles.invoiceColLeft}>
+                    <Text style={[styles.invoiceLabel, { color: palette.muted }]}>Amount to pay</Text>
+                    <View style={styles.invoiceAmountRow}>
+                      <Text style={[styles.invoiceCurrencyTag, { color: palette.accent }]}>RWF</Text>
+                      <Text style={[styles.invoiceAmountValue, { color: palette.text }]}>
+                        {breakdown.total.toLocaleString()}
+                      </Text>
+                    </View>
+                    <Text style={[styles.invoicePlanName, { color: palette.muted }]}>{activePlan.name}</Text>
+                    {breakdown.vatAmount > 0 ? (
+                      <Text style={[styles.invoicePlanName, { color: palette.muted, marginTop: 2, fontSize: 11 }]}>
+                        {breakdown.subtotal.toLocaleString()} + {breakdown.vatRatePercent}% VAT ({breakdown.vatAmount.toLocaleString()})
+                      </Text>
+                    ) : null}
                   </View>
-                  <Text style={[styles.invoicePlanName, { color: palette.muted }]}>{activePlan.name}</Text>
-                </View>
 
-                <View style={[styles.invoiceVerticalDivider, { backgroundColor: palette.line }]} />
+                  <View style={[styles.invoiceVerticalDivider, { backgroundColor: palette.line }]} />
 
-                <View style={styles.invoiceColRight}>
-                  <Text style={[styles.invoiceLabel, { color: palette.muted }]}>Pay to</Text>
-                  <Text style={[styles.invoicePayToName, { color: palette.text }]} numberOfLines={2}>
-                    {MERCHANT_NAME}
-                  </Text>
-                  <View style={styles.merchantBadge}>
-                    <Ionicons name="shield-checkmark" size={12} color={palette.accent} />
-                    <Text style={[styles.merchantBadgeText, { color: palette.accent }]}>Official Merchant</Text>
+                  <View style={styles.invoiceColRight}>
+                    <Text style={[styles.invoiceLabel, { color: palette.muted }]}>Pay to</Text>
+                    <Text style={[styles.invoicePayToName, { color: palette.text }]} numberOfLines={2}>
+                      {MERCHANT_NAME}
+                    </Text>
+                    <View style={styles.merchantBadge}>
+                      <Ionicons name="shield-checkmark" size={12} color={palette.accent} />
+                      <Text style={[styles.merchantBadgeText, { color: palette.accent }]}>Official Merchant</Text>
+                    </View>
                   </View>
                 </View>
               </View>
-            </View>
-          ) : null}
+            );
+          })() : null}
 
           {/* Network Selection */}
           <View style={styles.methodSelectionSection}>
@@ -1229,19 +1242,20 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
     currentSub && activePlan && selectedTierRank > currentTierRank,
   );
 
+  const activeCheckoutTotal = activePlan ? planCheckoutBreakdown(activePlan).total : 0;
   const ctaLabel = resolvingMethods
     ? "Loading…"
     : !activePlan
     ? "Continue"
     : isRenewingSame
     ? activePlan.interval === "post"
-      ? `Buy more posts · ${activePlan.price.toLocaleString()} RWF`
-      : `Renew ${activePlan.name} · ${activePlan.price.toLocaleString()} RWF`
+      ? `Buy more posts · ${activeCheckoutTotal.toLocaleString()} RWF`
+      : `Renew ${activePlan.name} · ${activeCheckoutTotal.toLocaleString()} RWF`
     : isUpgradingSelected
-    ? `Upgrade to ${activePlan.name} · ${activePlan.price.toLocaleString()} RWF`
+    ? `Upgrade to ${activePlan.name} · ${activeCheckoutTotal.toLocaleString()} RWF`
     : isChangingPlan
-    ? `Switch to ${activePlan.name} · ${activePlan.price.toLocaleString()} RWF`
-    : `Continue · ${activePlan.price.toLocaleString()} RWF`;
+    ? `Switch to ${activePlan.name} · ${activeCheckoutTotal.toLocaleString()} RWF`
+    : `Continue · ${activeCheckoutTotal.toLocaleString()} RWF`;
 
   const headerRefreshSlot = (
     <Pressable
