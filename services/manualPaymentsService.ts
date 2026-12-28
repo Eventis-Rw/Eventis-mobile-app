@@ -26,6 +26,7 @@ export interface ManualPaymentMethod {
   provider: ManualPaymentProvider;
   platform: ManualPaymentMethodPlatform;
   accountName: string | null;
+  momoCode: string | null;
   phoneNumber: string;
   instructions: string | null;
   currency: string;
@@ -41,7 +42,12 @@ export interface ManualPaymentSubmission {
   plan: { name: string; durationDays: number; [key: string]: unknown };
   amountMinor: string;
   currency: string;
-  paymentMethod: { provider: ManualPaymentProvider; accountName: string | null; phoneNumber: string };
+  paymentMethod: {
+    provider: ManualPaymentProvider;
+    accountName: string | null;
+    momoCode: string | null;
+    phoneNumber: string;
+  };
   receiptUploadId: string;
   reviewedAt: string | null;
   rejectionReason: string | null;
@@ -70,7 +76,8 @@ function normalizeMethod(value: unknown): ManualPaymentMethod | null {
     provider: row.provider === "airtel_money" ? "airtel_money" : "mtn_momo",
     platform: row.platform === "organiser" ? "organiser" : row.platform === "both" ? "both" : "findlove",
     accountName: typeof row.account_name === "string" && row.account_name.trim() ? row.account_name.trim() : null,
-    phoneNumber: asString(row.phone_number),
+    momoCode: typeof row.momo_code === "string" && row.momo_code.trim() ? row.momo_code.trim() : null,
+    phoneNumber: asString(row.phone_number).trim(),
     instructions: typeof row.instructions === "string" && row.instructions.trim() ? row.instructions.trim() : null,
     currency: asString(row.currency, "RWF"),
     displayOrder: typeof row.display_order === "number" ? row.display_order : 0,
@@ -101,7 +108,11 @@ function normalizeSubmission(value: unknown): ManualPaymentSubmission {
         typeof paymentMethod.account_name === "string" && paymentMethod.account_name.trim()
           ? paymentMethod.account_name.trim()
           : null,
-      phoneNumber: asString(paymentMethod.phone_number),
+      momoCode:
+        typeof paymentMethod.momo_code === "string" && paymentMethod.momo_code.trim()
+          ? paymentMethod.momo_code.trim()
+          : null,
+      phoneNumber: asString(paymentMethod.phone_number).trim(),
     },
     receiptUploadId: asString(row.receipt_upload_id),
     reviewedAt: typeof row.reviewed_at === "string" ? row.reviewed_at : null,
@@ -111,30 +122,55 @@ function normalizeSubmission(value: unknown): ManualPaymentSubmission {
   };
 }
 
-/** Active payment numbers for the platform the member is paying for. Only active ones come back. */
+/** Active payment methods for the exact platform the member is paying for. Strictly reflects admin toggles. */
 export async function fetchManualPaymentMethods(platform: ManualPaymentPlatform): Promise<ManualPaymentMethod[]> {
-  const parse = (reply: { items?: unknown[] } | null | undefined) =>
-    (reply?.items ?? [])
-      .map(normalizeMethod)
-      .filter((method): method is ManualPaymentMethod => method !== null)
-      .sort((a, b) => a.displayOrder - b.displayOrder);
-
-  const primary = parse(
-    await api.get<{ items?: unknown[] }>(`/api/v1/manual-payments/methods?platform=${encodeURIComponent(platform)}`),
+  const reply = await api.get<{ items?: unknown[] }>(
+    `/api/v1/manual-payments/methods?platform=${encodeURIComponent(platform)}`,
   );
-  if (primary.length > 0) return primary;
+  return (reply?.items ?? [])
+    .map(normalizeMethod)
+    .filter((method): method is ManualPaymentMethod => method !== null)
+    .sort((a, b) => a.displayOrder - b.displayOrder);
+}
 
-  // If no platform-specific methods are configured yet, fall back to any active methods on the backend
-  // (e.g. methods configured without a platform filter or under the shared organiser platform).
-  const all = parse(await api.get<{ items?: unknown[] }>("/api/v1/manual-payments/methods").catch(() => null));
-  if (all.length > 0) return all;
+/**
+ * Formats an admin-configured MoMo code or phone number into the dialable USSD string
+ * for Rwanda MTN Mobile Money (*182*...) or Airtel Money (*185*... / *500*...).
+ */
+export function formatManualMethodUssd(method: Pick<ManualPaymentMethod, "provider" | "momoCode" | "phoneNumber">): string | null {
+  const rawCode = method.momoCode?.trim();
+  if (rawCode) {
+    if (rawCode.startsWith("*")) {
+      return rawCode.endsWith("#") ? rawCode : `${rawCode}#`;
+    }
+    const clean = rawCode.replace(/\s+/g, "");
+    return method.provider === "mtn_momo" ? `*182*8*1*${clean}#` : `*185*9*${clean}#`;
+  }
 
-  const fallbackPlatform: ManualPaymentPlatform = platform === "findlove" ? "organiser" : "findlove";
-  return parse(
-    await api
-      .get<{ items?: unknown[] }>(`/api/v1/manual-payments/methods?platform=${encodeURIComponent(fallbackPlatform)}`)
-      .catch(() => null),
-  );
+  const rawPhone = method.phoneNumber?.trim();
+  if (!rawPhone) return null;
+  if (rawPhone.startsWith("*")) {
+    return rawPhone.endsWith("#") ? rawPhone : `${rawPhone}#`;
+  }
+
+  const digits = rawPhone.replace(/\D/g, "");
+  if (!digits) return null;
+
+  // Backward-compatible detection: if an existing record stored a short merchant code
+  // in phone_number (e.g. "0202565" or "33918481") instead of a 10/12-digit Rwanda phone.
+  const isRwandaMobile =
+    (digits.length === 10 && digits.startsWith("07")) ||
+    (digits.length === 12 && digits.startsWith("2507")) ||
+    (digits.length === 9 && digits.startsWith("7"));
+
+  if (!isRwandaMobile) {
+    return method.provider === "mtn_momo" ? `*182*8*1*${digits}#` : `*185*9*${digits}#`;
+  }
+
+  const localPhone =
+    digits.startsWith("250") ? `0${digits.slice(3)}` : digits.startsWith("7") ? `0${digits}` : digits;
+
+  return method.provider === "mtn_momo" ? `*182*1*1*${localPhone}#` : `*500*1*1*${localPhone}#`;
 }
 
 function mimeFor(uri: string): { type: string; ext: string } {

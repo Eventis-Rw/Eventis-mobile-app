@@ -4,10 +4,11 @@ import * as Clipboard from "expo-clipboard";
 import * as Haptics from "@/utils/haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   BackHandler,
   Image,
   Linking,
@@ -53,6 +54,7 @@ import {
 import {
   fetchManualPaymentMethods,
   fetchMyManualPayments,
+  formatManualMethodUssd,
   formatMinorAmount,
   isDuplicateManualPaymentError,
   submitManualPayment,
@@ -66,35 +68,7 @@ const AIRTEL_LOGO = require("@/assets/images/airtel-logo.png");
 
 const PROVIDER_LABEL: Record<ManualPaymentMethod["provider"], string> = { mtn_momo: "MTN MoMo", airtel_money: "Airtel Money" };
 
-const USSD_CODES: Record<ManualPaymentMethod["provider"], string> = {
-  mtn_momo: "*182*8*1*0202565#",
-  airtel_money: "*185*9*33918481#",
-};
-
-const MERCHANT_NAME = "Travelis Rwanda Ltd";
-
-const DEFAULT_MANUAL_METHODS: ManualPaymentMethod[] = [
-  {
-    id: "momo-mtn",
-    provider: "mtn_momo",
-    platform: "organiser",
-    accountName: MERCHANT_NAME,
-    phoneNumber: "0202565",
-    instructions: "Pay to Travelis Rwanda Ltd using code *182*8*1*0202565#",
-    currency: "RWF",
-    displayOrder: 1,
-  },
-  {
-    id: "airtel-money",
-    provider: "airtel_money",
-    platform: "organiser",
-    accountName: MERCHANT_NAME,
-    phoneNumber: "33918481",
-    instructions: "Pay to Travelis Rwanda Ltd using code *185*9*33918481#",
-    currency: "RWF",
-    displayOrder: 2,
-  },
-];
+const DEFAULT_MERCHANT_NAME = "Travelis Rwanda Ltd";
 
 type Phase = "form" | "processing" | "succeeded" | "failed" | "cancelled";
 
@@ -333,10 +307,60 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
     }
   }, [user?.organiserSubscription?.planId]);
 
+  const methodsLoadedRef = useRef(false);
+  const methodsInFlightRef = useRef<Promise<ManualPaymentMethod[]> | null>(null);
+
+  const syncMethods = useCallback(async (opts: { silent?: boolean } = {}) => {
+    if (methodsInFlightRef.current) return methodsInFlightRef.current;
+    if (!opts.silent) {
+      setResolvingMethods(true);
+      setMethodsError(null);
+    }
+    const run = fetchManualPaymentMethods("organiser")
+      .then((list) => {
+        methodsLoadedRef.current = true;
+        setMethods(list);
+        setMethodsError(null);
+        setSelectedMethodId((current) =>
+          current && list.some((m) => m.id === current) ? current : (list[0]?.id ?? null),
+        );
+        return list;
+      })
+      .catch((error) => {
+        if (!opts.silent) {
+          setMethods([]);
+          setSelectedMethodId(null);
+          setMethodsError(
+            describeError(error, "We couldn't load active payment accounts. Tap retry to check again."),
+          );
+        }
+        return [];
+      })
+      .finally(() => {
+        methodsInFlightRef.current = null;
+        if (!opts.silent) setResolvingMethods(false);
+      });
+
+    methodsInFlightRef.current = run;
+    return run;
+  }, []);
+
   useEffect(() => {
     void loadPlans();
     void loadPendingPayment();
-  }, [loadPlans, loadPendingPayment]);
+    void syncMethods({ silent: true });
+  }, [loadPlans, loadPendingPayment, syncMethods]);
+
+  useEffect(() => {
+    if (step !== "method") return;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        void onPaymentModeMaybeChanged();
+        void syncMethods({ silent: true });
+      }
+    });
+    return () => sub.remove();
+  }, [onPaymentModeMaybeChanged, step, syncMethods]);
 
   const handleRefreshSubscription = async () => {
     setRefreshingStatus(true);
@@ -344,6 +368,7 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
       await Promise.all([
         loadPlans(),
         loadPendingPayment(),
+        syncMethods({ silent: true }),
         refreshOrganiserSubscription().catch(() => {}),
       ]);
     } finally {
@@ -376,34 +401,22 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
     const target = overridePlan ?? activePlan;
     if (!target) return;
     if (overridePlan) setSelectedPlanId(overridePlan.id);
-    setResolvingMethods(true);
-    setMethodsError(null);
-    try {
-      const list = await fetchManualPaymentMethods("organiser").catch(() => []);
-      const resolved = list.length > 0 ? list : DEFAULT_MANUAL_METHODS;
-      setMethods(resolved);
-      setSelectedMethodId(resolved[0]?.id ?? null);
+    void onPaymentModeMaybeChanged();
+
+    // Instant transition if methods were already prefetched; revalidate silently in background.
+    if (methodsLoadedRef.current) {
       setStep("method");
-    } catch {
-      setMethods(DEFAULT_MANUAL_METHODS);
-      setSelectedMethodId(DEFAULT_MANUAL_METHODS[0]?.id ?? null);
-      setStep("method");
-    } finally {
-      setResolvingMethods(false);
+      void syncMethods({ silent: true });
+      return;
     }
+
+    await syncMethods();
+    setStep("method");
   };
 
   const reloadMethods = async () => {
-    setMethodsError(null);
-    try {
-      const list = await fetchManualPaymentMethods("organiser").catch(() => []);
-      const resolved = list.length > 0 ? list : DEFAULT_MANUAL_METHODS;
-      setMethods(resolved);
-      setSelectedMethodId(resolved[0]?.id ?? null);
-    } catch {
-      setMethods(DEFAULT_MANUAL_METHODS);
-      setSelectedMethodId(DEFAULT_MANUAL_METHODS[0]?.id ?? null);
-    }
+    void onPaymentModeMaybeChanged();
+    await syncMethods();
   };
 
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
@@ -420,30 +433,32 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
   };
 
   const dialToPay = async (targetMethod: ManualPaymentMethod) => {
-    const code = USSD_CODES[targetMethod.provider] ?? (targetMethod.provider === "mtn_momo" ? "*182*8*1*0202565#" : "*185*9*33918481#");
+    const ussd = formatManualMethodUssd(targetMethod);
+    const dialTarget = ussd || targetMethod.phoneNumber.replace(/\s+/g, "");
+    if (!dialTarget) return;
+
     if (Platform.OS !== "web") {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     }
-    // 1. Copy the specific USSD code to clipboard
     try {
-      await Clipboard.setStringAsync(code);
-      setCopiedCode(code);
+      await Clipboard.setStringAsync(dialTarget);
+      setCopiedCode(dialTarget);
       setTimeout(() => setCopiedCode(null), 4000);
     } catch {}
 
-    // 2. Open phone dialer
-    const dialUrl = `tel:${encodeURIComponent(code)}`;
-    const fallbackUrl = `tel:${encodeURIComponent(targetMethod.phoneNumber.replace(/\s+/g, ""))}`;
+    const dialUrl = `tel:${encodeURIComponent(dialTarget)}`;
+    const fallbackNumber = targetMethod.phoneNumber.replace(/\s+/g, "");
+    const fallbackUrl = fallbackNumber ? `tel:${encodeURIComponent(fallbackNumber)}` : null;
 
     try {
       const canOpen = await Linking.canOpenURL(dialUrl).catch(() => false);
       if (canOpen) {
         await Linking.openURL(dialUrl);
-      } else {
+      } else if (fallbackUrl) {
         await Linking.openURL(fallbackUrl);
       }
     } catch {
-      void Linking.openURL(fallbackUrl).catch(() => {});
+      if (fallbackUrl) void Linking.openURL(fallbackUrl).catch(() => {});
     }
   };
 
@@ -873,7 +888,7 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
 
   if (step === "method") {
     const selectedMethod = methods.find((m) => m.id === selectedMethodId) ?? null;
-    const activeUssdCode = selectedMethod ? (USSD_CODES[selectedMethod.provider] ?? "*182*8*1*0202565#") : "*182*8*1*0202565#";
+    const merchantDisplayName = selectedMethod?.accountName || DEFAULT_MERCHANT_NAME;
 
     return (
       <View style={[styles.root, { backgroundColor: palette.canvas }]}>
@@ -949,7 +964,7 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
                   <View style={styles.invoiceColRight}>
                     <Text style={[styles.invoiceLabel, { color: palette.muted }]}>Pay to</Text>
                     <Text style={[styles.invoicePayToName, { color: palette.text }]} numberOfLines={2}>
-                      {MERCHANT_NAME}
+                      {merchantDisplayName}
                     </Text>
                     <View style={styles.merchantBadge}>
                       <Ionicons name="shield-checkmark" size={12} color={palette.accent} />
@@ -964,13 +979,53 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
           {/* Network Selection */}
           <View style={styles.methodSelectionSection}>
             <Text style={[styles.sectionTitle, { color: palette.text, fontSize: 16 }]}>Select payment network</Text>
+            {methodsError ? (
+              <OrganiserSurface style={[styles.errorCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+                <Ionicons name="cloud-offline-outline" size={32} color={palette.danger} />
+                <Text style={[styles.statusText, { color: palette.muted }]}>{methodsError}</Text>
+                <Pressable
+                  style={[styles.smallBtn, { backgroundColor: palette.accent, borderRadius: 999 }]}
+                  onPress={() => void reloadMethods()}
+                  disabled={resolvingMethods}
+                  accessibilityRole="button"
+                >
+                  <Text style={[styles.smallBtnText, { color: "#000000" }]}>
+                    {resolvingMethods ? "Refreshing…" : "Try again"}
+                  </Text>
+                </Pressable>
+              </OrganiserSurface>
+            ) : methods.length === 0 ? (
+              <OrganiserSurface style={[styles.errorCard, { backgroundColor: palette.surface, borderColor: palette.line }]}>
+                <Ionicons name="pause-circle-outline" size={32} color={palette.muted} />
+                <Text style={[styles.statusText, { color: palette.muted }]}>
+                  Manual payment options are currently paused by the administrator. Tap refresh to check again.
+                </Text>
+                <Pressable
+                  style={[styles.smallBtn, { backgroundColor: palette.accent, borderRadius: 999 }]}
+                  onPress={() => void reloadMethods()}
+                  disabled={resolvingMethods}
+                  accessibilityRole="button"
+                >
+                  <Text style={[styles.smallBtnText, { color: "#000000" }]}>
+                    {resolvingMethods ? "Checking…" : "Refresh"}
+                  </Text>
+                </Pressable>
+              </OrganiserSurface>
+            ) : (
             <View style={styles.methodsVerticalList}>
               {methods.map((m) => {
                 const isSelected = m.id === selectedMethodId;
                 const isMtn = m.provider === "mtn_momo";
                 const logo = isMtn ? MTN_LOGO : AIRTEL_LOGO;
-                const ussdCode = USSD_CODES[m.provider] ?? (isMtn ? "*182*8*1*0202565#" : "*185*9*33918481#");
-                const isCodeCopied = copiedCode === ussdCode;
+                const ussdCode = formatManualMethodUssd(m);
+                const hasPhone = Boolean(m.phoneNumber && m.phoneNumber.trim());
+                const showSeparatePhone =
+                  hasPhone &&
+                  Boolean(m.momoCode) &&
+                  m.phoneNumber.replace(/\s+/g, "") !== m.momoCode?.replace(/\s+/g, "");
+                const primaryDisplay = ussdCode ?? m.phoneNumber;
+                const isCodeCopied = copiedCode === primaryDisplay;
+                const isPhoneCopied = hasPhone && copiedCode === m.phoneNumber;
 
                 return (
                   <Pressable
@@ -994,33 +1049,71 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
                     </View>
                     <View style={{ flex: 1, minWidth: 0, paddingLeft: 12 }}>
                       <Text style={[styles.methodTitleText, { color: palette.text }]}>{PROVIDER_LABEL[m.provider]}</Text>
-                      <View style={styles.methodCodeRow}>
-                        <Text style={[styles.methodUssdCodeBadge, { color: palette.accent }]}>{ussdCode}</Text>
-                        <Pressable
-                          onPress={(e) => {
-                            e.stopPropagation();
-                            void copyCode(ussdCode);
-                          }}
-                          style={[
-                            styles.miniCopyBtn,
-                            {
-                              backgroundColor: isCodeCopied ? (palette.accent + "25") : palette.surfaceRaised,
-                              borderColor: isCodeCopied ? palette.accent : palette.line,
-                            },
-                          ]}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Copy ${PROVIDER_LABEL[m.provider]} code`}
-                        >
-                          <Ionicons
-                            name={isCodeCopied ? "checkmark" : "copy-outline"}
-                            size={12}
-                            color={isCodeCopied ? palette.accent : palette.text}
-                          />
-                          <Text style={[styles.miniCopyText, { color: isCodeCopied ? palette.accent : palette.text }]}>
-                            {isCodeCopied ? "Copied" : "Copy"}
+                      {m.accountName ? (
+                        <Text numberOfLines={1} style={{ fontSize: 12, color: palette.muted, marginTop: 1 }}>
+                          {m.accountName}
+                        </Text>
+                      ) : null}
+                      {primaryDisplay ? (
+                        <View style={styles.methodCodeRow}>
+                          <Text style={[styles.methodUssdCodeBadge, { color: palette.accent }]}>{primaryDisplay}</Text>
+                          <Pressable
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              void copyCode(primaryDisplay);
+                            }}
+                            style={[
+                              styles.miniCopyBtn,
+                              {
+                                backgroundColor: isCodeCopied ? (palette.accent + "25") : palette.surfaceRaised,
+                                borderColor: isCodeCopied ? palette.accent : palette.line,
+                              },
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Copy ${PROVIDER_LABEL[m.provider]} code`}
+                          >
+                            <Ionicons
+                              name={isCodeCopied ? "checkmark" : "copy-outline"}
+                              size={12}
+                              color={isCodeCopied ? palette.accent : palette.text}
+                            />
+                            <Text style={[styles.miniCopyText, { color: isCodeCopied ? palette.accent : palette.text }]}>
+                              {isCodeCopied ? "Copied" : "Copy"}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ) : null}
+                      {showSeparatePhone ? (
+                        <View style={[styles.methodCodeRow, { marginTop: 4 }]}>
+                          <Text style={{ fontSize: 12.5, color: palette.muted, fontFamily: "Inter_500Medium" }}>
+                            Tel: {m.phoneNumber}
                           </Text>
-                        </Pressable>
-                      </View>
+                          <Pressable
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              void copyCode(m.phoneNumber);
+                            }}
+                            style={[
+                              styles.miniCopyBtn,
+                              {
+                                backgroundColor: isPhoneCopied ? (palette.accent + "25") : palette.surfaceRaised,
+                                borderColor: isPhoneCopied ? palette.accent : palette.line,
+                              },
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Copy ${PROVIDER_LABEL[m.provider]} phone number`}
+                          >
+                            <Ionicons
+                              name={isPhoneCopied ? "checkmark" : "copy-outline"}
+                              size={12}
+                              color={isPhoneCopied ? palette.accent : palette.text}
+                            />
+                            <Text style={[styles.miniCopyText, { color: isPhoneCopied ? palette.accent : palette.text }]}>
+                              {isPhoneCopied ? "Copied" : "Copy"}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ) : null}
                     </View>
                     <View
                       style={[
@@ -1037,6 +1130,7 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
                 );
               })}
             </View>
+            )}
           </View>
 
           {/* Copied Feedback Toast */}
@@ -1044,7 +1138,7 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
             <View style={[styles.copiedAlertPill, { backgroundColor: palette.accent + "18", borderColor: palette.accent + "40" }]}>
               <Ionicons name="checkmark-circle" size={16} color={palette.accent} />
               <Text style={[styles.copiedAlertText, { color: palette.accent }]}>
-                Code {copiedCode} copied to clipboard!
+                {copiedCode} copied to clipboard
               </Text>
             </View>
           ) : null}
@@ -1068,6 +1162,11 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
                 <Ionicons name="information-circle" size={17} color={palette.accent} />
                 <Text style={[styles.nbTitle, { color: palette.accent }]}>NB:</Text>
               </View>
+              {selectedMethod.instructions ? (
+                <Text style={[styles.nbBodyText, { color: palette.text, marginBottom: 6 }]}>
+                  {selectedMethod.instructions}
+                </Text>
+              ) : null}
               <Text style={[styles.nbBodyText, { color: palette.text }]}>
                 Please keep a screenshot of your payment confirmation message for verification. Tap <Text style={{ color: palette.accent, fontFamily: "Inter_700Bold" }}>I have paid</Text> below to upload your screenshot or take a photo to confirm.
               </Text>
