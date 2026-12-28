@@ -32,6 +32,7 @@ import {
 import {
   fetchManualPaymentMethods,
   fetchMyManualPayments,
+  formatManualMethodUssd,
   formatMinorAmount,
   isDuplicateManualPaymentError,
   submitManualPayment,
@@ -81,7 +82,8 @@ const DEFAULT_FINDLOVE_METHODS: ManualPaymentMethod[] = [
     provider: "mtn_momo",
     platform: "findlove",
     accountName: MERCHANT_NAME,
-    phoneNumber: "0202565",
+    momoCode: "0202565",
+    phoneNumber: "",
     instructions: "Dial *182*8*1*0202565# to pay Travelis Rwanda Ltd, then upload your confirmation screenshot.",
     currency: "RWF",
     displayOrder: 1,
@@ -91,7 +93,8 @@ const DEFAULT_FINDLOVE_METHODS: ManualPaymentMethod[] = [
     provider: "airtel_money",
     platform: "findlove",
     accountName: MERCHANT_NAME,
-    phoneNumber: "33918481",
+    momoCode: "33918481",
+    phoneNumber: "",
     instructions: "Dial *185*9*33918481# to pay Travelis Rwanda Ltd, then upload your confirmation screenshot.",
     currency: "RWF",
     displayOrder: 2,
@@ -388,6 +391,7 @@ function ManualMembershipCheckout({ onPaymentModeMaybeChanged }: { onPaymentMode
 
   const dialToPay = async (targetMethod: ManualPaymentMethod) => {
     const code =
+      formatManualMethodUssd(targetMethod) ??
       USSD_CODES[targetMethod.provider] ??
       (targetMethod.provider === "mtn_momo" ? "*182*8*1*0202565#" : "*185*9*33918481#");
     if (Platform.OS !== "web") {
@@ -400,16 +404,17 @@ function ManualMembershipCheckout({ onPaymentModeMaybeChanged }: { onPaymentMode
     } catch {}
 
     const dialUrl = `tel:${encodeURIComponent(code)}`;
-    const fallbackUrl = `tel:${encodeURIComponent(targetMethod.phoneNumber.replace(/\s+/g, ""))}`;
+    const fallbackNum = targetMethod.phoneNumber.replace(/\s+/g, "");
+    const fallbackUrl = fallbackNum ? `tel:${encodeURIComponent(fallbackNum)}` : null;
     try {
       const canOpen = await Linking.canOpenURL(dialUrl).catch(() => false);
       if (canOpen) {
         await Linking.openURL(dialUrl);
-      } else {
+      } else if (fallbackUrl) {
         await Linking.openURL(fallbackUrl);
       }
     } catch {
-      void Linking.openURL(fallbackUrl).catch(() => {});
+      if (fallbackUrl) void Linking.openURL(fallbackUrl).catch(() => {});
     }
   };
 
@@ -686,7 +691,9 @@ function ManualMembershipCheckout({ onPaymentModeMaybeChanged }: { onPaymentMode
                 const isMtn = m.provider === "mtn_momo";
                 const logo = isMtn ? MTN_LOGO : AIRTEL_LOGO;
                 const ussdCode =
-                  USSD_CODES[m.provider] ?? (isMtn ? "*182*8*1*0202565#" : "*185*9*33918481#");
+                  formatManualMethodUssd(m) ??
+                  USSD_CODES[m.provider] ??
+                  (isMtn ? "*182*8*1*0202565#" : "*185*9*33918481#");
                 const isCodeCopied = copiedCode === ussdCode;
 
                 return (

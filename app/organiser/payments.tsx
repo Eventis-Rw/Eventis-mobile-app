@@ -89,6 +89,7 @@ const DEMO_PAYMENTS: ManualPaymentSubmission[] = [
     paymentMethod: {
       provider: "mtn_momo",
       accountName: "Travelis Rwanda Ltd",
+      momoCode: null,
       phoneNumber: "0788123456",
     },
     receiptUploadId: "demo_receipt_1",
@@ -108,6 +109,7 @@ const DEMO_PAYMENTS: ManualPaymentSubmission[] = [
     paymentMethod: {
       provider: "mtn_momo",
       accountName: "Travelis Rwanda Ltd",
+      momoCode: null,
       phoneNumber: "0788123456",
     },
     receiptUploadId: "demo_receipt_2",
