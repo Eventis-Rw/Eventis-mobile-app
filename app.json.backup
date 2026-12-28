@@ -9,7 +9,7 @@
     "scheme": "mobile",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "bundleIdentifier": "today.eventis.mobile",
+      "bundleIdentifier": "today.eventis.app",
       "icon": "./assets/images/icon-ios.png",
       "supportsTablet": false,
       "usesAppleSignIn": true,
@@ -17,7 +17,8 @@
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": [
           "audio",
-          "remote-notification"
+          "remote-notification",
+          "location"
         ],
         "NSPhotoLibraryAddUsageDescription": "Allow Eventis to save photos and event tickets to your photo library.",
         "LSApplicationQueriesSchemes": [
@@ -73,10 +74,21 @@
         "android.permission.WRITE_CONTACTS",
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
         "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.VIBRATE",
+        "android.permission.USE_FULL_SCREEN_INTENT"
       ],
-      "package": "com.nzizaprince5.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon-foreground.png",
+        "backgroundColor": "#08080A"
+      },
+      "package": "com.eventis.app",
       "softwareKeyboardLayoutMode": "resize"
     },
     "web": {
@@ -85,7 +97,15 @@
     "plugins": [
       "expo-router",
       "expo-apple-authentication",
-      "@livekit/react-native-expo-plugin",
+      [
+        "@livekit/react-native-expo-plugin",
+        {
+          "android": {
+            "audioType": "communication",
+            "enableScreenShareService": true
+          }
+        }
+      ],
       [
         "@config-plugins/react-native-webrtc",
         {
@@ -113,26 +133,30 @@
         {
           "photosPermission": "Allow Eventis to show your recent photos in the chat attachment picker.",
           "savePhotosPermission": "Allow Eventis to save photos to your library.",
-          "isAccessMediaLocationEnabled": false
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": ["photo", "video"]
         }
       ],
       "expo-web-browser",
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Eventis uses your location to show events near you."
+          "locationWhenInUsePermission": "Eventis uses your location to show events near you.",
+          "locationAlwaysAndWhenInUsePermission": "Eventis uses your location in the background to notify you about events nearby.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true
         }
       ],
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/logo_splach-mobile.jpeg",
-          "imageWidth": 300,
+          "image": "./assets/images/splash-icon-gold.png",
+          "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#FFFFFF",
+          "backgroundColor": "#08080A",
           "dark": {
-            "backgroundColor": "#FFFFFF",
-            "image": "./assets/images/logo_splach-mobile.jpeg"
+            "backgroundColor": "#08080A",
+            "image": "./assets/images/splash-icon-gold.png"
           }
         }
       ],
@@ -154,11 +178,23 @@
       "expo-image",
       "expo-status-bar",
       "expo-asset",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "color": "#F5B82E",
+          "defaultChannel": "messages",
+          "enableRemoteNotifications": true,
+          "enableBackgroundRemoteNotifications": true,
+          "sounds": [
+            "./assets/sounds/eventis_ringtone.wav"
+          ]
+        }
+      ],
       [
         "expo-build-properties",
         {
           "android": {
+            "usesCleartextTraffic": true,
             "extraProguardRules": "-dontwarn livekit.org.jni_zero.**\n-dontwarn org.webrtc.**\n-keep class livekit.org.jni_zero.** { *; }\n-keep class org.webrtc.** { *; }"
           }
         }
@@ -175,9 +211,9 @@
         }
       },
       "eas": {
-        "projectId": "2e35084e-8666-4033-b8ad-f6f2e1a567e9"
+        "projectId": "d86d5a96-b323-4524-b4ff-61eec1882d7f"
       }
     },
-    "owner": "flamanc"
+    "owner": "uwitonze"
   }
 }

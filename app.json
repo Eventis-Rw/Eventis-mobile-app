@@ -1,8 +1,9 @@
-{
+﻿{
   "expo": {
     "name": "Eventis",
     "description": "Eventis: Connecting people with possibilities.",
-    "slug": "mobile",
+    "slug": "eventis",
+    "owner": "travelis-technologies",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -47,6 +48,9 @@
           },
           {
             "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategorySystemBootTime",
+            "NSPrivacyAccessedAPITypes": [
+              "NSPrivacyAccessedAPICategorySystemBootTime"
+            ],
             "NSPrivacyAccessedAPITypeReasons": [
               "35F9.1"
             ]
@@ -134,7 +138,10 @@
           "photosPermission": "Allow Eventis to show your recent photos in the chat attachment picker.",
           "savePhotosPermission": "Allow Eventis to save photos to your library.",
           "isAccessMediaLocationEnabled": false,
-          "granularPermissions": ["photo", "video"]
+          "granularPermissions": [
+            "photo",
+            "video"
+          ]
         }
       ],
       "expo-web-browser",
@@ -211,9 +218,8 @@
         }
       },
       "eas": {
-        "projectId": "d86d5a96-b323-4524-b4ff-61eec1882d7f"
+        "projectId": "d4a67224-e3f8-4831-833a-138f939152a9"
       }
-    },
-    "owner": "uwitonze"
+    }
   }
 }
