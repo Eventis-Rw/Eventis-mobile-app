@@ -74,12 +74,14 @@
   "submit": {
     "testflight": {
       "ios": {
-        "appleTeamId": "27Z4CZK4V5"
+        "appleTeamId": "27Z4CZK4V5",
+        "ascAppId": "6843660226"
       }
     },
     "production": {
       "ios": {
-        "appleTeamId": "27Z4CZK4V5"
+        "appleTeamId": "27Z4CZK4V5",
+        "ascAppId": "6843660226"
       }
     }
   }
