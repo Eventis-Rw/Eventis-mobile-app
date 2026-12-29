@@ -25,6 +25,7 @@ import { useColors } from "@/hooks/useColors";
 import { describeError } from "@/services/organiserService";
 import { USE_FINDLOVE_API } from "@/services/findLoveService";
 import { isAdult, MIN_LOVE_AGE } from "@/utils/findLoveProfile";
+import { openEventisWebPage } from "@/utils/openEventisWeb";
 import {
   describeAgeVerification,
   ID_DOCUMENTS,
@@ -137,9 +138,14 @@ export default function VerifyAgeScreen() {
 
   const stepLabel = undefined;
 
-  // FindLove's own terms live in the app (the website only has the general Eventis ones).
   const openPolicy = (doc: "terms" | "guidelines" | "privacy") => {
-    router.push({ pathname: "/love/policies", params: { doc } } as any);
+    const key =
+      doc === "guidelines"
+        ? "findloveGuidelines"
+        : doc === "privacy"
+        ? "findlovePrivacy"
+        : "findloveTerms";
+    void openEventisWebPage(key);
   };
 
   if (!user) {

@@ -19,6 +19,7 @@ import { useOrganiserAccess } from "@/hooks/useOrganiserAccess";
 import { updateDeviceNotificationPrefs } from "@/services/notificationEngine";
 import { hapticTick, useHapticsEnabled } from "@/utils/haptics";
 import { shareEventisAppLink } from "@/utils/inviteShare";
+import { openEventisWebPage } from "@/utils/openEventisWeb";
 
 type SettingsSection = "root" | "notifications" | "privacy" | "organiser" | "support";
 
@@ -138,7 +139,14 @@ export default function SettingsScreen() {
         <SettingsRow
           icon="help-circle-outline"
           label="Help center"
-          onPress={() => router.push("/help" as any)}
+          external
+          onPress={() => void openEventisWebPage("help")}
+        />
+        <SettingsRow
+          icon="mail-outline"
+          label="Contact us"
+          external
+          onPress={() => void openEventisWebPage("contact")}
         />
         <SettingsRow
           icon="flag-outline"
@@ -157,32 +165,38 @@ export default function SettingsScreen() {
         <SettingsRow
           icon="reader-outline"
           label="Terms & Conditions"
-          onPress={() => router.push("/legal/terms" as any)}
+          external
+          onPress={() => void openEventisWebPage("terms")}
         />
         <SettingsRow
           icon="shield-outline"
           label="Privacy Policy"
-          onPress={() => router.push("/legal/privacy" as any)}
+          external
+          onPress={() => void openEventisWebPage("privacy")}
         />
         <SettingsRow
           icon="people-outline"
           label="Community Guidelines"
-          onPress={() => router.push("/legal/guidelines" as any)}
+          external
+          onPress={() => void openEventisWebPage("guidelines")}
         />
         <SettingsRow
           icon="receipt-outline"
           label="Cancellation & Refund Policy"
-          onPress={() => router.push("/legal/refunds" as any)}
+          external
+          onPress={() => void openEventisWebPage("refunds")}
         />
         <SettingsRow
           icon="ellipse-outline"
           label="Cookies Policy"
-          onPress={() => router.push("/legal/cookies" as any)}
+          external
+          onPress={() => void openEventisWebPage("cookies")}
         />
         <SettingsRow
           icon="briefcase-outline"
           label="Organiser Agreement"
-          onPress={() => router.push("/legal/organiser" as any)}
+          external
+          onPress={() => void openEventisWebPage("organiser")}
         />
       </SettingsGroup>
     </>

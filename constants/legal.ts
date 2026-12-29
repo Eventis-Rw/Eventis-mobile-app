@@ -34,5 +34,7 @@ export const LEGAL_DOCUMENTS = {
 } as const;
 export type LegalDocumentKey = keyof typeof LEGAL_DOCUMENTS;
 
-export const TERMS_URL = "https://www.eventis.today/terms";
-export const PRIVACY_POLICY_URL = "https://www.eventis.today/privacy-policy";
+import { EVENTIS_WEB_URLS } from "@/utils/openEventisWeb";
+
+export const TERMS_URL = EVENTIS_WEB_URLS.terms;
+export const PRIVACY_POLICY_URL = EVENTIS_WEB_URLS.privacy;

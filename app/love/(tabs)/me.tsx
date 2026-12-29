@@ -24,6 +24,7 @@ import { useMyLoveProfile } from "@/context/MyLoveProfileContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { USE_FINDLOVE_API } from "@/services/findLoveService";
 import { ageOn, countryName, formatDateOfBirth } from "@/utils/findLoveProfile";
+import { openEventisWebPage } from "@/utils/openEventisWeb";
 
 type IconName = keyof typeof Ionicons.glyphMap;
 type MeTab = "profile" | "settings";
@@ -186,7 +187,7 @@ export default function LoveMeScreen() {
     {
       icon: "document-text-outline",
       label: "Privacy & terms",
-      onPress: () => router.push("/love/policies" as any),
+      onPress: () => void openEventisWebPage("findloveTerms"),
     },
   ];
 

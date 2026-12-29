@@ -16,6 +16,7 @@ import type { Booking } from "@/context/BookingsContext";
 import { useColors } from "@/hooks/useColors";
 import type { Organisation } from "@/services/organiserService";
 import { shareEventisAppLink } from "@/utils/inviteShare";
+import { openEventisWebPage } from "@/utils/openEventisWeb";
 
 const STATUS_COLOR = {
   confirmed: "success",
@@ -380,7 +381,7 @@ export function CustomerOverview({
             icon="help-circle-outline"
             label="Help center"
             sublabel="Answers and support"
-            onPress={() => router.push("/help" as any)}
+            onPress={() => void openEventisWebPage("help")}
           />
         </ProfileCard>
       </ProfileSection>
