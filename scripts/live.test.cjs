@@ -64,8 +64,12 @@ test('invitations require consent; leave clears seat, request and invitation', (
 });
 test('host can reject requests; declined invitations cannot later be accepted', () => {
   const f = fixture(); f.run(viewer, { type: 'request' }); f.run(host, { type: 'reject', person: viewer }); assert.equal(f.room.requests.length, 0);
-  f.run(host, { type: 'invite', person: viewer }); f.run(viewer, { type: 'declineInvite' });
+  f.run(host, { type: 'invite', person: viewer });
+  assert.throws(() => f.run(viewer, { type: 'request' }), /invitation/);
+  f.run(viewer, { type: 'declineInvite' });
   assert.throws(() => f.run(viewer, { type: 'acceptInvite' }), /no longer/);
+  f.run(viewer, { type: 'request' });
+  assert.equal(f.room.requests.length, 1);
 });
 test('chat enforces moderation, membership, rate and length; block removes stage access', () => {
   const f = fixture(); f.run(viewer, { type: 'message', text: ' Hello ' }); assert.equal(f.room.messages.find(m => m.kind !== 'system').text, 'Hello');

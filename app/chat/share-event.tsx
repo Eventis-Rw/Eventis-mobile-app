@@ -12,8 +12,12 @@ import {
   View,
 } from "react-native";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
-import { formatEventLocation } from "@/constants/eventPresentation";
+import {
+  formatEventLocation,
+  getEventTiming,
+} from "@/constants/eventPresentation";
 import type { Event } from "@/constants/events";
+import { EventisShareIcon } from "@/components/icons/EventisActionIcons";
 import { useChat } from "@/context/ChatContext";
 import { useFindLoveChatOptional } from "@/context/FindLoveChatContext";
 import { useChatColors, useFindLoveChatColors } from "@/hooks/useChatColors";
@@ -39,13 +43,19 @@ export default function ShareEventScreen() {
   const [error, setError] = useState("");
 
   const filtered = useMemo(() => {
+    const now = new Date();
+    const upcoming = events.filter(
+      (event) => getEventTiming(event, now).kind !== "ended",
+    );
     const q = query.trim().toLowerCase();
     const list = q
-      ? events.filter((event) =>
-          `${event.title} ${event.location} ${event.city}`.toLowerCase().includes(q),
+      ? upcoming.filter((event) =>
+          `${event.title} ${event.location} ${event.city}`
+            .toLowerCase()
+            .includes(q),
         )
-      : events;
-    return [...list].sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+      : upcoming;
+    return [...list].sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
   }, [events, query]);
 
   const back = () =>
@@ -97,7 +107,7 @@ export default function ShareEventScreen() {
             <Ionicons name="chevron-back" size={27} color={colors.foreground} />
           </Pressable>
           <Text style={[styles.title, { color: colors.foreground }]}>
-            Share an event
+            Upcoming events
           </Text>
         </View>
         <View style={[styles.search, { backgroundColor: colors.input }]}>
@@ -106,7 +116,7 @@ export default function ShareEventScreen() {
             autoFocus
             value={query}
             onChangeText={setQuery}
-            placeholder="Search events"
+            placeholder="Search upcoming events"
             placeholderTextColor={colors.mutedForeground}
             style={[styles.input, { color: colors.foreground }]}
           />
@@ -155,13 +165,14 @@ export default function ShareEventScreen() {
                     {item.title}
                   </Text>
                   <Text numberOfLines={1} style={[styles.rowSubtitle, { color: colors.mutedForeground }]}>
-                    {formatEventLocation(item)}
+                    {item.date}
+                    {item.time ? ` · ${item.time}` : ""} · {formatEventLocation(item)}
                   </Text>
                 </View>
                 {sendingId === item.id ? (
                   <ActivityIndicator color={colors.primary} />
                 ) : (
-                  <Ionicons name="arrow-redo-outline" size={20} color={colors.primary} />
+                  <EventisShareIcon size={18} color={colors.primary} />
                 )}
               </Pressable>
             )}
@@ -170,7 +181,7 @@ export default function ShareEventScreen() {
                 <ActivityIndicator color={colors.primary} style={styles.busy} />
               ) : (
                 <View style={styles.empty}>
-                  <Text style={{ color: colors.mutedForeground }}>No events found.</Text>
+                  <Text style={{ color: colors.mutedForeground }}>No upcoming events.</Text>
                 </View>
               )
             }

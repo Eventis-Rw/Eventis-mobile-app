@@ -104,7 +104,9 @@ export type GroupEventAction =
 export interface GroupEventInfo {
   action: GroupEventAction;
   actorName: string;
+  actorId?: string;
   targetNames?: string[];
+  targetIds?: string[];
   customText?: string;
 }
 
@@ -260,12 +262,25 @@ export function chatMessagePreview(
     | "groupEvent"
     | "poll"
     | "list"
-  >,
+  > & { direction?: ChatMessage["direction"] },
+  currentUserId?: string,
 ) {
   if (message.groupEvent) {
-    if (message.text?.trim()) return message.text.trim();
-    const actor = message.groupEvent.actorName || "Someone";
-    const targets = (message.groupEvent.targetNames ?? []).filter(Boolean);
+    if (message.groupEvent.customText?.trim()) return message.groupEvent.customText.trim();
+    const isMe = Boolean(
+      message.direction === "outgoing" ||
+        (currentUserId &&
+          message.groupEvent.actorId &&
+          message.groupEvent.actorId === currentUserId),
+    );
+    const actor = isMe ? "You" : message.groupEvent.actorName || "Someone";
+    const targets = (message.groupEvent.targetNames ?? [])
+      .map((name, idx) =>
+        currentUserId && message.groupEvent?.targetIds?.[idx] === currentUserId
+          ? "you"
+          : name,
+      )
+      .filter(Boolean);
     const targetLabel =
       targets.length === 0
         ? "someone"
@@ -274,7 +289,6 @@ export function chatMessagePreview(
           : targets.length === 2
             ? `${targets[0]} and ${targets[1]}`
             : `${targets[0]}, ${targets[1]} and ${targets.length - 2} others`;
-    if (message.groupEvent.customText?.trim()) return message.groupEvent.customText.trim();
     switch (message.groupEvent.action) {
       case "member_added":
         return `${actor} added ${targetLabel}`;
@@ -339,7 +353,19 @@ export function chatMessagePreview(
     if (callInvite) {
       return callInvite[1] === "VIDEO" ? "🎥 Group video call" : "📞 Group voice call";
     }
-    return stripChatListTags(message.text).replace("[[eventis_view_once]]", "").trim();
+    const liveCard = /\[eventis-live:(invite|share|joined):(video|voice):[^\]]+\]/i.exec(message.text);
+    if (liveCard) {
+      const icon = liveCard[2].toLowerCase() === "voice" ? "🎙️" : "🎥";
+      const label = liveCard[2].toLowerCase() === "voice" ? "Audio Live" : "Live";
+      const kind = liveCard[1].toLowerCase();
+      return kind === "invite"
+        ? `${icon} Invited to ${label}`
+        : kind === "joined"
+          ? `${icon} Joined ${label}`
+          : `${icon} Shared ${label}`;
+    }
+    const withoutPrivateTag = message.text.replace(/\n?\[\[EVENTIS_PRIVATE_REPLY:[^\]]+\]\]\s*$/, "");
+    return stripChatListTags(withoutPrivateTag).replace("[[eventis_view_once]]", "").trim();
   }
   if (message.audioUri) return "Voice message";
   if (message.videoUri) return "Video";
@@ -867,11 +893,21 @@ export class MockChatService implements ChatService {
     contactIds.forEach((id) => existingIds.add(id));
     const updatedMemberIds = Array.from(existingIds);
     const newCount = updatedMemberIds.length + 1;
+    const addedNames = contactIds.map(
+      (cid) => state.contacts.find((c) => c.id === cid)?.name?.trim() || "a member",
+    );
+    const addedLabel =
+      addedNames.length === 1
+        ? addedNames[0]
+        : addedNames.length === 2
+          ? `${addedNames[0]} and ${addedNames[1]}`
+          : `${addedNames[0]}, ${addedNames[1]} and ${addedNames.length - 2} other${addedNames.length - 2 === 1 ? "" : "s"}`;
+    const addedText = `You added ${addedLabel}`;
     const updatedConversation: ChatConversation = {
       ...conversation,
       memberIds: updatedMemberIds,
       memberCount: newCount,
-      lastMessage: `Added ${contactIds.length} members`,
+      lastMessage: addedText,
       lastMessageAt: new Date().toISOString(),
     };
     const updatedContacts = state.contacts.map((c) =>
@@ -882,10 +918,17 @@ export class MockChatService implements ChatService {
     const systemMsg: ChatMessage = {
       id: localId("msg"),
       conversationId,
-      text: `Added ${contactIds.length} new members to the group. Total: ${newCount} members.`,
+      text: addedText,
       sentAt: new Date().toISOString(),
       direction: "outgoing",
       status: "read",
+      groupEvent: {
+        action: "member_added",
+        actorName: "You",
+        actorId: DEMO_SELF_ID,
+        targetNames: addedNames,
+        targetIds: contactIds,
+      },
     };
     const nextState = {
       ...state,

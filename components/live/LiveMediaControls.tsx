@@ -1,9 +1,8 @@
+import { Ionicons } from "@expo/vector-icons";
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { BootstrapIcon } from "@/components/icons/BootstrapIcons";
-import { liveColors as c } from "./LivePrimitives";
+import { Pressable, StyleSheet, View } from "react-native";
 
-/** Kept beside the stage, including while typing; actions always target this device. */
+/** Sleek, compact icon-only glass capsule for host & on-stage video controls. */
 export function LiveMediaControls({
   microphone,
   camera,
@@ -18,8 +17,7 @@ export function LiveMediaControls({
   onAction: (action: "mic" | "camera" | "flip") => void;
 }) {
   return (
-    <View testID="live-media-controls" style={styles.row}>
-      {/* Microphone Control */}
+    <View testID="live-media-controls" style={styles.capsule}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={microphone ? "Mute microphone" : "Turn microphone on"}
@@ -27,25 +25,18 @@ export function LiveMediaControls({
         disabled={disabled}
         onPress={() => onAction("mic")}
         style={({ pressed }) => [
-          styles.button,
-          !microphone && styles.off,
-          { opacity: disabled ? 0.45 : pressed ? 0.7 : 1 },
+          styles.iconBtn,
+          !microphone && styles.iconBtnOff,
+          { opacity: disabled ? 0.45 : pressed ? 0.72 : 1 },
         ]}
       >
-        <BootstrapIcon
-          name={microphone ? "mic-fill" : "mic-mute"}
+        <Ionicons
+          name={microphone ? "mic" : "mic-off"}
           size={18}
-          color={microphone ? "#F5B82E" : "#FF9AA5"}
+          color={microphone ? "#FFFFFF" : "#FF9AA5"}
         />
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={styles.label}>Microphone</Text>
-          <Text style={[styles.state, !microphone && styles.offText]}>
-            {microphone ? "On · Tap to mute" : "Muted · Tap to turn on"}
-          </Text>
-        </View>
       </Pressable>
 
-      {/* Video & Flip Controls */}
       {video ? (
         <>
           <Pressable
@@ -55,22 +46,16 @@ export function LiveMediaControls({
             disabled={disabled}
             onPress={() => onAction("camera")}
             style={({ pressed }) => [
-              styles.button,
-              !camera && styles.off,
-              { opacity: disabled ? 0.45 : pressed ? 0.7 : 1 },
+              styles.iconBtn,
+              !camera && styles.iconBtnOff,
+              { opacity: disabled ? 0.45 : pressed ? 0.72 : 1 },
             ]}
           >
-            <BootstrapIcon
-              name={camera ? "camera-video-fill" : "camera-video-off"}
+            <Ionicons
+              name={camera ? "videocam" : "videocam-off"}
               size={18}
-              color={camera ? "#F5B82E" : "#FF9AA5"}
+              color={camera ? "#FFFFFF" : "#FF9AA5"}
             />
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.label}>Camera</Text>
-              <Text style={[styles.state, !camera && styles.offText]}>
-                {camera ? "On · Tap to stop" : "Off · Tap to start"}
-              </Text>
-            </View>
           </Pressable>
 
           <Pressable
@@ -80,79 +65,39 @@ export function LiveMediaControls({
             disabled={disabled || !camera}
             onPress={() => onAction("flip")}
             style={({ pressed }) => [
-              styles.flip,
-              { opacity: disabled || !camera ? 0.4 : pressed ? 0.7 : 1 },
+              styles.iconBtn,
+              { opacity: disabled || !camera ? 0.36 : pressed ? 0.72 : 1 },
             ]}
           >
-            <BootstrapIcon name="arrow-repeat" size={20} color="#FFF" />
-            <Text style={styles.state}>Flip</Text>
+            <Ionicons name="camera-reverse-outline" size={19} color="#FFFFFF" />
           </Pressable>
         </>
-      ) : (
-        <View style={styles.audioNote}>
-          <BootstrapIcon name="soundwave" size={17} color={c.muted} />
-          <Text style={styles.state}>Audio Live</Text>
-        </View>
-      )}
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: {
-    flexDirection: "row",
-    alignItems: "stretch",
-    gap: 8,
-    width: "100%",
-  },
-  button: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 52,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 14,
-    backgroundColor: "#112434",
-    borderWidth: 1,
-    borderColor: "#244258",
+  capsule: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
+    alignSelf: "flex-start",
+    gap: 6,
+    padding: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(12, 12, 16, 0.72)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.14)",
   },
-  label: {
-    color: "#FFF",
-    fontFamily: "Inter_600SemiBold",
-    fontSize: 12,
-  },
-  state: {
-    color: "#AEBACB",
-    fontFamily: "Inter_400Regular",
-    fontSize: 10,
-    marginTop: 2,
-  },
-  off: {
-    backgroundColor: "#2A1821",
-    borderColor: "#56313F",
-  },
-  offText: {
-    color: "#FFB8BE",
-  },
-  flip: {
-    width: 46,
-    minHeight: 52,
+  iconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 14,
-    backgroundColor: "#161D29",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.12)",
-    gap: 2,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
   },
-  audioNote: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 14,
-    gap: 4,
+  iconBtnOff: {
+    backgroundColor: "rgba(239, 68, 68, 0.28)",
   },
 });

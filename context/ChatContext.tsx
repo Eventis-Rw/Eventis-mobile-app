@@ -286,7 +286,7 @@ interface ChatContextValue {
   dismissContactJoined: () => void;
   /** Contacts who joined during this session, with no conversation yet — for a "newly joined" chat-list row. */
   justJoinedContacts: ChatContact[];
-  setActiveConversation: (id: string | null) => void;
+  setActiveConversation: (id: string | null, expectedPreviousId?: string) => void;
   inviteContact: (
     contactId: string,
     channel?: "share" | "whatsapp" | "sms",
@@ -528,11 +528,21 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     void syncAppBadgeCount(chatUnread + generalUnread);
   }, [conversations, notificationsCtx?.unreadCount, user]);
 
-  const setActiveConversation = useCallback((id: string | null) => {
-    activeConversation.current = id;
-    setActiveNotificationConversation(id);
-    if (id) setNotification(current => current?.conversationId === id ? null : current);
-  }, []);
+  const setActiveConversation = useCallback(
+    (id: string | null, expectedPreviousId?: string) => {
+      if (
+        id === null &&
+        expectedPreviousId &&
+        activeConversation.current !== expectedPreviousId
+      ) {
+        return;
+      }
+      activeConversation.current = id;
+      setActiveNotificationConversation(id);
+      if (id) setNotification(current => current?.conversationId === id ? null : current);
+    },
+    [],
+  );
   const dismissNotification = useCallback((expected?: NonNullable<ChatContextValue["notification"]>) => {
     setNotification(current => !expected || current === expected ? null : current);
   }, []);
@@ -568,6 +578,22 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         );
         return bestLastSeen !== c.lastSeenAt ? { ...c, lastSeenAt: bestLastSeen } : c;
       });
+      const snapshotContactIds = new Set(mergedContacts.map((c) => c.id));
+      const activeId = activeConversation.current;
+      const retainedConvos = conversationsRef.current.filter(
+        (c) =>
+          (c.id === activeId || c.lastMessageStatus === "pending") &&
+          !snapshot.conversations.some((s) => s.id === c.id),
+      );
+      for (const rc of retainedConvos) {
+        if (!snapshotContactIds.has(rc.contactId)) {
+          const retainedContact = prevById.get(rc.contactId);
+          if (retainedContact) {
+            mergedContacts.push(retainedContact);
+            snapshotContactIds.add(retainedContact.id);
+          }
+        }
+      }
       setContacts(mergedContacts);
       setPresenceByUserId((current) => {
         let changed = false;
@@ -587,11 +613,16 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       });
       setConversations(current => {
         const pending = new Map(current.filter(item => item.lastMessageStatus === "pending").map(item => [item.id, item]));
-        if (!pending.size) return snapshot.conversations;
-        return sortConversations(snapshot.conversations.map(item => {
+        const snapshotIds = new Set(snapshot.conversations.map(item => item.id));
+        const activeOrPendingMissing = current.filter(
+          item => (item.id === activeConversation.current || item.lastMessageStatus === "pending") && !snapshotIds.has(item.id),
+        );
+        if (!pending.size && !activeOrPendingMissing.length) return snapshot.conversations;
+        const updated = snapshot.conversations.map(item => {
           const sending = pending.get(item.id);
           return sending ? { ...item, lastMessage: sending.lastMessage, lastMessageAt: sending.lastMessageAt, lastMessageStatus: sending.lastMessageStatus } : item;
-        }));
+        });
+        return sortConversations([...activeOrPendingMissing, ...updated]);
       });
       setAllMessages(snapshot.messages);
 
@@ -868,13 +899,22 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     return "Someone";
   }, [user?.username]);
 
+  const isPlaceholderMemberName = (value?: string | null) => {
+    const clean = value?.trim().toLowerCase() ?? "";
+    return !clean || clean === "a member" || clean === "member" || clean === "someone" || clean === "eventis user";
+  };
+
   const resolveMemberLabel = useCallback((userId: string, explicit?: string) => {
-    if (explicit?.trim()) return explicit.trim();
+    if (explicit?.trim() && !isPlaceholderMemberName(explicit)) {
+      return explicit.trim();
+    }
+    const fromService = serviceRef.current.getCachedContact?.(userId)?.name?.trim();
+    if (fromService && !isPlaceholderMemberName(fromService)) return fromService;
     const fromContact = contactsRef.current.find((c) => c.id === userId)?.name?.trim();
-    if (fromContact) return fromContact;
+    if (fromContact && !isPlaceholderMemberName(fromContact)) return fromContact;
     const fromCache = memberNamesRef.current.get(userId)?.trim();
-    if (fromCache) return fromCache;
-    return "a member";
+    if (fromCache && !isPlaceholderMemberName(fromCache)) return fromCache;
+    return explicit?.trim() || fromService || fromContact || fromCache || "a member";
   }, []);
 
   const postGroupEvent = useCallback(
@@ -918,19 +958,24 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       }
       try {
         const conversation = await serviceRef.current.addMembersToGroup(conversationId, contactIds);
+        const freshContacts = contactIds
+          .map((cid) => serviceRef.current.getCachedContact?.(cid))
+          .filter((c): c is ChatContact => Boolean(c));
+        if (freshContacts.length > 0) upsertContacts(freshContacts);
         setConversations((current) =>
           current.some((item) => item.id === conversation.id)
             ? current.map((item) => (item.id === conversation.id ? conversation : item))
             : sortConversations([conversation, ...current]),
         );
-        const resolvedTargets =
-          targetNames && targetNames.length > 0
-            ? targetNames.filter((n) => n.trim().length > 0)
-            : contactIds.map((cid) => resolveMemberLabel(cid));
+        const resolvedTargets = contactIds.map((cid, idx) =>
+          resolveMemberLabel(cid, targetNames?.[idx]),
+        );
         await postGroupEvent(conversationId, {
           action: "member_added",
+          actorId: user?.id,
           actorName: myActorName(),
           targetNames: resolvedTargets,
+          targetIds: contactIds,
         });
         return conversation;
       } catch (err) {
@@ -942,7 +987,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         throw err;
       }
     },
-    [myActorName, postGroupEvent, resolveMemberLabel],
+    [myActorName, postGroupEvent, resolveMemberLabel, upsertContacts, user?.id],
   );
 
   const searchGroups = useCallback(
@@ -956,13 +1001,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       if (conversation.myStatus !== "PENDING_APPROVAL") {
         await postGroupEvent(conversation.id, {
           action: "joined_group",
+          actorId: user?.id,
           actorName: myActorName(),
         });
       }
       await refresh(true);
       return conversation;
     },
-    [myActorName, postGroupEvent, refresh],
+    [myActorName, postGroupEvent, refresh, user?.id],
   );
 
   const joinGroupByInviteCode = useCallback(
@@ -971,25 +1017,27 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       if (conversation.myStatus !== "PENDING_APPROVAL") {
         await postGroupEvent(conversation.id, {
           action: "joined_by_code",
+          actorId: user?.id,
           actorName: myActorName(),
         });
       }
       await refresh(true);
       return conversation;
     },
-    [myActorName, postGroupEvent, refresh],
+    [myActorName, postGroupEvent, refresh, user?.id],
   );
 
   const leaveGroup = useCallback(
     async (conversationId: string) => {
       await postGroupEvent(conversationId, {
         action: "member_left",
+        actorId: user?.id,
         actorName: myActorName(),
       });
       await serviceRef.current.leaveGroup(conversationId);
       await refresh(true);
     },
-    [myActorName, postGroupEvent, refresh],
+    [myActorName, postGroupEvent, refresh, user?.id],
   );
 
   const listJoinRequests = useCallback(
@@ -1002,12 +1050,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       await serviceRef.current.approveJoinRequest(conversationId, userId);
       await postGroupEvent(conversationId, {
         action: "member_added",
+        actorId: user?.id,
         actorName: myActorName(),
         targetNames: [resolveMemberLabel(userId, targetName)],
+        targetIds: [userId],
       });
       await refresh(true);
     },
-    [myActorName, postGroupEvent, refresh, resolveMemberLabel],
+    [myActorName, postGroupEvent, refresh, resolveMemberLabel, user?.id],
   );
 
   const rejectJoinRequest = useCallback(
@@ -1024,12 +1074,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       await serviceRef.current.removeGroupMember(conversationId, userId);
       await postGroupEvent(conversationId, {
         action: "member_removed",
+        actorId: user?.id,
         actorName: myActorName(),
         targetNames: [label],
+        targetIds: [userId],
       });
       await refresh(true);
     },
-    [myActorName, postGroupEvent, refresh, resolveMemberLabel],
+    [myActorName, postGroupEvent, refresh, resolveMemberLabel, user?.id],
   );
 
   const setGroupMemberBan = useCallback(
@@ -1039,13 +1091,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       if (banned) {
         await postGroupEvent(conversationId, {
           action: "member_banned",
+          actorId: user?.id,
           actorName: myActorName(),
           targetNames: [label],
+          targetIds: [userId],
         });
       }
       await refresh(true);
     },
-    [myActorName, postGroupEvent, refresh, resolveMemberLabel],
+    [myActorName, postGroupEvent, refresh, resolveMemberLabel, user?.id],
   );
 
   const setGroupMemberRole = useCallback(
@@ -1059,12 +1113,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       await serviceRef.current.setGroupMemberRole(conversationId, userId, role);
       await postGroupEvent(conversationId, {
         action: role === "ADMIN" ? "role_promoted" : "role_demoted",
+        actorId: user?.id,
         actorName: myActorName(),
         targetNames: [label],
+        targetIds: [userId],
       });
       await refresh(true);
     },
-    [myActorName, postGroupEvent, refresh, resolveMemberLabel],
+    [myActorName, postGroupEvent, refresh, resolveMemberLabel, user?.id],
   );
 
   const transferGroupOwnership = useCallback(
@@ -1073,12 +1129,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       await serviceRef.current.transferGroupOwnership(conversationId, userId);
       await postGroupEvent(conversationId, {
         action: "ownership_transferred",
+        actorId: user?.id,
         actorName: myActorName(),
         targetNames: [label],
+        targetIds: [userId],
       });
       await refresh(true);
     },
-    [myActorName, postGroupEvent, refresh, resolveMemberLabel],
+    [myActorName, postGroupEvent, refresh, resolveMemberLabel, user?.id],
   );
 
   const updateGroupSettings = useCallback(

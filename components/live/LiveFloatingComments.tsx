@@ -1,58 +1,30 @@
-import React, { useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
   Easing,
-  cancelAnimation,
-  runOnJS,
   useAnimatedStyle,
   useSharedValue,
-  withDelay,
   withSpring,
   withTiming,
 } from "react-native-reanimated";
 
-import { getMessageRole, type LiveMessageRole, type LiveRoom } from "@/services/liveState";
 import {
-  assignLane,
-  createLaneSchedulerState,
-  estimateCommentWidth,
-  isTooStaleToSchedule,
-  laneCountForWidth,
-  MAX_QUEUE_BACKLOG,
-  pushWithBacklogCap,
-  resizeLaneScheduler,
-  type LaneSchedulerState,
-} from "@/services/liveCommentLanes";
-import { LiveAvatar, liveColors as c } from "./LivePrimitives";
+  getMessageRole,
+  type LiveMessage,
+  type LiveMessageRole,
+  type LiveMode,
+  type LiveRoom,
+} from "@/services/liveState";
+import { LiveAvatar } from "./LivePrimitives";
 
-/** Reserves space for the right-edge control rail so in-flight lanes never need
- * to jump targets when the rail toggles with `typing` (see LiveRoomView). */
-const RAIL_SAFE_MARGIN = 72;
-const CHAT_TICK_MS = 200;
-const LANE_HEIGHT = 34;
-const LANE_GAP = 6;
-
+/** Reserves space on the right for the TikTok-style floating reaction stream. */
+const RIGHT_REACTION_GUTTER = 74;
+const MAX_VISIBLE_MESSAGES = 40;
 const GIFT_CONCURRENT = 2;
-const GIFT_QUEUE_CAP = 6;
-const GIFT_COMBO_WINDOW_MS = 2500;
-const GIFT_MAX_LIFE_MS = 6000;
+const GIFT_COMBO_WINDOW_MS = 3200;
+const GIFT_MAX_LIFE_MS = 6500;
 
-const TOAST_CONCURRENT = 1;
-const TOAST_QUEUE_CAP = 5;
-const TOAST_LIFE_MS = 2500;
-
-type ChatItem = {
-  id: string;
-  name: string;
-  avatar?: string;
-  text: string;
-  role: LiveMessageRole;
-  lane: number;
-  startAt: number;
-  durationMs: number;
-  width: number;
-};
-type PendingChat = { id: string; name: string; avatar?: string; text: string; role: LiveMessageRole; width: number };
 type GiftCardState = {
   key: string;
   senderName: string;
@@ -63,28 +35,48 @@ type GiftCardState = {
   startedAt: number;
   expiresAt: number;
 };
-type PendingGift = { key: string; senderName: string; recipientName: string; emoji: string; giftName: string };
-type ToastItem = { key: string; text: string; expiresAt: number };
 
 interface Props {
-  room: Pick<LiveRoom, "host" | "guests" | "moderatorIds" | "messages">;
+  room: Pick<
+    LiveRoom,
+    "host" | "guests" | "moderatorIds" | "messages" | "pinnedMessageId"
+  >;
+  mode?: LiveMode;
   width: number;
   areaTop: number;
   areaBottom: number;
   visible: boolean;
+  onSelectMessage?: (message: LiveMessage) => void;
+  onUnpinMessage?: () => void;
 }
 
-/** Gift messages are already formatted as "{emoji} sent {name} · {coins} coins"
- * (see services/liveState.ts) — parsed here instead of duplicating the catalog lookup. */
 function parseGiftText(text: string): { emoji: string; giftName: string } | null {
-  const match = /^(\S+) sent (.+) · \d+ coins$/.exec(text);
-  return match ? { emoji: match[1], giftName: match[2] } : null;
+  const full = /^(\S+)\s+sent\s+(.+?)\s+·\s+\d+\s+coins$/i.exec(text);
+  if (full) return { emoji: full[1], giftName: full[2] };
+  const simple = /^sent\s+(.+)$/i.exec(text);
+  if (simple) return { emoji: "🎁", giftName: simple[1] };
+  return null;
 }
 
-function roleBadgeLabel(role: LiveMessageRole): string | null {
-  if (role === "host") return "HOST";
-  if (role === "moderator") return "MOD";
-  if (role === "cohost") return "CO-HOST";
+function roleBadge(role: LiveMessageRole): {
+  label: string;
+  bg: string;
+  fg: string;
+} | null {
+  if (role === "host")
+    return { label: "HOST", bg: "#F5B82E", fg: "#141108" };
+  if (role === "cohost")
+    return {
+      label: "GUEST",
+      bg: "rgba(245, 184, 46, 0.22)",
+      fg: "#F5B82E",
+    };
+  if (role === "moderator")
+    return {
+      label: "MOD",
+      bg: "rgba(56, 189, 248, 0.22)",
+      fg: "#7DD3FC",
+    };
   return null;
 }
 
@@ -94,300 +86,569 @@ function sameIdList(a: string[], b: string[]): boolean {
   return true;
 }
 
-/** Only re-render this subtree when something it actually draws changed — not on
- * the 1s `now` tick LiveRoomView re-renders on regardless of chat activity. */
 function arePropsEqual(prev: Props, next: Props): boolean {
   if (prev.visible !== next.visible) return false;
+  if (prev.mode !== next.mode) return false;
   if (prev.width !== next.width) return false;
-  if (prev.areaTop !== next.areaTop || prev.areaBottom !== next.areaBottom) return false;
+  if (prev.areaTop !== next.areaTop || prev.areaBottom !== next.areaBottom)
+    return false;
+  if (prev.room.pinnedMessageId !== next.room.pinnedMessageId) return false;
+  if (Boolean(prev.onSelectMessage) !== Boolean(next.onSelectMessage))
+    return false;
+  if (Boolean(prev.onUnpinMessage) !== Boolean(next.onUnpinMessage))
+    return false;
   if (prev.room.messages.length !== next.room.messages.length) return false;
   for (let i = 0; i < prev.room.messages.length; i++) {
     if (prev.room.messages[i].id !== next.room.messages[i].id) return false;
   }
   if (prev.room.host.id !== next.room.host.id) return false;
-  if (!sameIdList(prev.room.guests.map((g) => g.id), next.room.guests.map((g) => g.id))) return false;
-  if (!sameIdList(prev.room.moderatorIds ?? [], next.room.moderatorIds ?? [])) return false;
+  if (
+    !sameIdList(
+      prev.room.guests.map((g) => g.id),
+      next.room.guests.map((g) => g.id),
+    )
+  )
+    return false;
+  if (!sameIdList(prev.room.moderatorIds ?? [], next.room.moderatorIds ?? []))
+    return false;
   return true;
 }
 
+/**
+ * TikTok / Instagram Live–style bottom-left comment stream.
+ * Uses an inverted FlatList so the newest comment is always anchored cleanly
+ * at the bottom (never clipped in half), while older comments glide upward and
+ * softly fade out at the top edge.
+ */
 export const LiveFloatingComments = React.memo(function LiveFloatingComments({
   room,
+  mode = "video",
   width,
   areaTop,
   areaBottom,
   visible,
+  onSelectMessage,
+  onUnpinMessage,
 }: Props) {
-  const trackWidth = width;
-  const laneCount = laneCountForWidth(trackWidth);
-  const schedulerRef = useRef<LaneSchedulerState | null>(null);
-  if (!schedulerRef.current) schedulerRef.current = createLaneSchedulerState(laneCount, Date.now());
-  useEffect(() => {
-    resizeLaneScheduler(schedulerRef.current!, laneCount, Date.now());
-  }, [laneCount]);
-
-  const seenIds = useRef<Set<string>>(new Set());
-  const seeded = useRef(false);
-  const pendingChatRef = useRef<PendingChat[]>([]);
-  const pendingGiftRef = useRef<PendingGift[]>([]);
-  const pendingToastRef = useRef<{ key: string; text: string }[]>([]);
-
-  const [activeChat, setActiveChat] = useState<ChatItem[]>([]);
+  const seenGiftIds = useRef<Set<string>>(new Set());
+  const seededGifts = useRef(false);
   const [activeGifts, setActiveGifts] = useState<GiftCardState[]>([]);
-  const [activeToasts, setActiveToasts] = useState<ToastItem[]>([]);
 
+  const pinnedMessage = useMemo(
+    () =>
+      room.pinnedMessageId
+        ? room.messages.find((m) => m.id === room.pinnedMessageId)
+        : undefined,
+    [room.messages, room.pinnedMessageId],
+  );
+
+  // Reversed for inverted FlatList: index 0 is always the newest comment at the bottom.
+  // Exclude the pinned message from the scrolling list so it renders cleanly pinned once right in the feed.
+  const invertedMessages = useMemo(
+    () =>
+      room.messages
+        .filter((m) => !pinnedMessage || m.id !== pinnedMessage.id)
+        .slice(-MAX_VISIBLE_MESSAGES)
+        .reverse(),
+    [room.messages, pinnedMessage],
+  );
+
+  // Track incoming gifts for TikTok-style slide-in combo banners
   useEffect(() => {
-    if (!seeded.current) {
-      // Mounting mid-stream: don't dump up to 150 messages of history onto the overlay at once.
-      seeded.current = true;
-      for (const m of room.messages) seenIds.current.add(m.id);
+    if (!seededGifts.current) {
+      seededGifts.current = true;
+      for (const m of room.messages) {
+        if (m.kind === "gift") seenGiftIds.current.add(m.id);
+      }
       return;
     }
-    const currentIds = new Set(room.messages.map((m) => m.id));
-    setActiveChat((prev) => prev.filter((i) => currentIds.has(i.id)));
-    pendingChatRef.current = pendingChatRef.current.filter((i) => currentIds.has(i.id));
-
+    const now = Date.now();
+    const freshGifts: LiveMessage[] = [];
     for (const m of room.messages) {
-      if (seenIds.current.has(m.id)) continue;
-      seenIds.current.add(m.id);
-      if (!visible) continue;
-      if (m.kind === "chat") {
-        const role = getMessageRole(room, m.person.id);
-        const w = estimateCommentWidth(m.person.name, m.text, role !== "viewer", trackWidth);
-        pushWithBacklogCap(
-          pendingChatRef.current,
-          { id: m.id, name: m.person.name, avatar: m.person.avatar, text: m.text, role, width: w },
-          MAX_QUEUE_BACKLOG,
-        );
-      } else if (m.kind === "gift") {
-        const parsed = parseGiftText(m.text);
-        pushWithBacklogCap(
-          pendingGiftRef.current,
-          {
-            key: m.id,
-            senderName: m.person.name,
-            recipientName: room.host.name,
-            emoji: parsed?.emoji ?? "🎁",
-            giftName: parsed?.giftName ?? "a gift",
-          },
-          GIFT_QUEUE_CAP,
-        );
-      } else {
-        pushWithBacklogCap(pendingToastRef.current, { key: m.id, text: m.text }, TOAST_QUEUE_CAP);
-      }
+      if (m.kind !== "gift" || seenGiftIds.current.has(m.id)) continue;
+      seenGiftIds.current.add(m.id);
+      if (visible) freshGifts.push(m);
     }
-    // Re-running on every message-id change is the point: this is the diff loop.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room.messages, visible, trackWidth]);
+    if (freshGifts.length === 0) return;
 
-  useEffect(() => {
-    if (!visible) return;
-    const interval = setInterval(() => {
-      const now = Date.now();
-      const scheduler = schedulerRef.current!;
-      if (pendingChatRef.current.length > 0) {
-        const admitted: ChatItem[] = [];
-        while (pendingChatRef.current.length > 0) {
-          if (isTooStaleToSchedule(scheduler, now)) {
-            pendingChatRef.current.shift();
-            continue;
-          }
-          const next = pendingChatRef.current.shift()!;
-          const { lane, startAt, durationMs } = assignLane(scheduler, now, next.width, trackWidth);
-          admitted.push({ ...next, lane, startAt, durationMs });
+    setActiveGifts((prev) => {
+      let next = prev.filter((g) => g.expiresAt > now);
+      for (const m of freshGifts) {
+        const parsed = parseGiftText(m.text);
+        const giftName = parsed?.giftName ?? "a gift";
+        const emoji = parsed?.emoji ?? "🎁";
+        const match = next.find(
+          (card) =>
+            card.senderName === m.person.name &&
+            card.giftName === giftName &&
+            now - card.startedAt < GIFT_COMBO_WINDOW_MS,
+        );
+        if (match) {
+          next = next.map((card) =>
+            card === match
+              ? {
+                  ...card,
+                  qty: card.qty + 1,
+                  expiresAt: Math.min(
+                    card.startedAt + GIFT_MAX_LIFE_MS,
+                    now + GIFT_COMBO_WINDOW_MS,
+                  ),
+                }
+              : card,
+          );
+        } else {
+          next = [
+            ...next.slice(-(GIFT_CONCURRENT - 1)),
+            {
+              key: m.id,
+              senderName: m.person.name,
+              recipientName: room.host.name,
+              emoji,
+              giftName,
+              qty: 1,
+              startedAt: now,
+              expiresAt: now + GIFT_COMBO_WINDOW_MS,
+            },
+          ];
         }
-        if (admitted.length > 0) setActiveChat((prev) => [...prev, ...admitted]);
       }
-      if (pendingGiftRef.current.length > 0 || activeGifts.length) {
-        setActiveGifts((prev) => {
-          let next = prev.filter((g) => g.expiresAt > now);
-          while (next.length < GIFT_CONCURRENT && pendingGiftRef.current.length > 0) {
-            const g = pendingGiftRef.current.shift()!;
-            const match = next.find(
-              (card) => card.senderName === g.senderName && card.giftName === g.giftName && now - card.startedAt < GIFT_COMBO_WINDOW_MS,
-            );
-            if (match) {
-              next = next.map((card) =>
-                card === match
-                  ? { ...card, qty: card.qty + 1, expiresAt: Math.min(card.startedAt + GIFT_MAX_LIFE_MS, now + GIFT_COMBO_WINDOW_MS) }
-                  : card,
-              );
-            } else {
-              next = [
-                ...next,
-                { key: g.key, senderName: g.senderName, recipientName: g.recipientName, emoji: g.emoji, giftName: g.giftName, qty: 1, startedAt: now, expiresAt: now + GIFT_COMBO_WINDOW_MS },
-              ];
-            }
-          }
-          return next;
-        });
-      }
-      if (pendingToastRef.current.length > 0 || activeToasts.length) {
-        setActiveToasts((prev) => {
-          let next = prev.filter((t) => t.expiresAt > now);
-          while (next.length < TOAST_CONCURRENT && pendingToastRef.current.length > 0) {
-            const t = pendingToastRef.current.shift()!;
-            next = [...next, { key: t.key, text: t.text, expiresAt: now + TOAST_LIFE_MS }];
-          }
-          return next;
-        });
-      }
-    }, CHAT_TICK_MS);
-    return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, trackWidth]);
+      return next;
+    });
+  }, [room.messages, room.host.name, visible]);
+
+  // Expire gift combo cards automatically
+  useEffect(() => {
+    if (activeGifts.length === 0) return;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setActiveGifts((prev) => {
+        const kept = prev.filter((g) => g.expiresAt > now);
+        return kept.length === prev.length ? prev : kept;
+      });
+    }, 400);
+    return () => clearInterval(timer);
+  }, [activeGifts.length]);
 
   if (!visible) return null;
 
-  const totalLanesHeight = laneCount * (LANE_HEIGHT + LANE_GAP);
-  const rawLanesTop = areaTop + Math.max(0, (areaBottom - areaTop) * 0.35);
-  const lanesTop = Math.min(rawLanesTop, Math.max(areaTop, areaBottom - totalLanesHeight));
+  const availableHeight = Math.max(110, areaBottom - areaTop);
+  const feedHeight = Math.min(
+    236,
+    Math.max(120, availableHeight * 0.44),
+  );
+  const feedWidth = Math.min(
+    316,
+    Math.max(208, width - RIGHT_REACTION_GUTTER - 12),
+  );
 
   return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}>
-      <View style={{ position: "absolute", top: areaTop, left: 14, right: RAIL_SAFE_MARGIN, gap: 6 }}>
-        {activeGifts.map((g) => (
-          <GiftSpotlightCard key={g.key} card={g} />
-        ))}
-        {activeToasts.map((t) => (
-          <SystemToast key={t.key} text={t.text} />
-        ))}
-      </View>
-      {activeChat.map((item) => (
-        <ChatBubble
-          key={item.id}
-          item={item}
-          trackWidth={trackWidth}
-          top={lanesTop + item.lane * (LANE_HEIGHT + LANE_GAP)}
-          onDone={(id) => setActiveChat((prev) => prev.filter((i) => i.id !== id))}
+    <View
+      pointerEvents="box-none"
+      style={[
+        styles.container,
+        {
+          top: areaTop,
+          height: availableHeight,
+          width: feedWidth,
+        },
+      ]}
+    >
+      {/* Slide-in gift combo banners directly above the vertical chat stream */}
+      {activeGifts.length > 0 ? (
+        <View pointerEvents="none" style={styles.giftStack}>
+          {activeGifts.map((card) => (
+            <GiftSpotlightCard key={card.key} card={card} />
+          ))}
+        </View>
+      ) : null}
+
+      {/* Pure transparent bottom-anchored chat stream directly over live video (no box/div background) */}
+      <View pointerEvents="box-none" style={[styles.feedBox, { height: feedHeight }]}>
+        <FlatList
+          data={invertedMessages}
+          inverted
+          keyExtractor={(item) => item.id}
+          showsVerticalScrollIndicator={false}
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+          style={styles.feedList}
+          contentContainerStyle={styles.feedContent}
+          ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
+          renderItem={({ item, index }) => {
+            const role = getMessageRole(room, item.person.id);
+            // Gently dissolve older comments near the top via row opacity instead of a dark overlay box
+            const rowFade =
+              index <= 3 ? 1 : index === 4 ? 0.62 : index === 5 ? 0.34 : 0.16;
+            return (
+              <CommentRow
+                message={item}
+                role={role}
+                isPinned={false}
+                rowFade={rowFade}
+                onSelect={
+                  onSelectMessage && item.kind === "chat"
+                    ? () => onSelectMessage(item)
+                    : undefined
+                }
+              />
+            );
+          }}
         />
-      ))}
+        {pinnedMessage ? (
+          <View style={styles.pinnedInlineRow}>
+            <Pressable
+              disabled={!onSelectMessage}
+              onPress={() => onSelectMessage?.(pinnedMessage)}
+              style={({ pressed }) => [
+                styles.pinnedInlinePress,
+                { opacity: pressed && onSelectMessage ? 0.72 : 1 },
+              ]}
+            >
+              <LiveAvatar person={pinnedMessage.person} size={22} />
+              <View style={styles.chatBody}>
+                <View style={styles.metaRow}>
+                  <Ionicons name="pin" size={11} color="#F5B82E" />
+                  <Text numberOfLines={1} style={styles.pinnedName}>
+                    {pinnedMessage.person.name}
+                  </Text>
+                </View>
+                <Text numberOfLines={2} style={styles.pinnedText}>
+                  {pinnedMessage.text}
+                </Text>
+              </View>
+            </Pressable>
+            {onUnpinMessage ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Unpin comment"
+                hitSlop={10}
+                onPress={onUnpinMessage}
+                style={({ pressed }) => [
+                  styles.pinnedUnpin,
+                  { opacity: pressed ? 0.6 : 1 },
+                ]}
+              >
+                <Ionicons name="close" size={14} color="#F5B82E" />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 }, arePropsEqual);
 
-function ChatBubble({
-  item,
-  trackWidth,
-  top,
-  onDone,
+function CommentRow({
+  message,
+  role,
+  isPinned,
+  rowFade,
+  onSelect,
 }: {
-  item: ChatItem;
-  trackWidth: number;
-  top: number;
-  onDone: (id: string) => void;
+  message: LiveMessage;
+  role: LiveMessageRole;
+  isPinned: boolean;
+  rowFade: number;
+  onSelect?: () => void;
 }) {
-  const x = useSharedValue(trackWidth);
+  const translateY = useSharedValue(14);
+  const opacity = useSharedValue(0);
+
   useEffect(() => {
-    const delay = Math.max(0, item.startAt - Date.now());
-    x.value = withDelay(
-      delay,
-      withTiming(-item.width, { duration: item.durationMs, easing: Easing.linear }, (finished) => {
-        if (finished) runOnJS(onDone)(item.id);
-      }),
-    );
-    return () => cancelAnimation(x);
-    // One-shot per mounted item: item/onDone never change for a given id.
+    translateY.value = withTiming(0, {
+      duration: 210,
+      easing: Easing.out(Easing.cubic),
+    });
+    opacity.value = withTiming(1, {
+      duration: 190,
+      easing: Easing.out(Easing.quad),
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const style = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
-  const badge = roleBadgeLabel(item.role);
-  return (
-    <Animated.View style={[styles.bubbleWrap, { top, width: item.width }, style]}>
-      <LiveAvatar person={{ id: item.id, name: item.name, avatar: item.avatar }} size={22} />
-      <View style={styles.bubble}>
-        <View style={styles.bubbleNameRow}>
-          <Text numberOfLines={1} style={styles.bubbleName}>
-            {item.name}
-          </Text>
-          {badge ? <Text style={styles.bubbleBadge}>{badge}</Text> : null}
-        </View>
-        <Text numberOfLines={1} style={styles.bubbleText}>
-          {item.text}
+
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value * rowFade,
+    transform: [{ translateY: translateY.value }],
+  }));
+
+  if (message.kind === "system") {
+    return (
+      <Animated.View style={[styles.systemRow, animStyle]}>
+        <View style={styles.systemDot} />
+        <Text style={styles.systemText} numberOfLines={2}>
+          {message.text}
         </Text>
+      </Animated.View>
+    );
+  }
+
+  if (message.kind === "gift") {
+    return (
+      <Animated.View style={[styles.giftRow, animStyle]}>
+        <LiveAvatar person={message.person} size={24} />
+        <View style={styles.chatBody}>
+          <Text style={styles.giftRowText}>
+            <Text style={styles.giftRowName}>{message.person.name} </Text>
+            {message.text}
+          </Text>
+        </View>
+      </Animated.View>
+    );
+  }
+
+  const badge = roleBadge(role);
+
+  const rowContent = (
+    <Animated.View style={[styles.chatRow, animStyle]}>
+      <LiveAvatar person={message.person} size={22} />
+      <View style={styles.chatBody}>
+        <View style={styles.metaRow}>
+          {badge ? (
+            <Text style={[styles.roleText, { color: badge.fg === "#141108" ? "#F5B82E" : badge.fg }]}>
+              {badge.label}
+            </Text>
+          ) : null}
+          <Text numberOfLines={1} style={styles.chatName}>
+            {message.person.name}
+          </Text>
+          {isPinned ? (
+            <Ionicons name="pin" size={10} color="#F5B82E" />
+          ) : null}
+        </View>
+        <Text style={styles.chatText}>{message.text}</Text>
       </View>
     </Animated.View>
+  );
+
+  if (!onSelect) return rowContent;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Moderate ${message.person.name}'s comment`}
+      onPress={onSelect}
+      style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
+    >
+      {rowContent}
+    </Pressable>
   );
 }
 
 function GiftSpotlightCard({ card }: { card: GiftCardState }) {
-  const scale = useSharedValue(0.6);
+  const translateX = useSharedValue(-64);
+  const scale = useSharedValue(0.88);
   const opacity = useSharedValue(0);
+
   useEffect(() => {
-    scale.value = withSpring(1, { damping: 11 });
-    opacity.value = withTiming(1, { duration: 200 });
+    translateX.value = withSpring(0, { damping: 14, stiffness: 170 });
+    scale.value = withSpring(1, { damping: 11, stiffness: 180 });
+    opacity.value = withTiming(1, { duration: 180 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const style = useAnimatedStyle(() => ({ opacity: opacity.value, transform: [{ scale: scale.value }] }));
+
+  const style = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateX: translateX.value }, { scale: scale.value }],
+  }));
+
   return (
     <Animated.View style={[styles.giftCard, style]}>
       <Text style={styles.giftEmoji}>{card.emoji}</Text>
-      <Text numberOfLines={1} style={styles.giftText}>
-        <Text style={styles.giftSender}>{card.senderName}</Text> sent {card.giftName} to {card.recipientName}
-      </Text>
-      {card.qty > 1 ? <Text style={styles.giftQty}>{`x${card.qty}`}</Text> : null}
-    </Animated.View>
-  );
-}
-
-function SystemToast({ text }: { text: string }) {
-  const opacity = useSharedValue(0);
-  useEffect(() => {
-    opacity.value = withTiming(1, { duration: 200 });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
-  return (
-    <Animated.View style={[styles.toast, style]}>
-      <Text numberOfLines={1} style={styles.toastText}>
-        {text}
-      </Text>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={styles.giftSender}>
+          {card.senderName}
+        </Text>
+        <Text numberOfLines={1} style={styles.giftSub}>
+          sent {card.giftName}
+        </Text>
+      </View>
+      <Text style={styles.giftQty}>{`x${card.qty}`}</Text>
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  bubbleWrap: {
+  container: {
     position: "absolute",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    height: LANE_HEIGHT,
+    left: 14,
+    justifyContent: "flex-end",
+    gap: 8,
+    zIndex: 8,
   },
-  bubble: {
+  giftStack: {
+    gap: 6,
+    marginBottom: 2,
+  },
+  feedBox: {
+    width: "100%",
+    backgroundColor: "transparent",
+  },
+  feedList: {
+    backgroundColor: "transparent",
+  },
+  feedContent: {
+    // Inverted FlatList: paddingTop = visual bottom, paddingBottom = visual top
+    paddingTop: 2,
+    paddingBottom: 12,
+    paddingHorizontal: 0,
+  },
+  chatRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    alignSelf: "flex-start",
+    maxWidth: "100%",
+    gap: 8,
+    backgroundColor: "transparent",
+  },
+  chatBody: {
     flexShrink: 1,
-    backgroundColor: "rgba(8,12,22,0.56)",
-    borderRadius: 16,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    minWidth: 0,
     gap: 1,
   },
-  bubbleNameRow: { flexDirection: "row", alignItems: "center", gap: 4 },
-  bubbleName: { color: "#FFFFFFCC", fontSize: 10, fontFamily: "Inter_600SemiBold" },
-  bubbleBadge: { color: c.blue, fontSize: 8, fontFamily: "Inter_700Bold", letterSpacing: 0.3 },
-  bubbleText: { color: "#FFF", fontSize: 12, fontFamily: "Inter_400Regular" },
+  metaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  roleText: {
+    fontSize: 9.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.4,
+  },
+  chatName: {
+    color: "rgba(255, 255, 255, 0.56)",
+    fontSize: 11,
+    lineHeight: 14,
+    fontFamily: "Inter_600SemiBold",
+    flexShrink: 1,
+    textShadowColor: "rgba(0, 0, 0, 0.85)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  chatText: {
+    color: "rgba(255, 255, 255, 0.96)",
+    fontSize: 13,
+    lineHeight: 17.5,
+    fontFamily: "Inter_400Regular",
+    textShadowColor: "rgba(0, 0, 0, 0.88)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  pinnedInlineRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 6,
+    marginTop: 8,
+    backgroundColor: "transparent",
+  },
+  pinnedInlinePress: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+  },
+  pinnedName: {
+    color: "#F5B82E",
+    fontSize: 11,
+    lineHeight: 14,
+    fontFamily: "Inter_700Bold",
+    flexShrink: 1,
+    textShadowColor: "rgba(0, 0, 0, 0.9)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  pinnedText: {
+    color: "#F5B82E",
+    fontSize: 13,
+    lineHeight: 17.5,
+    fontFamily: "Inter_600SemiBold",
+    textShadowColor: "rgba(0, 0, 0, 0.92)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  pinnedUnpin: {
+    paddingTop: 2,
+    paddingLeft: 4,
+  },
+  systemRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    maxWidth: "100%",
+    gap: 6,
+    paddingVertical: 1,
+    paddingLeft: 4,
+  },
+  systemDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: "rgba(245, 184, 46, 0.72)",
+  },
+  systemText: {
+    color: "rgba(255, 255, 255, 0.62)",
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontFamily: "Inter_500Medium",
+    flexShrink: 1,
+    textShadowColor: "rgba(0, 0, 0, 0.82)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  giftRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    maxWidth: "100%",
+    gap: 8,
+    backgroundColor: "transparent",
+    paddingVertical: 1,
+  },
+  giftRowName: {
+    color: "#F5B82E",
+    fontFamily: "Inter_700Bold",
+  },
+  giftRowText: {
+    color: "#FDE68A",
+    fontSize: 12.5,
+    lineHeight: 17,
+    fontFamily: "Inter_600SemiBold",
+    flexShrink: 1,
+    textShadowColor: "rgba(0, 0, 0, 0.85)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
   giftCard: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     alignSelf: "flex-start",
-    maxWidth: "88%",
-    backgroundColor: "rgba(56,189,248,0.22)",
+    maxWidth: "96%",
+    backgroundColor: "rgba(20, 17, 8, 0.84)",
     borderWidth: 1,
-    borderColor: "rgba(56,189,248,0.5)",
-    borderRadius: 18,
+    borderColor: "rgba(245, 184, 46, 0.6)",
+    borderRadius: 20,
     paddingHorizontal: 12,
     paddingVertical: 7,
   },
-  giftEmoji: { fontSize: 20 },
-  giftText: { color: "#FFF", fontSize: 12, fontFamily: "Inter_400Regular", flexShrink: 1 },
-  giftSender: { fontFamily: "Inter_700Bold" },
-  giftQty: { color: c.blue, fontSize: 12, fontFamily: "Inter_700Bold" },
-  toast: {
-    alignSelf: "flex-start",
-    backgroundColor: "rgba(255,255,255,0.14)",
-    borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+  giftEmoji: {
+    fontSize: 22,
   },
-  toastText: { color: "#FFFFFFE6", fontSize: 11, fontFamily: "Inter_500Medium" },
+  giftSender: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+  },
+  giftSub: {
+    color: "rgba(255, 255, 255, 0.78)",
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+  },
+  giftQty: {
+    color: "#F5B82E",
+    fontSize: 15,
+    fontFamily: "Inter_800ExtraBold",
+    marginLeft: 4,
+  },
 });

@@ -6,11 +6,13 @@ export function BroadcastVideo({
   revision,
   source = "camera",
   objectFit,
+  localFacing,
 }: {
   participant: Participant;
   revision: number;
   source?: "camera" | "screen_share";
   objectFit?: "cover" | "contain";
+  localFacing?: "user" | "environment";
 }) {
   const element = useRef<HTMLVideoElement>(null);
   const media = useMemo(() => {
@@ -18,15 +20,20 @@ export function BroadcastVideo({
       source === "screen_share" ? Track.Source.ScreenShare : Track.Source.Camera;
     const publication = participant.getTrackPublication(trackSource);
     const isCamera = source === "camera";
+    const trackFacing =
+      publication?.track?.mediaStreamTrack?.getSettings?.()?.facingMode;
+    const isFront =
+      localFacing !== undefined
+        ? localFacing === "user"
+        : trackFacing !== undefined
+          ? trackFacing === "user"
+          : true;
     return {
       track: publication?.track,
       muted: publication?.isMuted,
-      mirror:
-        isCamera &&
-        participant.isLocal &&
-        publication?.track?.mediaStreamTrack?.getSettings?.()?.facingMode === "user",
+      mirror: isCamera && participant.isLocal && isFront,
     };
-  }, [participant, revision, source]);
+  }, [participant, revision, source, localFacing]);
   const track = media.track;
   useEffect(() => {
     const video = element.current;

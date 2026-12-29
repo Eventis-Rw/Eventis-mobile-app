@@ -233,13 +233,16 @@ function displayName(profile: ApiProfile | null, fallback: string) {
   return full || fallback;
 }
 
-function messagePreview(message: ApiMessage | null) {
+function messagePreview(message: ApiMessage | null, currentUserId?: string) {
   if (!message) return "Start a conversation";
   if (message.deletedAt) return "This message was deleted";
   if (isViewOnceContent(message.content)) return "① Photo";
   if (message.content?.trim()) {
     const cleaned = stripViewOnceTag(
-      stripRichMessageTags(stripGroupCallTag(message.content)),
+      stripRichMessageTags(stripGroupCallTag(message.content), {
+        currentUserId,
+        isOutgoing: Boolean(currentUserId && message.senderId === currentUserId),
+      }),
     );
     if (extractSharedEventId(cleaned)) return "📅 Shared an event";
     return cleaned || "Message";
@@ -1832,7 +1835,7 @@ export class ApiChatService implements ChatService {
     return {
       id: conversation.id,
       contactId: contact.id,
-      lastMessage: messagePreview(conversation.lastMessage),
+      lastMessage: messagePreview(conversation.lastMessage, this.currentUserId()),
       lastMessageStatus: conversation.lastMessage && conversation.lastMessage.senderId === this.currentUserId()
         ? this.receiptStatus(conversation.lastMessage) : undefined,
       lastMessageAt:

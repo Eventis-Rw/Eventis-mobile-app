@@ -94,8 +94,7 @@ export function LiveWatchEntry({
         ) : (
           <>
             <ActivityIndicator color={c.blue} />
-            <Text style={s.heading}>Joining the audience…</Text>
-            <Text style={s.body}>Your camera and microphone stay off.</Text>
+            <Text style={s.heading}>Joining Live…</Text>
           </>
         )}
         <LiveButton secondary label="Back to Live" onPress={onClose} />

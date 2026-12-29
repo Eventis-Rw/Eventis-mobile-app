@@ -6,11 +6,12 @@ import type { LivePerson } from "@/services/liveState";
 import { LiveAvatar, liveColors as c } from "./LivePrimitives";
 import { LiveSpeakingAvatar } from "./LiveSpeakingIndicator";
 
-export function LiveSeats({ guests, me, host, requested, voice, disabled, onEmpty, onSeat }: {
+export function LiveSeats({ guests, me, host, requested, requestCount = 0, voice, disabled, onEmpty, onSeat }: {
   guests: LivePerson[];
   me: LivePerson;
   host: boolean;
   requested: boolean;
+  requestCount?: number;
   voice?: LiveVoice;
   disabled?: boolean;
   onEmpty: () => void;
@@ -50,22 +51,34 @@ export function LiveSeats({ guests, me, host, requested, voice, disabled, onEmpt
           );
         }
         const pending = requested;
-        const action = host ? "Invite" : pending ? "Requested" : "Join";
+        const hasHostRequests = host && requestCount > 0;
+        const action = host
+          ? hasHostRequests
+            ? `Requests (${requestCount})`
+            : "Invite"
+          : pending
+            ? "Requested"
+            : "Join";
         const inactive = disabled || onStage;
         return (
           <Pressable
             key="empty-open"
             accessibilityRole="button"
-            accessibilityLabel={host ? "Invite a guest to join live" : pending ? "Cancel your request to join" : "Request to join live"}
+            accessibilityLabel={host ? hasHostRequests ? `${requestCount} guest requests` : "Invite a guest to join live" : pending ? "Cancel your request to join" : "Request to join live"}
             accessibilityState={{ disabled: inactive }}
             disabled={inactive}
             onPress={onEmpty}
             style={({ pressed }) => [styles.seat, { opacity: inactive ? 0.45 : pressed ? 0.6 : 1 }]}
           >
-            <View style={[styles.empty, pending && styles.pending]}>
+            <View style={[styles.empty, (pending || hasHostRequests) && styles.pending]}>
               <Ionicons name={pending ? "hourglass-outline" : host ? "person-add-outline" : "add"} size={pending || host ? 16 : 22} color="#FFF" />
+              {hasHostRequests ? (
+                <View style={styles.reqBadge}>
+                  <Text style={styles.reqBadgeText}>{requestCount > 9 ? "9+" : requestCount}</Text>
+                </View>
+              ) : null}
             </View>
-            <Text numberOfLines={1} style={[styles.name, pending && { color: c.blue }]}>{onStage ? "On stage" : action}</Text>
+            <Text numberOfLines={1} style={[styles.name, (pending || hasHostRequests) && { color: c.blue }]}>{onStage ? "On stage" : action}</Text>
           </Pressable>
         );
       })}
@@ -89,6 +102,25 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   pending: { borderStyle: "solid", borderColor: c.blue, backgroundColor: "#0B2A40CC" },
+  reqBadge: {
+    position: "absolute",
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    backgroundColor: "#F5B82E",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1.5,
+    borderColor: "#08080A",
+  },
+  reqBadgeText: {
+    color: "#141108",
+    fontSize: 10,
+    fontFamily: "Inter_800ExtraBold",
+  },
   muted: {
     position: "absolute",
     top: 34,

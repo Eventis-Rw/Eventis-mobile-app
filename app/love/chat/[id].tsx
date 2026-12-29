@@ -2,6 +2,7 @@ import { ChatActionSheet } from "@/components/ChatActionSheet";
 import { ChatConfirmDialog } from "@/components/ChatConfirmDialog";
 import { ChatEmojiPicker } from "@/components/ChatEmojiPicker";
 import { ChatEventCard } from "@/components/ChatEventCard";
+import { ChatLiveCard } from "@/components/ChatLiveCard";
 import { ChatPopupMenu, type ChatMenuAnchor } from "@/components/ChatPopupMenu";
 import { ChatQuickReplyPanel } from "@/components/ChatQuickReplyPanel";
 import { ChatVideoBubble } from "@/components/ChatVideoBubble";
@@ -53,6 +54,10 @@ import {
   extractSharedEventId,
   stripSharedEventBoilerplate,
 } from "@/utils/shareEvent";
+import {
+  parseLiveChatMessage,
+  stripLiveChatBoilerplate,
+} from "@/utils/liveShareLink";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import {
   RecordingPresets,
@@ -116,6 +121,7 @@ const LoveMessageBubble = React.memo(function LoveMessageBubble({
   item,
   previous,
   peerUsername,
+  loveProfileId,
   viewerId,
   highlighted,
   replyEnabled,
@@ -128,6 +134,7 @@ const LoveMessageBubble = React.memo(function LoveMessageBubble({
   item: LoveChatMessage;
   previous?: LoveChatMessage;
   peerUsername: string;
+  loveProfileId?: string;
   viewerId?: string;
   highlighted: boolean;
   replyEnabled: boolean;
@@ -145,10 +152,16 @@ const LoveMessageBubble = React.memo(function LoveMessageBubble({
     () => (item.kind === "text" && !callInfo ? extractSharedEventId(rawDisplayText) : null),
     [item.kind, callInfo, rawDisplayText],
   );
-  const displayText = useMemo(
-    () => (sharedEventId ? stripSharedEventBoilerplate(rawDisplayText) : rawDisplayText),
-    [sharedEventId, rawDisplayText],
+  const sharedLive = useMemo(
+    () => (item.kind === "text" && !callInfo ? parseLiveChatMessage(rawDisplayText) : null),
+    [item.kind, callInfo, rawDisplayText],
   );
+  const displayText = useMemo(() => {
+    const afterEvent = sharedEventId
+      ? stripSharedEventBoilerplate(rawDisplayText)
+      : rawDisplayText;
+    return sharedLive ? stripLiveChatBoilerplate(afterEvent) : afterEvent;
+  }, [sharedEventId, sharedLive, rawDisplayText]);
   const plain = item.kind === "document";
   const isMedia = item.kind === "image" || item.kind === "video";
   const newDay = startsNewDay(item, previous);
@@ -374,6 +387,13 @@ const LoveMessageBubble = React.memo(function LoveMessageBubble({
                   ) : null}
                   {sharedEventId ? (
                     <ChatEventCard eventId={sharedEventId} onPrimary={ownOnDark} />
+                  ) : null}
+                  {sharedLive ? (
+                    <ChatLiveCard
+                      live={sharedLive}
+                      loveProfileId={loveProfileId}
+                      onPrimary={ownOnDark}
+                    />
                   ) : null}
                 </>
               ) : item.kind === "image" ? (
@@ -772,6 +792,7 @@ export default function LoveChatScreen() {
         item={item}
         previous={reversedMessages[index + 1]}
         peerUsername={peerUsername}
+        loveProfileId={profile?.id}
         viewerId={user?.id}
         highlighted={item.id === highlightedId}
         replyEnabled={connected}
