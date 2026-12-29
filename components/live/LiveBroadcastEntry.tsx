@@ -4,8 +4,8 @@ import { StatusBar } from "expo-status-bar";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Animated,
   AppState,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -16,8 +16,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import * as Linking from "expo-linking";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
+import { EVENTIS_WEB_ORIGIN } from "@/utils/openEventisWeb";
 import {
   liveDirectoryApi,
   liveRequestId,
@@ -33,7 +33,6 @@ import { useLiveBroadcast } from "@/hooks/useLiveBroadcast";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import {
   reservationSession,
-  liveProject,
   roomState,
   type BroadcastSession,
 } from "@/services/liveBroadcastProtocol";
@@ -95,12 +94,9 @@ export function LiveBroadcastEntry({
   );
   const [closeSignal, setCloseSignal] = useState(0);
 
-  // Directly enter the preview studio for an immediate, human camera experience
-  const [phase, setPhase] = useState<"preview" | "access">("preview");
   const [directory, setDirectory] = useState<LiveDirectory | null>(null);
   const [mode, setMode] = useState<"video" | "voice">("video");
   const [facing, setFacing] = useState<"front" | "back">("front");
-  const [cameraReady, setCameraReady] = useState(false);
   const [title, setTitle] = useState("");
   const [eventId, setEventId] = useState<string | undefined>();
   const [eventPicker, setEventPicker] = useState(false);
@@ -109,6 +105,7 @@ export function LiveBroadcastEntry({
   const [queue, setQueue] = useState<LiveQueueTicket | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [needsSettings, setNeedsSettings] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [hostAccess, setHostAccess] = useState<LiveHostAccess | null>(null);
   const [requestModalOpen, setRequestModalOpen] = useState(false);
@@ -120,6 +117,7 @@ export function LiveBroadcastEntry({
   const operation = useRef("");
   const mounted = useRef(true);
   const lock = useRef(false);
+  const startRef = useRef<() => Promise<void>>(async () => {});
   const unavailable = mediaUnavailableReason();
   const event = events.find((e) => e.id === eventId);
 
@@ -269,6 +267,40 @@ export function LiveBroadcastEntry({
     onClose();
   };
 
+  const handleGoLiveTap = async () => {
+    if (lock.current || busy || countdown !== null) return;
+    if (unavailable) {
+      setError(unavailable);
+      return;
+    }
+    setError("");
+    setNeedsSettings(false);
+    try {
+      const perms = await requestLiveMediaPermissions(mode);
+      if (!mounted.current) return;
+      if (!perms.microphone) {
+        setNeedsSettings(!perms.canAskAgain);
+        setError("Allow microphone access to go live.");
+        return;
+      }
+      if (mode === "video" && !perms.camera) {
+        setNeedsSettings(!perms.canAskAgain);
+        setError(
+          "Allow camera access to start a video Live, or switch to Audio mode.",
+        );
+        return;
+      }
+    } catch {
+      if (mounted.current) {
+        setError("Couldn't verify microphone and camera permissions. Please try again.");
+      }
+      return;
+    }
+    // Starting the 3-2-1 countdown unmounts LiveCameraPreview immediately so
+    // Android Camera2 has a full 3 seconds to release hardware before LiveKit opens it.
+    setCountdown(3);
+  };
+
   const start = async () => {
     if (lock.current) return;
     if (unavailable) {
@@ -278,23 +310,26 @@ export function LiveBroadcastEntry({
     lock.current = true;
     setBusy(true);
     setError("");
+    setNeedsSettings(false);
     operation.current ||= liveRequestId();
     let linked: LiveEventReference | undefined;
-    const broadcastTitle =
-      title.trim() || `${person.name}'s Live Stream`;
+    const broadcastTitle = title.trim() || `${person.name}'s Live Stream`;
     try {
       const perms = await requestLiveMediaPermissions(mode);
       if (!perms.microphone) {
-        setError("Allow microphone access in Android permissions to go live.");
+        setNeedsSettings(!perms.canAskAgain);
+        setError("Allow microphone access to go live.");
         return;
       }
       if (mode === "video" && !perms.camera) {
-        setError("Allow camera access to start a video Live, or switch to Audio mode.");
+        setNeedsSettings(!perms.canAskAgain);
+        setError(
+          "Allow camera access to start a video Live, or switch to Audio mode.",
+        );
         return;
       }
 
-      // Let Android Camera2 finish releasing expo-camera preview hardware
-      // before WebRTC/LiveKit opens the camera stream.
+      // Brief safety settle if called directly (e.g. from queue claim) on Android.
       if (Platform.OS === "android" && mode === "video") {
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
@@ -323,7 +358,7 @@ export function LiveBroadcastEntry({
             host: publicLivePerson(person),
             title: broadcastTitle,
             mode,
-            chatEnabled,
+            chatEnabled: mode === "voice" ? false : chatEnabled,
             ...(linked ? { event: linked } : {}),
           });
 
@@ -338,23 +373,25 @@ export function LiveBroadcastEntry({
 
       if (result.kind === "queue") {
         setQueue(result);
-        setCameraReady(false);
       } else {
         setQueue(null);
         setSession(
           reservationSession(
             result,
             publicLivePerson(person),
-            facing === "back" ? "environment" : "user"
-          )
+            facing === "back" ? "environment" : "user",
+          ),
         );
       }
     } catch (e) {
       if (mounted.current) {
         setQueue(null);
-        if (e instanceof ApiError && e.code === "LIVE_NOT_ELIGIBLE") refreshHostAccess();
+        if (e instanceof ApiError && e.code === "LIVE_NOT_ELIGIBLE")
+          refreshHostAccess();
         setError(
-          e instanceof Error ? e.message : "Couldn't start this Live. Please try again."
+          e instanceof Error
+            ? e.message
+            : "Couldn't start this Live. Please try again.",
         );
       }
     } finally {
@@ -362,35 +399,49 @@ export function LiveBroadcastEntry({
       if (mounted.current) setBusy(false);
     }
   };
+  startRef.current = start;
 
   useEffect(() => {
     if (countdown === null) return;
     if (countdown === 0) {
       setCountdown(null);
-      void start();
+      void startRef.current();
       return;
     }
     if (Platform.OS !== "web") void Haptics.selectionAsync().catch(() => {});
     const timer = setTimeout(
       () => setCountdown((n) => (n === null ? n : n - 1)),
-      1000
+      1000,
     );
     return () => clearTimeout(timer);
   }, [countdown]);
 
   const flip = () => {
-    setCameraReady(false);
     setFacing((f) => (f === "back" ? "front" : "back"));
   };
 
-  const isRevoked = hostAccess?.request?.status === "REVOKED";
-  const canGoLive = !busy && countdown === null && !isRevoked && !unavailable;
+  const isIneligible = hostAccess !== null && !hostAccess.eligible;
+  const requestStatus = hostAccess?.request?.status ?? null;
+  const isPending = isIneligible && requestStatus === "PENDING";
+  const isRevoked = isIneligible && requestStatus === "REVOKED";
+  const isRejected = isIneligible && requestStatus === "REJECTED";
+  const liveDisabled = directory !== null && !directory.broadcastingAvailable;
+  const canGoLive =
+    !busy &&
+    countdown === null &&
+    !isIneligible &&
+    !liveDisabled &&
+    !unavailable;
 
   return (
     <Modal
       animationType="slide"
       presentationStyle="fullScreen"
-      onRequestClose={() => (session ? setCloseSignal((n) => n + 1) : close())}
+      onRequestClose={() => {
+        if (session) setCloseSignal((n) => n + 1);
+        else if (countdown !== null) setCountdown(null);
+        else close();
+      }}
     >
       <StatusBar style="light" />
 
@@ -424,23 +475,26 @@ export function LiveBroadcastEntry({
           {/* Full Screen Live Viewfinder or Audio Canvas */}
           {!queue ? (
             <View style={StyleSheet.absoluteFill}>
-              {mode === "video" && !busy && countdown !== 0 ? (
+              {mode === "video" && !busy && countdown === null ? (
                 <LiveCameraPreview
                   immersive
                   facing={facing}
                   onFlip={flip}
-                  onReadyChange={setCameraReady}
+                  onReadyChange={() => {}}
                 />
               ) : mode === "video" ? (
                 <View style={[entry.voiceCanvas, { backgroundColor: "#08080A" }]} />
               ) : (
                 <LinearGradient
                   colors={["#211A0C", "#0F0F13", "#08080A"]}
-                  style={entry.voiceCanvas}
+                  style={[
+                    entry.voiceCanvas,
+                    { paddingTop: insets.top + 64 },
+                  ]}
                 >
                   <View style={entry.voiceHaloOuter}>
                     <View style={entry.voiceHaloInner}>
-                      <LiveAvatar person={person} size={104} />
+                      <LiveAvatar person={person} size={88} />
                     </View>
                   </View>
                   <Text style={entry.voiceName} numberOfLines={1}>
@@ -451,7 +505,7 @@ export function LiveBroadcastEntry({
                     <Text style={entry.voiceRoleText}>Audio Live</Text>
                   </View>
                   <Text style={entry.voiceHint} numberOfLines={2}>
-                    {title.trim() || "Your microphone goes live when you start."}
+                    {title.trim() || "Ready to go live"}
                   </Text>
                 </LinearGradient>
               )}
@@ -485,7 +539,8 @@ export function LiveBroadcastEntry({
               <Pressable
                 onPress={() => {
                   if (mode !== "video") {
-                    setCameraReady(false);
+                    setError("");
+                    setNeedsSettings(false);
                     setMode("video");
                   }
                 }}
@@ -583,12 +638,12 @@ export function LiveBroadcastEntry({
               <View style={{ alignItems: "center", gap: 12 }}>
                 <BootstrapIcon name="broadcast" size={44} color="#F5B82E" />
                 <Text style={s.title}>
-                  {queue.ready ? "Your stage is ready!" : `Position #${queue.position} in line`}
+                  {queue.ready ? "You’re ready to go live!" : "Getting your stage ready…"}
                 </Text>
                 <Text style={[s.body, { textAlign: "center" }]}>
                   {queue.ready
-                    ? "A broadcast slot is available for you. Tap below when ready."
-                    : "Live slots are currently full. You will advance automatically."}
+                    ? "Tap below whenever you're ready to start."
+                    : "Just a moment while we prepare your Live room."}
                 </Text>
               </View>
 
@@ -683,48 +738,77 @@ export function LiveBroadcastEntry({
                       </Pressable>
                     ) : null}
 
-                    {/* Comments Toggle */}
-                    <Pressable
-                      accessibilityRole="switch"
-                      accessibilityLabel="Toggle live comments"
-                      onPress={() => setChatEnabled((v) => !v)}
-                      style={({ pressed }) => [
-                        entry.pillTool,
-                        chatEnabled && entry.pillToolActive,
-                        { opacity: pressed ? 0.75 : 1 },
-                      ]}
-                    >
-                      <BootstrapIcon
-                        name={chatEnabled ? "chat-dots-fill" : "chat-dots"}
-                        size={15}
-                        color={chatEnabled ? "#F5B82E" : "#A5A2B8"}
-                      />
-                      <Text
-                        style={[
-                          entry.pillToolText,
-                          chatEnabled && entry.pillToolTextActive,
+                    {/* Comments Toggle (Video Live only; Audio Live is pure voice) */}
+                    {mode === "video" ? (
+                      <Pressable
+                        accessibilityRole="switch"
+                        accessibilityLabel="Toggle live comments"
+                        onPress={() => setChatEnabled((v) => !v)}
+                        style={({ pressed }) => [
+                          entry.pillTool,
+                          chatEnabled && entry.pillToolActive,
+                          { opacity: pressed ? 0.75 : 1 },
                         ]}
                       >
-                        {chatEnabled ? "Chat On" : "Chat Off"}
-                      </Text>
-                    </Pressable>
+                        <BootstrapIcon
+                          name={chatEnabled ? "chat-dots-fill" : "chat-dots"}
+                          size={15}
+                          color={chatEnabled ? "#F5B82E" : "#A5A2B8"}
+                        />
+                        <Text
+                          style={[
+                            entry.pillToolText,
+                            chatEnabled && entry.pillToolTextActive,
+                          ]}
+                        >
+                          {chatEnabled ? "Chat On" : "Chat Off"}
+                        </Text>
+                      </Pressable>
+                    ) : null}
                   </View>
 
-                  {/* Errors or WebRTC build notice if any */}
-                  {error || unavailable ? (
+                  {/* Errors or WebRTC / availability notice if any */}
+                  {error || unavailable || liveDisabled ? (
                     <View style={entry.errorBanner}>
                       <BootstrapIcon name="info-circle" size={16} color="#FF6B8B" />
-                      <Text style={entry.errorBannerText}>{error || unavailable}</Text>
+                      <Text style={entry.errorBannerText}>
+                        {error ||
+                          unavailable ||
+                          "Live broadcasting is temporarily unavailable. Please try again later."}
+                      </Text>
+                      {needsSettings && Platform.OS !== "web" ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => void Linking.openSettings().catch(() => {})}
+                          style={entry.settingsMiniBtn}
+                        >
+                          <Text style={entry.settingsMiniBtnText}>Settings</Text>
+                        </Pressable>
+                      ) : null}
                     </View>
                   ) : null}
 
-                  {/* Only show an access card if an admin explicitly paused this account */}
-                  {isRevoked ? (
+                  {/* Host eligibility & access request card */}
+                  {isIneligible ? (
                     <View style={entry.accessCard}>
-                      <Text style={entry.accessTitle}>Live access paused</Text>
+                      <Text style={entry.accessTitle}>
+                        {isPending
+                          ? "Under review"
+                          : isRevoked
+                            ? "Live paused"
+                            : isRejected
+                              ? "Request not approved"
+                              : "Go Live access"}
+                      </Text>
                       <Text style={entry.accessBody}>
-                        {hostAccess?.request?.adminNote ||
-                          "Your Live hosting access was paused by an administrator."}
+                        {isPending
+                          ? "We'll notify you once approved."
+                          : hostAccess?.request?.adminNote ||
+                            (isRevoked
+                              ? "Live access is currently paused."
+                              : hostAccess?.cooldownUntil
+                                ? `Try again after ${new Date(hostAccess.cooldownUntil).toLocaleDateString()}.`
+                                : "Request access to host Live sessions.")}
                       </Text>
                       {hostAccess?.canRequest ? (
                         <Pressable
@@ -732,7 +816,11 @@ export function LiveBroadcastEntry({
                           onPress={() => setRequestModalOpen(true)}
                           style={entry.accessBtn}
                         >
-                          <Text style={entry.accessBtnText}>Request access again</Text>
+                          <Text style={entry.accessBtnText}>
+                            {isRevoked || isRejected
+                              ? "Request again"
+                              : "Request access"}
+                          </Text>
                         </Pressable>
                       ) : null}
                     </View>
@@ -744,16 +832,16 @@ export function LiveBroadcastEntry({
                     </View>
                   ) : null}
 
-                  {/* Giant Glowing "Go LIVE" Button */}
+                  {/* Giant Glowing "Start Live" Button */}
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Start live broadcast"
                     disabled={!canGoLive}
-                    onPress={() => setCountdown(3)}
+                    onPress={() => void handleGoLiveTap()}
                     style={({ pressed }) => [
                       entry.goLiveBtn,
                       {
-                        opacity: !canGoLive ? 0.5 : pressed ? 0.88 : 1,
+                        opacity: !canGoLive ? 0.45 : pressed ? 0.88 : 1,
                         transform: [{ scale: pressed ? 0.98 : 1 }],
                       },
                     ]}
@@ -802,15 +890,12 @@ export function LiveBroadcastEntry({
           {/* Link Event Modal Sheet */}
           {eventPicker ? (
             <LiveSheet
-              title="Link an Event"
+              title="Link Event"
               onClose={() => setEventPicker(false)}
             >
-              <Text style={s.body}>
-                Highlight the event your Live is celebrating so viewers can discover details and tickets.
-              </Text>
               <LiveButton
                 secondary
-                label="Continue without a linked event"
+                label="No linked event"
                 onPress={() => {
                   setEventId(undefined);
                   setEventPicker(false);
@@ -850,9 +935,7 @@ export function LiveBroadcastEntry({
                   </Pressable>
                 ))
               ) : (
-                <Text style={s.body}>
-                  No published events found yet. You can still host an open community Live anytime.
-                </Text>
+                <Text style={s.body}>No events yet.</Text>
               )}
             </LiveSheet>
           ) : null}
@@ -906,58 +989,39 @@ export function LiveBroadcastEntry({
           {/* Guidelines & Safety Sheet */}
           {rulesOpen ? (
             <LiveSheet
-              title="Before you go live"
+              title="Live guidelines"
               onClose={() => setRulesOpen(false)}
             >
               <View style={{ gap: 14 }}>
                 <View style={entry.guidelineRow}>
-                  <BootstrapIcon name="shield-check" size={20} color="#22C55E" />
+                  <BootstrapIcon name="shield-check" size={19} color="#22C55E" />
                   <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={entry.guidelineTitle}>Keep it respectful</Text>
+                    <Text style={entry.guidelineTitle}>Be respectful</Text>
                     <Text style={entry.guidelineBody}>
-                      No harassment, hate speech, or harmful content during your Live.
+                      Keep your Live safe and welcoming.
                     </Text>
                   </View>
                 </View>
 
                 <View style={entry.guidelineRow}>
-                  <BootstrapIcon name="people-fill" size={20} color="#F5B82E" />
+                  <BootstrapIcon name="people-fill" size={19} color="#F5B82E" />
                   <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={entry.guidelineTitle}>Invite anyone on stage</Text>
+                    <Text style={entry.guidelineTitle}>Invite guests</Text>
                     <Text style={entry.guidelineBody}>
-                      {mode === "voice"
-                        ? "Let listeners join you on the mic anytime."
-                        : "Bring viewers on camera or mic whenever you want."}
+                      Bring listeners on stage anytime.
                     </Text>
                   </View>
                 </View>
 
                 <View style={entry.guidelineRow}>
-                  <BootstrapIcon name="sliders" size={20} color="#F5B82E" />
+                  <BootstrapIcon name="sliders" size={19} color="#F5B82E" />
                   <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={entry.guidelineTitle}>You control your room</Text>
+                    <Text style={entry.guidelineTitle}>Full control</Text>
                     <Text style={entry.guidelineBody}>
-                      Mute mics, turn off chat, remove guests, or end the Live at any time.
+                      Mute, remove guests, or end anytime.
                     </Text>
                   </View>
                 </View>
-
-                {checks.length ? (
-                  <View style={entry.checksContainer}>
-                    <Text style={[s.label, { fontSize: 13 }]}>Account Status</Text>
-                    {checks.map((chk) => (
-                      <View key={chk.label} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                        <BootstrapIcon
-                          name={chk.met ? "check-circle-fill" : "info-circle"}
-                          size={15}
-                          color={chk.met ? "#22C55E" : "#8E8AA4"}
-                        />
-                        <Text style={[s.body, { flex: 1, fontSize: 13 }]}>{chk.label}</Text>
-                        {chk.value ? <Text style={[s.body, { fontSize: 12 }]}>{chk.value}</Text> : null}
-                      </View>
-                    ))}
-                  </View>
-                ) : null}
 
                 <LiveButton label="Got it" onPress={() => setRulesOpen(false)} />
               </View>
@@ -1020,6 +1084,20 @@ function ConnectedBroadcast({
     if (closeSignal && !live.ready) onClose();
   }, [closeSignal, live.ready, onClose]);
 
+  const abortFailedBroadcast = () => {
+    if (
+      session.hosting &&
+      !session.sample &&
+      session.listing &&
+      session.controlToken
+    ) {
+      void liveDirectoryApi
+        .end(session.listing.id, session.controlToken)
+        .catch(() => {});
+    }
+    onClose();
+  };
+
   if (!live.ready || !live.room)
     return (
       <View
@@ -1038,18 +1116,26 @@ function ConnectedBroadcast({
         <Text style={s.heading}>
           {live.connection === "failed"
             ? "Couldn’t connect"
-            : "Connecting to your Live…"}
+            : session.hosting
+              ? "Starting your Live…"
+              : "Joining Live…"}
         </Text>
         <Text style={s.body}>
           {live.error ||
             (session.hosting
-              ? "Opening the room and preparing media permissions."
-              : "Waiting for the host. Your microphone and camera are off.")}
+              ? "Getting your camera and audio ready."
+              : "Connecting you to the stream.")}
         </Text>
         {live.connection === "failed" ? (
           <LiveButton label="Retry connection" onPress={live.retry} />
         ) : null}
-        <LiveButton secondary label="Back to Live" onPress={onClose} />
+        <LiveButton
+          secondary
+          label="Back to Live"
+          onPress={
+            live.connection === "failed" ? abortFailedBroadcast : onClose
+          }
+        />
       </View>
     );
 
@@ -1133,18 +1219,23 @@ function ConnectedBroadcast({
         broadcast={{
           status:
             live.connection === "connected"
-              ? "LIVE · TEST SESSION"
+              ? "LIVE"
               : live.connection.toUpperCase(),
           onShare: () => {
-            const url = Linking.createURL(
-              `/live/${session.sample?.id ?? session.listing?.id ?? ""}`
-            );
+            const roomId = session.sample?.id ?? session.listing?.id ?? "";
+            const url = roomId
+              ? `${EVENTIS_WEB_ORIGIN}/live/${encodeURIComponent(roomId)}`
+              : EVENTIS_WEB_ORIGIN;
             void Share.share({
-              message: `Watch ${live.model.title} on Eventis. ${url}`,
+              message: `Watch ${live.model.title} live on Eventis: ${url}`,
             }).catch(() => setNotice("Sharing is unavailable right now."));
           },
           event: session.listing?.event,
           onStage: live.stageConsent,
+          micOn: live.localMedia.microphone,
+          onToggleMic: () => live.media("mic"),
+          speakerOn: live.speakerOn,
+          onToggleSpeaker: live.toggleSpeaker,
           voice: live.voice,
           notice: live.error || notice,
           onDismissNotice: () => {
@@ -1161,8 +1252,10 @@ function ConnectedBroadcast({
               host={live.model.host}
               placeholderHost={!!session.sample}
               guests={live.model.guests}
+              audience={live.model.audience}
               connected={live.connection === "connected"}
               mode={session.mode}
+              localFacing={live.localFacing}
             />
           ),
           controls: live.canPublish ? (
@@ -1185,12 +1278,43 @@ function ConnectedBroadcast({
             ) : null,
         }}
       />
+      {live.backgroundPaused && live.canPublish && !live.model.endedAt ? (
+        <View
+          pointerEvents="box-none"
+          style={[
+            entry.resumeBannerWrap,
+            { top: insets.top + 68 },
+          ]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            disabled={disabled || live.mediaBusy}
+            onPress={live.resumeMedia}
+            style={({ pressed }) => [
+              entry.resumeBanner,
+              { opacity: pressed ? 0.85 : 1 },
+            ]}
+          >
+            <BootstrapIcon
+              name={session.mode === "video" ? "camera-video-fill" : "mic-fill"}
+              size={14}
+              color="#141108"
+            />
+            <Text style={entry.resumeBannerText}>
+              {session.mode === "video"
+                ? "Camera & mic paused · Tap to resume"
+                : "Mic paused · Tap to resume"}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
       {!session.hosting &&
       live.approvedGuest &&
       (!live.stageConsent || live.joiningStage) &&
       !live.model.endedAt ? (
         <LiveGuestPreparation
           mode={session.mode}
+          host={live.model.host}
           onJoin={live.joinStage}
           onCancel={() => {
             void live
@@ -1394,6 +1518,43 @@ const entry = StyleSheet.create({
     fontSize: 12,
     fontFamily: "Inter_500Medium",
     flex: 1,
+  },
+  settingsMiniBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+  },
+  settingsMiniBtnText: {
+    color: "#FFFFFF",
+    fontSize: 11.5,
+    fontFamily: "Inter_700Bold",
+  },
+  resumeBannerWrap: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    alignItems: "center",
+    zIndex: 50,
+  },
+  resumeBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#F5B82E",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 999,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  resumeBannerText: {
+    color: "#141108",
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
   },
   goLiveBtn: {
     borderRadius: 999,

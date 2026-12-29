@@ -4,12 +4,13 @@ export function mediaUnavailableReason(): string | null {
 }
 export async function requestLiveMediaPermissions(
   _mode: "video" | "voice" = "video",
-): Promise<{ microphone: boolean; camera: boolean }> {
-  return { microphone: true, camera: true };
+): Promise<{ microphone: boolean; camera: boolean; canAskAgain: boolean }> {
+  return { microphone: true, camera: true, canAskAgain: true };
 }
 export async function prepareLiveMedia(_mode: "video" | "voice" = "video") {
   const error = mediaUnavailableReason(); if (error) throw new Error(error);
 }
+export async function setLiveSpeakerOutput(_speakerOn: boolean) {}
 export async function stopLiveMedia() {}
 export function attachRoomAudio(room: Room) {
   const elements = new Map<RemoteTrack, HTMLMediaElement>();

@@ -14,13 +14,13 @@ export function LiveAvatar({ person, size = 44 }: { person: LivePerson; size?: n
     {person.avatar && !failed ? <Image source={{ uri: person.avatar }} onError={() => setFailed(true)} style={{ position: "absolute", width: size, height: size }} /> : null}
   </View>;
 }
-export function LiveButton({ label, onPress, icon, secondary, disabled, danger, compact, tone = "blue" }: {
-  label: string; onPress: () => void; icon?: React.ComponentProps<typeof Ionicons>["name"]; secondary?: boolean; disabled?: boolean; danger?: boolean; compact?: boolean; tone?: "blue" | "live";
+export function LiveButton({ label, onPress, icon, iconElement, secondary, disabled, danger, compact, tone = "blue" }: {
+  label: string; onPress: () => void; icon?: React.ComponentProps<typeof Ionicons>["name"]; iconElement?: React.ReactNode; secondary?: boolean; disabled?: boolean; danger?: boolean; compact?: boolean; tone?: "blue" | "live";
 }) {
   const color = secondary ? danger ? liveColors.danger : liveColors.text : danger ? "#FFFFFF" : "#141108";
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
     style={({ pressed }) => [liveStyles.button, { minHeight: compact ? 40 : 52, paddingHorizontal: compact ? 13 : 20, backgroundColor: secondary ? liveColors.raised : danger ? liveColors.danger : tone === "live" ? liveColors.redButton : liveColors.blue, opacity: disabled ? .4 : pressed ? .72 : 1 }]}>
-    {icon ? <Ionicons name={icon} size={compact ? 17 : 21} color={color} /> : null}<Text style={{ color, fontWeight: "700", fontSize: compact ? 13 : 15 }}>{label}</Text>
+    {iconElement ?? (icon ? <Ionicons name={icon} size={compact ? 17 : 21} color={color} /> : null)}<Text style={{ color, fontWeight: "700", fontSize: compact ? 13 : 15 }}>{label}</Text>
   </Pressable>;
 }
 export function LiveIcon({ name, label, onPress }: { name: React.ComponentProps<typeof Ionicons>["name"]; label: string; onPress: () => void }) {
@@ -54,7 +54,7 @@ export function LiveSheet({ title, children, onClose }: { title: string; childre
 export const liveStyles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 10 },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  button: { borderRadius: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  button: { borderRadius: 999, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   icon: { width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.12)", alignItems: "center", justifyContent: "center" },
   heading: { color: liveColors.text, fontSize: 22, fontFamily: "Inter_700Bold", letterSpacing: -.4 },
   title: { color: liveColors.text, fontSize: 28, fontFamily: "Inter_700Bold", letterSpacing: -.5 },

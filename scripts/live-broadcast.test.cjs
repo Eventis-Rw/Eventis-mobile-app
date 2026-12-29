@@ -144,3 +144,20 @@ test('sample gift packets are bounded and cannot enable gifts or host actions in
   assert.equal(protocol.parseGuestAction({ type: 'end', roomId: session.code }, session.code, true), null);
   assert.equal(protocol.parseGuestAction({ type: 'topUp', coins: 1000 }, session.code, true), null);
 });
+
+test('wire snapshots preserve a pinned message even after more than 15 newer messages arrive', () => {
+  const model = room();
+  model.messages = Array.from({ length: 25 }, (_, i) => ({
+    id: `m${i}`,
+    kind: 'chat',
+    text: `Message ${i}`,
+    at: 1000 + i,
+    person: { id: 'viewer', name: 'Viewer' },
+  }));
+  model.pinnedMessageId = 'm0';
+  const wire = protocol.serializeBroadcastRoom(model);
+  assert.equal(wire.messages.length, 15);
+  assert.equal(wire.pinnedMessageId, 'm0');
+  assert.ok(wire.messages.some((m) => m.id === 'm0'));
+  assert.ok(protocol.parseHostSnapshot(wire, session.hostId, session)?.messages.some((m) => m.id === 'm0'));
+});

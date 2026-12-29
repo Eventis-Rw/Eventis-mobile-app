@@ -81,7 +81,7 @@ export function LiveCommentsPanel({
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={room.pinnedMessageId === m.id ? "Unpin comment" : "Pin comment"}
-                    hitSlop={8}
+                    hitSlop={6}
                     onPress={() =>
                       onModerate(
                         room.pinnedMessageId === m.id
@@ -89,20 +89,33 @@ export function LiveCommentsPanel({
                           : { type: "pinMessage", roomId: room.id, messageId: m.id },
                       )
                     }
+                    style={[
+                      styles.pinPill,
+                      room.pinnedMessageId === m.id && styles.pinPillActive,
+                    ]}
                   >
                     <Ionicons
                       name={room.pinnedMessageId === m.id ? "pin" : "pin-outline"}
-                      size={16}
-                      color={room.pinnedMessageId === m.id ? c.blue : c.muted}
+                      size={13}
+                      color={room.pinnedMessageId === m.id ? "#141108" : "#F5B82E"}
                     />
+                    <Text
+                      style={[
+                        styles.pinPillText,
+                        room.pinnedMessageId === m.id && styles.pinPillTextActive,
+                      ]}
+                    >
+                      {room.pinnedMessageId === m.id ? "Pinned" : "Pin"}
+                    </Text>
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Delete comment"
                     hitSlop={8}
                     onPress={() => onModerate({ type: "deleteMessage", roomId: room.id, messageId: m.id })}
+                    style={styles.deleteBtn}
                   >
-                    <Ionicons name="trash-outline" size={16} color={c.muted} />
+                    <Ionicons name="trash-outline" size={15} color={c.muted} />
                   </Pressable>
                 </View>
               ) : null}
@@ -131,7 +144,7 @@ export function LiveCommentsPanel({
           onPress={onSend}
           style={[styles.send, { opacity: busy || !message.trim() ? 0.4 : 1 }]}
         >
-          <Ionicons name="arrow-up" size={18} color="#FFF" />
+          <Ionicons name="send" size={16} color="#141108" style={{ marginLeft: 1.5 }} />
         </Pressable>
       </View>
     </>
@@ -142,7 +155,38 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   badge: { color: c.blue, fontSize: 10, fontFamily: "Inter_700Bold", letterSpacing: 0.3 },
-  modRow: { flexDirection: "row", gap: 10, paddingTop: 4 },
+  modRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 2 },
+  pinPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.38)",
+  },
+  pinPillActive: {
+    backgroundColor: "#F5B82E",
+    borderColor: "#F5B82E",
+  },
+  pinPillText: {
+    color: "#F5B82E",
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+  },
+  pinPillTextActive: {
+    color: "#141108",
+  },
+  deleteBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+  },
   composer: { flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 12 },
   send: { width: 36, height: 36, borderRadius: 18, backgroundColor: c.blue, alignItems: "center", justifyContent: "center" },
 });

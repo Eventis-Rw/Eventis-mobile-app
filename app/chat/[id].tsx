@@ -85,6 +85,7 @@ import {
 } from "@/components/ChatDocumentViewerModal";
 import { ChatEmojiPicker } from "@/components/ChatEmojiPicker";
 import { ChatEventCard } from "@/components/ChatEventCard";
+import { ChatLiveCard } from "@/components/ChatLiveCard";
 import { ChatListCard } from "@/components/ChatListCard";
 import { ChatListSheetModal } from "@/components/ChatListSheetModal";
 import { CreateChatListModal } from "@/components/CreateChatListModal";
@@ -122,10 +123,13 @@ import { useCall } from "@/context/CallContext";
 import { useStoriesOptional } from "@/context/StoriesContext";
 import { useChatColors } from "@/hooks/useChatColors";
 import {
+  consumePendingPrivateReply,
   encodePrivateReplyContent,
   formatCallDurationLabel,
   formatGroupEventText,
+  formatTargetList,
   parseRichMessageContent,
+  setPendingPrivateReply,
   type RichPrivateReply,
 } from "@/utils/chatRichMessages";
 import {
@@ -149,6 +153,10 @@ import {
   extractSharedEventId,
   stripSharedEventBoilerplate,
 } from "@/utils/shareEvent";
+import {
+  parseLiveChatMessage,
+  stripLiveChatBoilerplate,
+} from "@/utils/liveShareLink";
 import {
   formatChatDayLabel,
   formatChatTime,
@@ -324,6 +332,7 @@ const MessageBubble = React.memo(function MessageBubble({
   const resolved = media?.id === summary.id ? media.fields : undefined;
   const message = resolved ? { ...summary, ...resolved } : summary;
   const sharedEventId = useMemo(() => extractSharedEventId(message.text), [message.text]);
+  const sharedLive = useMemo(() => parseLiveChatMessage(message.text), [message.text]);
   const effectiveList = useMemo(() => {
     if (resolvedList) return resolvedList;
     if (message.list) return message.list;
@@ -356,9 +365,10 @@ const MessageBubble = React.memo(function MessageBubble({
   const resolvedPrivateReply = message.privateReply ?? parsedRich.privateReply;
   const displayMessageText = useMemo(() => {
     const cleanText = parsedRich.privateReply ? parsedRich.text : message.text;
-    const base = sharedEventId ? stripSharedEventBoilerplate(cleanText) : cleanText;
+    const afterEvent = sharedEventId ? stripSharedEventBoilerplate(cleanText) : cleanText;
+    const base = sharedLive ? stripLiveChatBoilerplate(afterEvent) : afterEvent;
     return stripViewOnceTag(stripChatListTags(base));
-  }, [message.text, parsedRich.privateReply, parsedRich.text, sharedEventId]);
+  }, [message.text, parsedRich.privateReply, parsedRich.text, sharedEventId, sharedLive]);
   const groupCallInvite = useMemo(
     () => (isGroupChat ? parseGroupCallInvite(message.text) : null),
     [isGroupChat, message.text],
@@ -461,6 +471,7 @@ const MessageBubble = React.memo(function MessageBubble({
     !message.fileUri &&
     !message.poll &&
     !sharedEventId &&
+    !sharedLive &&
     !groupCallInvite &&
     !effectiveList &&
     !(summary.attachmentDeferred && !resolved) &&
@@ -607,7 +618,10 @@ const MessageBubble = React.memo(function MessageBubble({
                     ev.action === "ownership_transferred"
                   ? "shield-checkmark-outline"
                   : "information-circle-outline";
-    const evText = formatGroupEventText(ev);
+    const evText = formatGroupEventText(ev, {
+      currentUserId: yourUserId,
+      isOutgoing: message.direction === "outgoing",
+    });
     return (
       <View>
         {!sameDay ? (
@@ -1339,6 +1353,13 @@ const MessageBubble = React.memo(function MessageBubble({
             {sharedEventId ? (
               <ChatEventCard eventId={sharedEventId} onPrimary={own} />
             ) : null}
+            {sharedLive ? (
+              <ChatLiveCard
+                live={sharedLive}
+                conversationId={message.conversationId}
+                onPrimary={own}
+              />
+            ) : null}
             {message.poll ? (
               <ChatPollBubble
                 poll={message.poll}
@@ -1395,6 +1416,7 @@ export default function ConversationScreen() {
     openSearch,
     openAddMembers,
     openCreateList,
+    privateReplyNonce,
     privateReplyGroup,
     privateReplySender,
     privateReplyText,
@@ -1406,6 +1428,7 @@ export default function ConversationScreen() {
     openSearch?: string;
     openAddMembers?: string;
     openCreateList?: string;
+    privateReplyNonce?: string;
     privateReplyGroup?: string;
     privateReplySender?: string;
     privateReplyText?: string;
@@ -1644,8 +1667,10 @@ export default function ConversationScreen() {
     setAddMembersError(null);
     const targetNames = selectedNewMembers.map(
       (cid) =>
-        selectedMemberContacts.current.get(cid)?.name ||
-        chat.getContact(cid)?.name ||
+        selectedMemberContacts.current.get(cid)?.name?.trim() ||
+        addMemberSearchResults.find((c) => c.id === cid)?.name?.trim() ||
+        nonMemberContacts.find((c) => c.id === cid)?.name?.trim() ||
+        chat.getContact(cid)?.name?.trim() ||
         "a member",
     );
     try {
@@ -1654,9 +1679,12 @@ export default function ConversationScreen() {
       void chat.refreshGroup(id).then((res) => {
         if (Array.isArray(res?.members)) setGroupMembers(res.members);
       }).catch(() => {});
-      setNotice(
-        `Added ${selectedNewMembers.length} member${selectedNewMembers.length > 1 ? "s" : ""} to the group`,
-      );
+      const displayTargetNames = selectedNewMembers.map((cid, idx) => {
+        const picked = targetNames[idx];
+        if (picked && picked !== "a member") return picked;
+        return chat.getContact(cid)?.name?.trim() || picked || "a member";
+      });
+      setNotice(`You added ${formatTargetList(displayTargetNames)} to the group`);
     } catch (err) {
       setAddMembersError(
         err instanceof Error ? err.message : "Could not add members.",
@@ -1737,20 +1765,27 @@ export default function ConversationScreen() {
   const [editing, setEditing] = useState<ChatMessage | null>(null);
 
   useEffect(() => {
-    if (!privateReplyText || !privateReplyGroup) return;
-    setPrivateReply({
-      groupName: privateReplyGroup,
-      senderName: privateReplySender || "Member",
-      quotedText: privateReplyText,
-      groupId: privateReplyGroupId || undefined,
-      messageId: privateReplyMessageId || undefined,
-    });
+    const queued = id ? consumePendingPrivateReply(id) : null;
+    const resolved =
+      queued ??
+      (privateReplyText && privateReplyGroup
+        ? {
+            groupName: privateReplyGroup,
+            senderName: privateReplySender || "Member",
+            quotedText: privateReplyText,
+            groupId: privateReplyGroupId || undefined,
+            messageId: privateReplyMessageId || undefined,
+          }
+        : null);
+    if (!resolved) return;
+    setPrivateReply(resolved);
     setReply(null);
     setEditing(null);
     const timer = setTimeout(() => input.current?.focus(), 140);
     return () => clearTimeout(timer);
   }, [
     id,
+    privateReplyNonce,
     privateReplyGroup,
     privateReplyGroupId,
     privateReplyMessageId,
@@ -2268,7 +2303,7 @@ export default function ConversationScreen() {
         }).catch(() => { if (focused) setError("Could not load this conversation. Try again."); })
           .finally(() => { if (focused) setLoadingHistory(false); });
       }
-      return () => { focused = false; setActiveConversation(null); };
+      return () => { focused = false; setActiveConversation(null, id); };
     }, [
       id,
       loadMessages,
@@ -2333,10 +2368,6 @@ export default function ConversationScreen() {
     hapticLight();
     const text = composer.trim();
     const outgoingPrivateReply = privateReply;
-    const outboundText =
-      !editing && outgoingPrivateReply
-        ? encodePrivateReplyContent(text, outgoingPrivateReply)
-        : text;
     if (id) setChatActivity(id, null);
     setBusy(true);
     setError(null);
@@ -2348,6 +2379,10 @@ export default function ConversationScreen() {
     setEmojiOpen(false);
     showNewest();
     try {
+      const outboundText =
+        !editing && outgoingPrivateReply
+          ? encodePrivateReplyContent(text, outgoingPrivateReply)
+          : text;
       if (editing) await chat.editMessage(id, editing.id, text);
       else
         await chat.sendMessage(id, outboundText, {
@@ -3050,19 +3085,32 @@ export default function ConversationScreen() {
                     selected.senderName ||
                     chat.getContact(targetUserId)?.name ||
                     "Member";
-                  const quotedPreview = chatMessagePreview(selected);
+                  const quotedPreview = chatMessagePreview(selected, yourUserId);
                   const groupTitle = contactDisplayName || "Group";
+                  const targetGroupId = id;
+                  const targetMessageId = selected.id;
+                  const startedAt = Date.now();
                   void run(async () => {
                     const dm = await chat.startConversation(targetUserId);
+                    // Wait for the action-sheet modal to finish closing before pushing
+                    // so iOS/Android modal dismissal never collides with Stack navigation.
+                    const minDismissMs = Platform.OS === "ios" ? 220 : 80;
+                    const remainingMs = Math.max(0, minDismissMs - (Date.now() - startedAt));
+                    if (remainingMs > 0) {
+                      await new Promise((resolve) => setTimeout(resolve, remainingMs));
+                    }
+                    setPendingPrivateReply(dm.id, {
+                      groupName: groupTitle,
+                      senderName: senderDisplay,
+                      quotedText: quotedPreview,
+                      groupId: targetGroupId,
+                      messageId: targetMessageId,
+                    });
                     router.push({
                       pathname: "/chat/[id]",
                       params: {
                         id: dm.id,
-                        privateReplyGroup: groupTitle,
-                        privateReplySender: senderDisplay,
-                        privateReplyText: quotedPreview,
-                        privateReplyGroupId: id,
-                        privateReplyMessageId: selected.id,
+                        privateReplyNonce: String(Date.now()),
                       },
                     });
                   });
@@ -3238,7 +3286,7 @@ export default function ConversationScreen() {
 
   const handleOpenGroupQuote = useCallback(
     (groupId: string, quotedMessageId?: string) => {
-      router.push({
+      router.navigate({
         pathname: "/chat/[id]",
         params: {
           id: groupId,
@@ -4902,6 +4950,20 @@ export default function ConversationScreen() {
                     iconColor: "#FFFFFF",
                     iconBg: "#6366F1",
                     onPress: () => void pickDocumentFile(),
+                  },
+                  {
+                    label: "Event",
+                    icon: "calendar" as const,
+                    iconColor: "#FFFFFF",
+                    iconBg: "#F59E0B",
+                    onPress: () => {
+                      setAttachOpen(false);
+                      if (!conversation?.id) return;
+                      router.push({
+                        pathname: "/chat/share-event",
+                        params: { conversationId: conversation.id },
+                      } as never);
+                    },
                   },
                   {
                     label: "Poll",

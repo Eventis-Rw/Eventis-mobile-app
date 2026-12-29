@@ -277,3 +277,75 @@ test("message reactions persist, replace one person's emoji, and can be removed"
   await service.reactToMessage(conversation.id, message.id, null);
   assert.deepEqual((await freshService().getMessages(conversation.id)).find(item => item.id === message.id).reactions, []);
 });
+
+test("group member additions display added member name and 'You added ...' for self", async () => {
+  const richModule = {};
+  new Function("require", "exports", ts.transpileModule(
+    fs.readFileSync(path.join(__dirname, "../utils/chatRichMessages.ts"), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+  ).outputText)((name) => {
+    if (name === "@/utils/chatLists") return chatListsModule;
+    throw new Error(`Unexpected dependency: ${name}`);
+  }, richModule);
+
+  const wire = richModule.encodeGroupEventContent({
+    action: "member_added",
+    actorId: "user-me",
+    actorName: "Pacific",
+    targetNames: ["Aline Mukamana"],
+    targetIds: ["user-aline"],
+  });
+  const parsed = richModule.parseRichMessageContent(wire);
+  assert.ok(parsed.groupEvent);
+  assert.equal(
+    richModule.formatGroupEventText(parsed.groupEvent, { currentUserId: "user-me", isOutgoing: true }),
+    "You added Aline Mukamana",
+  );
+  assert.equal(
+    richModule.formatGroupEventText(parsed.groupEvent, { currentUserId: "user-other", isOutgoing: false }),
+    "Pacific added Aline Mukamana",
+  );
+  assert.equal(
+    richModule.formatGroupEventText(parsed.groupEvent, { currentUserId: "user-aline", isOutgoing: false }),
+    "Pacific added you",
+  );
+
+  // Demo service also resolves the added user's real name and shows "You added ..."
+  const service = freshService();
+  const group = await service.createGroup("Weekend Crew", ["contact-aline"]);
+  const updated = await service.addMembersToGroup(group.id, ["contact-kevin"]);
+  assert.equal(updated.lastMessage, "You added Kevin Ishimwe");
+  const history = await freshService().getMessages(group.id);
+  const addedMsg = history.find((m) => m.groupEvent?.action === "member_added");
+  assert.ok(addedMsg);
+  assert.deepEqual(addedMsg.groupEvent.targetNames, ["Kevin Ishimwe"]);
+});
+
+test("private reply handoff is one-shot and emoji-safe encoding never throws", () => {
+  const richModule = {};
+  new Function("require", "exports", ts.transpileModule(
+    fs.readFileSync(path.join(__dirname, "../utils/chatRichMessages.ts"), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+  ).outputText)((name) => {
+    if (name === "@/utils/chatLists") return chatListsModule;
+    throw new Error(`Unexpected dependency: ${name}`);
+  }, richModule);
+
+  const payload = {
+    groupName: `${"A".repeat(59)}🎉🔥`,
+    senderName: "Aline 🎉",
+    quotedText: `${"x".repeat(179)}🚀✨ 50% off? #eventis`,
+    groupId: "group-1",
+    messageId: "msg-1",
+  };
+  richModule.setPendingPrivateReply("dm-1", payload);
+  assert.deepEqual(richModule.consumePendingPrivateReply("dm-1"), payload);
+  assert.equal(richModule.consumePendingPrivateReply("dm-1"), null);
+
+  const encoded = richModule.encodePrivateReplyContent("Sure, let's talk privately!", payload);
+  const decoded = richModule.parseRichMessageContent(encoded);
+  assert.equal(decoded.text, "Sure, let's talk privately!");
+  assert.ok(decoded.privateReply);
+  assert.equal(decoded.privateReply.groupId, "group-1");
+  assert.equal(decoded.privateReply.messageId, "msg-1");
+});

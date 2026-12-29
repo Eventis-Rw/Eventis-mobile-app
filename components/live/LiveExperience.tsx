@@ -1,13 +1,17 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect, useState } from "react";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import React, { useEffect, useRef, useState } from "react";
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { useAuth } from "@/context/AuthContext";
+import { useChatOptional } from "@/context/ChatContext";
+import { useFindLoveChatOptional } from "@/context/FindLoveChatContext";
 import { useTheme } from "@/context/ThemeContext";
 import { useLiveDemo } from "@/hooks/useLiveDemo";
 import { useLiveDirectory } from "@/hooks/useLiveDirectory";
 import { useOrganiserEvents } from "@/hooks/useOrganiserEvents";
 import { getLiveWallet, useLiveFeatureFlags } from "@/services/liveCoinsService";
+import { formatLiveChatMessage } from "@/utils/liveShareLink";
 import { LiveBroadcastEntry } from "./LiveBroadcastEntry";
 import { LiveEarnings, LiveRecharge, LiveWithdraw } from "./LiveCoins";
 import { LiveDiscovery } from "./LiveDiscovery";
@@ -22,11 +26,23 @@ import { LiveWatchEntry } from "./LiveWatchEntry";
 export default function LiveScreen() {
   const { user } = useAuth();
   const { scheme } = useTheme();
+  const router = useRouter();
+  const params = useLocalSearchParams<{
+    watch?: string;
+    fromConv?: string;
+    fromLove?: string;
+    liveHost?: string;
+    liveTitle?: string;
+    liveMode?: string;
+  }>();
+  const chat = useChatOptional();
+  const findLoveChat = useFindLoveChatOptional();
   const isDark = scheme === "dark";
   const shared = useLiveDirectory();
   const { events } = useOrganiserEvents();
   const [hosting, setHosting] = useState(false);
   const [watchId, setWatchId] = useState<string | null>(null);
+  const handledWatchRef = useRef<string | null>(null);
   const [walletOpen, setWalletOpen] = useState(false);
   const [walletTab, setWalletTab] = useState<"recharge" | "withdraw" | "earnings">("recharge");
   const [previewPickerOpen, setPreviewPickerOpen] = useState(false);
@@ -35,6 +51,62 @@ export default function LiveScreen() {
   const demo = useLiveDemo(user?.id ?? "guest");
   const { coinsEnabled } = useLiveFeatureFlags();
   const [balance, setBalance] = useState(0);
+
+  // Open a Live directly when tapped from an Eventis chat, group, or FindLove invite card,
+  // and record the join in that chat so invites, shares, and joins stay saved in history.
+  useEffect(() => {
+    const targetRoomId = typeof params.watch === "string" ? params.watch.trim() : "";
+    if (!targetRoomId || !user) return;
+    const dedupeKey = `${targetRoomId}:${params.fromConv ?? ""}:${params.fromLove ?? ""}`;
+    if (handledWatchRef.current === dedupeKey) return;
+    handledWatchRef.current = dedupeKey;
+
+    setWatchId(targetRoomId);
+
+    const joinedText = formatLiveChatMessage({
+      roomId: targetRoomId,
+      hostName:
+        (typeof params.liveHost === "string" && params.liveHost.trim()) ||
+        "Eventis Live",
+      title:
+        (typeof params.liveTitle === "string" && params.liveTitle.trim()) ||
+        "Live",
+      mode: params.liveMode === "voice" ? "voice" : "video",
+      intent: "joined",
+    });
+
+    if (typeof params.fromConv === "string" && params.fromConv.trim() && chat) {
+      void chat.sendMessage(params.fromConv.trim(), joinedText).catch(() => {});
+    } else if (
+      typeof params.fromLove === "string" &&
+      params.fromLove.trim() &&
+      findLoveChat
+    ) {
+      void findLoveChat
+        .sendMessage(params.fromLove.trim(), { kind: "text", text: joinedText })
+        .catch(() => {});
+    }
+
+    router.setParams({
+      watch: undefined,
+      fromConv: undefined,
+      fromLove: undefined,
+      liveHost: undefined,
+      liveTitle: undefined,
+      liveMode: undefined,
+    } as never);
+  }, [
+    params.watch,
+    params.fromConv,
+    params.fromLove,
+    params.liveHost,
+    params.liveTitle,
+    params.liveMode,
+    user,
+    chat,
+    findLoveChat,
+    router,
+  ]);
 
   useEffect(() => {
     if (!coinsEnabled) return;
@@ -66,8 +138,8 @@ export default function LiveScreen() {
 
   const person = {
     id: user.id,
-    name: user.organisation?.name ?? user.username,
-    avatar: user.organisation?.logoUrl ?? user.avatarUrl,
+    name: user.username,
+    avatar: user.avatarUrl,
   };
 
   const close = () => {
@@ -109,7 +181,7 @@ export default function LiveScreen() {
             ]}
           >
             <Ionicons name="eye-outline" size={14} color="#F5B82E" />
-            <Text style={modalStyles.previewBtnText}>Preview Host &amp; Viewer UI</Text>
+            <Text style={modalStyles.previewBtnText}>Preview All Live Screens</Text>
           </Pressable>
         ) : null}
       </LiveDiscovery>
@@ -127,7 +199,13 @@ export default function LiveScreen() {
 
       {__DEV__ && previewPreset ? (
         <LivePreviewModal
-          key={`${previewPreset.mode}-${previewPreset.role}`}
+          key={
+            previewPreset.kind === "room"
+              ? `${previewPreset.kind}-${previewPreset.mode}-${previewPreset.role}${previewPreset.crowd ? "-crowd" : ""}`
+              : previewPreset.kind === "guest-prep"
+                ? `${previewPreset.kind}-${previewPreset.mode}`
+                : previewPreset.kind
+          }
           preset={previewPreset}
           person={person}
           onClose={() => setPreviewPreset(null)}

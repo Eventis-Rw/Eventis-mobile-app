@@ -18,6 +18,7 @@ import {
 import {
   attachRoomAudio,
   prepareLiveMedia,
+  setLiveSpeakerOutput,
   stopLiveMedia,
 } from "@/services/liveMedia";
 import {
@@ -132,6 +133,11 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
   const [stageConsent, setStageConsent] = useState(false);
   const [joiningStage, setJoiningStage] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
+  const [backgroundPaused, setBackgroundPaused] = useState(false);
+  const [speakerOn, setSpeakerOn] = useState(true);
+  const [localFacing, setLocalFacing] = useState<"user" | "environment">(
+    session.facingMode ?? "user",
+  );
   const alive = useRef(false);
   const captureEpoch = useRef(0);
   const handledMute = useRef(0);
@@ -178,6 +184,9 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
     setStageConsent(false);
     setJoiningStage(false);
     setMediaBusy(false);
+    setBackgroundPaused(false);
+    facing.current = session.facingMode ?? "user";
+    setLocalFacing(facing.current);
     const coordinator = () => session.sample && rtc
       ? liveCoordinator([rtc.localParticipant, ...rtc.remoteParticipants.values()])
       : session.hostId;
@@ -346,17 +355,18 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
     };
     const appListener = AppState.addEventListener("change", (state) => {
       if (state === "background") {
+        const wasPublishing = Boolean(
+          rtc?.localParticipant.isCameraEnabled ||
+            rtc?.localParticipant.isMicrophoneEnabled,
+        );
         backgrounded = true;
         captureEpoch.current++;
         void stopPublishing();
-        if (
-          !disposed &&
-          (rtc?.localParticipant.isCameraEnabled ||
-            rtc?.localParticipant.isMicrophoneEnabled)
-        )
-          setError(
-            "Camera and microphone paused while Eventis was in the background. Turn them back on when ready.",
-          );
+        if (!disposed && wasPublishing) {
+          setBackgroundPaused(true);
+        }
+      } else if (state === "active") {
+        backgrounded = false;
       }
     });
     const visibility = () => {
@@ -406,11 +416,10 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
         return;
       // The host's local room model also carries `endsAt`, which the shared
       // reducer (`tickLiveState`) uses to auto-end a stale room on the very
-      // next action. Push it forward on every heartbeat — well past the
-      // 5s heartbeat cadence — so the room never expires locally while the
-      // host keeps heartbeating, matching the backend's own keep-alive.
+      // next action. Push it well forward on every heartbeat so clock skew
+      // between devices never triggers false expiry while live.
       if (isHost)
-        update({ ...modelRef.current, endsAt: Date.now() + 5 * 60_000 });
+        update({ ...modelRef.current, endsAt: Date.now() + 30 * 60_000 });
       void (
         coordinates() ? broadcast() : send({ type: "hello" }, coordinator())
       ).catch(fail);
@@ -504,6 +513,26 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
           );
         setRoom(rtc);
         update(modelRef.current);
+        // For real broadcasts, the viewer already received the authoritative
+        // listing from POST /live/rooms/:id/watch — enter the room immediately
+        // instead of blocking on a fragile first-connect DataChannel round-trip.
+        if (!isHost && !session.sample) {
+          setReady(true);
+        }
+        // Immediately subscribe to host + any approved stage guests so video/audio
+        // appear on frame 1 without waiting for a DataChannel snapshot.
+        const initialStageIds = new Set([
+          session.hostId,
+          ...modelRef.current.guests.map((g) => g.id),
+        ]);
+        for (const participant of rtc.remoteParticipants.values()) {
+          for (const publication of participant.trackPublications.values()) {
+            const want = initialStageIds.has(participant.identity);
+            if (publication.isDesired !== want) {
+              publication.setSubscribed(want);
+            }
+          }
+        }
         // The very first data-channel publish on a brand-new connection negotiates
         // LiveKit's "Publisher" transport for the first time (no media track is
         // attached yet), which is more failure-prone than later sends — confirmed
@@ -530,27 +559,28 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
           }
           // Camera permission is independent: a denied microphone must not prevent video.
           // On Android Camera2, expo-camera preview can take a moment to release hardware,
-          // so retry once after a short delay if the first open fails.
+          // so retry up to twice with progressive backoff before reporting an error.
           if (!disposed && !backgrounded && session.mode === "video") {
-            try {
-              await rtc.localParticipant.setCameraEnabled(true, {
-                facingMode: facing.current,
-              });
-            } catch (firstErr) {
-              if (!disposed && !backgrounded && Platform.OS === "android") {
-                await new Promise((resolve) => setTimeout(resolve, 450));
-                try {
-                  if (!disposed && !backgrounded) {
-                    await rtc.localParticipant.setCameraEnabled(true, {
-                      facingMode: facing.current,
-                    });
-                  }
-                } catch (retryErr) {
-                  mediaErrors.push(`Camera: ${messageOf(retryErr)}`);
-                }
-              } else {
-                mediaErrors.push(`Camera: ${messageOf(firstErr)}`);
+            let lastCamErr: unknown = null;
+            const delays = Platform.OS === "android" ? [0, 350, 550] : [0];
+            for (const waitMs of delays) {
+              if (disposed || backgrounded) break;
+              if (waitMs > 0) {
+                await new Promise((resolve) => setTimeout(resolve, waitMs));
               }
+              if (disposed || backgrounded) break;
+              try {
+                await rtc.localParticipant.setCameraEnabled(true, {
+                  facingMode: facing.current,
+                });
+                lastCamErr = null;
+                break;
+              } catch (err) {
+                lastCamErr = err;
+              }
+            }
+            if (lastCamErr && !disposed && !backgrounded) {
+              mediaErrors.push(`Camera: ${messageOf(lastCamErr)}`);
             }
           }
           if (mediaErrors.length)
@@ -570,6 +600,40 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
         channel.current = {
           disconnect,
           act: async (action: LiveAction) => {
+            // Ending a broadcast (host) or leaving a room (viewer) must ALWAYS
+            // succeed immediately even if LiveKit is reconnecting or the data
+            // channel fails — never trap the user inside a Live room.
+            if (action.type === "end" && isHost) {
+              const ended = {
+                ...modelRef.current,
+                endedAt: Date.now(),
+                requests: [],
+                invitations: [],
+                audience: [],
+              };
+              update(ended);
+              if (rtc && rtc.state === ConnectionState.Connected) {
+                await broadcast().catch(() => {});
+              }
+              if (session.listing && session.controlToken) {
+                await liveDirectoryApi
+                  .end(session.listing.id, session.controlToken)
+                  .catch(() => {});
+              }
+              await disconnect().catch(() => {});
+              return roomState(modelRef.current);
+            }
+            if (action.type === "leave" && !isHost) {
+              if (rtc && rtc.state === ConnectionState.Connected) {
+                const leaveId = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+                void send(
+                  { type: "action", id: leaveId, action: { type: "leave", roomId: session.code } },
+                  coordinator(),
+                ).catch(() => {});
+              }
+              await disconnect().catch(() => {});
+              return roomState(modelRef.current);
+            }
             if (!rtc || rtc.state !== ConnectionState.Connected)
               throw new Error("Wait for the room to reconnect.");
             if (coordinates()) {
@@ -582,13 +646,6 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
               }
               const state = apply(personOf(rtc.localParticipant), action);
               await broadcast();
-              if (action.type === "end") {
-                if (session.listing && session.controlToken)
-                  await liveDirectoryApi
-                    .end(session.listing.id, session.controlToken)
-                    .catch(() => {});
-                await disconnect();
-              }
               return state;
             }
             const allowed = parseGuestAction(action, session.code, !!session.sample);
@@ -736,8 +793,10 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
       if (kind === "flip") {
         const track = room.localParticipant.getTrackPublication(Track.Source.Camera)?.track;
         if (!track) throw new Error("Turn on your camera first.");
-        facing.current = facing.current === "user" ? "environment" : "user";
-        await (track as import("livekit-client").LocalVideoTrack).restartTrack({ facingMode: facing.current });
+        const nextFacing = facing.current === "user" ? "environment" : "user";
+        facing.current = nextFacing;
+        await (track as import("livekit-client").LocalVideoTrack).restartTrack({ facingMode: nextFacing });
+        if (alive.current) setLocalFacing(nextFacing);
       }
       if (!allowed(room, epoch)) {
         await releaseLocalCapture(room);
@@ -745,6 +804,7 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
       }
       if ((modelRef.current.microphoneMutes?.[session.identity] ?? 0) > muteAtStart)
         await releaseLocalCapture(room, [Track.Source.Microphone]);
+      setBackgroundPaused(false);
       setError("");
       setVoice(voiceOf(room));
       setRevision(r => r + 1);
@@ -757,13 +817,52 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
     if (!room || !allowed(room, epoch)) throw new Error("Your guest invitation is no longer available.");
     const muteAtStart = modelRef.current.microphoneMutes?.[session.identity] ?? 0;
     facing.current = settings.facing;
+    setLocalFacing(settings.facing);
     setJoiningStage(true);
     setMediaBusy(true);
     setStageConsent(true);
     try {
+      // Wait briefly for LiveKit's server-side UpdateParticipant(canPublish: true)
+      // grant to propagate to this client before attempting track publication.
+      if (!session.sample) {
+        const deadlineAt = Date.now() + 3500;
+        while (
+          Date.now() < deadlineAt &&
+          allowed(room, epoch) &&
+          !room.localParticipant.permissions?.canPublish
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+        }
+      }
+
+      const enableCameraWithRetry = async (enabled: boolean) => {
+        if (!enabled) {
+          await room.localParticipant.setCameraEnabled(false);
+          return;
+        }
+        const delays = Platform.OS === "android" ? [0, 350, 550] : [0];
+        let lastErr: unknown = null;
+        for (const waitMs of delays) {
+          if (!allowed(room, epoch)) return;
+          if (waitMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, waitMs));
+          }
+          if (!allowed(room, epoch)) return;
+          try {
+            await room.localParticipant.setCameraEnabled(true, {
+              facingMode: settings.facing,
+            });
+            return;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        if (lastErr) throw lastErr;
+      };
+
       const errors = await publishGuestMedia({
         microphone: enabled => room.localParticipant.setMicrophoneEnabled(enabled),
-        camera: enabled => room.localParticipant.setCameraEnabled(enabled, { facingMode: settings.facing }),
+        camera: enableCameraWithRetry,
         stop: () => releaseLocalCapture(room),
       }, { microphone: settings.microphone, camera: session.mode === "video" && settings.camera }, () => allowed(room, epoch));
       if ((modelRef.current.microphoneMutes?.[session.identity] ?? 0) > muteAtStart) {
@@ -780,6 +879,46 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
       if (alive.current) { setJoiningStage(false); setMediaBusy(false); }
     }
   };
+  const resumeMedia = () => {
+    if (mediaBusy || !room || room.state !== ConnectionState.Connected) return;
+    setMediaBusy(true);
+    mediaLock.current = mediaLock.current
+      .catch(() => {})
+      .then(async () => {
+        const epoch = captureEpoch.current;
+        if (!allowed(room, epoch) || (!isHost && !stageConsent)) return;
+        const errors: string[] = [];
+        try {
+          await room.localParticipant.setMicrophoneEnabled(true);
+        } catch (e) {
+          errors.push(`Microphone: ${messageOf(e)}`);
+        }
+        if (session.mode === "video" && allowed(room, epoch)) {
+          try {
+            await room.localParticipant.setCameraEnabled(true, {
+              facingMode: facing.current,
+            });
+          } catch (e) {
+            errors.push(`Camera: ${messageOf(e)}`);
+          }
+        }
+        if (!alive.current) return;
+        setBackgroundPaused(false);
+        setError(errors.join(". "));
+        setVoice(voiceOf(room));
+        setRevision((r) => r + 1);
+      })
+      .finally(() => {
+        if (alive.current) setMediaBusy(false);
+      });
+  };
+  const toggleSpeaker = () => {
+    setSpeakerOn((prev) => {
+      const next = !prev;
+      void setLiveSpeakerOutput(next).catch(() => {});
+      return next;
+    });
+  };
   const act = (_actor: LivePerson, action: LiveAction) =>
     channel.current?.act(action) ??
     Promise.reject(new Error("The room is still connecting."));
@@ -794,6 +933,11 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
     voice,
     participants,
     localMedia,
+    localFacing,
+    speakerOn,
+    toggleSpeaker,
+    backgroundPaused,
+    resumeMedia,
     approvedGuest,
     stageConsent,
     joiningStage,

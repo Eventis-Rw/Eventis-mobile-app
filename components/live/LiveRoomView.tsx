@@ -1,11 +1,11 @@
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Animated,
   ImageBackground,
   Keyboard,
   Platform,
   Pressable,
+  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -14,14 +14,14 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
-import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
+import { useKeyboardState } from "@/components/KeyboardCompat";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import {
   LIVE_GIFTS,
   liveBalance,
   type LiveAction,
+  type LiveMessage,
   type LivePerson,
   type LiveRoom,
   type LiveState,
@@ -38,24 +38,21 @@ import { LiveGiftPicker, LiveRecharge } from "./LiveCoins";
 import { LiveFloatingComments } from "./LiveFloatingComments";
 import { LiveCommentsPanel } from "./LiveCommentsPanel";
 import {
-  getLiveRoomRevenuePolicy,
-  getRoomGiftRevenue,
-  LIVE_MONETIZATION_ENV_ENABLED,
-  setLiveRoomRevenuePolicy,
-  type LiveRoomRevenue,
-  type LiveRoomRevenuePolicy,
-} from "@/services/liveCoinsService";
-import { formatCoinPrice } from "@/utils/money";
+  createReactionBurst,
+  LiveReactionStream,
+  type ReactionBurstItem,
+} from "./LiveReactionStream";
+import { LIVE_MONETIZATION_ENV_ENABLED } from "@/services/liveCoinsService";
 import { LiveReportForm } from "./LiveReport";
-import { LiveSeats } from "./LiveSeats";
+import { LiveSharePanel } from "./LiveSharePanel";
 import { LiveBroadcastStage } from "./LiveBroadcastStage";
 import type { LiveStageActions } from "@/services/liveStage";
-import { LiveSpeakingAvatar } from "./LiveSpeakingIndicator";
 import type { LiveVoice } from "@/hooks/useLiveBroadcast";
 import type { LiveEventReference } from "@/services/liveDirectoryService";
 import { useEvents } from "@/context/EventsContext";
 import { getEventImage } from "@/constants/eventImages";
 import { admissionLabel } from "@/utils/admission";
+import { EventisShareIcon } from "@/components/icons/EventisActionIcons";
 
 type Props = {
   room: LiveRoom;
@@ -83,35 +80,30 @@ type Props = {
     onDismissNotice?: () => void;
     event?: LiveEventReference;
     onStage?: boolean;
+    micOn?: boolean;
+    onToggleMic?: () => void;
+    speakerOn?: boolean;
+    onToggleSpeaker?: () => void;
     voice?: LiveVoice;
   };
 };
 type Panel =
   | "people"
+  | "guest"
+  | "viewer"
+  | "comment"
   | "stage"
   | "gifts"
   | "recharge"
   | "report"
+  | "share"
+  | "inviteFriends"
   | "settings"
   | "topic"
-  | "revenue"
   | "leave"
-  | "simulate"
   | "event"
   | "comments"
   | null;
-const samplePeople: LivePerson[] = [
-  {
-    id: "preview_aline",
-    name: "Aline",
-    avatar:
-      "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100",
-  },
-  { id: "preview_eric", name: "Eric" },
-  { id: "preview_keza", name: "Keza" },
-  { id: "preview_jules", name: "Jules" },
-  { id: "preview_joy", name: "Joy" },
-];
 export function LiveRoomView({
   room,
   person,
@@ -126,19 +118,64 @@ export function LiveRoomView({
   broadcast,
 }: Props) {
   const insets = useAppSafeAreaInsets();
-  const router = useRouter();
   const { events } = useEvents();
   const { height, width } = useWindowDimensions();
+  const keyboard = useKeyboardState();
+  const [rootHeight, setRootHeight] = useState(height);
+  const idleHeightRef = useRef(height);
   const [chatVisible, setChatVisible] = useState(true);
   const [typing, setTyping] = useState(false);
+  const [pinOnSend, setPinOnSend] = useState(false);
+  const [localSpeakerOn, setLocalSpeakerOn] = useState(true);
+  const [speakerHint, setSpeakerHint] = useState("");
+  const speakerOn = broadcast?.speakerOn ?? localSpeakerOn;
+  const toggleSpeaker = () => {
+    const next = !speakerOn;
+    if (broadcast?.onToggleSpeaker) broadcast.onToggleSpeaker();
+    else setLocalSpeakerOn(next);
+    setSpeakerHint(next ? "Speaker on" : "Earpiece mode");
+  };
+  useEffect(() => {
+    if (!speakerHint) return;
+    const timer = setTimeout(() => setSpeakerHint(""), 1800);
+    return () => clearTimeout(timer);
+  }, [speakerHint]);
   const [headerHeight, setHeaderHeight] = useState(insets.top + 105);
-  const [bottomHeight, setBottomHeight] = useState(insets.bottom + 240);
+  const [bottomHeight, setBottomHeight] = useState(insets.bottom + 140);
   const [footerHeight, setFooterHeight] = useState(insets.bottom + 70);
+  const [dockHeight, setDockHeight] = useState(108);
+  useEffect(() => {
+    if (!keyboard.isVisible && rootHeight > 0) {
+      idleHeightRef.current = Math.max(idleHeightRef.current, rootHeight);
+    }
+  }, [keyboard.isVisible, rootHeight]);
   useEffect(() => {
     const subscription = Keyboard.addListener("keyboardDidHide", () =>
       setTyping(false),
     );
     return () => subscription.remove();
+  }, []);
+  const osShrink = keyboard.isVisible
+    ? Math.max(0, idleHeightRef.current - rootHeight)
+    : 0;
+  const keyboardLift = keyboard.isVisible
+    ? Math.max(0, keyboard.height - osShrink)
+    : 0;
+  const QUICK_EMOJIS = ["🔥", "❤️", "👏", "😂", "🙌", "✨"];
+  const REACTION_EMOJIS = ["❤️", "🔥", "👏", "😂", "🙌"] as const;
+  const [reactionTrayOpen, setReactionTrayOpen] = useState(false);
+  const reactionTrayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openReactionTray = () => {
+    setReactionTrayOpen(true);
+    if (reactionTrayTimerRef.current) clearTimeout(reactionTrayTimerRef.current);
+    reactionTrayTimerRef.current = setTimeout(() => {
+      setReactionTrayOpen(false);
+    }, 4000);
+  };
+  useEffect(() => {
+    return () => {
+      if (reactionTrayTimerRef.current) clearTimeout(reactionTrayTimerRef.current);
+    };
   }, []);
   const linkedEvent = broadcast?.event;
   const featuredEvent =
@@ -147,90 +184,81 @@ export function LiveRoomView({
   const host = person.id === room.host.id;
   const isModerator = host || (room.moderatorIds ?? []).includes(person.id);
   const [topicDraft, setTopicDraft] = useState(room.title);
-  const [revenue, setRevenue] = useState<LiveRoomRevenue | null>(null);
-  const [revenueError, setRevenueError] = useState("");
-  const [revenueLoading, setRevenueLoading] = useState(false);
-  const [revenuePolicy, setRevenuePolicyState] = useState<LiveRoomRevenuePolicy | null>(null);
-  const [revenuePolicyBusy, setRevenuePolicyBusy] = useState(false);
   const ended = !!room.endedAt;
   const blocked = room.blockedIds.includes(person.id);
   const guest = room.guests.some((p) => p.id === person.id);
   const requested = room.requests.some((p) => p.id === person.id);
   const invited = room.invitations.some((p) => p.id === person.id);
   const [panel, setPanel] = useState<Panel>(null);
+  const [selectedGuest, setSelectedGuest] = useState<LivePerson | null>(null);
+  const [selectedViewer, setSelectedViewer] = useState<LivePerson | null>(null);
+  const [selectedComment, setSelectedComment] = useState<LiveMessage | null>(null);
   useEffect(() => {
     if (closeSignal) setPanel("leave");
   }, [closeSignal]);
   useEffect(() => {
-    if (!giftsFeatureEnabled || panel !== "revenue" || !broadcast) return;
-    let cancelled = false;
-    setRevenueLoading(true);
-    setRevenueError("");
-    getRoomGiftRevenue(room.id)
-      .then((r) => {
-        if (!cancelled) setRevenue(r);
-      })
-      .catch((e) => {
-        if (!cancelled)
-          setRevenueError(e instanceof Error ? e.message : "Couldn't load live revenue.");
-      })
-      .finally(() => {
-        if (!cancelled) setRevenueLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [giftsFeatureEnabled, panel, broadcast, room.id]);
-  // Fetched when the host opens their settings panel (to show/change the policy),
-  // and when someone invited to the stage needs to see the arrangement before
-  // accepting — both read the same per-room policy, which only real broadcasts have.
+    if (
+      panel === "guest" &&
+      selectedGuest &&
+      !room.guests.some((g) => g.id === selectedGuest.id)
+    ) {
+      setPanel(null);
+      setSelectedGuest(null);
+    }
+  }, [panel, selectedGuest, room.guests]);
   useEffect(() => {
-    if (!giftsFeatureEnabled || !broadcast || !((panel === "settings" && host) || invited)) return;
-    let cancelled = false;
-    getLiveRoomRevenuePolicy(room.id)
-      .then((p) => {
-        if (!cancelled) setRevenuePolicyState(p);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [giftsFeatureEnabled, panel, broadcast, host, invited, room.id]);
+    if (
+      panel === "comment" &&
+      selectedComment &&
+      !room.messages.some((m) => m.id === selectedComment.id)
+    ) {
+      setPanel(null);
+      setSelectedComment(null);
+    }
+  }, [panel, selectedComment, room.messages]);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const [reaction, setReaction] = useState<{ emoji: string } | null>(null);
-  const animation = useRef(new Animated.Value(0)).current;
+  const [bursts, setBursts] = useState<ReactionBurstItem[]>([]);
+  const prevReactionsRef = useRef(room.reactions);
+
+  const spawnBurst = (emoji?: string, count = 1) => {
+    const fresh = Array.from({ length: count }, () =>
+      createReactionBurst(emoji),
+    );
+    setBursts((prev) => [...prev.slice(-(24 - fresh.length)), ...fresh]);
+  };
+
+  // Sync incoming likes from other viewers into floating reaction hearts
+  useEffect(() => {
+    const diff = room.reactions - prevReactionsRef.current;
+    prevReactionsRef.current = room.reactions;
+    if (diff > 0) {
+      spawnBurst(undefined, Math.min(diff, 4));
+    }
+  }, [room.reactions]);
+
   const lastGift = room.messages.filter((m) => m.kind === "gift").at(-1);
   useEffect(() => {
     if (!lastGift || Date.now() - lastGift.at > 5000) return;
-    setReaction({ emoji: LIVE_GIFTS.find((g) => lastGift.text.startsWith(g.emoji))?.emoji ?? "✨" });
+    const giftEmoji =
+      LIVE_GIFTS.find((g) => lastGift.text.startsWith(g.emoji))?.emoji ?? "✨";
+    spawnBurst(giftEmoji, 3);
   }, [lastGift?.id]);
-  useEffect(() => {
-    if (!reaction) return;
-    animation.setValue(0);
-    Animated.timing(animation, {
-      toValue: 1,
-      duration: 1600,
-      useNativeDriver: Platform.OS !== "web",
-    }).start(({ finished }) => {
-      if (finished) setReaction(null);
-    });
-    return () => animation.stopAnimation();
-  }, [reaction, animation]);
+
   const run = async (
     action: LiveAction,
     actor = person,
-    after?: () => void,
+    after?: (next: LiveState) => void,
   ) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
     setError("");
     try {
-      await act(actor, action);
-      after?.();
+      const next = await act(actor, action);
+      after?.(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : "That didn't work. Try again.");
     } finally {
@@ -238,13 +266,16 @@ export function LiveRoomView({
       setBusy(false);
     }
   };
-  const like = () => {
+  const reactWith = (emoji?: string, showTray = false) => {
     if (ended || blocked || panel) return;
-    setReaction({ emoji: "❤️" });
+    prevReactionsRef.current += 1;
+    spawnBurst(emoji, emoji ? 2 : 1);
+    if (showTray) openReactionTray();
     void act(person, { type: "react", roomId: room.id }).catch((e) =>
       setError(e instanceof Error ? e.message : "Couldn't send your like. Try again."),
     );
   };
+  const like = () => reactWith(undefined, false);
   const pinned = room.messages.find((m) => m.id === room.pinnedMessageId);
   const elapsed = Math.max(0, Math.floor((now - room.startedAt) / 1000));
   const received = state.transactions
@@ -292,44 +323,98 @@ export function LiveRoomView({
         <LiveButton label="Back to Live" onPress={onClose} />
       </View>
     );
-  const share = () => {
+  const externalShare = () => {
     if (broadcast) broadcast.onShare();
     else
       void Share.share({
-        message: `Try Eventis Live: ${room.title}. This is a local preview, so this room cannot be joined from another device yet.`,
+        message: `Join ${room.host.name}'s Live on Eventis: ${room.title}`,
       }).catch(() => setError("Sharing is unavailable right now."));
   };
+  const share = () => setPanel("share");
+  const canComment =
+    (room.chatEnabled || host) && !room.mutedIds.includes(person.id);
   const sendMessage = () => {
-    if (
-      !message.trim() ||
-      busy ||
-      !(room.chatEnabled || host) ||
-      room.mutedIds.includes(person.id)
-    )
-      return;
+    const text = message.trim();
+    if (!text || busy || !canComment) return;
+    const shouldPin = pinOnSend && isModerator;
     void run(
-      { type: "message", roomId: room.id, text: message },
+      { type: "message", roomId: room.id, text },
       person,
-      () => setMessage(""),
+      (nextState) => {
+        setMessage("");
+        if (shouldPin) {
+          setPinOnSend(false);
+          const updatedRoom = nextState.rooms.find((r) => r.id === room.id);
+          const latest = [...(updatedRoom?.messages ?? [])]
+            .reverse()
+            .find((m) => m.kind === "chat" && m.person.id === person.id);
+          if (latest) {
+            void act(person, {
+              type: "pinMessage",
+              roomId: room.id,
+              messageId: latest.id,
+            }).catch(() => {});
+          }
+        }
+      },
     );
   };
   const sharedStage = room.mode === "voice" || room.guests.length > 0;
+  const isAudioRoom = room.mode === "voice";
   const immersiveStage = room.mode === "video" && sharedStage;
+  const openMemberControls = (p: LivePerson) => {
+    if (p.id === person.id && !host) {
+      setPanel("stage");
+      return;
+    }
+    if (host && p.id !== person.id && room.guests.some((g) => g.id === p.id)) {
+      setSelectedGuest(p);
+      setPanel("guest");
+      return;
+    }
+    setPanel("people");
+  };
   const stageActions: LiveStageActions = {
     ownId: person.id, isHost: host,
     onLike: like,
     emptyLabel: host ? "Invite guest" : requested ? "Cancel request" : "Request to join",
-    emptyDisabled: busy || guest,
-    onMember: p => setPanel(p.id === person.id && !host ? "stage" : "people"),
+    emptyDisabled: busy || guest || invited,
+    requested: !host && requested,
+    onMember: openMemberControls,
+    onListener: host
+      ? (viewer) => {
+          setSelectedViewer(viewer);
+          setPanel("viewer");
+        }
+      : undefined,
     onEmpty: () => {
-      if (host) setPanel("people");
-      else void run({ type: requested ? "cancelRequest" : "request", roomId: room.id });
+      if (host) setPanel("inviteFriends");
+      else if (!invited)
+        void run({ type: requested ? "cancelRequest" : "request", roomId: room.id });
     },
   };
+  const effectiveCommentsBottom = typing
+    ? Math.max(headerHeight + 80, rootHeight - keyboardLift - dockHeight - 10)
+    : Math.max(headerHeight + 80, rootHeight - bottomHeight - 10);
+
   return (
-    <View style={ui.screen}>
+    <View
+      style={ui.screen}
+      onLayout={(event) => {
+        const nextH = event.nativeEvent.layout.height;
+        if (nextH > 0) setRootHeight(nextH);
+      }}
+    >
       <StatusBar style="light" />
-      <View testID="live-media-canvas" style={[StyleSheet.absoluteFill, sharedStage && { top: headerHeight + 6, bottom: (immersiveStage ? footerHeight : bottomHeight) + 6 }]}>
+      {isAudioRoom ? (
+        <LinearGradient
+          pointerEvents="none"
+          colors={["#1B150B", "#0C0C10", "#08080A"]}
+          locations={[0, 0.38, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
+      <View testID="live-media-canvas" style={[StyleSheet.absoluteFill, sharedStage && { top: headerHeight + 4, bottom: (immersiveStage ? footerHeight : bottomHeight) + 4 }]}>
         {broadcast ? (
           broadcast.stage(stageActions)
         ) : room.mode === "video" && room.cover && room.guests.length === 0 ? (
@@ -338,21 +423,39 @@ export function LiveRoomView({
           </Pressable>
         ) : (
           <LiveBroadcastStage participants={[]} revision={0} voice={{}} hostId={room.host.id}
-            host={room.host} guests={room.guests} mode={room.mode} connected={false} actions={stageActions} demo />
+            host={room.host} guests={room.guests} audience={room.audience} mode={room.mode} connected={false} actions={stageActions} demo />
         )}
       </View>
-      <LinearGradient
-        pointerEvents="none"
-        colors={["#0009", "#0000"]}
-        style={ui.topShade}
-      />
-      <LiveFloatingComments
-        room={room}
-        width={width}
-        areaTop={headerHeight + 10}
-        areaBottom={height - bottomHeight - 10}
-        visible={chatVisible}
-      />
+      {!isAudioRoom ? (
+        <LinearGradient
+          pointerEvents="none"
+          colors={["#0009", "#0000"]}
+          style={ui.topShade}
+        />
+      ) : null}
+      {!isAudioRoom ? (
+        <LiveFloatingComments
+          room={room}
+          mode={room.mode}
+          width={width}
+          areaTop={headerHeight + 10}
+          areaBottom={effectiveCommentsBottom}
+          visible={chatVisible}
+          onSelectMessage={
+            isModerator
+              ? (msg) => {
+                  setSelectedComment(msg);
+                  setPanel("comment");
+                }
+              : undefined
+          }
+          onUnpinMessage={
+            isModerator
+              ? () => void run({ type: "unpinMessage", roomId: room.id })
+              : undefined
+          }
+        />
+      ) : null}
       <View
         pointerEvents="box-none"
         onLayout={event => setHeaderHeight(event.nativeEvent.layout.height)}
@@ -360,13 +463,8 @@ export function LiveRoomView({
       >
         <View style={ui.headerRow}>
           <View style={ui.hostChip}>
-            <LiveSpeakingAvatar
-              size="small"
-              speaking={!!broadcast?.voice?.[room.host.id]?.speaking}
-            >
-              <LiveAvatar person={room.host} size={28} />
-            </LiveSpeakingAvatar>
-            <View style={{ flex: 1, gap: 3 }}>
+            <LiveAvatar person={room.host} size={30} />
+            <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
               <View style={ui.hostNameRow}>
                 <Text numberOfLines={1} style={ui.hostName}>
                   {room.host.name}
@@ -374,16 +472,15 @@ export function LiveRoomView({
                 <MaterialIcons name="verified" size={13} color="#F5B82E" />
               </View>
               <View style={ui.hostMeta}>
-                <View style={ui.liveBadge}>
-                  <View style={ui.liveDot} />
-                  <Text style={ui.liveText}>
-                    {broadcast
-                      ? broadcast.status === "LIVE · TEST SESSION"
-                        ? "LIVE"
-                        : broadcast.status
-                      : "DEMO"}
-                  </Text>
-                </View>
+                <View style={ui.liveDot} />
+                <Text style={ui.liveText}>
+                  {broadcast
+                    ? broadcast.status === "LIVE · TEST SESSION"
+                      ? "LIVE"
+                      : broadcast.status
+                    : "LIVE"}
+                </Text>
+                <Text style={ui.timerSep}>·</Text>
                 <Text style={ui.timer}>
                   {elapsed >= 3600
                     ? `${Math.floor(elapsed / 3600)}:${String(Math.floor((elapsed % 3600) / 60)).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`
@@ -392,72 +489,102 @@ export function LiveRoomView({
               </View>
             </View>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Participants, ${room.requests.length} requests`}
-            onPress={() => setPanel("people")}
-            style={ui.audience}
-          >
-            <Ionicons name="eye-outline" size={15} color="#FFF" />
-            <Text style={ui.audienceCount}>{room.audience.length}</Text>
-            {host && room.requests.length > 0 ? (
-              <View style={ui.requestDot} />
-            ) : null}
-          </Pressable>
-          <LiveOverlayAction
-            name="close"
-            label={host ? "End Live" : "Leave Live"}
-            onPress={close}
-          />
+          <View style={ui.headerActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={speakerOn ? "Turn speaker off" : "Turn speaker on"}
+              accessibilityState={{ selected: speakerOn }}
+              onPress={toggleSpeaker}
+              style={({ pressed }) => [
+                ui.headerCircleBtn,
+                speakerOn && ui.speakerBtnOn,
+                { opacity: pressed ? 0.72 : 1 },
+              ]}
+            >
+              <Ionicons
+                name={speakerOn ? "volume-high" : "volume-low-outline"}
+                size={16}
+                color={speakerOn ? "#F5B82E" : "rgba(255,255,255,0.72)"}
+              />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Participants, ${room.requests.length} requests`}
+              onPress={() => setPanel("people")}
+              style={({ pressed }) => [
+                ui.audience,
+                { opacity: pressed ? 0.72 : 1 },
+              ]}
+            >
+              <Ionicons name="eye-outline" size={14} color="rgba(255,255,255,0.88)" />
+              <Text style={ui.audienceCount}>{room.audience.length}</Text>
+              {host && room.requests.length > 0 ? (
+                <View style={ui.requestDot} />
+              ) : null}
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={host ? "End Live" : "Leave Live"}
+              onPress={close}
+              style={({ pressed }) => [
+                host ? ui.hostEndPill : ui.headerCircleBtn,
+                { opacity: pressed ? 0.78 : 1 },
+              ]}
+            >
+              {host ? (
+                <Text style={ui.hostEndPillText}>End</Text>
+              ) : (
+                <Ionicons name="close" size={18} color="#FFFFFF" />
+              )}
+            </Pressable>
+          </View>
         </View>
-        {!immersiveStage ? (
-          <Pressable
-            disabled={!host}
-            accessibilityRole={host ? "button" : undefined}
-            accessibilityLabel={host ? "Edit live topic" : undefined}
-            onPress={() => {
-              setTopicDraft(room.title);
-              setPanel("topic");
-            }}
-            style={ui.titleRow}
-          >
-            <Text numberOfLines={1} style={[ui.roomTitle, { flex: 1 }]}>
-              {room.title || (host ? "Add a topic…" : "")}
-            </Text>
-            {host ? <Ionicons name="pencil" size={13} color="#FFF" /> : null}
-          </Pressable>
+        {speakerHint ? (
+          <View style={ui.speakerHintPill}>
+            <Ionicons
+              name={speakerOn ? "volume-high" : "ear-outline"}
+              size={12}
+              color="#F5B82E"
+            />
+            <Text style={ui.speakerHintText}>{speakerHint}</Text>
+          </View>
         ) : null}
-        {sharedStage && !typing ? <View style={ui.stageHeading}>
-          <Text numberOfLines={1} style={immersiveStage ? [ui.roomTitle, { flex: 1 }] : ui.stageMeta}>{immersiveStage ? room.title : `Audio Live · ${room.guests.length + 1} on stage`}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={host ? "Manage guests" : guest ? "Your stage controls" : stageActions.emptyLabel}
-            disabled={busy}
-            onPress={() => host ? setPanel("people") : guest ? setPanel("stage") : stageActions.onEmpty()} style={ui.joinChip}>
-            <Ionicons name={guest ? "options-outline" : "people-outline"} size={14} color={c.blue} />
-            <Text style={ui.joinText}>{host ? "Guests" : guest ? "My controls" : requested ? "Requested · Cancel" : "Join Live"}</Text>
-          </Pressable>
-        </View> : null}
-        {!immersiveStage && broadcast && (host || broadcast.onStage) ? <View style={ui.publisherControls}>
-          <Text style={ui.publisherLabel}>{host ? "Your broadcast controls" : "You’re on stage · Your controls"}</Text>
-          {broadcast.controls}
-        </View> : null}
-        {!sharedStage && !typing ? (
-          <LiveSeats
-            guests={room.guests}
-            me={person}
-            host={host}
-            requested={requested}
-            voice={broadcast?.voice}
-            disabled={busy}
-            onEmpty={() => {
-              if (host) setPanel("people");
-              else
-                void run({
-                  type: requested ? "cancelRequest" : "request",
-                  roomId: room.id,
-                });
-            }}
-            onSeat={(p) => setPanel(p.id === person.id ? "stage" : "people")}
-          />
+        {room.title || room.eventId ? (
+          <View style={ui.subHeaderRow}>
+            {room.title ? (
+              <Pressable
+                disabled={!host}
+                accessibilityRole={host ? "button" : undefined}
+                accessibilityLabel={host ? "Edit live topic" : undefined}
+                onPress={() => {
+                  setTopicDraft(room.title);
+                  setPanel("topic");
+                }}
+                style={ui.titleRow}
+              >
+                <Text numberOfLines={1} style={ui.roomTitle}>
+                  {room.title}
+                </Text>
+              </Pressable>
+            ) : null}
+            {room.eventId ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="View pinned event"
+                onPress={() => setPanel("event")}
+                style={({ pressed }) => [
+                  ui.eventChip,
+                  { opacity: pressed ? 0.78 : 1 },
+                ]}
+              >
+                <Ionicons name="calendar-outline" size={12} color="#F5B82E" />
+                <Text numberOfLines={1} style={ui.eventText}>
+                  {featuredEvent?.title || "Pinned event"}
+                </Text>
+                <Ionicons name="chevron-forward" size={11} color="rgba(255,255,255,0.55)" />
+              </Pressable>
+            ) : null}
+          </View>
         ) : null}
       </View>
       {(!sharedStage || immersiveStage) && !typing && broadcast?.playbackControl ? (
@@ -465,115 +592,164 @@ export function LiveRoomView({
           {broadcast.playbackControl}
         </View>
       ) : null}
-      {reaction ? (
-        <Animated.Text
-          pointerEvents="none"
+      <LiveReactionStream
+        bursts={bursts}
+        bottom={footerHeight + (reactionTrayOpen ? 64 : 14)}
+        onDone={(id) => setBursts((prev) => prev.filter((item) => item.id !== id))}
+      />
+      {reactionTrayOpen && !typing && !panel ? (
+        <View
           style={[
-            ui.reaction,
-            {
-              opacity: animation.interpolate({
-                inputRange: [0, 0.2, 0.75, 1],
-                outputRange: [0, 1, 1, 0],
-              }),
-              transform: [
-                {
-                  translateY: animation.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [30, -160],
-                  }),
-                },
-              ],
-            },
+            ui.reactionTray,
+            { bottom: footerHeight + 10 },
           ]}
         >
-          {reaction.emoji}
-        </Animated.Text>
+          {REACTION_EMOJIS.map((emoji) => (
+            <Pressable
+              key={emoji}
+              accessibilityRole="button"
+              accessibilityLabel={`React with ${emoji}`}
+              onPress={() => reactWith(emoji, true)}
+              style={({ pressed }) => [
+                ui.reactionTrayBtn,
+                { transform: [{ scale: pressed ? 1.24 : 1 }] },
+              ]}
+            >
+              <Text style={ui.reactionTrayEmoji}>{emoji}</Text>
+            </Pressable>
+          ))}
+        </View>
       ) : null}
-      <KeyboardAvoidingView
+      <View
         pointerEvents="box-none"
-        behavior="padding"
-        automaticOffset={Platform.OS !== "web"}
         style={StyleSheet.absoluteFill}
       >
+        {!typing ? (
         <View pointerEvents="box-none" onLayout={event => setBottomHeight(event.nativeEvent.layout.height)} style={[ui.bottomAnchor, sharedStage && !immersiveStage && ui.sharedBottom]}>
-          {sharedStage && !immersiveStage && !typing && broadcast?.playbackControl ? (
+          {sharedStage && !immersiveStage && broadcast?.playbackControl ? (
             <View style={ui.mediaToolbar}>{broadcast.playbackControl}</View>
           ) : null}
           <LinearGradient
             pointerEvents="none"
-            colors={["#0000", "#0008", "#000D"]}
-            locations={[0, 0.4, 1]}
+            colors={["rgba(0,0,0,0)", "rgba(0,0,0,0.34)", "rgba(0,0,0,0.72)"]}
+            locations={[0, 0.45, 1]}
             style={StyleSheet.absoluteFill}
           />
           <View
             pointerEvents="box-none"
             style={[ui.bottomContent, { paddingRight: 14 }, immersiveStage && { marginBottom: 28 }]}
           >
-            {room.eventId && !typing ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="View event"
-                onPress={() => setPanel("event")}
-                style={ui.eventChip}
-              >
-                <Ionicons name="calendar-outline" size={15} color={c.blue} />
-                <Text
-                  numberOfLines={1}
-                  style={ui.eventText}
-                >{`View event · ${featuredEvent?.title || "Event details"}`}</Text>
-                <Ionicons name="chevron-forward" size={13} color="#FFF" />
-              </Pressable>
-            ) : null}
-            {invited ? (
-              <View style={ui.invite}>
-                <Text style={ui.commentText}>
-                  You’re invited to join the stage
-                </Text>
-                {giftsFeatureEnabled && broadcast && revenuePolicy ? (
-                  <Text style={ui.commentText}>
-                    {revenuePolicy.share_with_co_hosts
-                      ? "This host shares gift revenue with co-hosts."
-                      : "This host does not share gift revenue with co-hosts."}
-                  </Text>
-                ) : null}
-                <View style={s.wrap}>
-                  <LiveButton
-                    compact
-                    label="Accept invite"
+            {host && room.requests.length > 0 ? (
+              <View style={ui.inviteCard}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="View stage requests"
+                  onPress={() => setPanel("people")}
+                  style={ui.inviteCardHeader}
+                >
+                  <LiveAvatar person={room.requests[0]} size={38} />
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text numberOfLines={1} style={ui.requestToastName}>
+                      {room.requests[0].name}
+                    </Text>
+                    <Text numberOfLines={1} style={ui.requestToastSub}>
+                      {room.requests.length > 1
+                        ? `Wants to join · +${room.requests.length - 1} more`
+                        : "Wants to join"}
+                    </Text>
+                  </View>
+                </Pressable>
+                <View style={ui.inviteCardActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Decline ${room.requests[0].name}`}
                     disabled={busy}
                     onPress={() =>
-                      void run({ type: "acceptInvite", roomId: room.id })
+                      void run({
+                        type: "reject",
+                        roomId: room.id,
+                        person: room.requests[0],
+                      })
                     }
-                  />
-                  <LiveButton
-                    compact
-                    secondary
-                    label="Decline"
+                    style={({ pressed }) => [
+                      ui.declineBtnPill,
+                      { opacity: busy ? 0.45 : pressed ? 0.72 : 1 },
+                    ]}
+                  >
+                    <Ionicons name="close" size={15} color="#FFFFFF" />
+                    <Text style={ui.declineBtnPillText}>Decline</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Accept ${room.requests[0].name}`}
+                    disabled={busy}
+                    onPress={() =>
+                      void run({
+                        type: "accept",
+                        roomId: room.id,
+                        person: room.requests[0],
+                      })
+                    }
+                    style={({ pressed }) => [
+                      ui.joinBtnPill,
+                      { opacity: busy ? 0.45 : pressed ? 0.82 : 1 },
+                    ]}
+                  >
+                    <Ionicons name="checkmark" size={16} color="#141108" />
+                    <Text style={ui.joinBtnPillText}>Accept</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
+            {invited ? (
+              <View style={ui.inviteCard}>
+                <View style={ui.inviteCardHeader}>
+                  <LiveAvatar person={room.host} size={38} />
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text numberOfLines={1} style={ui.requestToastName}>
+                      {room.host.name}
+                    </Text>
+                    <Text numberOfLines={1} style={ui.requestToastSub}>
+                      Invited you to join
+                    </Text>
+                  </View>
+                </View>
+                <View style={ui.inviteCardActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Decline stage invite"
                     disabled={busy}
                     onPress={() =>
                       void run({ type: "declineInvite", roomId: room.id })
                     }
-                  />
-                </View>
-              </View>
-            ) : null}
-            {chatVisible && pinned ? (
-              <View style={ui.pinnedComment}>
-                <Ionicons name="pin" size={13} color={c.blue} />
-                <Text numberOfLines={2} style={ui.pinnedCommentText}>
-                  <Text style={ui.commentName}>{pinned.person.name}: </Text>
-                  {pinned.text}
-                </Text>
-                {isModerator ? (
+                    style={({ pressed }) => [
+                      ui.declineBtnPill,
+                      { opacity: busy ? 0.45 : pressed ? 0.72 : 1 },
+                    ]}
+                  >
+                    <Ionicons name="close" size={15} color="#FFFFFF" />
+                    <Text style={ui.declineBtnPillText}>Decline</Text>
+                  </Pressable>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Unpin comment"
-                    hitSlop={8}
-                    onPress={() => void run({ type: "unpinMessage", roomId: room.id })}
+                    accessibilityLabel="Accept stage invite"
+                    disabled={busy}
+                    onPress={() =>
+                      void run({ type: "acceptInvite", roomId: room.id })
+                    }
+                    style={({ pressed }) => [
+                      ui.joinBtnPill,
+                      { opacity: busy ? 0.45 : pressed ? 0.82 : 1 },
+                    ]}
                   >
-                    <Ionicons name="close" size={14} color="#FFF" />
+                    <Ionicons
+                      name={room.mode === "voice" ? "mic" : "videocam"}
+                      size={15}
+                      color="#141108"
+                    />
+                    <Text style={ui.joinBtnPillText}>Join</Text>
                   </Pressable>
-                ) : null}
+                </View>
               </View>
             ) : null}
             {error || broadcast?.notice ? (
@@ -600,66 +776,387 @@ export function LiveRoomView({
             ) : null}
           </View>
           <View testID="live-bottom-controls" onLayout={event => setFooterHeight(event.nativeEvent.layout.height)}>
-          {immersiveStage && broadcast && (host || broadcast.onStage) ? <View style={ui.footerMedia}>
-            {broadcast.controls}
-          </View> : null}
+          {isAudioRoom ? (
+            host || broadcast?.onStage || guest ? (
+              <View
+                style={[
+                  ui.audioCallDockWrap,
+                  { paddingBottom: Math.max(insets.bottom, 16) },
+                ]}
+              >
+                <View style={ui.audioCallDock}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={speakerOn ? "Turn speaker off" : "Turn speaker on"}
+                    onPress={toggleSpeaker}
+                    style={({ pressed }) => [
+                      ui.callControlItem,
+                      { opacity: pressed ? 0.72 : 1 },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        ui.callCircleBtn,
+                        speakerOn && ui.callCircleBtnActive,
+                      ]}
+                    >
+                      <Ionicons
+                        name={speakerOn ? "volume-high" : "volume-low-outline"}
+                        size={19}
+                        color={speakerOn ? "#F5B82E" : "#FFFFFF"}
+                      />
+                    </View>
+                    <Text style={ui.callControlLabel}>
+                      {speakerOn ? "Speaker" : "Phone"}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      (broadcast?.micOn ?? broadcast?.voice?.[person.id]?.microphone ?? true)
+                        ? "Mute microphone"
+                        : "Unmute microphone"
+                    }
+                    disabled={busy || !broadcast?.onToggleMic}
+                    onPress={() => broadcast?.onToggleMic?.()}
+                    style={({ pressed }) => [
+                      ui.callControlItem,
+                      { opacity: busy ? 0.5 : pressed ? 0.78 : 1 },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        ui.callMicBtn,
+                        !(broadcast?.micOn ?? broadcast?.voice?.[person.id]?.microphone ?? true) &&
+                          ui.callMicBtnMuted,
+                      ]}
+                    >
+                      <Ionicons
+                        name={
+                          (broadcast?.micOn ?? broadcast?.voice?.[person.id]?.microphone ?? true)
+                            ? "mic"
+                            : "mic-off"
+                        }
+                        size={22}
+                        color={
+                          (broadcast?.micOn ?? broadcast?.voice?.[person.id]?.microphone ?? true)
+                            ? "#141108"
+                            : "#FFFFFF"
+                        }
+                      />
+                    </View>
+                    <Text style={ui.callControlLabel}>
+                      {(broadcast?.micOn ?? broadcast?.voice?.[person.id]?.microphone ?? true)
+                        ? "Mic on"
+                        : "Muted"}
+                    </Text>
+                  </Pressable>
+
+                  {host ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Guests and requests"
+                      onPress={() => setPanel("people")}
+                      style={({ pressed }) => [
+                        ui.callControlItem,
+                        { opacity: pressed ? 0.72 : 1 },
+                      ]}
+                    >
+                      <View style={ui.callCircleBtn}>
+                        <Ionicons name="people-outline" size={19} color="#FFFFFF" />
+                        {room.requests.length > 0 ? (
+                          <View style={ui.callBadge}>
+                            <Text style={ui.callBadgeText}>
+                              {room.requests.length}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      <Text style={ui.callControlLabel}>Guests</Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="React to Live"
+                      onPress={() => reactWith("❤️", true)}
+                      style={({ pressed }) => [
+                        ui.callControlItem,
+                        { opacity: pressed ? 0.72 : 1 },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          ui.callCircleBtn,
+                          reactionTrayOpen && ui.callCircleBtnActive,
+                        ]}
+                      >
+                        <Ionicons name="heart" size={19} color="#F5B82E" />
+                      </View>
+                      <Text style={ui.callControlLabel}>React</Text>
+                    </Pressable>
+                  )}
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Share Live"
+                    onPress={share}
+                    style={({ pressed }) => [
+                      ui.callControlItem,
+                      { opacity: pressed ? 0.72 : 1 },
+                    ]}
+                  >
+                    <View style={ui.callCircleBtn}>
+                      <EventisShareIcon size={18} color="#FFFFFF" />
+                    </View>
+                    <Text style={ui.callControlLabel}>Share</Text>
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={host ? "End Audio Live" : "Leave audio call"}
+                    disabled={busy}
+                    onPress={() => {
+                      if (host) setPanel("leave");
+                      else void run({ type: "leaveSeat", roomId: room.id });
+                    }}
+                    style={({ pressed }) => [
+                      ui.callControlItem,
+                      { opacity: busy ? 0.5 : pressed ? 0.78 : 1 },
+                    ]}
+                  >
+                    <View style={ui.callHangupBtn}>
+                      <Ionicons
+                        name="call"
+                        size={19}
+                        color="#FFFFFF"
+                        style={{ transform: [{ rotate: "135deg" }] }}
+                      />
+                    </View>
+                    <Text style={[ui.callControlLabel, { color: "#FF9AA5" }]}>
+                      {host ? "End" : "Leave"}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <View
+                style={[
+                  ui.composerRow,
+                  { paddingBottom: Math.max(insets.bottom, 16) },
+                ]}
+              >
+                {invited ? (
+                  <View style={ui.audioInvitedHint}>
+                    <Ionicons name="mic-outline" size={15} color="#F5B82E" />
+                    <Text numberOfLines={1} style={ui.audioInvitedHintText}>
+                      Invited to speak
+                    </Text>
+                  </View>
+                ) : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={requested ? "Cancel request" : "Request to speak"}
+                    disabled={busy}
+                    onPress={() =>
+                      void run({
+                        type: requested ? "cancelRequest" : "request",
+                        roomId: room.id,
+                      })
+                    }
+                    style={({ pressed }) => [
+                      ui.audioRequestPill,
+                      requested && ui.audioRequestPillActive,
+                      { opacity: busy ? 0.5 : pressed ? 0.78 : 1 },
+                    ]}
+                  >
+                    <Ionicons
+                      name={requested ? "close-circle" : "mic-outline"}
+                      size={18}
+                      color={requested ? "#141108" : "#F5B82E"}
+                    />
+                    <Text
+                      style={[
+                        ui.audioRequestPillText,
+                        requested && ui.audioRequestPillTextActive,
+                      ]}
+                    >
+                      {requested ? "Cancel request" : "Request to speak"}
+                    </Text>
+                  </Pressable>
+                )}
+                {giftsFeatureEnabled && room.giftsEnabled !== false ? (
+                  <LiveOverlayAction
+                    name="gift-outline"
+                    label="Send a gift"
+                    onPress={() => setPanel("gifts")}
+                  />
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Share Live"
+                  onPress={share}
+                  style={({ pressed }) => [
+                    ui.actionCircleBtn,
+                    { opacity: pressed ? 0.72 : 1 },
+                  ]}
+                >
+                  <EventisShareIcon size={19} color="#FFFFFF" />
+                </Pressable>
+                <LiveOverlayAction
+                  name="flag-outline"
+                  label="Report Live"
+                  onPress={() => setPanel("report")}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="React to Live"
+                  onPress={() => reactWith("❤️", true)}
+                  style={({ pressed }) => [
+                    ui.actionCircleBtn,
+                    reactionTrayOpen && ui.likePillBtnActive,
+                    { opacity: pressed ? 0.72 : 1 },
+                  ]}
+                >
+                  <Ionicons name="heart" size={20} color="#F5B82E" />
+                </Pressable>
+              </View>
+            )
+          ) : (
+          <>
+          {broadcast && (host || broadcast.onStage || guest) ? (
+            <View style={ui.footerMedia}>
+              {broadcast.controls}
+              {host ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Invite anyone to Live"
+                  onPress={() => setPanel("inviteFriends")}
+                  style={({ pressed }) => [
+                    ui.hostInviteQuickPill,
+                    { opacity: pressed ? 0.78 : 1 },
+                  ]}
+                >
+                  <Ionicons name="person-add-outline" size={15} color="#F5B82E" />
+                  <Text style={ui.hostInviteQuickText}>Invite</Text>
+                </Pressable>
+              ) : guest ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Leave the stage"
+                  disabled={busy}
+                  onPress={() =>
+                    void run({ type: "leaveSeat", roomId: room.id })
+                  }
+                  style={({ pressed }) => [
+                    ui.leaveStageCircle,
+                    { opacity: busy ? 0.45 : pressed ? 0.78 : 1 },
+                  ]}
+                >
+                  <Ionicons
+                    name="call"
+                    size={17}
+                    color="#FFFFFF"
+                    style={{ transform: [{ rotate: "135deg" }] }}
+                  />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
           <View
             style={[
               ui.composerRow,
               { paddingBottom: Math.max(insets.bottom, 12) },
             ]}
           >
-            <View style={ui.composer}>
-              <TextInput
-                accessibilityLabel="Live message"
-                value={message}
-                onChangeText={setMessage}
-                maxLength={240}
-                placeholder={
-                  room.mutedIds.includes(person.id)
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add a comment"
+              disabled={!canComment}
+              onPress={() => setTyping(true)}
+              style={({ pressed }) => [
+                ui.composerIdle,
+                { opacity: !canComment ? 0.55 : pressed ? 0.82 : 1 },
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  ui.composerIdleText,
+                  message.trim() ? { color: "#FFFFFF" } : null,
+                ]}
+              >
+                {message.trim()
+                  ? message
+                  : room.mutedIds.includes(person.id)
                     ? "You’re muted"
                     : room.chatEnabled || host
                       ? "Say something…"
-                      : "Chat is paused"
-                }
-                placeholderTextColor="#E2E5ED"
-                editable={
-                  (room.chatEnabled || host) &&
-                  !room.mutedIds.includes(person.id)
-                }
-                style={ui.messageInput}
-                returnKeyType="send"
-                onFocus={() => setTyping(true)}
-                onBlur={() => setTyping(false)}
-                onSubmitEditing={sendMessage}
-              />
-              {message.trim() ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Send message"
-                  accessibilityState={{ disabled: busy }}
-                  disabled={busy}
-                  hitSlop={6}
-                  onPress={sendMessage}
-                  style={ui.send}
-                >
-                  <Ionicons name="send" size={15} color="#141108" style={{ marginLeft: 1.5 }} />
-                </Pressable>
-              ) : null}
-            </View>
-            {!typing ? (
+                      : "Chat is paused"}
+              </Text>
+            </Pressable>
+            {host ? (
               <>
                 <LiveOverlayAction
-                  name="chatbubbles-outline"
-                  label="All comments"
-                  onPress={() => setPanel("comments")}
+                  name="people-outline"
+                  label="Guests and requests"
+                  badge={room.requests.length > 0 ? room.requests.length : undefined}
+                  disabled={busy}
+                  onPress={() => setPanel("people")}
                 />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Share Live"
+                  onPress={share}
+                  style={({ pressed }) => [
+                    ui.actionCircleBtn,
+                    { opacity: pressed ? 0.72 : 1 },
+                  ]}
+                >
+                  <EventisShareIcon size={19} color="#FFFFFF" />
+                </Pressable>
                 <LiveOverlayAction
                   name="ellipsis-horizontal"
-                  label={host ? "Host controls" : "Live options"}
+                  label="Host options"
                   onPress={() => setPanel("settings")}
                 />
-                {giftsFeatureEnabled && room.giftsEnabled !== false && !host ? (
+              </>
+            ) : (
+              <>
+                {!guest ? (
+                  <LiveOverlayAction
+                    name={
+                      requested
+                        ? "close-circle-outline"
+                        : "person-add-outline"
+                    }
+                    label={
+                      requested ? "Cancel request" : "Request to join"
+                    }
+                    active={requested}
+                    disabled={busy || invited}
+                    onPress={() => {
+                      if (!invited)
+                        void run({
+                          type: requested ? "cancelRequest" : "request",
+                          roomId: room.id,
+                        });
+                    }}
+                  />
+                ) : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Share Live"
+                    onPress={share}
+                    style={({ pressed }) => [
+                      ui.actionCircleBtn,
+                      { opacity: pressed ? 0.72 : 1 },
+                    ]}
+                  >
+                    <EventisShareIcon size={19} color="#FFFFFF" />
+                  </Pressable>
+                )}
+                {giftsFeatureEnabled && room.giftsEnabled !== false ? (
                   <LiveOverlayAction
                     name="gift-outline"
                     label="Send a gift"
@@ -667,46 +1164,181 @@ export function LiveRoomView({
                   />
                 ) : null}
                 <LiveOverlayAction
-                  name="heart"
-                  label="Like Live"
-                  caption={String(room.reactions)}
-                  onPress={like}
+                  name="ellipsis-horizontal"
+                  label="Options"
+                  onPress={() => setPanel("settings")}
                 />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="React to Live"
+                  onPress={() => reactWith("❤️", true)}
+                  style={({ pressed }) => [
+                    ui.actionCircleBtn,
+                    reactionTrayOpen && ui.likePillBtnActive,
+                    { opacity: pressed ? 0.72 : 1 },
+                  ]}
+                >
+                  <Ionicons name="heart" size={20} color="#F5B82E" />
+                </Pressable>
               </>
-            ) : (
-              <LiveOverlayAction
-                name="checkmark"
-                label="Done typing"
-                onPress={() => {
-                  Keyboard.dismiss();
-                  setTyping(false);
-                }}
-              />
             )}
           </View>
+          </>
+          )}
           </View>
         </View>
-      </KeyboardAvoidingView>
+        ) : (
+          <>
+            <Pressable
+              accessibilityLabel="Close keyboard"
+              onPress={() => {
+                Keyboard.dismiss();
+                setTyping(false);
+              }}
+              style={ui.typingBackdrop}
+            />
+            <View
+              onLayout={(e) => setDockHeight(e.nativeEvent.layout.height)}
+              style={[
+                ui.typingDock,
+                {
+                  bottom: keyboardLift,
+                  paddingBottom: keyboard.isVisible
+                    ? 10
+                    : Math.max(insets.bottom, 12),
+                },
+              ]}
+            >
+              <View style={ui.quickStrip}>
+                <ScrollView
+                  horizontal
+                  keyboardShouldPersistTaps="always"
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={ui.emojiStrip}
+                >
+                  {QUICK_EMOJIS.map((emoji) => (
+                    <Pressable
+                      key={emoji}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Add ${emoji}`}
+                      onPress={() =>
+                        setMessage((prev) =>
+                          prev.length + emoji.length <= 240
+                            ? `${prev}${emoji}`
+                            : prev,
+                        )
+                      }
+                      style={({ pressed }) => [
+                        ui.emojiChip,
+                        { opacity: pressed ? 0.65 : 1 },
+                      ]}
+                    >
+                      <Text style={ui.emojiChipText}>{emoji}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+                {isModerator ? (
+                  <Pressable
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: pinOnSend }}
+                    accessibilityLabel="Pin message when sent"
+                    onPress={() => setPinOnSend((v) => !v)}
+                    style={({ pressed }) => [
+                      ui.pinTogglePill,
+                      pinOnSend && ui.pinTogglePillActive,
+                      { opacity: pressed ? 0.75 : 1 },
+                    ]}
+                  >
+                    <Ionicons
+                      name={pinOnSend ? "pin" : "pin-outline"}
+                      size={13}
+                      color={pinOnSend ? "#141108" : "#F5B82E"}
+                    />
+                    <Text
+                      style={[
+                        ui.pinToggleText,
+                        pinOnSend && ui.pinToggleTextActive,
+                      ]}
+                    >
+                      {pinOnSend ? "Pinning" : "Pin"}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+
+              <View style={ui.typingInputRow}>
+                <View style={ui.typingInputBox}>
+                  <TextInput
+                    accessibilityLabel="Live message"
+                    autoFocus
+                    value={message}
+                    onChangeText={setMessage}
+                    maxLength={240}
+                    placeholder={
+                      pinOnSend
+                        ? "Write a message to pin…"
+                        : "Add a comment…"
+                    }
+                    placeholderTextColor="rgba(255, 255, 255, 0.48)"
+                    style={ui.typingInput}
+                    returnKeyType="send"
+                    blurOnSubmit={false}
+                    onSubmitEditing={sendMessage}
+                  />
+                  {message.length > 180 ? (
+                    <Text style={ui.charCount}>{240 - message.length}</Text>
+                  ) : null}
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Send comment"
+                  accessibilityState={{ disabled: busy || !message.trim() }}
+                  disabled={busy || !message.trim()}
+                  onPress={sendMessage}
+                  style={({ pressed }) => [
+                    ui.sendCircle,
+                    !message.trim() && ui.sendCircleIdle,
+                    { opacity: pressed ? 0.75 : 1 },
+                  ]}
+                >
+                  <Ionicons
+                    name="send"
+                    size={16}
+                    color={message.trim() ? "#141108" : "rgba(255,255,255,0.45)"}
+                    style={{ marginLeft: 1.5 }}
+                  />
+                </Pressable>
+              </View>
+            </View>
+          </>
+        )}
+      </View>
       {panel ? (
         <LiveSheet
           title={
             {
-              people: "People in the room",
-              stage: "You’re on stage",
+              people: "People in Live",
+              guest: selectedGuest ? selectedGuest.name : "Guest controls",
+              viewer: selectedViewer ? selectedViewer.name : "Viewer",
+              comment: "Comment",
+              stage: "On stage",
               gifts: "Send a gift",
               recharge: "Recharge coins",
               report: "Report Live",
-              settings: host ? "Host controls" : "Live options",
-              topic: "Edit live topic",
-              revenue: "Live gift revenue",
-              leave: host ? "End your Live?" : "Leave this Live?",
-              simulate: "Test the room",
+              share: "Share Live",
+              inviteFriends: "Invite anyone",
+              settings: host ? "Live options" : "Options",
+              topic: "Edit topic",
+              leave: host ? "End Live?" : "Leave Live?",
               event: "Featured event",
-              comments: "Live comments",
+              comments: "Comments",
             }[panel]
           }
           onClose={() => {
             setPanel(null);
+            setSelectedGuest(null);
+            setSelectedViewer(null);
+            setSelectedComment(null);
             setError("");
           }}
         >
@@ -725,25 +1357,15 @@ export function LiveRoomView({
                 </Text>
               </>
             ) : (
-              <Text style={s.body}>
-                This event is no longer available. You can keep enjoying the
-                Live.
-              </Text>
+              <Text style={s.body}>Event unavailable.</Text>
             )
           ) : null}
           {panel === "leave" ? (
             <>
-              <Text style={s.body}>
-                {host
-                  ? broadcast
-                    ? "End the broadcast and disconnect your camera and microphone for everyone."
-                    : "Everyone will leave the room. This session counts toward your daily limit."
-                  : "You can return while this room is still live. Your guest seat will be released."}
-              </Text>
               <LiveButton
                 danger
                 disabled={busy}
-                label={host ? "End Live for everyone" : "Leave room"}
+                label={host ? "End Live" : "Leave Live"}
                 onPress={() =>
                   void run(
                     { type: host ? "end" : "leave", roomId: room.id },
@@ -751,7 +1373,52 @@ export function LiveRoomView({
                     () => {
                       setPanel(null);
                       onClose();
-                      router.replace("/(tabs)" as any);
+                    },
+                  )
+                }
+              />
+              <LiveButton
+                secondary
+                label={host ? "Cancel" : "Keep watching"}
+                onPress={() => setPanel(null)}
+              />
+            </>
+          ) : null}
+          {panel === "guest" && selectedGuest && host ? (
+            <>
+              <View style={s.card}>
+                <View style={s.row}>
+                  <LiveAvatar person={selectedGuest} size={42} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.label}>{selectedGuest.name}</Text>
+                    <Text style={s.body}>
+                      On stage · Co-host
+                      {broadcast?.voice?.[selectedGuest.id]
+                        ? broadcast.voice[selectedGuest.id].speaking
+                          ? " · Speaking"
+                          : broadcast.voice[selectedGuest.id].microphone
+                            ? " · Mic on"
+                            : " · Muted"
+                        : ""}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+              <LiveButton
+                danger
+                disabled={busy}
+                label="Put down from stage"
+                onPress={() =>
+                  void run(
+                    {
+                      type: "remove",
+                      roomId: room.id,
+                      person: selectedGuest,
+                    },
+                    person,
+                    () => {
+                      setPanel(null);
+                      setSelectedGuest(null);
                     },
                   )
                 }
@@ -759,27 +1426,86 @@ export function LiveRoomView({
               {broadcast ? (
                 <LiveButton
                   secondary
-                  label="Disconnect this device"
-                  onPress={onClose}
+                  icon="mic-off-outline"
+                  label="Mute microphone"
+                  disabled={busy || !broadcast.voice?.[selectedGuest.id]?.microphone}
+                  onPress={() =>
+                    void run({
+                      type: "muteMicrophone",
+                      roomId: room.id,
+                      person: selectedGuest,
+                    })
+                  }
                 />
+              ) : null}
+              {!isAudioRoom ? (
+                <>
+                  <LiveButton
+                    secondary
+                    icon="shield-checkmark-outline"
+                    label={
+                      (room.moderatorIds ?? []).includes(selectedGuest.id)
+                        ? "Remove comment moderator"
+                        : "Make comment moderator"
+                    }
+                    disabled={busy}
+                    onPress={() =>
+                      void run({
+                        type: "setModerator",
+                        roomId: room.id,
+                        person: selectedGuest,
+                        enabled: !(room.moderatorIds ?? []).includes(selectedGuest.id),
+                      })
+                    }
+                  />
+                  <LiveButton
+                    secondary
+                    label={
+                      room.mutedIds.includes(selectedGuest.id)
+                        ? "Unmute chat"
+                        : "Mute chat"
+                    }
+                    disabled={busy}
+                    onPress={() =>
+                      void run({
+                        type: room.mutedIds.includes(selectedGuest.id)
+                          ? "unmute"
+                          : "mute",
+                        roomId: room.id,
+                        person: selectedGuest,
+                      })
+                    }
+                  />
+                </>
               ) : null}
               <LiveButton
                 secondary
-                label="Keep watching"
-                onPress={() => setPanel(null)}
+                danger
+                label="Block from Live"
+                disabled={busy}
+                onPress={() =>
+                  void run(
+                    {
+                      type: "block",
+                      roomId: room.id,
+                      person: selectedGuest,
+                    },
+                    person,
+                    () => {
+                      setPanel(null);
+                      setSelectedGuest(null);
+                    },
+                  )
+                }
               />
             </>
           ) : null}
           {panel === "stage" ? (
             <>
-              <Text style={s.body}>
-                You control your microphone and camera. Leaving the stage stops
-                both, and you can continue watching.
-              </Text>
               {broadcast?.controls}
               <LiveButton
                 danger
-                label="Leave the stage"
+                label="Leave stage"
                 disabled={busy}
                 onPress={() =>
                   void run({ type: "leaveSeat", roomId: room.id }, person, () =>
@@ -789,51 +1515,218 @@ export function LiveRoomView({
               />
               <LiveButton
                 secondary
-                label="Stay on stage"
+                label="Stay"
                 onPress={() => setPanel(null)}
+              />
+            </>
+          ) : null}
+          {panel === "comment" && selectedComment && isModerator ? (
+            <>
+              <View style={s.card}>
+                <View style={s.row}>
+                  <LiveAvatar person={selectedComment.person} size={34} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={s.label}>{selectedComment.person.name}</Text>
+                    <Text style={[s.body, { color: "#FFFFFF" }]}>
+                      {selectedComment.text}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+              <LiveButton
+                icon={
+                  room.pinnedMessageId === selectedComment.id
+                    ? "pin-outline"
+                    : "pin"
+                }
+                label={
+                  room.pinnedMessageId === selectedComment.id
+                    ? "Unpin comment"
+                    : "Pin comment"
+                }
+                disabled={busy}
+                onPress={() =>
+                  void run(
+                    room.pinnedMessageId === selectedComment.id
+                      ? { type: "unpinMessage", roomId: room.id }
+                      : {
+                          type: "pinMessage",
+                          roomId: room.id,
+                          messageId: selectedComment.id,
+                        },
+                    person,
+                    () => {
+                      setPanel(null);
+                      setSelectedComment(null);
+                    },
+                  )
+                }
+              />
+              <LiveButton
+                secondary
+                icon="trash-outline"
+                label="Delete comment"
+                disabled={busy}
+                onPress={() =>
+                  void run(
+                    {
+                      type: "deleteMessage",
+                      roomId: room.id,
+                      messageId: selectedComment.id,
+                    },
+                    person,
+                    () => {
+                      setPanel(null);
+                      setSelectedComment(null);
+                    },
+                  )
+                }
+              />
+              {selectedComment.person.id !== person.id &&
+              selectedComment.person.id !== room.host.id ? (
+                <LiveButton
+                  secondary
+                  danger
+                  icon="mic-off-outline"
+                  label={
+                    room.mutedIds.includes(selectedComment.person.id)
+                      ? `Unmute ${selectedComment.person.name}`
+                      : `Mute ${selectedComment.person.name} in chat`
+                  }
+                  disabled={busy}
+                  onPress={() =>
+                    void run(
+                      {
+                        type: room.mutedIds.includes(selectedComment.person.id)
+                          ? "unmute"
+                          : "mute",
+                        roomId: room.id,
+                        person: selectedComment.person,
+                      },
+                      person,
+                      () => {
+                        setPanel(null);
+                        setSelectedComment(null);
+                      },
+                    )
+                  }
+                />
+              ) : null}
+            </>
+          ) : null}
+          {panel === "viewer" && selectedViewer && host ? (
+            <>
+              <View style={s.card}>
+                <View style={s.row}>
+                  <LiveAvatar person={selectedViewer} size={40} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.label}>{selectedViewer.name}</Text>
+                    <Text style={s.body}>
+                      {isAudioRoom ? "Listener" : "Viewer"}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+              <LiveButton
+                icon={isAudioRoom ? "mic-outline" : "person-add-outline"}
+                label={
+                  room.invitations.some((i) => i.id === selectedViewer.id)
+                    ? "Invited"
+                    : isAudioRoom
+                      ? "Invite to speak"
+                      : "Invite on stage"
+                }
+                disabled={
+                  busy ||
+                  room.invitations.some((i) => i.id === selectedViewer.id)
+                }
+                onPress={() =>
+                  void run(
+                    {
+                      type: "invite",
+                      roomId: room.id,
+                      person: selectedViewer,
+                    },
+                    person,
+                    () => {
+                      setPanel(null);
+                      setSelectedViewer(null);
+                    },
+                  )
+                }
+              />
+              {!isAudioRoom ? (
+                <LiveButton
+                  secondary
+                  label={
+                    room.mutedIds.includes(selectedViewer.id)
+                      ? "Unmute chat"
+                      : "Mute chat"
+                  }
+                  disabled={busy}
+                  onPress={() =>
+                    void run(
+                      {
+                        type: room.mutedIds.includes(selectedViewer.id)
+                          ? "unmute"
+                          : "mute",
+                        roomId: room.id,
+                        person: selectedViewer,
+                      },
+                      person,
+                      () => {
+                        setPanel(null);
+                        setSelectedViewer(null);
+                      },
+                    )
+                  }
+                />
+              ) : null}
+              <LiveButton
+                secondary
+                danger
+                label="Block from Live"
+                disabled={busy}
+                onPress={() =>
+                  void run(
+                    {
+                      type: "block",
+                      roomId: room.id,
+                      person: selectedViewer,
+                    },
+                    person,
+                    () => {
+                      setPanel(null);
+                      setSelectedViewer(null);
+                    },
+                  )
+                }
               />
             </>
           ) : null}
           {panel === "people" ? (
             <>
               <Text style={s.body}>
-                {room.guests.length} {room.guests.length === 1 ? "guest" : "guests"} on stage. Invitations need
-                the viewer’s acceptance.
+                {room.guests.length} {room.guests.length === 1 ? "guest" : "guests"} on stage · {room.audience.length} watching
               </Text>
-              {!broadcast && !host ? (
-                <LiveButton
-                  secondary
-                  compact
-                  label="Simulate host response"
-                  onPress={() => setPanel("simulate")}
-                />
-              ) : null}
               {room.requests.length > 0 && host ? (
-                <>
-                  <Text style={s.eyebrow}>REQUESTS</Text>
+                <View style={ui.peopleGroup}>
+                  <Text style={s.eyebrow}>
+                    REQUESTS ({room.requests.length})
+                  </Text>
                   {room.requests.map((p) => (
-                    <View key={p.id} style={s.card}>
-                      <View style={s.row}>
-                        <LiveAvatar person={p} />
-                        <Text style={s.label}>{p.name}</Text>
+                    <View key={p.id} style={ui.personRow}>
+                      <LiveAvatar person={p} size={38} />
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text numberOfLines={1} style={s.label}>
+                          {p.name}
+                        </Text>
+                        <Text style={ui.personSub}>Wants to join</Text>
                       </View>
-                      <View style={s.wrap}>
-                        <LiveButton
-                          compact
-                          label="Accept"
-                          disabled={busy}
-                          onPress={() =>
-                            void run({
-                              type: "accept",
-                              roomId: room.id,
-                              person: p,
-                            })
-                          }
-                        />
-                        <LiveButton
-                          compact
-                          secondary
-                          label="Decline"
+                      <View style={ui.requestToastActions}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Decline ${p.name}`}
                           disabled={busy}
                           onPress={() =>
                             void run({
@@ -842,100 +1735,201 @@ export function LiveRoomView({
                               person: p,
                             })
                           }
-                        />
+                          style={({ pressed }) => [
+                            ui.declineCircle,
+                            { opacity: busy ? 0.45 : pressed ? 0.7 : 1 },
+                          ]}
+                        >
+                          <Ionicons name="close" size={16} color="#FFFFFF" />
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Accept ${p.name}`}
+                          disabled={busy}
+                          onPress={() =>
+                            void run({
+                              type: "accept",
+                              roomId: room.id,
+                              person: p,
+                            })
+                          }
+                          style={({ pressed }) => [
+                            ui.acceptPill,
+                            { opacity: busy ? 0.45 : pressed ? 0.8 : 1 },
+                          ]}
+                        >
+                          <Text style={ui.acceptPillText}>Accept</Text>
+                        </Pressable>
                       </View>
                     </View>
                   ))}
-                </>
-              ) : null}
-              {[room.host, ...room.audience].map((p) => (
-                <View key={p.id} style={s.card}>
-                  <View style={s.row}>
-                    <LiveAvatar person={p} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.label}>{p.name}</Text>
-                      <Text style={s.body}>
-                        {p.id === room.host.id
-                          ? "Host"
-                          : room.guests.some((g) => g.id === p.id)
-                            ? "Guest"
-                            : "Viewer"}
-                      </Text>
-                    </View>
-                  </View>
-                  {host && p.id !== person.id ? (
-                    <View style={s.wrap}>
-                      <LiveButton
-                        secondary
-                        compact
-                        label={
-                          room.guests.some((g) => g.id === p.id)
-                            ? "Remove guest"
-                            : room.invitations.some((g) => g.id === p.id)
-                              ? "Invited"
-                              : "Invite"
-                        }
-                        disabled={
-                          busy || room.invitations.some((g) => g.id === p.id)
-                        }
-                        onPress={() =>
-                          void run({
-                            type: room.guests.some((g) => g.id === p.id)
-                              ? "remove"
-                              : "invite",
-                            roomId: room.id,
-                            person: p,
-                          })
-                        }
-                      />
-                      {broadcast && room.guests.some(g => g.id === p.id) ? <LiveButton
-                        secondary compact icon="mic-off-outline" label="Mute microphone"
-                        disabled={busy || !broadcast.voice?.[p.id]?.microphone}
-                        onPress={() => void run({ type: "muteMicrophone", roomId: room.id, person: p })}
-                      /> : null}
-                      {room.guests.some(g => g.id === p.id) ? <LiveButton
-                        secondary compact icon="shield-checkmark-outline"
-                        label={(room.moderatorIds ?? []).includes(p.id) ? "Remove moderator" : "Make comment moderator"}
-                        disabled={busy}
-                        onPress={() => void run({ type: "setModerator", roomId: room.id, person: p, enabled: !(room.moderatorIds ?? []).includes(p.id) })}
-                      /> : null}
-                      <LiveButton
-                        secondary
-                        compact
-                        label={
-                          room.mutedIds.includes(p.id)
-                            ? "Unmute chat"
-                            : "Mute chat"
-                        }
-                        disabled={busy}
-                        onPress={() =>
-                          void run({
-                            type: room.mutedIds.includes(p.id)
-                              ? "unmute"
-                              : "mute",
-                            roomId: room.id,
-                            person: p,
-                          })
-                        }
-                      />
-                      <LiveButton
-                        secondary
-                        compact
-                        danger
-                        label="Block"
-                        disabled={busy}
-                        onPress={() =>
-                          void run({
-                            type: "block",
-                            roomId: room.id,
-                            person: p,
-                          })
-                        }
-                      />
-                    </View>
-                  ) : null}
                 </View>
-              ))}
+              ) : null}
+
+              <View style={ui.peopleGroup}>
+                <Text style={s.eyebrow}>ON STAGE</Text>
+                <View style={ui.personRow}>
+                  <LiveAvatar person={room.host} size={38} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text numberOfLines={1} style={s.label}>
+                      {room.host.name}
+                    </Text>
+                    <Text style={[ui.personSub, { color: "#F5B82E" }]}>
+                      Host
+                    </Text>
+                  </View>
+                </View>
+                {room.guests.map((g) => (
+                  <View key={g.id} style={ui.personRow}>
+                    <LiveAvatar person={g} size={38} />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text numberOfLines={1} style={s.label}>
+                        {g.name}
+                      </Text>
+                      <Text style={ui.personSub}>Co-host</Text>
+                    </View>
+                    {host ? (
+                      <View style={ui.requestToastActions}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Put ${g.name} down from stage`}
+                          disabled={busy}
+                          onPress={() =>
+                            void run({
+                              type: "remove",
+                              roomId: room.id,
+                              person: g,
+                            })
+                          }
+                          style={({ pressed }) => [
+                            ui.removePill,
+                            { opacity: busy ? 0.45 : pressed ? 0.75 : 1 },
+                          ]}
+                        >
+                          <Text style={ui.removePillText}>Put down</Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`More options for ${g.name}`}
+                          onPress={() => {
+                            setSelectedGuest(g);
+                            setPanel("guest");
+                          }}
+                          style={({ pressed }) => [
+                            ui.declineCircle,
+                            { opacity: pressed ? 0.7 : 1 },
+                          ]}
+                        >
+                          <Ionicons
+                            name="ellipsis-horizontal"
+                            size={16}
+                            color="#FFFFFF"
+                          />
+                        </Pressable>
+                      </View>
+                    ) : null}
+                  </View>
+                ))}
+              </View>
+
+              {room.audience.filter(
+                (p) =>
+                  !room.guests.some((g) => g.id === p.id) &&
+                  !room.requests.some((r) => r.id === p.id),
+              ).length > 0 ? (
+                <View style={ui.peopleGroup}>
+                  <Text style={s.eyebrow}>
+                    {isAudioRoom ? "LISTENERS" : "VIEWERS"}
+                  </Text>
+                  {room.audience
+                    .filter(
+                      (p) =>
+                        !room.guests.some((g) => g.id === p.id) &&
+                        !room.requests.some((r) => r.id === p.id),
+                    )
+                    .map((p) => {
+                      const isInvited = room.invitations.some(
+                        (i) => i.id === p.id,
+                      );
+                      return (
+                        <View key={p.id} style={ui.personRow}>
+                          <LiveAvatar person={p} size={36} />
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text numberOfLines={1} style={s.label}>
+                              {p.name}
+                            </Text>
+                          </View>
+                          {host && p.id !== person.id ? (
+                            <View style={ui.requestToastActions}>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={
+                                  isInvited
+                                    ? `${p.name} invited`
+                                    : `Invite ${p.name}`
+                                }
+                                disabled={busy || isInvited}
+                                onPress={() =>
+                                  void run({
+                                    type: "invite",
+                                    roomId: room.id,
+                                    person: p,
+                                  })
+                                }
+                                style={({ pressed }) => [
+                                  ui.inviteSmallPill,
+                                  isInvited && ui.inviteSmallPillDone,
+                                  {
+                                    opacity:
+                                      busy || isInvited
+                                        ? 0.55
+                                        : pressed
+                                          ? 0.75
+                                          : 1,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    ui.inviteSmallPillText,
+                                    isInvited && { color: "#9CA3AF" },
+                                  ]}
+                                >
+                                  {isInvited ? "Invited" : "Invite"}
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`More options for ${p.name}`}
+                                onPress={() => {
+                                  setSelectedViewer(p);
+                                  setPanel("viewer");
+                                }}
+                                style={({ pressed }) => [
+                                  ui.declineCircle,
+                                  { opacity: pressed ? 0.7 : 1 },
+                                ]}
+                              >
+                                <Ionicons
+                                  name="ellipsis-horizontal"
+                                  size={16}
+                                  color="#FFFFFF"
+                                />
+                              </Pressable>
+                            </View>
+                          ) : null}
+                        </View>
+                      );
+                    })}
+                </View>
+              ) : null}
+              {host ? (
+                <LiveButton
+                  icon="person-add-outline"
+                  label="Invite anyone"
+                  onPress={() => setPanel("inviteFriends")}
+                />
+              ) : null}
             </>
           ) : null}
           {panel === "comments" ? (
@@ -978,6 +1972,16 @@ export function LiveRoomView({
               onBalanceChange={onBalanceChange}
             />
           ) : null}
+          {panel === "share" || panel === "inviteFriends" ? (
+            <LiveSharePanel
+              room={room}
+              intent={panel === "inviteFriends" ? "invite" : "share"}
+              onExternalShare={() => {
+                setPanel(null);
+                setTimeout(externalShare, 260);
+              }}
+            />
+          ) : null}
           {panel === "report" ? (
             <LiveReportForm
               room={room}
@@ -992,10 +1996,6 @@ export function LiveRoomView({
           ) : null}
           {panel === "topic" ? (
             <>
-              <Text style={s.body}>
-                Let viewers know what this Live is about. This is optional and
-                updates instantly for everyone watching.
-              </Text>
               <TextInput
                 accessibilityLabel="Live topic"
                 value={topicDraft}
@@ -1006,7 +2006,7 @@ export function LiveRoomView({
                 style={s.input}
               />
               <LiveButton
-                label="Save topic"
+                label="Save"
                 disabled={busy || topicDraft.trim() === room.title}
                 onPress={() =>
                   void run(
@@ -1023,149 +2023,71 @@ export function LiveRoomView({
               />
             </>
           ) : null}
-          {panel === "revenue" ? (
-            <>
-              {revenueLoading ? <Text style={s.body}>Loading…</Text> : null}
-              {revenueError ? <Text style={s.error}>{revenueError}</Text> : null}
-              {!revenueLoading && !revenueError && revenue ? (
-                revenue.gift_count === 0 ? (
-                  <Text style={s.body}>No gifts have been split yet this session.</Text>
-                ) : (
-                  <>
-                    <Text style={s.body}>
-                      {revenue.gift_count} gift{revenue.gift_count === 1 ? "" : "s"} split so far ·
-                      total {formatCoinPrice(revenue.total_amount_minor, revenue.currency)}
-                    </Text>
-                    {[...revenue.participants]
-                      .sort((a, b) => (a.role === b.role ? 0 : a.role === "HOST" ? -1 : 1))
-                      .map((p) => (
-                        <View key={p.user_id} style={s.card}>
-                          <View style={s.row}>
-                            <Text style={s.label}>
-                              {p.user_id === person.id ? "You" : p.role === "HOST" ? "Host" : "Co-host"}
-                            </Text>
-                            <Text style={s.body}>{p.share_percent}%</Text>
-                          </View>
-                          <Text style={s.body}>{formatCoinPrice(p.amount_minor, revenue.currency)}</Text>
-                        </View>
-                      ))}
-                    <View style={s.card}>
-                      <View style={s.row}>
-                        <Text style={s.label}>Platform</Text>
-                        <Text style={s.body}>{revenue.platform.share_percent}%</Text>
-                      </View>
-                      <Text style={s.body}>
-                        {formatCoinPrice(revenue.platform.amount_minor, revenue.currency)}
-                      </Text>
-                    </View>
-                  </>
-                )
-              ) : null}
-            </>
-          ) : null}
           {panel === "settings" ? (
             <>
-              <LiveButton
-                secondary
-                icon={chatVisible ? "chatbubble-outline" : "chatbubble"}
-                label={chatVisible ? "Hide comments" : "Show comments"}
-                onPress={() => {
-                  setChatVisible((v) => !v);
-                  setPanel(null);
-                }}
-              />
-              <LiveButton secondary icon="share-outline" label="Share Live" onPress={() => {
-                setPanel(null);
-                share();
-              }} />
-              {giftsFeatureEnabled && broadcast && (host || guest) ? (
+              {host ? (
                 <LiveButton
                   secondary
-                  icon="pie-chart-outline"
-                  label="Live gift revenue"
-                  onPress={() => setPanel("revenue")}
+                  icon="create-outline"
+                  label="Edit topic"
+                  onPress={() => {
+                    setTopicDraft(room.title);
+                    setPanel("topic");
+                  }}
                 />
               ) : null}
-              {!host ? (
+              <LiveButton
+                secondary
+                iconElement={<EventisShareIcon size={19} color="#FFFFFF" />}
+                label="Share Live"
+                onPress={() => {
+                  setPanel(null);
+                  share();
+                }}
+              />
+              {!isAudioRoom ? (
                 <LiveButton
                   secondary
-                  danger
-                  icon="flag-outline"
-                  label="Report Live"
-                  onPress={() => setPanel("report")}
+                  icon={chatVisible ? "eye-off-outline" : "eye-outline"}
+                  label={chatVisible ? "Hide comments" : "Show comments"}
+                  onPress={() => {
+                    setChatVisible((v) => !v);
+                    setPanel(null);
+                  }}
                 />
               ) : null}
               {host ? (
                 <>
-                  <LiveButton
-                    secondary
-                    label={room.chatEnabled ? "Pause chat" : "Enable chat"}
-                    disabled={busy}
-                    onPress={() =>
-                      void run({
-                        type: "settings",
-                        roomId: room.id,
-                        chatEnabled: !room.chatEnabled,
-                        giftsEnabled: room.giftsEnabled,
-                      })
-                    }
-                  />
-                  {giftsFeatureEnabled && !broadcast ? (
-                    <LiveButton
-                      secondary
-                      label={room.giftsEnabled ? "Pause gifts" : "Enable gifts"}
-                      disabled={busy}
-                      onPress={() =>
-                        void run({
-                          type: "settings",
-                          roomId: room.id,
-                          chatEnabled: room.chatEnabled,
-                          giftsEnabled: !room.giftsEnabled,
-                        })
-                      }
-                    />
-                  ) : null}
-                  <LiveButton
-                    secondary
-                    label={`Guest requests (${room.requests.length})`}
-                    onPress={() => setPanel("people")}
-                  />
-                  {giftsFeatureEnabled && broadcast ? (
-                    <LiveButton
-                      secondary
-                      label={
-                        revenuePolicy
-                          ? revenuePolicy.share_with_co_hosts
-                            ? "Sharing gift revenue with co-hosts: On"
-                            : "Share gift revenue with co-hosts"
-                          : "Share gift revenue with co-hosts"
-                      }
-                      disabled={revenuePolicyBusy || !revenuePolicy}
-                      onPress={() => {
-                        if (!revenuePolicy) return;
-                        setRevenuePolicyBusy(true);
-                        setLiveRoomRevenuePolicy(room.id, !revenuePolicy.share_with_co_hosts)
-                          .then(setRevenuePolicyState)
-                          .catch((e) =>
-                            setError(e instanceof Error ? e.message : "Couldn't update revenue sharing."),
-                          )
-                          .finally(() => setRevenuePolicyBusy(false));
-                      }}
-                    />
-                  ) : null}
-                  <LiveButton
-                    secondary
-                    icon="trash-outline"
-                    label="Clear all comments"
-                    disabled={busy || room.messages.length === 0}
-                    onPress={() => void run({ type: "clearMessages", roomId: room.id })}
-                  />
-                  {!broadcast ? (
-                    <LiveButton
-                      secondary
-                      label="Simulate demo participants"
-                      onPress={() => setPanel("simulate")}
-                    />
+                  {!isAudioRoom ? (
+                    <>
+                      <LiveButton
+                        secondary
+                        icon="chatbubbles-outline"
+                        label="Manage comments"
+                        onPress={() => setPanel("comments")}
+                      />
+                      <LiveButton
+                        secondary
+                        icon={room.chatEnabled ? "pause-circle-outline" : "play-circle-outline"}
+                        label={room.chatEnabled ? "Pause chat" : "Enable chat"}
+                        disabled={busy}
+                        onPress={() =>
+                          void run({
+                            type: "settings",
+                            roomId: room.id,
+                            chatEnabled: !room.chatEnabled,
+                            giftsEnabled: room.giftsEnabled,
+                          })
+                        }
+                      />
+                      <LiveButton
+                        secondary
+                        icon="trash-outline"
+                        label="Clear comments"
+                        disabled={busy || room.messages.length === 0}
+                        onPress={() => void run({ type: "clearMessages", roomId: room.id })}
+                      />
+                    </>
                   ) : null}
                   <LiveButton
                     danger
@@ -1173,127 +2095,15 @@ export function LiveRoomView({
                     onPress={() => setPanel("leave")}
                   />
                 </>
-              ) : null}
-            </>
-          ) : null}
-          {panel === "simulate" ? (
-            <>
-              <Text style={s.body}>
-                These controls simulate another participant on this device. They
-                do not connect real viewers.
-              </Text>
-              {!host ? (
-                <View style={s.card}>
-                  <Text style={s.label}>Act as the sample host</Text>
-                  <LiveButton
-                    secondary
-                    label="Approve my request"
-                    disabled={busy || !requested}
-                    onPress={() =>
-                      void run(
-                        { type: "accept", roomId: room.id, person },
-                        room.host,
-                        () => setPanel(null),
-                      )
-                    }
-                  />
-                  <LiveButton
-                    secondary
-                    label="Decline my request"
-                    disabled={busy || !requested}
-                    onPress={() =>
-                      void run(
-                        { type: "reject", roomId: room.id, person },
-                        room.host,
-                      )
-                    }
-                  />
-                  <LiveButton
-                    secondary
-                    label="Invite me on stage"
-                    disabled={busy || guest}
-                    onPress={() =>
-                      void run(
-                        { type: "invite", roomId: room.id, person },
-                        room.host,
-                        () => setPanel(null),
-                      )
-                    }
-                  />
-                </View>
-              ) : null}
-              {samplePeople.map((p) => (
-                <View key={p.id} style={s.card}>
-                  <Text style={s.label}>{p.name}</Text>
-                  <View style={s.wrap}>
-                    <LiveButton
-                      compact
-                      secondary
-                      label="Join room"
-                      disabled={busy}
-                      onPress={() =>
-                        void run({ type: "join", roomId: room.id }, p)
-                      }
-                    />
-                    <LiveButton
-                      compact
-                      secondary
-                      label="Request seat"
-                      disabled={busy}
-                      onPress={() =>
-                        void run({ type: "request", roomId: room.id }, p)
-                      }
-                    />
-                    {room.invitations.some((i) => i.id === p.id) ? (
-                      <LiveButton
-                        compact
-                        label="Accept invite"
-                        disabled={busy}
-                        onPress={() =>
-                          void run({ type: "acceptInvite", roomId: room.id }, p)
-                        }
-                      />
-                    ) : null}
-                    <LiveButton
-                      compact
-                      secondary
-                      label="Say hello"
-                      disabled={busy}
-                      onPress={() =>
-                        void run(
-                          {
-                            type: "message",
-                            roomId: room.id,
-                            text: "Hello everyone! Happy to be here.",
-                          },
-                          p,
-                        )
-                      }
-                    />
-                    <LiveButton
-                      compact
-                      secondary
-                      label="Send Spark gift"
-                      disabled={busy}
-                      onPress={() =>
-                        void run(
-                          {
-                            type: "gift",
-                            roomId: room.id,
-                            giftId: "spark",
-                            transactionId: `sample_${p.id}_${Date.now()}`,
-                          },
-                          p,
-                        )
-                      }
-                    />
-                  </View>
-                </View>
-              ))}
-              <LiveButton
-                label="Manage requests"
-                onPress={() => setPanel("people")}
-              />
+              ) : (
+                <LiveButton
+                  secondary
+                  danger
+                  icon="flag-outline"
+                  label="Report Live"
+                  onPress={() => setPanel("report")}
+                />
+              )}
             </>
           ) : null}
         </LiveSheet>
@@ -1303,15 +2113,150 @@ export function LiveRoomView({
 }
 
 const ui = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#000" },
-  footerMedia: { paddingHorizontal: 14, paddingTop: 6, paddingBottom: 4 },
+  screen: { flex: 1, backgroundColor: "#08080A" },
+  footerMedia: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingTop: 4,
+    paddingBottom: 8,
+    gap: 8,
+  },
+  hostInviteQuickPill: {
+    height: 44,
+    paddingHorizontal: 15,
+    borderRadius: 22,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.44)",
+  },
+  hostInviteQuickText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+  },
+  leaveStageCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "#EF4444",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.32,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  headerCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.11)",
+  },
+  hostEndPill: {
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(239, 68, 68, 0.88)",
+  },
+  hostEndPillText: {
+    color: "#FFFFFF",
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  speakerBtnOn: {
+    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    borderColor: "rgba(245, 184, 46, 0.36)",
+  },
+  subHeaderRow: {
+    gap: 7,
+    paddingTop: 4,
+    paddingLeft: 2,
+  },
+  actionCircleBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(8, 8, 10, 0.56)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+  },
+  likePillBtnActive: {
+    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    borderColor: "rgba(245, 184, 46, 0.44)",
+  },
+  reactionTray: {
+    position: "absolute",
+    right: 14,
+    zIndex: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "rgba(20, 20, 26, 0.94)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.34)",
+    borderRadius: 999,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.38,
+    shadowRadius: 14,
+    elevation: 8,
+  },
+  reactionTrayBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reactionTrayEmoji: {
+    fontSize: 22,
+  },
+  speakerHintPill: {
+    alignSelf: "flex-end",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(12, 12, 16, 0.84)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.36)",
+  },
+  speakerHintText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+  },
   publisherControls: { gap: 5, paddingTop: 3 },
   publisherLabel: { color: "#A7B8CE", fontSize: 10, fontFamily: "Inter_500Medium", paddingLeft: 3 },
   stageHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   stageMeta: { color: "#A4B2C7", fontSize: 10, fontFamily: "Inter_500Medium", flexShrink: 1 },
   joinChip: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, minHeight: 32, borderRadius: 18, backgroundColor: "#142338" },
   joinText: { color: c.blue, fontSize: 11, fontFamily: "Inter_600SemiBold" },
-  sharedBottom: { paddingTop: 6, backgroundColor: "#000" },
+  sharedBottom: { paddingTop: 6, backgroundColor: "transparent" },
   mediaToolbar: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 18, paddingVertical: 8 },
   topShade: { position: "absolute", top: 0, left: 0, right: 0, height: 200 },
   header: {
@@ -1320,83 +2265,84 @@ const ui = StyleSheet.create({
     left: 0,
     right: 0,
     paddingHorizontal: 14,
-    gap: 9,
+    gap: 8,
   },
-  headerRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   hostChip: {
-    flex: 1,
-    maxWidth: 260,
+    flexShrink: 1,
+    maxWidth: 215,
+    height: 40,
     flexDirection: "row",
     gap: 8,
     alignItems: "center",
-    backgroundColor: "#050A1466",
-    padding: 5,
-    paddingRight: 12,
-    borderRadius: 28,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.10)",
+    paddingLeft: 5,
+    paddingRight: 13,
+    borderRadius: 20,
   },
   hostNameRow: { flexDirection: "row", alignItems: "center", gap: 4 },
-  hostName: { color: "#FFF", fontFamily: "Inter_600SemiBold", fontSize: 13, flexShrink: 1 },
-  hostMeta: { flexDirection: "row", alignItems: "center", gap: 6 },
-  liveBadge: {
-    backgroundColor: c.red,
-    borderRadius: 4,
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  liveDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: "#FFF" },
+  hostName: { color: "#FFFFFF", fontFamily: "Inter_600SemiBold", fontSize: 13, flexShrink: 1, letterSpacing: -0.1 },
+  hostMeta: { flexDirection: "row", alignItems: "center", gap: 4 },
+  liveDot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: "#FF4D5E" },
   liveText: {
-    color: "#FFF",
-    fontSize: 8,
+    color: "#FF6B7A",
+    fontSize: 9.5,
     fontFamily: "Inter_700Bold",
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
+  },
+  timerSep: {
+    color: "rgba(255, 255, 255, 0.35)",
+    fontSize: 10,
   },
   timer: {
-    color: "#FFF",
+    color: "rgba(255, 255, 255, 0.62)",
     fontSize: 10,
     fontFamily: "Inter_500Medium",
     fontVariant: ["tabular-nums"],
   },
   audience: {
-    height: 34,
-    minWidth: 48,
+    height: 36,
+    minWidth: 46,
     paddingHorizontal: 10,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 5,
-    backgroundColor: "#050A1466",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.11)",
     borderRadius: 18,
   },
   audienceCount: {
-    color: "#FFF",
+    color: "#FFFFFF",
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
+    fontVariant: ["tabular-nums"],
   },
   requestDot: {
     position: "absolute",
-    top: 0,
-    right: 0,
+    top: -1,
+    right: -1,
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: c.red,
+    backgroundColor: "#F5B82E",
   },
   roomTitle: {
-    color: "#FFF",
-    fontSize: 12,
-    fontFamily: "Inter_500Medium",
-    paddingLeft: 4,
-    textShadowColor: "#000",
-    textShadowRadius: 5,
+    color: "#FFFFFF",
+    fontSize: 16.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.3,
+    textShadowColor: "rgba(0,0,0,0.65)",
+    textShadowRadius: 4,
   },
   titleRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingRight: 10,
+    alignSelf: "flex-start",
+    maxWidth: "92%",
   },
   rail: { position: "absolute", right: 14, alignItems: "center", gap: 15 },
   reaction: { position: "absolute", bottom: 180, right: 22, fontSize: 56 },
@@ -1418,51 +2364,170 @@ const ui = StyleSheet.create({
     textShadowRadius: 4,
   },
   pinnedComment: {
-    marginHorizontal: 14,
-    marginBottom: 6,
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    backgroundColor: "rgba(0,0,0,0.45)",
-    borderRadius: 10,
-    paddingVertical: 6,
+    gap: 8,
+    backgroundColor: "rgba(12, 12, 16, 0.78)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.44)",
+    borderRadius: 14,
+    paddingVertical: 8,
     paddingHorizontal: 10,
   },
-  pinnedCommentText: { flex: 1, color: "#FFF", fontSize: 12, fontFamily: "Inter_400Regular" },
+  pinnedBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: "#F5B82E",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pinnedAuthor: {
+    color: "#F5B82E",
+    fontFamily: "Inter_700Bold",
+  },
+  pinnedCommentText: {
+    flex: 1,
+    color: "#FFFFFF",
+    fontSize: 12.5,
+    lineHeight: 17,
+    fontFamily: "Inter_500Medium",
+  },
+  pinnedClose: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: "rgba(255, 255, 255, 0.12)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   composerRow: {
     paddingHorizontal: 14,
     flexDirection: "row",
     alignItems: "center",
     gap: 9,
   },
-  composer: {
+  composerIdle: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: 24,
-    backgroundColor: "rgba(21, 21, 25, 0.72)",
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: "rgba(12, 12, 16, 0.56)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255, 255, 255, 0.18)",
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    justifyContent: "center",
+    paddingHorizontal: 15,
+  },
+  composerIdleText: {
+    color: "rgba(255, 255, 255, 0.72)",
+    fontSize: 13.5,
+    fontFamily: "Inter_500Medium",
+  },
+  typingBackdrop: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 18,
+  },
+  typingDock: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    zIndex: 20,
+    backgroundColor: "rgba(12, 12, 16, 0.94)",
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255, 255, 255, 0.12)",
+    paddingTop: 8,
+    paddingHorizontal: 12,
+    gap: 8,
+  },
+  quickStrip: {
     flexDirection: "row",
     alignItems: "center",
-    paddingRight: 4,
+    justifyContent: "space-between",
+    gap: 8,
   },
-  messageInput: {
+  emojiStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  emojiChip: {
+    height: 30,
+    paddingHorizontal: 10,
+    borderRadius: 15,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emojiChipText: {
+    fontSize: 15,
+  },
+  pinTogglePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    height: 30,
+    paddingHorizontal: 11,
+    borderRadius: 15,
+    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.42)",
+  },
+  pinTogglePillActive: {
+    backgroundColor: "#F5B82E",
+    borderColor: "#F5B82E",
+  },
+  pinToggleText: {
+    color: "#F5B82E",
+    fontSize: 11.5,
+    fontFamily: "Inter_700Bold",
+  },
+  pinToggleTextActive: {
+    color: "#141108",
+  },
+  typingInputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  typingInputBox: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 21,
+    backgroundColor: "rgba(255, 255, 255, 0.09)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    gap: 6,
+  },
+  typingInput: {
     flex: 1,
     minWidth: 0,
-    height: 44,
-    paddingHorizontal: 15,
-    paddingVertical: 10,
-    fontSize: 13,
+    minHeight: 42,
+    paddingVertical: 9,
+    fontSize: 14,
     fontFamily: "Inter_400Regular",
-    color: "#FFF",
+    color: "#FFFFFF",
   },
-  send: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+  charCount: {
+    color: "rgba(255, 255, 255, 0.48)",
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+  },
+  sendCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: "#F5B82E",
     alignItems: "center",
     justifyContent: "center",
+  },
+  sendCircleIdle: {
+    backgroundColor: "rgba(255, 255, 255, 0.10)",
   },
   notice: {
     flexDirection: "row",
@@ -1483,27 +2548,320 @@ const ui = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     alignSelf: "flex-start",
-    maxWidth: "100%",
-    backgroundColor: "rgba(8, 8, 10, 0.72)",
+    maxWidth: "88%",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.28)",
-    gap: 7,
-    paddingVertical: 8,
+    borderColor: "rgba(245, 184, 46, 0.30)",
+    borderRadius: 999,
+    gap: 6,
+    paddingVertical: 5,
     paddingHorizontal: 10,
-    borderRadius: 10,
   },
   eventText: {
-    color: "#FFF",
-    fontSize: 11,
+    color: "#FFFFFF",
+    fontSize: 11.5,
     fontFamily: "Inter_600SemiBold",
     flexShrink: 1,
   },
-  invite: {
-    backgroundColor: "rgba(21, 21, 25, 0.92)",
+  audioCallDockWrap: {
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingTop: 6,
+  },
+  audioCallDock: {
+    width: "100%",
+    maxWidth: 400,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "rgba(20, 20, 26, 0.92)",
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: "rgba(255, 255, 255, 0.12)",
-    borderRadius: 15,
-    padding: 12,
+    borderRadius: 999,
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.4,
+    shadowRadius: 16,
+    elevation: 10,
+  },
+  callBadge: {
+    position: "absolute",
+    top: -3,
+    right: -3,
+    minWidth: 17,
+    height: 17,
+    paddingHorizontal: 4,
+    borderRadius: 8.5,
+    backgroundColor: "#F5B82E",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  callBadgeText: {
+    color: "#141108",
+    fontSize: 10,
+    fontFamily: "Inter_800ExtraBold",
+  },
+  audioRequestPill: {
+    flex: 1,
+    height: 42,
+    borderRadius: 21,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.36)",
+    paddingHorizontal: 14,
+  },
+  audioRequestPillActive: {
+    backgroundColor: "#F5B82E",
+    borderColor: "#F5B82E",
+  },
+  audioRequestPillText: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  audioRequestPillTextActive: {
+    color: "#141108",
+    fontFamily: "Inter_700Bold",
+  },
+  audioInvitedHint: {
+    flex: 1,
+    height: 42,
+    borderRadius: 21,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.10)",
+    paddingHorizontal: 14,
+  },
+  audioInvitedHintText: {
+    color: "rgba(255, 255, 255, 0.65)",
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+  },
+  callControlItem: {
+    alignItems: "center",
+    gap: 4,
+    minWidth: 50,
+  },
+  callCircleBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "rgba(255, 255, 255, 0.10)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  callCircleBtnActive: {
+    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    borderColor: "rgba(245, 184, 46, 0.44)",
+  },
+  callMicBtn: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: "#F5B82E",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  callMicBtnMuted: {
+    backgroundColor: "rgba(239, 68, 68, 0.28)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 130, 145, 0.55)",
+  },
+  callHangupBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "#EF4444",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  callControlLabel: {
+    color: "rgba(255, 255, 255, 0.82)",
+    fontSize: 10.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  inviteCard: {
+    backgroundColor: "rgba(22, 22, 28, 0.96)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 184, 46, 0.42)",
+    borderRadius: 22,
+    padding: 14,
+    gap: 12,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.38,
+    shadowRadius: 14,
+    elevation: 8,
+  },
+  inviteCardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+  },
+  inviteCardActions: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
+  },
+  declineBtnPill: {
+    flex: 1,
+    height: 38,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: "rgba(255, 255, 255, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.24)",
+  },
+  declineBtnPillText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+  },
+  joinBtnPill: {
+    flex: 1,
+    height: 38,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: "#F5B82E",
+  },
+  joinBtnPillText: {
+    color: "#141108",
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+  },
+  requestToast: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    backgroundColor: "rgba(16, 16, 20, 0.88)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+    borderRadius: 999,
+    paddingVertical: 7,
+    paddingLeft: 8,
+    paddingRight: 8,
+  },
+  requestToastInfo: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+  },
+  requestToastName: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+  },
+  requestToastSub: {
+    color: "rgba(255, 255, 255, 0.68)",
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+  },
+  requestToastActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  inviteIconCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "#F5B82E",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  declineCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(255, 255, 255, 0.12)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  acceptPill: {
+    height: 34,
+    paddingHorizontal: 15,
+    borderRadius: 17,
+    backgroundColor: "#F5B82E",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  acceptPillText: {
+    color: "#141108",
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
+  },
+  peopleGroup: {
+    gap: 10,
+  },
+  personRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+  },
+  personSub: {
+    color: "#9CA3AF",
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+  },
+  removePill: {
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 17,
+    backgroundColor: "rgba(255, 93, 108, 0.18)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 93, 108, 0.42)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  removePillText: {
+    color: "#FF8A96",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+  },
+  inviteSmallPill: {
+    height: 34,
+    paddingHorizontal: 13,
+    borderRadius: 17,
+    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(245, 184, 46, 0.42)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  inviteSmallPillDone: {
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    borderColor: "rgba(255, 255, 255, 0.12)",
+  },
+  inviteSmallPillText: {
+    color: "#F5B82E",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
   },
 });

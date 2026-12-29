@@ -20,7 +20,6 @@ import {
   type LiveWithdrawal,
   type LiveWithdrawalEarnings,
 } from "@/services/liveCoinsService";
-import { LIVE_LIMITS } from "@/services/liveState";
 import { formatCoinPrice } from "@/utils/money";
 import { LiveButton, liveColors as c, liveStyles as s } from "./LivePrimitives";
 
@@ -145,9 +144,6 @@ export function LiveGiftPicker({ balance, recipient, enabled, busy, onSend, onRe
           })}
         </View>
       )}
-      <Text style={[s.body, { fontSize: 11, textAlign: "center" }]}>
-        Daily gifting limit: {LIVE_LIMITS.dailyGiftCoins.toLocaleString("en-US")} coins
-      </Text>
     </>
   );
 }
@@ -399,11 +395,7 @@ export function LiveRecharge({ balance, onDone, onBalanceChange }: {
             <View style={coin.comingSoon}>
               <Text style={[s.heading, { fontSize: 16 }]}>Coins are coming soon</Text>
               <Text style={s.body}>
-                You can't buy coins just yet. We're finishing secure Mobile Money payments (MTN & Airtel). Your balance is 0 coins for now.
-              </Text>
-              <Text style={[s.label, { marginTop: 4 }]}>What you can do today</Text>
-              <Text style={s.body}>
-                Watch live streams, go live if you're eligible, join the stage, and browse the coin packages and gifts you'll be able to use soon.
+                Coin top-ups will be available soon. You can watch and join Live rooms anytime.
               </Text>
             </View>
           ) : null}
@@ -746,10 +738,6 @@ export function LiveEarnings({ onDone }: { onDone: () => void }) {
             {formatCoinPrice(summary.co_hosted_amount_minor, summary.currency)} · {summary.co_hosted_gift_count} gift
             {summary.co_hosted_gift_count === 1 ? "" : "s"}
           </Text>
-        </View>
-        <View style={[s.row, { justifyContent: "space-between" }]}>
-          <Text style={s.body}>Platform fee</Text>
-          <Text style={s.body}>{summary.platform_fee_percent}%</Text>
         </View>
       </View>
 

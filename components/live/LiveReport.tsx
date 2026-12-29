@@ -41,12 +41,11 @@ export function LiveReportForm({ room, person, broadcast, onLeave, onDone }: {
     return (
       <View style={{ alignItems: "center", gap: 14, paddingVertical: 8 }}>
         <Ionicons name="shield-checkmark" size={52} color="#22C55E" />
-        <Text style={[s.heading, { textAlign: "center" }]}>Thanks for letting us know</Text>
+        <Text style={[s.heading, { textAlign: "center" }]}>Report sent</Text>
         <Text style={[s.body, { textAlign: "center" }]}>
-          Our safety team will review this Live. {room.host.name} won't see who reported it.
+          We’ll review this Live anonymously.
         </Text>
-        <Text selectable style={s.pill}>Reference {receipt.reference}</Text>
-        <LiveButton danger label="Leave this Live" onPress={onLeave} />
+        <LiveButton danger label="Leave Live" onPress={onLeave} />
         <LiveButton secondary label="Keep watching" onPress={onDone} />
       </View>
     );
@@ -93,7 +92,7 @@ export function LiveReportForm({ room, person, broadcast, onLeave, onDone }: {
       {error ? <Text accessibilityRole="alert" style={s.error}>{error}</Text> : null}
       <LiveButton danger label={sending ? "Sending…" : "Submit report"} disabled={!reason || sending} onPress={() => void submit()} />
       <Text style={[s.body, { fontSize: 11, textAlign: "center" }]}>
-        If someone is in immediate danger, call 112.
+        If someone is in immediate danger, contact local emergency services.
       </Text>
     </>
   );

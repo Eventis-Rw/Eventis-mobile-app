@@ -469,7 +469,7 @@ export function LiveDiscovery({
               adjustsFontSizeToFit
               minimumFontScale={0.82}
             >
-              No one is live yet. Be the first to go live!
+              No one is live yet
             </Text>
             <Pressable
               accessibilityRole="button"

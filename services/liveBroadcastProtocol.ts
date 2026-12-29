@@ -279,6 +279,14 @@ export function serializeBroadcastRoom(room: LiveRoom): LiveRoom {
       ? { avatar: p.avatar }
       : {}),
   });
+  const recentMessages = room.messages.slice(-15);
+  const pinnedMessage = room.pinnedMessageId
+    ? room.messages.find((m) => m.id === room.pinnedMessageId)
+    : undefined;
+  const boundedMessages =
+    pinnedMessage && !recentMessages.some((m) => m.id === pinnedMessage.id)
+      ? [pinnedMessage, ...room.messages.slice(-14)]
+      : recentMessages;
   return {
     ...room,
     host: compact(room.host),
@@ -291,9 +299,7 @@ export function serializeBroadcastRoom(room: LiveRoom): LiveRoom {
     ),
     requests: room.requests.slice(0, 20).map(compact),
     invitations: room.invitations.slice(0, 20).map(compact),
-    messages: room.messages
-      .slice(-15)
-      .map((m) => ({ ...m, person: compact(m.person) })),
+    messages: boundedMessages.map((m) => ({ ...m, person: compact(m.person) })),
   };
 }
 export function parseHostSnapshot(
@@ -305,7 +311,20 @@ export function parseHostSnapshot(
   if (senderId !== (session.sample ? coordinatorId : session.hostId))
     return null;
   try {
-    const parsed = readLiveState(JSON.stringify(roomState(value as LiveRoom)))
+    const rawRoom = value as LiveRoom;
+    // Prevent minor clock skew between host and viewer phones from prematurely
+    // marking an active room as ended inside tickLiveState().
+    const normalized: LiveRoom =
+      rawRoom && typeof rawRoom === "object" && !rawRoom.endedAt
+        ? {
+            ...rawRoom,
+            endsAt: Math.max(
+              Number.isFinite(rawRoom.endsAt) ? rawRoom.endsAt : 0,
+              Date.now() + 10 * 60_000,
+            ),
+          }
+        : rawRoom;
+    const parsed = readLiveState(JSON.stringify(roomState(normalized)))
       .rooms[0];
     if (
       parsed.id !== session.code ||

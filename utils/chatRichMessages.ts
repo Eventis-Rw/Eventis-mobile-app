@@ -28,8 +28,15 @@ export type GroupEventAction =
 export type RichGroupEvent = {
   action: GroupEventAction;
   actorName: string;
+  actorId?: string;
   targetNames?: string[];
+  targetIds?: string[];
   customText?: string;
+};
+
+export type FormatGroupEventOptions = {
+  currentUserId?: string;
+  isOutgoing?: boolean;
 };
 
 export type RichPrivateReply = {
@@ -48,8 +55,35 @@ const PRIVATE_REPLY_TAG_REGEX = /\n?\[\[EVENTIS_PRIVATE_REPLY:([^\]]+)\]\]\s*$/;
 const B64_CHARS =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
+/** Slices a string by Unicode code points so we never split a UTF-16 surrogate pair (emojis). */
+function safeSlice(input: string, maxCodePoints: number): string {
+  if (input.length <= maxCodePoints) return input;
+  return Array.from(input).slice(0, maxCodePoints).join("");
+}
+
+/** Strips any lone UTF-16 surrogates so encodeURIComponent never throws URIError. */
+function stripLoneSurrogates(input: string): string {
+  let out = "";
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < input.length ? input.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += input[i] + input[i + 1];
+        i += 1;
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      // Skip stray low surrogate.
+    } else {
+      out += input[i];
+    }
+  }
+  return out;
+}
+
 function encodeUtf8Base64Url(input: string): string {
-  const bytes = encodeURIComponent(input).replace(/%([0-9A-F]{2})/g, (_, p1) =>
+  const safeInput = stripLoneSurrogates(input);
+  const bytes = encodeURIComponent(safeInput).replace(/%([0-9A-F]{2})/g, (_, p1) =>
     String.fromCharCode(parseInt(p1, 16)),
   );
   let out = "";
@@ -128,10 +162,23 @@ export function formatTargetList(names?: string[]): string {
   return `${clean[0]}, ${clean[1]} and ${clean.length - 2} other${clean.length - 2 === 1 ? "" : "s"}`;
 }
 
-export function formatGroupEventText(event: RichGroupEvent): string {
+export function formatGroupEventText(
+  event: RichGroupEvent,
+  options?: FormatGroupEventOptions,
+): string {
   if (event.customText?.trim()) return event.customText.trim();
-  const actor = event.actorName?.trim() || "Someone";
-  const targets = formatTargetList(event.targetNames);
+  const currentUserId = options?.currentUserId?.trim();
+  const actorIsMe = Boolean(
+    options?.isOutgoing ||
+      (currentUserId && event.actorId && event.actorId === currentUserId),
+  );
+  const actor = actorIsMe ? "You" : event.actorName?.trim() || "Someone";
+  const resolvedTargetNames = (event.targetNames ?? []).map((name, idx) => {
+    const tid = event.targetIds?.[idx];
+    if (currentUserId && tid && tid === currentUserId) return "you";
+    return name;
+  });
+  const targets = formatTargetList(resolvedTargetNames);
   switch (event.action) {
     case "member_added":
       return `${actor} added ${targets}`;
@@ -163,13 +210,19 @@ export function encodeGroupEventContent(event: RichGroupEvent): string {
   const humanText = formatGroupEventText(event);
   const compact: Record<string, unknown> = {
     a: event.action,
-    n: (event.actorName || "Someone").slice(0, 60),
+    n: safeSlice(event.actorName || "Someone", 60),
   };
+  if (event.actorId) {
+    compact.ai = event.actorId;
+  }
   if (event.targetNames && event.targetNames.length > 0) {
-    compact.t = event.targetNames.slice(0, 8).map((v) => v.slice(0, 60));
+    compact.t = event.targetNames.slice(0, 8).map((v) => safeSlice(v, 60));
+  }
+  if (event.targetIds && event.targetIds.length > 0) {
+    compact.ti = event.targetIds.slice(0, 8);
   }
   if (event.customText) {
-    compact.c = event.customText.slice(0, 140);
+    compact.c = safeSlice(event.customText, 140);
   }
   const encoded = encodeUtf8Base64Url(JSON.stringify(compact));
   return `${humanText}\n[[EVENTIS_GROUP_EVENT:${encoded}]]`;
@@ -197,6 +250,24 @@ export function encodeCallLogContent(callInfo: RichCallInfo): string {
   return `${humanText}\n[[EVENTIS_CALL:${callInfo.type}:${callInfo.status}${dur}]]`;
 }
 
+/** In-memory one-shot handoff for "Reply privately" so arbitrary quoted text never breaks URL query params. */
+const pendingPrivateReplies = new Map<string, RichPrivateReply>();
+
+export function setPendingPrivateReply(
+  conversationId: string,
+  payload: RichPrivateReply,
+): void {
+  pendingPrivateReplies.set(conversationId, payload);
+}
+
+export function consumePendingPrivateReply(
+  conversationId: string,
+): RichPrivateReply | null {
+  const item = pendingPrivateReplies.get(conversationId) ?? null;
+  if (item) pendingPrivateReplies.delete(conversationId);
+  return item;
+}
+
 /** Encodes a private reply to a group message so both sender and recipient see the quoted group message card in their 1:1 chat. */
 export function encodePrivateReplyContent(
   text: string,
@@ -204,9 +275,9 @@ export function encodePrivateReplyContent(
 ): string {
   const cleanText = text.trim();
   const compact: Record<string, string> = {
-    g: (privateReply.groupName || "Group").slice(0, 60),
-    s: (privateReply.senderName || "Member").slice(0, 60),
-    q: (privateReply.quotedText || "Message").slice(0, 180),
+    g: safeSlice(privateReply.groupName || "Group", 60),
+    s: safeSlice(privateReply.senderName || "Member", 60),
+    q: safeSlice(privateReply.quotedText || "Message", 180),
   };
   if (privateReply.groupId) compact.gid = privateReply.groupId;
   if (privateReply.messageId) compact.mid = privateReply.messageId;
@@ -259,17 +330,24 @@ export function parseRichMessageContent(raw: string | null | undefined): {
         const parsed = JSON.parse(decoded) as {
           a?: string;
           n?: string;
+          ai?: string;
           t?: unknown;
+          ti?: unknown;
           c?: string;
         };
         if (parsed && typeof parsed.a === "string") {
           const targets = Array.isArray(parsed.t)
             ? parsed.t.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
             : undefined;
+          const targetIds = Array.isArray(parsed.ti)
+            ? parsed.ti.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+            : undefined;
           const groupEvent: RichGroupEvent = {
             action: parsed.a as GroupEventAction,
             actorName: typeof parsed.n === "string" && parsed.n.trim() ? parsed.n.trim() : "Someone",
+            ...(typeof parsed.ai === "string" && parsed.ai.trim() ? { actorId: parsed.ai.trim() } : {}),
             ...(targets && targets.length > 0 ? { targetNames: targets } : {}),
+            ...(targetIds && targetIds.length > 0 ? { targetIds } : {}),
             ...(typeof parsed.c === "string" && parsed.c.trim() ? { customText: parsed.c.trim() } : {}),
           };
           return {
@@ -336,14 +414,17 @@ export function parseRichMessageContent(raw: string | null | undefined): {
 }
 
 /** Strips any hidden Eventis rich-message tags for clean notification and chat-list previews. */
-export function stripRichMessageTags(raw: string | null | undefined): string {
+export function stripRichMessageTags(
+  raw: string | null | undefined,
+  options?: FormatGroupEventOptions,
+): string {
   if (!raw) return "";
   const parsed = parseRichMessageContent(raw);
   if (parsed.privateReply) {
     return parsed.text || parsed.privateReply.quotedText;
   }
   if (parsed.groupEvent) {
-    return formatGroupEventText(parsed.groupEvent);
+    return formatGroupEventText(parsed.groupEvent, options);
   }
   if (parsed.storyReply) {
     if (parsed.storyReply.reaction && parsed.text === parsed.storyReply.reaction) {

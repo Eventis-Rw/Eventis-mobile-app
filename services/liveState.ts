@@ -212,6 +212,7 @@ export function reduceLive(previous: LiveState, actor: LivePerson, action: LiveA
       room.messages.push({ id: id(), person: actor, text: action.text.trim(), at: now, kind: "chat" }); break;
     case "request":
       ensure(!host && !room.guests.some(p => p.id === actor.id), "You are already on stage.");
+      ensure(!room.invitations.some(p => p.id === actor.id), "Respond to your invitation before requesting to join.");
       if (!room.requests.some(p => p.id === actor.id)) room.requests.push(actor); break;
     case "cancelRequest": room.requests = room.requests.filter(p => p.id !== actor.id); break;
     case "invite":

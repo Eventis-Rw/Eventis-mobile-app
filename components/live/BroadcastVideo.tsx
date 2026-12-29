@@ -7,11 +7,13 @@ export function BroadcastVideo({
   revision,
   source = "camera",
   objectFit,
+  localFacing,
 }: {
   participant: Participant;
   revision: number;
   source?: "camera" | "screen_share";
   objectFit?: "cover" | "contain";
+  localFacing?: "user" | "environment";
 }) {
   "use no memo";
   // This component only mounts after prepareLiveMedia succeeds; Expo Go never loads native WebRTC.
@@ -20,15 +22,19 @@ export function BroadcastVideo({
     const trackSource = source as Track.Source;
     const publication = participant.getTrackPublication(trackSource);
     const isCamera = source === "camera";
+    const trackFacing = publication?.track?.mediaStreamTrack?.getSettings?.()?.facingMode;
+    const isFront =
+      localFacing !== undefined
+        ? localFacing === "user"
+        : trackFacing !== undefined
+          ? trackFacing === "user"
+          : true;
     return {
       publication,
       available: !!publication?.track && !publication.isMuted,
-      mirror:
-        isCamera &&
-        participant.isLocal &&
-        publication?.track?.mediaStreamTrack?.getSettings?.()?.facingMode === "user",
+      mirror: isCamera && participant.isLocal && isFront,
     };
-  }, [participant, revision, source]);
+  }, [participant, revision, source, localFacing]);
   if (!media.publication || !media.available) return null;
   const resolvedFit = objectFit ?? (source === "screen_share" ? "contain" : "cover");
   return (
