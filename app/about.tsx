@@ -1,4 +1,3 @@
-import { useRouter } from "expo-router";
 import React from "react";
 import { Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 
@@ -8,11 +7,11 @@ import { SettingsGroup, SettingsRow } from "@/components/settings/SettingsPrimit
 import { APP_VERSION } from "@/components/settings/SupportSettings";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
+import { openEventisWebPage } from "@/utils/openEventisWeb";
 
 export default function AboutScreen() {
   const colors = useColors();
   const insets = useAppSafeAreaInsets();
-  const router = useRouter();
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
@@ -36,17 +35,20 @@ export default function AboutScreen() {
           <SettingsRow
             icon="document-text-outline"
             label="Terms & Conditions"
-            onPress={() => router.push("/legal/terms" as any)}
+            external
+            onPress={() => void openEventisWebPage("terms")}
           />
           <SettingsRow
             icon="lock-closed-outline"
             label="Privacy Policy"
-            onPress={() => router.push("/legal/privacy" as any)}
+            external
+            onPress={() => void openEventisWebPage("privacy")}
           />
           <SettingsRow
             icon="people-outline"
             label="Community Guidelines"
-            onPress={() => router.push("/legal/guidelines" as any)}
+            external
+            onPress={() => void openEventisWebPage("guidelines")}
           />
         </SettingsGroup>
       </ScrollView>

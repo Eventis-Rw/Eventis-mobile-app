@@ -19,6 +19,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 import { ACCOUNT_ACTION_COPY, type AccountAction } from "@/utils/guestAccess";
+import { openEventisWebPage } from "@/utils/openEventisWeb";
 
 const AccountPromptContext = createContext<((action?: AccountAction) => boolean) | null>(null);
 
@@ -104,9 +105,7 @@ export function AccountPromptProvider({ children }: { children: React.ReactNode 
   const openLegal = (destination: "/legal/terms" | "/legal/privacy") => {
     if (busy) return;
     Keyboard?.dismiss?.();
-    setAction(null);
-    resetForm();
-    router.push(destination as any);
+    void openEventisWebPage(destination === "/legal/privacy" ? "privacy" : "terms");
   };
 
   const handleSocial = async (provider: "google" | "apple") => {

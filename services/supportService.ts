@@ -11,7 +11,7 @@ import { api } from "@/utils/apiClient";
  * to the proposed endpoint below.
  */
 
-export const SUPPORT_EMAIL = "support@eventis.app";
+export const SUPPORT_EMAIL = "info@eventis.today";
 export const REPORT_DESCRIPTION_MIN = 20;
 export const REPORT_DESCRIPTION_MAX = 1000;
 

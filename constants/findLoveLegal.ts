@@ -11,7 +11,7 @@
 import { LEGAL_CONTENT } from "@/constants/legalContent.generated";
 
 export const FINDLOVE_LEGAL_VERSION = "2026-11-27-draft";
-export const FINDLOVE_SUPPORT_EMAIL = "support@eventis.today";
+export const FINDLOVE_SUPPORT_EMAIL = "info@eventis.today";
 
 export const FINDLOVE_TERMS = LEGAL_CONTENT.findloveTerms;
 export const FINDLOVE_COMMUNITY_GUIDELINES = LEGAL_CONTENT.findloveGuidelines;
