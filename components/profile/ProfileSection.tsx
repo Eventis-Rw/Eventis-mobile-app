@@ -61,7 +61,7 @@ export function ProfileStatGrid({ stats }: { stats: ProfileStat[] }) {
         >
           <View style={styles.statCard}>
             <View style={styles.statIconBadge}>
-              <Ionicons name={stat.icon} size={16} color="#F5B82E" />
+              <Ionicons name={stat.icon} size={16} color="#0A84FF" />
             </View>
             <Text style={styles.statValue}>{stat.value}</Text>
             <Text style={styles.statLabel} numberOfLines={1}>
@@ -138,7 +138,7 @@ export function SectionState(props: SectionStateProps) {
   if (props.kind === "loading") {
     return (
       <View style={styles.state}>
-        <ActivityIndicator color="#F5B82E" />
+        <ActivityIndicator color="#0A84FF" />
         <Text style={styles.stateText}>{props.message}</Text>
       </View>
     );
@@ -157,12 +157,12 @@ export function SectionState(props: SectionStateProps) {
         ]}
       >
         {!isError && (props.icon === "bookmark" || props.icon === "bookmark-outline") ? (
-          <EventisSaveIcon saved={props.icon === "bookmark"} size={24} color="#F5B82E" />
+          <EventisSaveIcon saved={props.icon === "bookmark"} size={24} color="#0A84FF" />
         ) : (
           <Ionicons
             name={isError ? "cloud-offline-outline" : props.icon}
             size={24}
-            color={isError ? colors.destructive : "#F5B82E"}
+            color={isError ? colors.destructive : "#0A84FF"}
           />
         )}
       </View>
@@ -244,7 +244,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
   },
   sectionAction: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 13,
     fontFamily: "Inter_500Medium",
   },
@@ -363,10 +363,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 10,
     borderRadius: 12,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   stateBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_600SemiBold",
   },
@@ -379,8 +379,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   chipActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
+    borderColor: "#0A84FF",
   },
   chipInactive: {
     backgroundColor: "#151519",
@@ -388,7 +388,7 @@ const styles = StyleSheet.create({
   },
   chipText: { fontSize: 13 },
   chipTextActive: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontFamily: "Inter_700Bold",
   },
   chipTextInactive: {

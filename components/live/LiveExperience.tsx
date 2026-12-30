@@ -180,7 +180,7 @@ export default function LiveScreen() {
               { opacity: pressed ? 0.72 : 1 },
             ]}
           >
-            <Ionicons name="eye-outline" size={14} color="#F5B82E" />
+            <Ionicons name="eye-outline" size={14} color="#0A84FF" />
             <Text style={modalStyles.previewBtnText}>Preview All Live Screens</Text>
           </Pressable>
         ) : null}
@@ -295,10 +295,10 @@ export default function LiveScreen() {
                 onPress={() => setWalletTab("recharge")}
                 style={[
                   modalStyles.tabBtn,
-                  walletTab === "recharge" ? { backgroundColor: "#F5B700" } : null,
+                  walletTab === "recharge" ? { backgroundColor: "#0A84FF" } : null,
                 ]}
               >
-                <Text style={[modalStyles.tabText, { color: walletTab === "recharge" ? "#1A1300" : (isDark ? "#C4C1D4" : "#475569") }]}>
+                <Text style={[modalStyles.tabText, { color: walletTab === "recharge" ? "#FFFFFF" : (isDark ? "#C4C1D4" : "#475569") }]}>
                   Recharge
                 </Text>
               </Pressable>
@@ -306,10 +306,10 @@ export default function LiveScreen() {
                 onPress={() => setWalletTab("withdraw")}
                 style={[
                   modalStyles.tabBtn,
-                  walletTab === "withdraw" ? { backgroundColor: "#F5B700" } : null,
+                  walletTab === "withdraw" ? { backgroundColor: "#0A84FF" } : null,
                 ]}
               >
-                <Text style={[modalStyles.tabText, { color: walletTab === "withdraw" ? "#1A1300" : (isDark ? "#C4C1D4" : "#475569") }]}>
+                <Text style={[modalStyles.tabText, { color: walletTab === "withdraw" ? "#FFFFFF" : (isDark ? "#C4C1D4" : "#475569") }]}>
                   Withdraw
                 </Text>
               </Pressable>
@@ -317,10 +317,10 @@ export default function LiveScreen() {
                 onPress={() => setWalletTab("earnings")}
                 style={[
                   modalStyles.tabBtn,
-                  walletTab === "earnings" ? { backgroundColor: "#F5B700" } : null,
+                  walletTab === "earnings" ? { backgroundColor: "#0A84FF" } : null,
                 ]}
               >
-                <Text style={[modalStyles.tabText, { color: walletTab === "earnings" ? "#1A1300" : (isDark ? "#C4C1D4" : "#475569") }]}>
+                <Text style={[modalStyles.tabText, { color: walletTab === "earnings" ? "#FFFFFF" : (isDark ? "#C4C1D4" : "#475569") }]}>
                   Earnings
                 </Text>
               </Pressable>
@@ -420,13 +420,13 @@ const modalStyles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.10)",
+    backgroundColor: "rgba(10, 132, 255, 0.10)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.30)",
+    borderColor: "rgba(10, 132, 255, 0.30)",
     marginBottom: 8,
   },
   previewBtnText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12.5,
     fontFamily: "Inter_600SemiBold",
   },

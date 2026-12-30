@@ -1,39 +1,39 @@
 /**
- * Unified Celebrofy-inspired Luxury Obsidian + Amber-Gold palette for Eventis.
- * Locked to one cohesive dark obsidian surface language across all devices so
- * light/dark phone switches never break contrast or visual consistency.
+ * Unified Dark Blue & White palette for Eventis (Rides-aligned brand test).
+ * Locked to dark mode (#000000 / #1C1C1E) with Primary Blue (#0A84FF),
+ * Brand Green (#32D74B), Warning Orange (#FF9F0A), and Error Red (#FF453A).
  */
-const obsidianGold = {
+const eventisBlueDark = {
   text: "#FFFFFF",
-  tint: "#F5B82E",
-  background: "#08080A",
+  tint: "#0A84FF",
+  background: "#000000",
   foreground: "#FFFFFF",
-  card: "rgba(24,24,28,0.92)",
+  card: "#1C1C1E",
   cardForeground: "#FFFFFF",
-  primary: "#F5B82E",
-  primaryForeground: "#141108",
-  secondary: "rgba(255,255,255,0.08)",
-  secondaryForeground: "#E4E4E7",
-  muted: "rgba(255,255,255,0.06)",
-  mutedForeground: "#9CA3AF",
-  accent: "#FDE047",
-  accentForeground: "#141108",
-  destructive: "#FF5D6C",
+  primary: "#0A84FF",
+  primaryForeground: "#FFFFFF",
+  secondary: "#0C1929",
+  secondaryForeground: "#FFFFFF",
+  muted: "#1E1E1E",
+  mutedForeground: "#9E9E9E",
+  accent: "#0A84FF",
+  accentForeground: "#FFFFFF",
+  destructive: "#FF453A",
   destructiveForeground: "#FFFFFF",
-  border: "rgba(255,255,255,0.11)",
-  input: "rgba(255,255,255,0.07)",
-  surface: "rgba(26,26,30,0.92)",
-  glass: "rgba(255,255,255,0.08)",
-  overlay: "rgba(0,0,0,0.62)",
-  success: "#3DDC97",
-  warning: "#F5B82E",
-  info: "#F5B82E",
-  disabled: "#52525B",
+  border: "#2A2A2A",
+  input: "#1E1E1E",
+  surface: "#1C1C1E",
+  glass: "rgba(10, 132, 255, 0.14)",
+  overlay: "rgba(0, 0, 0, 0.65)",
+  success: "#32D74B",
+  warning: "#FF9F0A",
+  info: "#0A84FF",
+  disabled: "#8E8E93",
 };
 
 const colors = {
-  light: { ...obsidianGold },
-  dark: { ...obsidianGold },
+  light: { ...eventisBlueDark },
+  dark: { ...eventisBlueDark },
   radius: 18,
 };
 
@@ -77,14 +77,14 @@ export const lovePalette = {
 
 export default colors;
 
-const obsidianNotification = {
-  surface: "#16161A",
-  border: "#27272B",
-  input: "#1F1F24",
-  unread: "#241F12",
+const blueDarkNotification = {
+  surface: "#1C1C1E",
+  border: "#2A2A2A",
+  input: "#1E1E1E",
+  unread: "#0C1929",
 };
 
 export const notificationPalette = {
-  light: { ...obsidianNotification },
-  dark: { ...obsidianNotification },
+  light: { ...blueDarkNotification },
+  dark: { ...blueDarkNotification },
 };

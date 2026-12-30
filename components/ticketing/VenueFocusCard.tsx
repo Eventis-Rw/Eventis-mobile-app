@@ -99,7 +99,7 @@ export function VenueFocusCard({
               style={({ pressed }) => [styles.viewBtn, pressed && styles.pressed]}
               accessibilityRole="button"
             >
-              <Ionicons name="eye-outline" size={14} color="#F5B82E" />
+              <Ionicons name="eye-outline" size={14} color="#0A84FF" />
               <Text style={styles.viewText}>See the view</Text>
             </Pressable>
           ) : null}
@@ -129,17 +129,17 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 16,
-    backgroundColor: "rgba(12, 12, 18, 0.92)",
+    backgroundColor: "rgba(18, 18, 22, 0.94)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.35)",
+    borderColor: "rgba(10, 132, 255, 0.35)",
   },
   row: { flexDirection: "row", alignItems: "center", gap: 10 },
   info: { flex: 1, gap: 2 },
   title: { color: "#FFFFFF", fontSize: 14, fontFamily: "Inter_700Bold" },
-  meta: { color: "#86EFAC", fontSize: 12, fontFamily: "Inter_500Medium" },
+  meta: { color: "#32D74B", fontSize: 12, fontFamily: "Inter_500Medium" },
   metaOff: { color: "#CBD5E1" },
   priceBox: { alignItems: "flex-end" },
-  price: { color: "#F5D48A", fontSize: 14, fontFamily: "Inter_700Bold" },
+  price: { color: "#64B5FF", fontSize: 14, fontFamily: "Inter_700Bold" },
   oldPrice: {
     color: "rgba(255,255,255,0.5)",
     fontSize: 11,
@@ -154,19 +154,20 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 6,
     borderRadius: 999,
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.5)",
+    borderColor: "rgba(10, 132, 255, 0.45)",
   },
-  viewText: { color: "#F5B82E", fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  viewText: { color: "#0A84FF", fontSize: 13, fontFamily: "Inter_600SemiBold" },
   chooseBtn: {
     flex: 1,
     height: 40,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
-  chooseText: { color: "#141108", fontSize: 13, fontFamily: "Inter_700Bold" },
+  chooseText: { color: "#FFFFFF", fontSize: 13, fontFamily: "Inter_700Bold" },
   hint: {
     flex: 1,
     textAlign: "center",

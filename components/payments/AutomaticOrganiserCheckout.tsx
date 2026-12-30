@@ -37,7 +37,7 @@ function splitPhone(phone?: string): { country: Country; local: string } {
 }
 
 const METHODS: { id: PaymentMethod; label: string; badge: string; color: string }[] = [
-  { id: "mtn_momo", label: "MTN MoMo", badge: "*182#", color: "#F59E0B" },
+  { id: "mtn_momo", label: "MTN MoMo", badge: "*182#", color: "#0A84FF" },
   { id: "airtel_money", label: "Airtel Money", badge: "*500#", color: "#EF4444" },
 ];
 

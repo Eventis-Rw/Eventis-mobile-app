@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { File } from "expo-file-system";
+import { File, Paths } from "expo-file-system";
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -147,16 +147,48 @@ export function ChatDocumentViewerModal({
           return;
         }
 
-        if (Platform.OS === "android" && isPdf && !/^https?:\/\//i.test(prepared)) {
-          const file = new File(prepared);
-          if (file.size > 0 && file.size <= 12 * 1024 * 1024) {
-            const b64 = await file.base64();
+        if (Platform.OS === "android" && isPdf) {
+          if (!/^https?:\/\//i.test(prepared)) {
+            const file = new File(prepared);
+            if (file.size > 0 && file.size <= 12 * 1024 * 1024) {
+              const b64 = await file.base64();
+              if (active) {
+                setAndroidPdfHtml(buildAndroidPdfHtml(b64));
+                setLoading(false);
+              }
+              return;
+            }
             if (active) {
-              setAndroidPdfHtml(buildAndroidPdfHtml(b64));
+              setRenderFailed(true);
               setLoading(false);
             }
             return;
           }
+          // Remote https:// PDF on Android: download to cache first so PDF.js renders cleanly
+          // (Android WebView cannot render raw PDF URLs natively).
+          try {
+            const cached = await File.downloadFileAsync(
+              prepared,
+              new File(Paths.cache, `pdf-view-${Date.now()}.pdf`),
+              { idempotent: true },
+            );
+            if (cached.size > 0 && cached.size <= 12 * 1024 * 1024) {
+              const b64 = await cached.base64();
+              if (active) {
+                setSafeUri(cached.uri);
+                setAndroidPdfHtml(buildAndroidPdfHtml(b64));
+                setLoading(false);
+              }
+              return;
+            }
+          } catch {
+            // Fall through to clean external-app fallback screen.
+          }
+          if (active) {
+            setRenderFailed(true);
+            setLoading(false);
+          }
+          return;
         }
 
         if (Platform.OS === "android" && !isPdf && !mime.startsWith("image/") && mime !== "text/html") {
@@ -249,9 +281,9 @@ export function ChatDocumentViewerModal({
             ]}
           >
             {sharing ? (
-              <ActivityIndicator size="small" color="#F5B82E" />
+              <ActivityIndicator size="small" color="#0A84FF" />
             ) : (
-              <Ionicons name="share-outline" size={20} color="#F5B82E" />
+              <Ionicons name="share-outline" size={20} color="#0A84FF" />
             )}
           </Pressable>
         </View>
@@ -274,7 +306,7 @@ export function ChatDocumentViewerModal({
             <View style={styles.fallbackCardWrap}>
               <View style={styles.fallbackCard}>
                 <View style={styles.fallbackIconHalo}>
-                  <Ionicons name="document-text-outline" size={30} color="#F5B82E" />
+                  <Ionicons name="document-text-outline" size={30} color="#0A84FF" />
                 </View>
                 <Text style={styles.fallbackTitle} numberOfLines={2}>
                   {document?.name || "Document"}
@@ -291,10 +323,15 @@ export function ChatDocumentViewerModal({
                   ]}
                   accessibilityRole="button"
                 >
-                  <Ionicons name="open-outline" size={17} color="#141108" />
+                  <Ionicons name="open-outline" size={17} color="#FFFFFF" />
                   <Text style={styles.fallbackBtnText}>Open with App</Text>
                 </Pressable>
               </View>
+            </View>
+          ) : loading ? (
+            <View style={styles.loadingOverlay}>
+              <ActivityIndicator size="large" color="#0A84FF" />
+              <Text style={styles.loadingText}>Opening document…</Text>
             </View>
           ) : Platform.OS === "web" ? (
             <View style={styles.webFrameWrap}>
@@ -334,7 +371,7 @@ export function ChatDocumentViewerModal({
                 onError={() => setRenderFailed(true)}
                 renderLoading={() => (
                   <View style={styles.loadingOverlay}>
-                    <ActivityIndicator size="large" color="#F5B82E" />
+                    <ActivityIndicator size="large" color="#0A84FF" />
                     <Text style={styles.loadingText}>Opening document…</Text>
                   </View>
                 )}
@@ -345,7 +382,7 @@ export function ChatDocumentViewerModal({
 
           {loading ? (
             <View style={styles.loadingOverlay} pointerEvents="none">
-              <ActivityIndicator size="large" color="#F5B82E" />
+              <ActivityIndicator size="large" color="#0A84FF" />
               <Text style={styles.loadingText}>Loading document…</Text>
             </View>
           ) : null}
@@ -461,9 +498,9 @@ const styles = StyleSheet.create({
     width: 60,
     height: 60,
     borderRadius: 30,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.30)",
+    borderColor: "rgba(10, 132, 255, 0.30)",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 4,
@@ -486,14 +523,14 @@ const styles = StyleSheet.create({
     height: 46,
     paddingHorizontal: 24,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
   },
   fallbackBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontFamily: "Inter_700Bold",
     fontSize: 14.5,
   },

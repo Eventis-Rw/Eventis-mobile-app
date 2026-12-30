@@ -120,9 +120,9 @@ function ikibinaPillPalette(
     case "verification":
       return {
         bg: isDarkSurface
-          ? "rgba(245, 184, 46, 0.20)"
-          : "rgba(245, 158, 11, 0.16)",
-        color: isDarkSurface ? "#FCD34D" : "#B45309",
+          ? "rgba(10, 132, 255, 0.20)"
+          : "rgba(10, 132, 255, 0.16)",
+        color: isDarkSurface ? "#5EAFFF" : "#0055B8",
         icon: "hourglass-outline" as const,
       };
     case "rejected":
@@ -248,7 +248,7 @@ export function ChatListCard({
   const positiveBarColor = isDarkSurface ? "#4ADE80" : "#16A34A";
   const negativeColor = isDarkSurface ? "#FCA5A5" : "#DC2626";
   const negativeBarColor = isDarkSurface ? "#F87171" : "#DC2626";
-  const warningColor = isDarkSurface ? "#FCD34D" : "#B45309";
+  const warningColor = isDarkSurface ? "#5EAFFF" : "#0055B8";
   const ctaBg = colors.primary;
   const ctaInk = colors.primaryForeground;
 
@@ -482,8 +482,8 @@ export function ChatListCard({
                   styles.verifyBadge,
                   {
                     backgroundColor: isDarkSurface
-                      ? "rgba(245, 184, 46, 0.20)"
-                      : "rgba(245, 158, 11, 0.16)",
+                      ? "rgba(10, 132, 255, 0.20)"
+                      : "rgba(10, 132, 255, 0.16)",
                   },
                 ]}
               >
@@ -874,8 +874,8 @@ export function ChatListCard({
                   ? "rgba(248, 113, 113, 0.18)"
                   : "rgba(220, 38, 38, 0.12)"
                 : isDarkSurface
-                  ? "rgba(245, 184, 46, 0.18)"
-                  : "rgba(245, 158, 11, 0.14)";
+                  ? "rgba(10, 132, 255, 0.18)"
+                  : "rgba(10, 132, 255, 0.14)";
             const pillColor = isPaid
               ? positiveColor
               : isDeclined
@@ -1168,8 +1168,8 @@ export function ChatListCard({
                       ? "rgba(248, 113, 113, 0.20)"
                       : "rgba(220, 38, 38, 0.14)"
                     : isDarkSurface
-                      ? "rgba(245, 184, 46, 0.20)"
-                      : "rgba(245, 158, 11, 0.14)";
+                      ? "rgba(10, 132, 255, 0.20)"
+                      : "rgba(10, 132, 255, 0.14)";
               return (
                 <Pressable
                   key={opt.id}

@@ -540,7 +540,7 @@ export default function ContactDetails() {
                   backgroundColor: contact.isEventisUser
                     ? contact.isOnline
                       ? "#34D399"
-                      : "#F5B82E"
+                      : "#0A84FF"
                     : "rgba(255,255,255,0.5)",
                 },
               ]}
@@ -653,7 +653,7 @@ export default function ContactDetails() {
           {/* Centered Attended Events Liquid-Glass Pill */}
           {contact.isEventisUser ? (
             <View style={[styles.attendedPill, webGlassStyle]}>
-              <Ionicons name="ticket-outline" size={14} color="#F5B82E" />
+              <Ionicons name="ticket-outline" size={14} color="#0A84FF" />
               <Text style={styles.attendedPillValue}>
                 {statsLoading ? "…" : attendedCount}
               </Text>
@@ -680,7 +680,7 @@ export default function ContactDetails() {
                 <Text style={styles.rowPrimary}>Events attended</Text>
               </View>
               <View style={styles.countBadge}>
-                <Ionicons name="ticket-outline" size={14} color="#F5B82E" />
+                <Ionicons name="ticket-outline" size={14} color="#0A84FF" />
                 <Text style={styles.countBadgeText}>
                   {statsLoading ? "—" : attendedCount}
                 </Text>
@@ -694,7 +694,7 @@ export default function ContactDetails() {
                   <Text style={styles.rowPrimary}>Events hosted</Text>
                 </View>
                 <View style={styles.countBadge}>
-                  <Ionicons name="calendar-outline" size={14} color="#F5B82E" />
+                  <Ionicons name="calendar-outline" size={14} color="#0A84FF" />
                   <Text style={styles.countBadgeText}>{hostedCount}</Text>
                 </View>
               </View>
@@ -784,7 +784,7 @@ export default function ContactDetails() {
                       : "notifications-outline"
                   }
                   size={20}
-                  color="#F5B82E"
+                  color="#0A84FF"
                 />
                 <Text style={styles.actionRowLabel}>
                   {conversation.muted ? "Unmute notifications" : "Mute notifications"}
@@ -811,7 +811,7 @@ export default function ContactDetails() {
                     pressed && styles.rowPressed,
                   ]}
                 >
-                  <Ionicons name="share-social-outline" size={20} color="#F5B82E" />
+                  <Ionicons name="share-social-outline" size={20} color="#0A84FF" />
                   <Text style={styles.actionRowLabel}>
                     {contact.invited
                       ? "Invite again via any app"
@@ -847,7 +847,7 @@ export default function ContactDetails() {
                       pressed && styles.rowPressed,
                     ]}
                   >
-                    <Ionicons name="chatbox-outline" size={20} color="#F5B82E" />
+                    <Ionicons name="chatbox-outline" size={20} color="#0A84FF" />
                     <Text style={styles.actionRowLabel}>Send via SMS</Text>
                   </Pressable>
                 ) : null}
@@ -969,6 +969,7 @@ export default function ContactDetails() {
       <Modal
         visible={photoPreviewOpen && hasPhoto}
         transparent
+        statusBarTranslucent
         animationType="fade"
         onRequestClose={() => setPhotoPreviewOpen(false)}
       >
@@ -1394,9 +1395,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.30)",
+    borderColor: "rgba(10, 132, 255, 0.30)",
   },
   countBadgeText: {
     fontFamily: "Inter_800ExtraBold",
@@ -1440,7 +1441,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
     fontSize: 13,
     textAlign: "center",
-    color: "#F5B82E",
+    color: "#0A84FF",
     marginTop: 12,
   },
   lightboxBackdrop: {

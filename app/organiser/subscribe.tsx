@@ -73,7 +73,7 @@ const DEFAULT_MERCHANT_NAME = "Travelis Rwanda Ltd";
 type Phase = "form" | "processing" | "succeeded" | "failed" | "cancelled";
 
 const METHODS: { id: PaymentMethod; label: string; badge: string; color: string; bg: string }[] = [
-  { id: "mtn_momo", label: "MTN MoMo", badge: "*182#", color: "#F59E0B", bg: "rgba(245, 158, 11, 0.15)" },
+  { id: "mtn_momo", label: "MTN MoMo", badge: "*182#", color: "#0A84FF", bg: "rgba(10, 132, 255, 0.15)" },
   { id: "airtel_money", label: "Airtel Money", badge: "*500#", color: "#EF4444", bg: "rgba(239, 68, 68, 0.15)" },
 ];
 
@@ -878,7 +878,7 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
             style={[styles.primaryPayBtn, { backgroundColor: colors.primary, opacity: !receiptUri || submitting ? 0.6 : 1 }]}
             onPress={() => void submit()}
           >
-            {submitting ? <ActivityIndicator color="#141108" /> : <Ionicons name="checkmark-circle" size={20} color="#141108" />}
+            {submitting ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="checkmark-circle" size={20} color="#FFFFFF" />}
             <Text style={styles.primaryPayBtnText}>{submitting ? "Submitting…" : "Submit for review"}</Text>
           </Pressable>
         </ScrollView>
@@ -1035,7 +1035,7 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
                       styles.logoMethodCard,
                       {
                         backgroundColor: isSelected
-                          ? (palette.dark ? "rgba(245,184,46,0.10)" : "rgba(14,165,233,0.07)")
+                          ? (palette.dark ? "rgba(10, 132, 255,0.10)" : "rgba(14,165,233,0.07)")
                           : palette.surface,
                         borderColor: isSelected ? palette.accent : palette.line,
                         borderWidth: isSelected ? 2 : 1,
@@ -1120,7 +1120,7 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
                         styles.premiumRadio,
                         {
                           borderColor: isSelected ? palette.accent : palette.line,
-                          backgroundColor: isSelected ? (palette.dark ? "rgba(245,184,46,0.18)" : "rgba(14,165,233,0.12)") : "transparent",
+                          backgroundColor: isSelected ? (palette.dark ? "rgba(10, 132, 255,0.18)" : "rgba(14,165,233,0.12)") : "transparent",
                         },
                       ]}
                     >
@@ -1455,12 +1455,12 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
               styles.subPendingCard,
               {
                 backgroundColor: palette.surface,
-                borderColor: "rgba(245, 184, 46, 0.48)",
+                borderColor: "rgba(10, 132, 255, 0.48)",
               },
             ]}
           >
-            <View style={[styles.subPendingIcon, { backgroundColor: "rgba(245, 184, 46, 0.16)" }]}>
-              <Ionicons name="bookmark-outline" size={18} color="#F5B82E" />
+            <View style={[styles.subPendingIcon, { backgroundColor: "rgba(10, 132, 255, 0.16)" }]}>
+              <Ionicons name="bookmark-outline" size={18} color="#0A84FF" />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.subPendingTitle, { color: palette.text }]}>
@@ -1476,14 +1476,14 @@ function ManualSubscribeCheckout({ onPaymentModeMaybeChanged }: { onPaymentModeM
               <Pressable
                 onPress={returnToEventDraft}
                 style={{
-                  backgroundColor: "#F5B82E",
+                  backgroundColor: "#0A84FF",
                   paddingHorizontal: 12,
                   paddingVertical: 7,
                   borderRadius: 999,
                 }}
                 accessibilityRole="button"
               >
-                <Text style={{ color: "#141108", fontSize: 12, fontFamily: "Inter_700Bold" }}>
+                <Text style={{ color: "#FFFFFF", fontSize: 12, fontFamily: "Inter_700Bold" }}>
                   Publish
                 </Text>
               </Pressable>
@@ -1973,7 +1973,7 @@ function DemoSubscribeCheckout() {
                 >
                   {active && (
                     <LinearGradient
-                      colors={["rgba(245,184,46,0.25)", "rgba(245,184,46,0.1)"]}
+                      colors={["rgba(10, 132, 255,0.25)", "rgba(10, 132, 255,0.1)"]}
                       style={StyleSheet.absoluteFill}
                     />
                   )}
@@ -2254,7 +2254,7 @@ function DemoSubscribeCheckout() {
                   <Text style={[styles.summaryItemLabel, { color: colors.mutedForeground }]}>
                     Valid until
                   </Text>
-                  <Text style={[styles.summaryItemValue, { color: "#F5B82E" }]}>
+                  <Text style={[styles.summaryItemValue, { color: "#0A84FF" }]}>
                     {expiryDate ? formatDate(expiryDate) : "No expiry"}
                   </Text>
                 </View>
@@ -2356,7 +2356,7 @@ function DemoSubscribeCheckout() {
               style={[styles.primaryPayBtn, { backgroundColor: colors.primary, marginTop: 16 }]}
               onPress={pay}
             >
-              <Ionicons name="checkmark-circle" size={20} color="#141108" />
+              <Ionicons name="checkmark-circle" size={20} color="#FFFFFF" />
               <Text style={styles.primaryPayBtnText}>Authorize Payment</Text>
             </Pressable>
 
@@ -2473,7 +2473,7 @@ function StatusResult({
         ) : (
           <>
             <Pressable style={[styles.primaryPayBtn, { backgroundColor: colors.primary }]} onPress={onRetry}>
-              <Ionicons name="refresh" size={18} color="#141108" />
+              <Ionicons name="refresh" size={18} color="#FFFFFF" />
               <Text style={styles.primaryPayBtnText}>Try Again</Text>
             </Pressable>
             <Pressable onPress={onLeave} style={styles.cancelSheetBtn} accessibilityRole="button">
@@ -2493,8 +2493,8 @@ const styles = StyleSheet.create({
 
   // Kicker
   kickerRow: { flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 6 },
-  kickerDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#F5B82E" },
-  kickerText: { fontSize: 11, fontFamily: "Inter_700Bold", color: "#F5B82E", letterSpacing: 1.2 },
+  kickerDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#0A84FF" },
+  kickerText: { fontSize: 11, fontFamily: "Inter_700Bold", color: "#0A84FF", letterSpacing: 1.2 },
 
   title: { fontSize: 19, fontFamily: "Inter_700Bold", letterSpacing: -0.3, marginBottom: 2 },
   subtitle: { fontSize: 14, fontFamily: "Inter_400Regular", lineHeight: 22 },
@@ -2518,7 +2518,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   tabSegmentBtnActive: {
-    backgroundColor: "rgba(245,184,46,0.14)",
+    backgroundColor: "rgba(10, 132, 255,0.14)",
   },
   tabSegmentText: {
     fontSize: 13,
@@ -3273,14 +3273,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
-    backgroundColor: "rgba(245,184,46,0.18)",
+    backgroundColor: "rgba(10, 132, 255,0.18)",
     borderWidth: 1,
-    borderColor: "rgba(245,184,46,0.3)",
+    borderColor: "rgba(10, 132, 255,0.3)",
   },
   planBadgeText: {
     fontSize: 10,
     fontFamily: "Inter_700Bold",
-    color: "#F5B82E",
+    color: "#0A84FF",
     textTransform: "uppercase",
   },
   planCardDesc: {
@@ -3402,7 +3402,7 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: 10,
-    backgroundColor: "rgba(245,184,46,0.16)",
+    backgroundColor: "rgba(10, 132, 255,0.16)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -3605,7 +3605,7 @@ const styles = StyleSheet.create({
     textAlign: "center",
     fontSize: 15,
     fontFamily: "Inter_700Bold",
-    color: "#141108",
+    color: "#FFFFFF",
   },
   guaranteeText: {
     fontSize: 11,
@@ -3736,7 +3736,7 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: "rgba(245,184,46,0.15)",
+    backgroundColor: "rgba(10, 132, 255,0.15)",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 6,
@@ -3802,7 +3802,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   smallBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontFamily: "Inter_700Bold",
     fontSize: 13,
   },

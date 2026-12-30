@@ -157,7 +157,7 @@ export function VenueObjectInspector({
             <Ionicons
               name={item.locked ? "lock-closed" : "lock-open-outline"}
               size={15}
-              color={item.locked ? "#141108" : "rgba(255, 255, 255, 0.78)"}
+              color={item.locked ? "#FFFFFF" : "rgba(255, 255, 255, 0.78)"}
             />
           </Pressable>
           <Pressable
@@ -203,7 +203,7 @@ export function VenueObjectInspector({
                     <View
                       style={[
                         styles.catDot,
-                        { backgroundColor: tier.color || "#F5B82E" },
+                        { backgroundColor: tier.color || "#0A84FF" },
                       ]}
                     />
                     <Text style={[styles.pillChipText, active && styles.pillChipTextActive]}>
@@ -537,7 +537,7 @@ export function VenueObjectInspector({
             </Pressable>
             {selectedCount >= 2 && onGroup ? (
               <Pressable onPress={onGroup} style={styles.smallChip}>
-                <Text style={[styles.smallChipText, { color: "#F5B82E" }]}>Group</Text>
+                <Text style={[styles.smallChipText, { color: "#0A84FF" }]}>Group</Text>
               </Pressable>
             ) : null}
             {item.groupId && onUngroup ? (
@@ -596,7 +596,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   iconBtnActive: {
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   deleteBtn: {
     width: 34,

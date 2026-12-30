@@ -176,7 +176,7 @@ export default function DiscoveryPreferencesScreen() {
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: selected }}
                 >
-                  <Text style={[styles.chipText, { color: selected ? "#141108" : colors.foreground }]}>{category}</Text>
+                  <Text style={[styles.chipText, { color: selected ? "#FFFFFF" : colors.foreground }]}>{category}</Text>
                 </Pressable>
               );
             })}
@@ -314,5 +314,5 @@ const styles = StyleSheet.create({
   },
   locateText: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
   saveBtn: { minHeight: 52, borderRadius: 999, alignItems: "center", justifyContent: "center" },
-  saveText: { color: "#141108", fontSize: 15, fontFamily: "Inter_700Bold" },
+  saveText: { color: "#FFFFFF", fontSize: 15, fontFamily: "Inter_700Bold" },
 });

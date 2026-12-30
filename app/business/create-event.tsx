@@ -864,15 +864,15 @@ export default function CreateEventScreen() {
                   styles.planBanner,
                   {
                     backgroundColor: palette.dark
-                      ? "rgba(245, 184, 46, 0.12)"
-                      : "rgba(245, 184, 46, 0.14)",
-                    borderColor: "rgba(245, 184, 46, 0.45)",
+                      ? "rgba(10, 132, 255, 0.12)"
+                      : "rgba(10, 132, 255, 0.14)",
+                    borderColor: "rgba(10, 132, 255, 0.45)",
                   },
                 ]}
               >
                 <View style={styles.planBannerBody}>
                   <View style={styles.planBannerTitleRow}>
-                    <Ionicons name="card-outline" size={16} color="#F5B82E" />
+                    <Ionicons name="card-outline" size={16} color="#0A84FF" />
                     <Text style={[styles.planBannerTitle, { color: palette.text }]}>
                       {user?.organiserSubscription?.postsRemaining === 0
                         ? "Out of event posts"
@@ -1323,11 +1323,11 @@ export default function CreateEventScreen() {
                   {form.seatingType !== "standard" ? (
                     <View style={[styles.venueSubBox, { borderColor: palette.line, backgroundColor: palette.surfaceRaised }]}>
                       <View style={styles.venueCardHeader}>
-                        <Ionicons name="cube-outline" size={18} color="#F5B82E" />
+                        <Ionicons name="cube-outline" size={18} color="#0A84FF" />
                         <View style={{ flex: 1, gap: 2 }}>
                           <Text style={[styles.venueCardTitle, { color: palette.text }]}>
                             3D Venue Designer{" "}
-                            <Text style={{ color: form.seatingType === "reserved" ? "#F5B82E" : palette.muted, fontFamily: "Inter_500Medium" }}>
+                            <Text style={{ color: form.seatingType === "reserved" ? "#0A84FF" : palette.muted, fontFamily: "Inter_500Medium" }}>
                               {form.seatingType === "reserved" ? "(Required)" : "(Reserved + GA)"}
                             </Text>
                           </Text>
@@ -1375,7 +1375,7 @@ export default function CreateEventScreen() {
                           <Ionicons
                             name={venueLayout ? "create-outline" : "grid-outline"}
                             size={14}
-                            color="#141108"
+                            color="#FFFFFF"
                           />
                           <Text style={styles.venuePrimaryPillText}>
                             {venueLayout ? "Edit 3D Venue" : "New Venue Design"}
@@ -1396,7 +1396,7 @@ export default function CreateEventScreen() {
                           ]}
                           accessibilityRole="button"
                         >
-                          <Ionicons name="albums-outline" size={14} color="#F5B82E" />
+                          <Ionicons name="albums-outline" size={14} color="#0A84FF" />
                           <Text style={[styles.venueSecondaryPillText, { color: palette.text }]}>
                             Templates
                           </Text>
@@ -1432,13 +1432,13 @@ export default function CreateEventScreen() {
                     styles.upgradePromptCard,
                     {
                       backgroundColor: palette.surfaceRaised,
-                      borderColor: "rgba(245, 184, 46, 0.55)",
+                      borderColor: "rgba(10, 132, 255, 0.55)",
                     },
                   ]}
                 >
                   <View style={styles.upgradePromptHeader}>
                     <View style={styles.upgradePromptIcon}>
-                      <Ionicons name="card-outline" size={19} color="#F5B82E" />
+                      <Ionicons name="card-outline" size={19} color="#0A84FF" />
                     </View>
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text style={[styles.upgradePromptTitle, { color: palette.text }]}>
@@ -1460,7 +1460,7 @@ export default function CreateEventScreen() {
                     accessibilityLabel="Upgrade or buy plan"
                   >
                     <Text style={styles.upgradePromptBtnText}>Upgrade / Buy Plan</Text>
-                    <Ionicons name="arrow-forward" size={16} color="#141108" />
+                    <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
                   </Pressable>
                 </View>
               ) : null}
@@ -1887,10 +1887,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     height: 36,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   venuePrimaryPillText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 12.5,
     fontFamily: "Inter_700Bold",
   },
@@ -1997,7 +1997,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
   },
   planBannerBtn: {
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     paddingHorizontal: 14,
     height: 36,
     borderRadius: 999,
@@ -2005,7 +2005,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   planBannerBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 12.5,
     fontFamily: "Inter_700Bold",
   },
@@ -2025,7 +2025,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 12,
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -2039,7 +2039,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
   },
   upgradePromptBtn: {
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     height: 46,
     borderRadius: 999,
     flexDirection: "row",
@@ -2048,7 +2048,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   upgradePromptBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14.5,
     fontFamily: "Inter_700Bold",
   },

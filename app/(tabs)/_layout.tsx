@@ -713,7 +713,7 @@ function TabLayoutInner() {
 
             {isRestoringOrganiser ? (
               <View style={styles.sheetLoadingWrap}>
-                <ActivityIndicator size="small" color="#F5B82E" />
+                <ActivityIndicator size="small" color="#0A84FF" />
                 <Text
                   accessibilityLiveRegion="polite"
                   style={styles.sheetLoadingText}
@@ -762,7 +762,7 @@ function TabLayoutInner() {
                     ]}
                   >
                     <View style={styles.createActionIconTile}>
-                      <Ionicons name="calendar-outline" size={23} color="#F5B82E" />
+                      <Ionicons name="calendar-outline" size={23} color="#0A84FF" />
                     </View>
                     <Text style={styles.createActionTitle}>Post Event</Text>
                   </Pressable>
@@ -783,7 +783,7 @@ function TabLayoutInner() {
                     ]}
                   >
                     <View style={styles.createActionIconTile}>
-                      <Ionicons name="aperture-outline" size={23} color="#F5B82E" />
+                      <Ionicons name="aperture-outline" size={23} color="#0A84FF" />
                     </View>
                     <Text style={styles.createActionTitle}>Post Story</Text>
                   </Pressable>
@@ -808,7 +808,7 @@ function TabLayoutInner() {
                   <Ionicons
                     name="stats-chart-outline"
                     size={17}
-                    color="#F5B82E"
+                    color="#0A84FF"
                   />
                   <Text style={styles.dashboardBtnText}>View my Dashboard</Text>
                 </Pressable>
@@ -870,7 +870,7 @@ function TabLayoutInner() {
                   ]}
                 >
                   <Text style={styles.onboardCtaText}>Start application</Text>
-                  <Ionicons name="arrow-forward" size={17} color="#141108" />
+                  <Ionicons name="arrow-forward" size={17} color="#FFFFFF" />
                 </Pressable>
               </View>
             )}
@@ -1011,7 +1011,7 @@ const styles = StyleSheet.create({
     minWidth: 17,
     height: 17,
     borderRadius: 8.5,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 4,
@@ -1183,9 +1183,9 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 15,
-    backgroundColor: "rgba(245, 184, 46, 0.13)",
+    backgroundColor: "rgba(10, 132, 255, 0.13)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1236,7 +1236,7 @@ const styles = StyleSheet.create({
     borderTopColor: "rgba(255, 255, 255, 0.08)",
   },
   onboardStepIndex: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12.5,
     fontFamily: "Inter_700Bold",
     fontVariant: ["tabular-nums"],
@@ -1251,7 +1251,7 @@ const styles = StyleSheet.create({
     width: "100%",
     height: 50,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -1259,7 +1259,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   onboardCtaText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 15,
     fontFamily: "Inter_700Bold",
   },

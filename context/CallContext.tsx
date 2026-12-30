@@ -872,6 +872,15 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         if (room.remoteParticipants.size > 0) {
           hadRemoteParticipantRef.current = true;
           clearSoloEndTimer();
+          // Start the group call duration timer only once at least one other person joins.
+          const current = callRef.current;
+          if (current && current.isGroup && current.roomName === roomName && !current.connectedAt) {
+            updateCall({
+              ...current,
+              connectionState: "connected",
+              connectedAt: Date.now(),
+            });
+          }
           // Clear any "Ringing…" invitee tile once that person joins the room.
           const joinedIds = new Set(
             Array.from(room.remoteParticipants.values()).map((p) => p.identity),
@@ -1763,7 +1772,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       updateCall(active);
 
       try {
-        await connectLiveKitCall(
+        const room = await connectLiveKitCall(
           roomName,
           type,
           false,
@@ -1771,10 +1780,11 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           undefined,
           conversationId || undefined,
         );
+        const hasRemotePeer = (room?.remoteParticipants.size ?? 0) > 0;
         updateCall({
           ...active,
           connectionState: "connected",
-          connectedAt: Date.now(),
+          ...(hasRemotePeer ? { connectedAt: Date.now() } : {}),
         });
         void applyAudioRoute(defaultSpeaker);
       } catch (error) {

@@ -223,7 +223,7 @@ export function LocationMapPreview({
         <View pointerEvents="none" style={styles.pinWrap}>
           <View style={styles.pinHalo} />
           <View style={styles.pinBadge}>
-            <Ionicons name="location" size={18} color="#141108" />
+            <Ionicons name="location" size={18} color="#FFFFFF" />
           </View>
           <View style={styles.pinStem} />
         </View>
@@ -272,7 +272,7 @@ export function LocationMapPreview({
           accessibilityRole="button"
           accessibilityLabel="Open location in Google Maps"
         >
-          <Ionicons name="map-outline" size={14} color="#141108" />
+          <Ionicons name="map-outline" size={14} color="#FFFFFF" />
           <Text style={styles.gmapsBtnText}>Google Maps</Text>
         </Pressable>
       </View>
@@ -327,7 +327,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     borderWidth: 2.5,
     borderColor: "#FFFFFF",
     alignItems: "center",
@@ -341,7 +341,7 @@ const styles = StyleSheet.create({
   pinStem: {
     width: 3,
     height: 8,
-    backgroundColor: "#141108",
+    backgroundColor: "#FFFFFF",
     borderBottomLeftRadius: 2,
     borderBottomRightRadius: 2,
     marginTop: -1,
@@ -362,7 +362,7 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   statusText: {
     color: "#FFFFFF",
@@ -402,13 +402,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 999,
   },
   gmapsBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 11.5,
     fontFamily: "Inter_700Bold",
   },

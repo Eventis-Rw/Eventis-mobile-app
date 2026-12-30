@@ -402,7 +402,7 @@ export default function OrganiserGuestsScreen() {
             accessibilityRole="button"
             accessibilityLabel="Open QR check-in scanner"
           >
-            <Ionicons name="scan-outline" size={16} color="#141108" />
+            <Ionicons name="scan-outline" size={16} color="#FFFFFF" />
             <Text style={styles.scanHeaderText}>Scan</Text>
           </Pressable>
         }
@@ -423,7 +423,7 @@ export default function OrganiserGuestsScreen() {
           <Ionicons
             name="people-outline"
             size={14}
-            color={sectionTab === "guests" ? "#141108" : "rgba(255,255,255,0.68)"}
+            color={sectionTab === "guests" ? "#FFFFFF" : "rgba(255,255,255,0.68)"}
           />
           <Text
             style={[
@@ -447,7 +447,7 @@ export default function OrganiserGuestsScreen() {
           <Ionicons
             name="cube-outline"
             size={14}
-            color={sectionTab === "venue" ? "#141108" : "rgba(255,255,255,0.68)"}
+            color={sectionTab === "venue" ? "#FFFFFF" : "rgba(255,255,255,0.68)"}
           />
           <Text
             style={[
@@ -471,7 +471,7 @@ export default function OrganiserGuestsScreen() {
           <Ionicons
             name="pulse-outline"
             size={14}
-            color={sectionTab === "activity" ? "#141108" : "rgba(255,255,255,0.68)"}
+            color={sectionTab === "activity" ? "#FFFFFF" : "rgba(255,255,255,0.68)"}
           />
           <Text
             style={[
@@ -495,7 +495,7 @@ export default function OrganiserGuestsScreen() {
           <Ionicons
             name="enter-outline"
             size={14}
-            color={sectionTab === "doors" ? "#141108" : "rgba(255,255,255,0.68)"}
+            color={sectionTab === "doors" ? "#FFFFFF" : "rgba(255,255,255,0.68)"}
           />
           <Text
             style={[
@@ -540,8 +540,8 @@ export default function OrganiserGuestsScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void onRefresh()}
-            tintColor="#F5B82E"
-            colors={["#F5B82E"]}
+            tintColor="#0A84FF"
+            colors={["#0A84FF"]}
             progressBackgroundColor="#151519"
           />
         }
@@ -562,7 +562,7 @@ export default function OrganiserGuestsScreen() {
               {managedEvents.length > 1 ? (
                 <View style={styles.switchEventPill}>
                   <Text style={styles.switchEventText}>Switch</Text>
-                  <Ionicons name="chevron-down" size={14} color="#F5B82E" />
+                  <Ionicons name="chevron-down" size={14} color="#0A84FF" />
                 </View>
               ) : null}
             </Pressable>
@@ -623,14 +623,14 @@ export default function OrganiserGuestsScreen() {
               ]}
               accessibilityRole="button"
             >
-              <Ionicons name="qr-code-outline" size={20} color="#141108" />
+              <Ionicons name="qr-code-outline" size={20} color="#FFFFFF" />
               <View style={{ flex: 1 }}>
                 <Text style={styles.scannerBannerTitle}>Door QR Check-in Scanner</Text>
                 <Text style={styles.scannerBannerSub}>
                   Scan guest QR passes with instant duplicate protection
                 </Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color="#141108" />
+              <Ionicons name="chevron-forward" size={18} color="#FFFFFF" />
             </Pressable>
 
             {/* Search Input */}
@@ -684,7 +684,7 @@ export default function OrganiserGuestsScreen() {
         ListEmptyComponent={
           loading ? (
             <View style={styles.emptyWrap}>
-              <ActivityIndicator color="#F5B82E" />
+              <ActivityIndicator color="#0A84FF" />
             </View>
           ) : (
             <View style={styles.emptyWrap}>
@@ -707,14 +707,14 @@ export default function OrganiserGuestsScreen() {
             meta?.paymentStatus === "refunded"
               ? { label: "REFUNDED", color: "#F87171" }
               : meta?.paymentStatus === "pending"
-                ? { label: "PENDING", color: "#F59E0B" }
+                ? { label: "PENDING", color: "#0A84FF" }
                 : meta?.paymentStatus === "failed"
                   ? { label: "FAILED", color: "#F87171" }
                   : meta?.paymentStatus === "cancelled" || item.status === "cancelled"
                     ? { label: "CANCELLED", color: "#F87171" }
                     : item.totalPrice > 0 || meta?.paymentStatus === "paid"
                       ? { label: "PAID", color: "#34D399" }
-                      : { label: "FREE", color: "#F5B82E" };
+                      : { label: "FREE", color: "#0A84FF" };
 
           return (
             <View style={styles.guestRow}>
@@ -837,7 +837,7 @@ export default function OrganiserGuestsScreen() {
                       </Text>
                     </View>
                     {active ? (
-                      <Ionicons name="checkmark-circle" size={20} color="#F5B82E" />
+                      <Ionicons name="checkmark-circle" size={20} color="#0A84FF" />
                     ) : null}
                   </Pressable>
                 );
@@ -902,7 +902,7 @@ export default function OrganiserGuestsScreen() {
               }}
               style={[
                 styles.scannerCircleBtn,
-                torchOn && { backgroundColor: "#F5B82E" },
+                torchOn && { backgroundColor: "#0A84FF" },
               ]}
               accessibilityRole="button"
               accessibilityLabel="Toggle flashlight"
@@ -910,7 +910,7 @@ export default function OrganiserGuestsScreen() {
               <Ionicons
                 name={torchOn ? "flashlight" : "flashlight-outline"}
                 size={20}
-                color={torchOn ? "#141108" : "#FFFFFF"}
+                color={torchOn ? "#FFFFFF" : "#FFFFFF"}
               />
             </Pressable>
           </View>
@@ -983,7 +983,7 @@ export default function OrganiserGuestsScreen() {
 
             {gateNotice ? (
               <View style={styles.gateNoticeBanner}>
-                <Ionicons name="alert-circle" size={20} color="#F59E0B" />
+                <Ionicons name="alert-circle" size={20} color="#0A84FF" />
                 <Text style={styles.gateNoticeText}>{gateNotice}</Text>
               </View>
             ) : null}
@@ -1042,15 +1042,15 @@ function ScanOutcomeBanner({ outcome }: { outcome: CheckInScanOutcome }) {
         .join(" · ");
       break;
     case "already_checked_in":
-      bg = "rgba(245, 184, 46, 0.22)";
-      border = "#F5B82E";
+      bg = "rgba(10, 132, 255, 0.22)";
+      border = "#0A84FF";
       icon = "alert-circle";
       title = `Already checked in · ${outcome.guest.attendeeName}`;
       subtitle = `Previously scanned at ${formatShortTime(outcome.guest.checkedInAt) || "earlier"}`;
       break;
     case "pending_approval":
-      bg = "rgba(245, 184, 46, 0.22)";
-      border = "#F5B82E";
+      bg = "rgba(10, 132, 255, 0.22)";
+      border = "#0A84FF";
       icon = "time";
       title = `Pending approval · ${outcome.guest.attendeeName}`;
       subtitle = "Approve this guest in the Guest List before admitting.";
@@ -1121,8 +1121,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.08)",
   },
   sectionTabBtnActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
+    borderColor: "#0A84FF",
   },
   sectionTabText: {
     color: "rgba(255,255,255,0.72)",
@@ -1130,7 +1130,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   sectionTabTextActive: {
-    color: "#141108",
+    color: "#FFFFFF",
   },
   gateQuickRow: {
     flexDirection: "row",
@@ -1147,8 +1147,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.18)",
   },
   gateQuickChipActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
+    borderColor: "#0A84FF",
   },
   gateQuickChipText: {
     color: "#FFFFFF",
@@ -1156,7 +1156,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   gateQuickChipTextActive: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontFamily: "Inter_700Bold",
   },
   gateNoticeBanner: {
@@ -1165,9 +1165,9 @@ const styles = StyleSheet.create({
     gap: 8,
     padding: 12,
     borderRadius: 12,
-    backgroundColor: "rgba(245, 158, 11, 0.2)",
+    backgroundColor: "rgba(10, 132, 255, 0.2)",
     borderWidth: 1,
-    borderColor: "#F59E0B",
+    borderColor: "#0A84FF",
     marginBottom: 8,
   },
   gateNoticeText: {
@@ -1188,12 +1188,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.35)",
+    borderColor: "rgba(10, 132, 255, 0.35)",
   },
   switchEventText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
@@ -1218,7 +1218,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   progressPct: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 14,
     fontFamily: "Inter_800ExtraBold",
   },
@@ -1282,8 +1282,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.06)",
   },
   eventPickRowActive: {
-    borderColor: "#F5B82E",
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    borderColor: "#0A84FF",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
   },
   eventPickTitle: {
     color: "#FFFFFF",
@@ -1303,10 +1303,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 34,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   scanHeaderText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
@@ -1367,10 +1367,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderRadius: 18,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   scannerBannerTitle: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14.5,
     fontFamily: "Inter_700Bold",
   },
@@ -1412,8 +1412,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.09)",
   },
   filterPillActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderColor: "#F5B82E",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
+    borderColor: "#0A84FF",
   },
   filterPillText: {
     color: "rgba(255, 255, 255, 0.68)",
@@ -1421,7 +1421,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   filterPillTextActive: {
-    color: "#F5B82E",
+    color: "#0A84FF",
   },
   guestRow: {
     flexDirection: "row",
@@ -1435,15 +1435,15 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.34)",
+    borderColor: "rgba(10, 132, 255, 0.34)",
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
   },
   guestAvatarLetter: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 15,
     fontFamily: "Inter_700Bold",
   },
@@ -1464,7 +1464,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   guestPriceNote: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 11.5,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1497,12 +1497,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 32,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   approveBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
@@ -1559,10 +1559,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   grantBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_700Bold",
   },
@@ -1601,7 +1601,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     width: 34,
     height: 34,
-    borderColor: "#F5B82E",
+    borderColor: "#0A84FF",
   },
   cornerTL: {
     top: 0,
@@ -1688,12 +1688,12 @@ const styles = StyleSheet.create({
     height: 46,
     paddingHorizontal: 18,
     borderRadius: 14,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   manualSubmitText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_700Bold",
   },

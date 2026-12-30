@@ -58,6 +58,7 @@ export default function ForwardMessageScreen() {
   >([]);
   const directoryReq = useRef(0);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const selectedCacheRef = useRef<Map<string, ForwardTarget>>(new Map());
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -175,7 +176,7 @@ export default function ForwardMessageScreen() {
   const selectedTargets = useMemo(
     () =>
       selectedKeys
-        .map((k) => targetsByKey.get(k))
+        .map((k) => targetsByKey.get(k) ?? selectedCacheRef.current.get(k))
         .filter((t): t is ForwardTarget => Boolean(t)),
     [selectedKeys, targetsByKey],
   );
@@ -205,6 +206,7 @@ export default function ForwardMessageScreen() {
       return;
     }
     setLimitNotice(false);
+    selectedCacheRef.current.set(target.key, target);
     setSelectedKeys((prev) => [...prev, target.key]);
     if (Platform.OS !== "web") {
       void Haptics.selectionAsync().catch(() => {});
@@ -212,7 +214,7 @@ export default function ForwardMessageScreen() {
   };
 
   async function forwardSelected() {
-    if (!message || sending || selectedTargets.length === 0) return;
+    if (!message || message.deleted || sending || selectedTargets.length === 0) return;
     setSending(true);
     setError("");
     setLimitNotice(false);
@@ -371,11 +373,11 @@ export default function ForwardMessageScreen() {
           <View
             style={[
               styles.noticeBanner,
-              { backgroundColor: "rgba(245, 158, 11, 0.14)" },
+              { backgroundColor: "rgba(10, 132, 255, 0.14)" },
             ]}
           >
-            <Ionicons name="information-circle" size={16} color="#B45309" />
-            <Text style={[styles.noticeText, { color: "#B45309" }]}>
+            <Ionicons name="information-circle" size={16} color="#64B5FF" />
+            <Text style={[styles.noticeText, { color: "#64B5FF" }]}>
               You can forward to up to {MAX_FORWARD_RECIPIENTS} chats at a time.
             </Text>
           </View>

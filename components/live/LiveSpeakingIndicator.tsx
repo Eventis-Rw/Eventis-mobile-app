@@ -143,8 +143,8 @@ const styles = StyleSheet.create({
     left: 0,
     borderRadius: 999,
     borderWidth: 1.5,
-    borderColor: "rgba(245, 184, 46, 0.75)",
-    backgroundColor: "rgba(245, 184, 46, 0.08)",
+    borderColor: "rgba(10, 132, 255, 0.75)",
+    backgroundColor: "rgba(10, 132, 255, 0.08)",
   },
   ring: {
     borderRadius: 999,
@@ -157,7 +157,7 @@ const styles = StyleSheet.create({
   },
   ringActive: {
     borderWidth: 2,
-    borderColor: "#F5B82E",
+    borderColor: "#0A84FF",
   },
   bars: {
     width: 12,
@@ -171,6 +171,6 @@ const styles = StyleSheet.create({
     width: 2,
     height: 10,
     borderRadius: 1,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
 });

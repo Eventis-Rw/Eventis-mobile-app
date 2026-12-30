@@ -415,7 +415,7 @@ const styles = StyleSheet.create({
   },
   guestTitle: { color: "#FFFFFF", fontSize: 16.5, fontFamily: "Inter_600SemiBold", textAlign: "center" },
   guestText: { color: "rgba(255, 255, 255, 0.52)", fontSize: 13.5, lineHeight: 19, fontFamily: "Inter_400Regular", textAlign: "center" },
-  signIn: { marginTop: 8, paddingHorizontal: 28, minHeight: 44, justifyContent: "center", borderRadius: 12, backgroundColor: "#F5B82E" },
-  signInText: { color: "#141108", fontSize: 14.5, fontFamily: "Inter_600SemiBold" },
+  signIn: { marginTop: 8, paddingHorizontal: 28, minHeight: 44, justifyContent: "center", borderRadius: 12, backgroundColor: "#0A84FF" },
+  signInText: { color: "#FFFFFF", fontSize: 14.5, fontFamily: "Inter_600SemiBold" },
   version: { color: "rgba(255, 255, 255, 0.34)", fontSize: 12, fontFamily: "Inter_400Regular", textAlign: "center", marginTop: 2 },
 });

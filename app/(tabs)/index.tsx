@@ -121,8 +121,8 @@ export default function HomeScreen() {
       return {
         label: "Reapply",
         icon: "alert-circle-outline" as const,
-        bg: "rgba(245, 184, 46, 0.14)",
-        border: "rgba(245, 184, 46, 0.36)",
+        bg: "rgba(10, 132, 255, 0.14)",
+        border: "rgba(10, 132, 255, 0.36)",
         color: colors.primary,
       };
     }
@@ -130,8 +130,8 @@ export default function HomeScreen() {
       return {
         label: "Organiser",
         icon: "grid-outline" as const,
-        bg: "rgba(245, 184, 46, 0.14)",
-        border: "rgba(245, 184, 46, 0.36)",
+        bg: "rgba(10, 132, 255, 0.14)",
+        border: "rgba(10, 132, 255, 0.36)",
         color: colors.primary,
       };
     }
@@ -573,7 +573,7 @@ export default function HomeScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      {/* Floating LinkedIn-style auto-hiding Glass Top Bar */}
+      {/* Floating Transparent Liquid-Glass Top Bar (matches bottom floating tab bar) */}
       <Animated.View
         onLayout={(e) => {
           const next = Math.round(e.nativeEvent.layout.height);
@@ -587,23 +587,37 @@ export default function HomeScreen() {
             paddingTop: insets.top + 8,
             backgroundColor:
               Platform.OS === "ios"
-                ? "rgba(8, 8, 10, 0.94)"
-                : "#08080A",
-            borderBottomColor: "rgba(255, 255, 255, 0.08)",
+                ? "transparent"
+                : Platform.OS === "web"
+                  ? "rgba(18, 18, 22, 0.52)"
+                  : "rgba(18, 18, 22, 0.76)",
+            borderBottomColor: "rgba(255, 255, 255, 0.14)",
             ...(Platform.OS === "web"
-              ? ({ backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)" } as any)
+              ? ({
+                  backdropFilter: "blur(24px) saturate(1.4)",
+                  WebkitBackdropFilter: "blur(24px) saturate(1.4)",
+                } as any)
               : {}),
             transform: [{ translateY: topBarTranslateY }],
           },
         ]}
       >
         {Platform.OS === "ios" ? (
-          <BlurView
-            intensity={85}
-            tint={isDark ? "dark" : "light"}
-            style={StyleSheet.absoluteFill}
-            pointerEvents="none"
-          />
+          <>
+            <BlurView
+              intensity={88}
+              tint="dark"
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
+            <View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                { backgroundColor: "rgba(18, 18, 22, 0.44)" },
+              ]}
+            />
+          </>
         ) : null}
         {!user ? (
           <View style={[styles.headerRow, { gap: 8 }]}>
@@ -611,7 +625,13 @@ export default function HomeScreen() {
               onPress={openSearch}
               accessibilityRole="button"
               accessibilityLabel="Search events"
-              style={[styles.guestSearchPill, { backgroundColor: colors.card, borderColor: colors.border }]}
+              style={[
+                styles.guestSearchPill,
+                {
+                  backgroundColor: "rgba(255, 255, 255, 0.09)",
+                  borderColor: "rgba(255, 255, 255, 0.16)",
+                },
+              ]}
             >
               <Ionicons name="search-outline" size={16} color={colors.mutedForeground} />
               <Text numberOfLines={1} style={[styles.guestSearchText, { color: colors.mutedForeground }]}>
@@ -622,7 +642,13 @@ export default function HomeScreen() {
               <Pressable
                 onPress={() => requireAccount("login")}
                 accessibilityRole="button"
-                style={[styles.guestLogin, { backgroundColor: colors.card, borderColor: colors.border }]}
+                style={[
+                  styles.guestLogin,
+                  {
+                    backgroundColor: "rgba(255, 255, 255, 0.09)",
+                    borderColor: "rgba(255, 255, 255, 0.16)",
+                  },
+                ]}
               >
                 <Text style={[styles.guestLoginText, { color: colors.foreground }]}>Log in</Text>
               </Pressable>
@@ -651,7 +677,7 @@ export default function HomeScreen() {
                     borderColor:
                       headerAvatarUri && !headerAvatarFailed
                         ? colors.border
-                        : "rgba(245, 184, 46, 0.45)",
+                        : "rgba(10, 132, 255, 0.45)",
                     backgroundColor:
                       headerAvatarUri && !headerAvatarFailed
                         ? colors.card
@@ -718,7 +744,15 @@ export default function HomeScreen() {
 
               <Pressable
                 onPress={openSearch}
-                style={[styles.iconBtn, { backgroundColor: "#1C1C22", borderColor: "rgba(255, 255, 255, 0.09)" }]}
+                style={({ pressed }) => [
+                  styles.iconBtn,
+                  {
+                    backgroundColor: "rgba(255, 255, 255, 0.09)",
+                    borderColor: "rgba(255, 255, 255, 0.16)",
+                    opacity: pressed ? 0.74 : 1,
+                    transform: [{ scale: pressed ? 0.94 : 1 }],
+                  },
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel="Search events"
               >
@@ -727,7 +761,15 @@ export default function HomeScreen() {
 
               <Pressable
                 onPress={() => router.push("/notifications" as any)}
-                style={[styles.iconBtn, { backgroundColor: "#1C1C22", borderColor: "rgba(255, 255, 255, 0.09)" }]}
+                style={({ pressed }) => [
+                  styles.iconBtn,
+                  {
+                    backgroundColor: "rgba(255, 255, 255, 0.09)",
+                    borderColor: "rgba(255, 255, 255, 0.16)",
+                    opacity: pressed ? 0.74 : 1,
+                    transform: [{ scale: pressed ? 0.94 : 1 }],
+                  },
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel="Notifications"
               >
@@ -1175,7 +1217,7 @@ const styles = StyleSheet.create({
   avatarLetterText: {
     fontSize: 15,
     fontFamily: "Inter_700Bold",
-    color: "#141108",
+    color: "#FFFFFF",
   },
   organizerPill: {
     flexDirection: "row",
@@ -1217,7 +1259,7 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
   },
   notifBadgeText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 9,
     fontFamily: "Inter_700Bold",
     lineHeight: 11,

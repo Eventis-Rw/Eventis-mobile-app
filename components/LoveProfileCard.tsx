@@ -400,7 +400,7 @@ function LoveProfileCardComponent({
               {isOnline ? (
                 <View style={[styles.presenceDot, { backgroundColor: "#22C55E" }]} />
               ) : presence.label ? (
-                <View style={[styles.presenceDot, { backgroundColor: "#FBBF24" }]} />
+                <View style={[styles.presenceDot, { backgroundColor: "#389BFF" }]} />
               ) : (
                 <Ionicons name="sparkles" size={9.5} color="#FFFFFF" />
               )}

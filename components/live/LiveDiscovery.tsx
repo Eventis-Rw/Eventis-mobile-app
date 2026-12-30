@@ -107,7 +107,7 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
         />
       ) : (
         <LinearGradient
-          colors={["#261D0C", "#151519", "#08080A"]}
+          colors={["#0A1628", "#10131C", "#000000"]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={StyleSheet.absoluteFill}
@@ -136,7 +136,7 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
 
         <View style={styles.heroRightBadges}>
           <View style={styles.heroEventPill}>
-            <BootstrapIcon name="broadcast" size={12} color="#F5B82E" />
+            <BootstrapIcon name="broadcast" size={12} color="#0A84FF" />
             <Text numberOfLines={1} style={styles.heroEventText}>
               Streaming
             </Text>
@@ -167,7 +167,7 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
               <Text numberOfLines={1} style={styles.heroHostName}>
                 {card.host.name}
               </Text>
-              <MaterialIcons name="verified" size={14} color="#F5B82E" />
+              <MaterialIcons name="verified" size={14} color="#0A84FF" />
             </View>
             <Text style={styles.heroHostTag}>
               {card.eventName ?? "Live Broadcast"}
@@ -182,21 +182,16 @@ function FeaturedLiveHero({ card }: { card: LiveStreamCardData }) {
 
         {/* Watch Button + Likes */}
         <View style={styles.heroActionRow}>
-          <View style={styles.heroWatchBtn}>
-            <LinearGradient
-              colors={["#FDE047", "#F5B82E"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.heroWatchBtnGradient}
-            >
-              <BootstrapIcon name="play-fill" size={15} color="#141108" />
+          <View style={[styles.heroWatchBtn, { backgroundColor: "#0A84FF" }]}>
+            <View style={styles.heroWatchBtnGradient}>
+              <BootstrapIcon name="play-fill" size={15} color="#FFFFFF" />
               <Text style={styles.heroWatchBtnText}>Watch Live</Text>
-            </LinearGradient>
+            </View>
           </View>
 
           {card.likes ? (
             <View style={styles.heroLikesPill}>
-              <BootstrapIcon name="heart-fill" size={13} color="#F5B82E" />
+              <BootstrapIcon name="heart-fill" size={13} color="#0A84FF" />
               <Text style={styles.heroLikesText}>{card.likes} likes</Text>
             </View>
           ) : null}
@@ -229,7 +224,7 @@ function LiveGridCard({ card }: { card: LiveStreamCardData }) {
         />
       ) : (
         <LinearGradient
-          colors={["#261D0C", "#151519", "#08080A"]}
+          colors={["#0A1628", "#10131C", "#000000"]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={StyleSheet.absoluteFill}
@@ -275,7 +270,7 @@ function LiveGridCard({ card }: { card: LiveStreamCardData }) {
           <Text numberOfLines={1} style={styles.gridHostName}>
             {card.host.name}
           </Text>
-          <MaterialIcons name="verified" size={12} color="#F5B82E" />
+          <MaterialIcons name="verified" size={12} color="#0A84FF" />
         </View>
 
         <Text numberOfLines={2} style={styles.gridTitle}>
@@ -288,7 +283,7 @@ function LiveGridCard({ card }: { card: LiveStreamCardData }) {
           </Text>
           {card.likes ? (
             <View style={styles.gridLikes}>
-              <BootstrapIcon name="heart-fill" size={11} color="#F5B82E" />
+              <BootstrapIcon name="heart-fill" size={11} color="#0A84FF" />
               <Text style={styles.gridLikesText}>{card.likes}</Text>
             </View>
           ) : null}
@@ -353,13 +348,10 @@ export function LiveDiscovery({
     <View style={styles.root}>
       {focused ? <StatusBar style="light" /> : null}
 
-      {/* Unified Eventis Obsidian ambient backdrop */}
+      {/* Unified Eventis OLED dark backdrop */}
       <LinearGradient
         pointerEvents="none"
-        colors={["#0D0B07", "#08080A", "#08080A", "#0B0A08"]}
-        locations={[0, 0.24, 0.78, 1]}
-        start={{ x: 0.2, y: 0 }}
-        end={{ x: 0.8, y: 1 }}
+        colors={["#000000", "#000000"]}
         style={StyleSheet.absoluteFill}
       />
 
@@ -376,8 +368,8 @@ export function LiveDiscovery({
                   hapticRefreshDone();
                 } catch {}
               }}
-              tintColor="#F5B82E"
-              colors={["#F5B82E"]}
+              tintColor="#0A84FF"
+              colors={["#0A84FF"]}
               progressBackgroundColor="#151519"
             />
           ) : undefined
@@ -424,7 +416,7 @@ export function LiveDiscovery({
                   {coinBalance.toLocaleString("en-US")}
                 </Text>
                 <View style={styles.walletAddCircle}>
-                  <Text style={{ color: "#141108", fontSize: 13, fontWeight: "800", lineHeight: 15 }}>+</Text>
+                  <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "800", lineHeight: 15 }}>+</Text>
                 </View>
               </Pressable>
             ) : null}
@@ -453,7 +445,7 @@ export function LiveDiscovery({
         {/* Loading state indicator */}
         {liveLoading && !featuredCard ? (
           <View style={styles.loadingBox}>
-            <ActivityIndicator color="#F5B82E" size="large" />
+            <ActivityIndicator color="#0A84FF" size="large" />
             <Text style={styles.loadingText}>
               Connecting to live broadcasts…
             </Text>
@@ -483,15 +475,10 @@ export function LiveDiscovery({
                 },
               ]}
             >
-              <LinearGradient
-                colors={["#FDE047", "#F5B82E"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={styles.floatingGoLiveGradient}
-              >
-                <BootstrapIcon name="broadcast" size={19} color="#141108" />
+              <View style={[styles.floatingGoLiveGradient, { backgroundColor: "#0A84FF" }]}>
+                <BootstrapIcon name="broadcast" size={19} color="#FFFFFF" />
                 <Text style={styles.floatingGoLiveText}>Go Live</Text>
-              </LinearGradient>
+              </View>
             </Pressable>
           </View>
         ) : null}
@@ -548,15 +535,10 @@ export function LiveDiscovery({
               },
             ]}
           >
-            <LinearGradient
-              colors={["#FDE047", "#F5B82E"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.floatingGoLiveGradient}
-            >
-              <BootstrapIcon name="broadcast" size={19} color="#141108" />
+            <View style={[styles.floatingGoLiveGradient, { backgroundColor: "#0A84FF" }]}>
+              <BootstrapIcon name="broadcast" size={19} color="#FFFFFF" />
               <Text style={styles.floatingGoLiveText}>Go Live</Text>
-            </LinearGradient>
+            </View>
           </Pressable>
         </View>
       ) : null}
@@ -630,8 +612,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
     borderWidth: 1,
     paddingLeft: 10,
     paddingRight: 6,
@@ -639,7 +621,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
   },
   walletBalanceText: {
-    color: "#FDE047",
+    color: "#5EAFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
@@ -647,7 +629,7 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: 10,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -695,7 +677,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     padding: 16,
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.22)",
+    borderColor: "rgba(10, 132, 255, 0.22)",
     shadowColor: "#000000",
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.36,
@@ -743,15 +725,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.36)",
+    borderColor: "rgba(10, 132, 255, 0.36)",
   },
   heroEventText: {
-    color: "#FDE047",
+    color: "#5EAFFF",
     fontSize: 11,
     fontFamily: "Inter_700Bold",
   },
@@ -766,7 +748,7 @@ const styles = StyleSheet.create({
   heroHostAvatarBorder: {
     padding: 2,
     borderRadius: 22,
-    backgroundColor: "rgba(245, 184, 46, 0.32)",
+    backgroundColor: "rgba(10, 132, 255, 0.32)",
   },
   heroHostAvatar: {
     width: 36,
@@ -816,7 +798,7 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   heroWatchBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
@@ -969,10 +951,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   retryBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 11.5,
     fontFamily: "Inter_700Bold",
   },
@@ -988,7 +970,7 @@ const styles = StyleSheet.create({
   floatingGoLive: {
     borderRadius: 999,
     overflow: "hidden",
-    shadowColor: "#F5B82E",
+    shadowColor: "#0A84FF",
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.34,
     shadowRadius: 18,
@@ -1003,23 +985,23 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   floatingGoLiveText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 15.5,
     fontFamily: "Inter_700Bold",
     letterSpacing: -0.1,
   },
   avatarInitials: {
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   avatarInitialsText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_700Bold",
   },
   gridAvatarInitialsText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 10,
     fontFamily: "Inter_700Bold",
   },

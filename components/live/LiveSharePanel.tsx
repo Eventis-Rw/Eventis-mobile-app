@@ -217,7 +217,7 @@ export function LiveSharePanel({
           style={styles.searchInput}
         />
         {searching ? (
-          <ActivityIndicator size="small" color="#F5B82E" />
+          <ActivityIndicator size="small" color="#0A84FF" />
         ) : query ? (
           <Pressable hitSlop={8} onPress={() => setQuery("")}>
             <Ionicons
@@ -239,13 +239,14 @@ export function LiveSharePanel({
         style={styles.list}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
       >
         {/* Eventis Groups (1-tap invite entire group) */}
         {filteredGroups.length > 0 && chat ? (
           <View style={styles.section}>
             <View style={styles.sectionHead}>
-              <Ionicons name="people-circle" size={14} color="#F5B82E" />
+              <Ionicons name="people-circle" size={14} color="#0A84FF" />
               <Text style={styles.sectionLabel}>EVENTIS GROUPS</Text>
             </View>
             {filteredGroups.map((group) => {
@@ -380,7 +381,7 @@ export function LiveSharePanel({
         {filteredChats.length > 0 && chat ? (
           <View style={styles.section}>
             <View style={styles.sectionHead}>
-              <Ionicons name="chatbubble-ellipses" size={12} color="#F5B82E" />
+              <Ionicons name="chatbubble-ellipses" size={12} color="#0A84FF" />
               <Text style={styles.sectionLabel}>EVENTIS CHATS</Text>
             </View>
             {filteredChats.map((conv) => {
@@ -452,7 +453,7 @@ export function LiveSharePanel({
         {extraEventisUsers.length > 0 && chat ? (
           <View style={styles.section}>
             <View style={styles.sectionHead}>
-              <Ionicons name="people" size={12} color="#F5B82E" />
+              <Ionicons name="people" size={12} color="#0A84FF" />
               <Text style={styles.sectionLabel}>PEOPLE ON EVENTIS</Text>
             </View>
             {extraEventisUsers.map((contact) => {
@@ -585,7 +586,7 @@ const styles = StyleSheet.create({
     paddingLeft: 2,
   },
   sectionLabel: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 11,
     fontFamily: "Inter_700Bold",
     letterSpacing: 1.1,
@@ -657,7 +658,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   sendBtnEventis: {
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   sendBtnLove: {
     backgroundColor: "#DB2777",
@@ -666,7 +667,7 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255, 255, 255, 0.12)",
   },
   sendTextEventis: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 12.5,
     fontFamily: "Inter_700Bold",
   },

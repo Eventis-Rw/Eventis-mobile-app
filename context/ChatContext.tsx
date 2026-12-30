@@ -55,7 +55,7 @@ import {
   type PhoneLookupResult,
   type SendMessageOptions,
 } from "@/services/chatService";
-import { API_BASE, getToken } from "@/utils/apiClient";
+import { API_BASE, getToken, refreshSession } from "@/utils/apiClient";
 
 const LAST_SEEN_STORAGE_KEY = "@eventis_chat_last_seen_v1";
 
@@ -106,6 +106,7 @@ const REALTIME_SYNC_EVENTS = [
   "chat:message:deleted",
   "chat:receipts:read",
   "chat:receipts:delivered",
+  "chat:conversation:updated",
 ] as const;
 
 interface IncomingRealtimeMessage {
@@ -378,8 +379,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const service = useMemo<ChatService>(() => {
     if (user && !user.isDemo) {
       return serializeChatService(createApiChatService(() => user.id), [
+        "load",
         "getMessages",
         "loadAttachment",
+        "sendMessage",
+        "markConversationRead",
+        "reactToMessage",
+        "editMessage",
+        "deleteMessage",
+        "startConversation",
         "searchUsers",
         "lookupPhone",
         "searchGroups",
@@ -755,9 +763,44 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       const ids = new Set(fetched.map(message => message.id));
       setError(null);
       setMessagesByConversation(current => {
-        const local = (current[conversationId] ?? []).filter(item =>
-          !ids.has(item.id) && !hidden.has(item.id) && (item.status === "pending" || sentDuringRequest.has(item.id)));
-        return { ...current, [conversationId]: [...messages, ...local] };
+        const existing = current[conversationId] ?? [];
+        const existingById = new Map(existing.map((m) => [m.id, m]));
+        // Preserve already-hydrated local media URIs so background syncs never flash
+        // a freshly sent or viewed photo/video back to "Loading...".
+        const mergedMessages = messages.map((msg) => {
+          const prev = existingById.get(msg.id);
+          if (!prev) return msg;
+          if (!msg.attachmentDeferred) return msg;
+          const hasHydratedPrev = Boolean(
+            prev.imageUri || prev.videoUri || prev.audioUri || prev.fileUri,
+          );
+          if (!hasHydratedPrev) return msg;
+          return {
+            ...msg,
+            attachmentDeferred: false,
+            ...(prev.imageUri && !msg.imageUri ? { imageUri: prev.imageUri } : {}),
+            ...(prev.videoUri && !msg.videoUri ? { videoUri: prev.videoUri } : {}),
+            ...(prev.audioUri && !msg.audioUri ? { audioUri: prev.audioUri } : {}),
+            ...(prev.fileUri && !msg.fileUri ? { fileUri: prev.fileUri } : {}),
+          };
+        });
+        const local = existing.filter((item) => {
+          if (ids.has(item.id) || hidden.has(item.id)) return false;
+          if (item.status !== "pending" && !sentDuringRequest.has(item.id)) return false;
+          // Drop optimistic pending duplicate if the server message already arrived over socket.
+          if (item.status === "pending" && item.direction === "outgoing") {
+            const pendingMs = Date.parse(item.sentAt);
+            const matchedOnServer = mergedMessages.some(
+              (srv) =>
+                srv.direction === "outgoing" &&
+                srv.text.trim() === item.text.trim() &&
+                Math.abs(Date.parse(srv.sentAt) - pendingMs) < 20_000,
+            );
+            if (matchedOnServer) return false;
+          }
+          return true;
+        });
+        return { ...current, [conversationId]: [...mergedMessages, ...local] };
       });
     } catch {
       if (!isCurrent()) return;
@@ -1567,8 +1610,20 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   );
   const setMuted = useCallback(
     async (conversationId: string, muted: boolean) => {
-      await serviceRef.current.setMuted(conversationId, muted);
-      await refresh();
+      setConversations((current) =>
+        current.map((c) => (c.id === conversationId ? { ...c, muted } : c)),
+      );
+      try {
+        await serviceRef.current.setMuted(conversationId, muted);
+        await refresh();
+      } catch (err) {
+        setConversations((current) =>
+          current.map((c) =>
+            c.id === conversationId ? { ...c, muted: !muted } : c,
+          ),
+        );
+        throw err;
+      }
     },
     [refresh],
   );
@@ -1980,7 +2035,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       }
       void sync();
       if (!fromSelf) {
-        if (active === conversationId) {
+        if (active === conversationId && AppState.currentState === "active") {
           void markConversationRead(conversationId).catch(() => undefined);
         } else {
           if (payload.id) socket?.emit("chat:receipt:delivered", { conversationId, messageId: payload.id });
@@ -2028,7 +2083,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           }
 
           // Away quick-reply auto-responder (runs when Away mode is enabled in Chat Settings)
-          if (!parseGroupCallInvite(payload.content)) {
+          if (!parseGroupCallInvite(payload.content) && !parseGroupCallEnded(payload.content)) {
             const away = getCachedAwayReplySettings();
             const awayText = composeAwayReplyText(away);
             if (away.enabled && awayText) {
@@ -2169,13 +2224,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         void sync();
       });
       client.on("connect_error", () => {
-        if (cancelled || authRetries >= 2) return;
+        if (cancelled || authRetries >= 3) return;
         authRetries += 1;
-        void getToken().then((next) => {
-          if (cancelled || !next) return;
-          client.auth = { token: next };
-          client.connect();
-        });
+        void refreshSession()
+          .catch(() => getToken())
+          .then((next) => {
+            if (cancelled || !next) return;
+            client.auth = { token: next };
+            client.connect();
+          });
       });
       client.on("chat:avatar:updated", () => {
         if (!cancelled) void refresh();
@@ -2195,7 +2252,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               uid,
               payload.lastSeenAt,
               prev?.lastSeenAt,
-              nextOnline || wentOffline || payload.isOnline === false ? nowIso : null,
+              nextOnline || wentOffline ? nowIso : null,
             );
             return {
               ...current,
@@ -2212,7 +2269,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
                 uid,
                 payload.lastSeenAt,
                 c.lastSeenAt,
-                nextOnline || wentOffline || payload.isOnline === false ? nowIso : null,
+                nextOnline || wentOffline ? nowIso : null,
               );
               return {
                 ...c,
@@ -2348,13 +2405,31 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         applyActivityEvent(raw, null),
       );
       client.on("chat:message:new", onNewMessage);
-      for (const event of REALTIME_SYNC_EVENTS) client.on(event, sync);
+      const onServiceSync = (payload?: { service?: string }) => {
+        if (payload?.service && payload.service !== "EVENTIS") return;
+        void sync();
+      };
+      for (const event of REALTIME_SYNC_EVENTS) client.on(event, onServiceSync);
+    });
+    const appStateSub = AppState.addEventListener("change", (nextState) => {
+      if (cancelled || nextState !== "active") return;
+      void sync();
+      if (socket && !socket.connected) {
+        void refreshSession()
+          .catch(() => getToken())
+          .then((next) => {
+            if (cancelled || !socket || socket.connected) return;
+            if (next) socket.auth = { token: next };
+            socket.connect();
+          });
+      }
     });
     const poll = setInterval(() => {
       if (AppState.currentState === "active") sync();
     }, 20_000);
     return () => {
       cancelled = true;
+      appStateSub.remove();
       if (socketRef.current === socket) socketRef.current = null;
       socket?.disconnect();
       clearInterval(poll);

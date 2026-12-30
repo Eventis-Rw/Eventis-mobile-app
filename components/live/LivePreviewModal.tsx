@@ -295,7 +295,11 @@ export function LivePreviewPicker({
   ];
 
   return (
-    <LiveSheet title="Preview All Live Screens (Mock)" onClose={onClose}>
+    <LiveSheet
+      title="Preview All Live Screens (Mock)"
+      presentation="modal"
+      onClose={onClose}
+    >
       <Text style={s.body}>
         Interactive Expo Go mockups covering Go Live setup, Host &amp; Viewer
         rooms, incoming requests, guest stage preview, and ending Live.
@@ -311,7 +315,7 @@ export function LivePreviewPicker({
             ]}
           >
             <View style={styles.optionIcon}>
-              <BootstrapIcon name={opt.icon} size={18} color="#F5B82E" />
+              <BootstrapIcon name={opt.icon} size={18} color="#0A84FF" />
             </View>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={styles.optionTitle}>{opt.label}</Text>
@@ -401,7 +405,7 @@ function MockGoLiveStudio({
                 {person.name}
               </Text>
               <View style={styles.voiceRolePill}>
-                <BootstrapIcon name="soundwave" size={13} color="#F5B82E" />
+                <BootstrapIcon name="soundwave" size={13} color="#0A84FF" />
                 <Text style={styles.voiceRoleText}>Audio Live</Text>
               </View>
               <Text style={styles.voiceHint} numberOfLines={2}>
@@ -513,7 +517,7 @@ function MockGoLiveStudio({
                 <BootstrapIcon
                   name={mode === "voice" ? "soundwave" : "broadcast"}
                   size={15}
-                  color="#F5B82E"
+                  color="#0A84FF"
                 />
                 <TextInput
                   value={title}
@@ -537,7 +541,7 @@ function MockGoLiveStudio({
                   <BootstrapIcon
                     name="calendar-event"
                     size={15}
-                    color={withEvent ? "#F5B82E" : "#FFFFFF"}
+                    color={withEvent ? "#0A84FF" : "#FFFFFF"}
                   />
                   <Text style={styles.pillToolText} numberOfLines={1}>
                     {withEvent ? MOCK_EVENT.title : "Link Event"}
@@ -551,7 +555,7 @@ function MockGoLiveStudio({
                     <BootstrapIcon
                       name={chatEnabled ? "chat-dots-fill" : "chat-dots"}
                       size={15}
-                      color={chatEnabled ? "#F5B82E" : "#A5A2B8"}
+                      color={chatEnabled ? "#0A84FF" : "#A5A2B8"}
                     />
                     <Text style={styles.pillToolText}>
                       {chatEnabled ? "Chat On" : "Chat Off"}
@@ -569,12 +573,12 @@ function MockGoLiveStudio({
                 ]}
               >
                 <LinearGradient
-                  colors={["#FDE047", "#F5B82E"]}
+                  colors={["#5EAFFF", "#0A84FF"]}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
                   style={styles.goLiveGradient}
                 >
-                  <BootstrapIcon name="broadcast" size={22} color="#141108" />
+                  <BootstrapIcon name="broadcast" size={22} color="#FFFFFF" />
                   <Text style={styles.goLiveText}>Start Live</Text>
                 </LinearGradient>
               </Pressable>
@@ -592,7 +596,7 @@ function MockGoLiveStudio({
               style={StyleSheet.absoluteFill}
             />
             <View style={{ alignItems: "center", gap: 12 }}>
-              <BootstrapIcon name="broadcast" size={30} color="#F5B82E" />
+              <BootstrapIcon name="broadcast" size={30} color="#0A84FF" />
               <Text style={styles.countdownNumber}>{countdown || ""}</Text>
               <Text style={styles.countdownSub}>
                 Going Live · Tap anywhere to cancel
@@ -953,7 +957,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1039,8 +1043,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.14)",
   },
   mockChipActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.2)",
-    borderColor: "#F5B82E",
+    backgroundColor: "rgba(10, 132, 255, 0.2)",
+    borderColor: "#0A84FF",
   },
   mockChipText: {
     color: "#A5A2B8",
@@ -1048,7 +1052,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   mockChipTextActive: {
-    color: "#F5B82E",
+    color: "#0A84FF",
   },
   voiceCanvas: {
     flex: 1,
@@ -1061,14 +1065,14 @@ const styles = StyleSheet.create({
   voiceHaloOuter: {
     padding: 14,
     borderRadius: 120,
-    backgroundColor: "rgba(245, 184, 46, 0.08)",
+    backgroundColor: "rgba(10, 132, 255, 0.08)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.24)",
+    borderColor: "rgba(10, 132, 255, 0.24)",
   },
   voiceHaloInner: {
     padding: 7,
     borderRadius: 100,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
   },
   voiceName: {
     color: "#FFFFFF",
@@ -1082,12 +1086,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.34)",
+    borderColor: "rgba(10, 132, 255, 0.34)",
   },
   voiceRoleText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1142,8 +1146,8 @@ const styles = StyleSheet.create({
     maxWidth: "60%",
   },
   pillToolActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderColor: "rgba(245, 184, 46, 0.36)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
+    borderColor: "rgba(10, 132, 255, 0.36)",
   },
   pillToolText: {
     color: "#FFFFFF",
@@ -1174,10 +1178,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 9,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   accessBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
@@ -1193,7 +1197,7 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
   },
   goLiveText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 16.5,
     fontFamily: "Inter_700Bold",
   },

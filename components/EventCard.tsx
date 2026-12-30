@@ -750,7 +750,7 @@ export function EventCard({ event, variant = "standard", inset = 20, source = "h
                 },
               ]}
             >
-              <EventisSaveIcon size={20} color="#F59E0B" />
+              <EventisSaveIcon size={20} color="#0A84FF" />
               <Text style={[styles.insightsMetricValue, { color: colors.foreground }]}>
                 {formatCount(savesCount)}
               </Text>
@@ -2026,7 +2026,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   floatingSaveCircleActive: {
-    borderColor: "rgba(245, 184, 46, 0.65)",
+    borderColor: "rgba(10, 132, 255, 0.65)",
   },
   floatingSaveVeil: {
     position: "absolute",
@@ -2054,15 +2054,15 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
   },
   posterSponsoredBadge: {
-    backgroundColor: "rgba(245, 184, 46, 0.18)",
+    backgroundColor: "rgba(10, 132, 255, 0.18)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.40)",
+    borderColor: "rgba(10, 132, 255, 0.40)",
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 999,
   },
   posterSponsoredText: {
-    color: "#FDE047",
+    color: "#5EAFFF",
     fontSize: 10,
     fontFamily: "Inter_700Bold",
   },
@@ -2092,7 +2092,7 @@ const styles = StyleSheet.create({
     height: 30,
     borderRadius: 15,
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.45)",
+    borderColor: "rgba(10, 132, 255, 0.45)",
     overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
@@ -2105,7 +2105,7 @@ const styles = StyleSheet.create({
   posterHostAvatarLetter: {
     fontSize: 13,
     fontFamily: "Inter_700Bold",
-    color: "#141108",
+    color: "#FFFFFF",
   },
   posterHostName: {
     flex: 1,
@@ -2179,7 +2179,7 @@ const styles = StyleSheet.create({
     height: 38,
     borderRadius: 19,
     borderWidth: 1.5,
-    borderColor: "rgba(245, 184, 46, 0.36)",
+    borderColor: "rgba(10, 132, 255, 0.36)",
     overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
@@ -2192,7 +2192,7 @@ const styles = StyleSheet.create({
   instaOrganizerAvatarLetter: {
     fontSize: 15,
     fontFamily: "Inter_700Bold",
-    color: "#141108",
+    color: "#FFFFFF",
   },
   instaOrganizerTextCol: {
     flex: 1,
@@ -2384,9 +2384,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
     alignSelf: "flex-start",
   },
   priceText: {
@@ -2650,7 +2650,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   shareChatAvatarLetter: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 16,
     fontFamily: "Inter_700Bold",
   },

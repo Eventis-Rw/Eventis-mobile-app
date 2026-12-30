@@ -286,6 +286,15 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
         if (!processed.has(key)) {
           try {
             apply(personOf(sender), action);
+            if (
+              session.hosting &&
+              session.listing &&
+              (action.type === "leaveSeat" || action.type === "declineInvite")
+            ) {
+              void liveDirectoryApi
+                .stage(session.listing.id, sender.identity, "remove")
+                .catch(() => {});
+            }
           } catch (e) {
             actionError = messageOf(e);
           }
@@ -507,12 +516,91 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
         if (
           session.profile?.avatar?.startsWith("http") &&
           session.profile.avatar.length <= 300
-        )
-          await rtc.localParticipant.setMetadata(
-            JSON.stringify({ avatar: session.profile.avatar }),
-          );
+        ) {
+          try {
+            await rtc.localParticipant.setMetadata(
+              JSON.stringify({ avatar: session.profile.avatar }),
+            );
+          } catch {
+            // Avatar metadata sync is best-effort and must never abort connecting to Live.
+          }
+        }
         setRoom(rtc);
         update(modelRef.current);
+        // Bind channel.current immediately after rtc.connect so every Live button
+        // (End, Leave, Comment, Request, Accept, Like, Mute, Topic) works on frame 1
+        // without waiting for Android Camera2 startup or DataChannel "hello" round-trips.
+        channel.current = {
+          disconnect,
+          act: async (action: LiveAction) => {
+            // Ending a broadcast (host) or leaving a room (viewer) must ALWAYS
+            // succeed immediately even if LiveKit is reconnecting or the data
+            // channel fails — never trap the user inside a Live room.
+            if (action.type === "end" && isHost) {
+              const ended = {
+                ...modelRef.current,
+                endedAt: Date.now(),
+                requests: [],
+                invitations: [],
+                audience: [],
+              };
+              update(ended);
+              if (rtc && rtc.state === ConnectionState.Connected) {
+                await broadcast().catch(() => {});
+              }
+              if (session.listing && session.controlToken) {
+                await liveDirectoryApi
+                  .end(session.listing.id, session.controlToken)
+                  .catch(() => {});
+              }
+              await disconnect().catch(() => {});
+              return roomState(modelRef.current);
+            }
+            if (action.type === "leave" && !isHost) {
+              if (rtc && rtc.state === ConnectionState.Connected) {
+                const leaveId = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+                void send(
+                  { type: "action", id: leaveId, action: { type: "leave", roomId: session.code } },
+                  coordinator(),
+                ).catch(() => {});
+              }
+              await disconnect().catch(() => {});
+              return roomState(modelRef.current);
+            }
+            if (!rtc || rtc.state !== ConnectionState.Connected)
+              throw new Error("Wait for the room to reconnect.");
+            if (coordinates()) {
+              if (!isHost && !parseGuestAction(action, session.code, !!session.sample)) throw new Error("Only the host can do that.");
+              if (session.hosting && session.listing && (action.type === "accept" || action.type === "invite" || action.type === "remove" || action.type === "block")) {
+                await liveDirectoryApi.stage(session.listing.id, action.person.id, action.type);
+              }
+              if (session.hosting && session.listing && action.type === "updateTopic") {
+                await liveDirectoryApi.topic(session.listing.id, action.title);
+              }
+              const state = apply(personOf(rtc.localParticipant), action);
+              await broadcast();
+              return state;
+            }
+            const allowed = parseGuestAction(action, session.code, !!session.sample);
+            if (!allowed) throw new Error("Only the host can do that.");
+            const id = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+            return new Promise<LiveState>((resolve, reject) => {
+              const timeout = setTimeout(() => {
+                acknowledgements.delete(id);
+                reject(new Error("The host didn't respond. Please try again."));
+              }, 8000);
+              acknowledgements.set(id, { resolve, reject, timer: timeout });
+              void send(
+                { type: "action", id, action: allowed },
+                coordinator(),
+              ).catch((e) => {
+                clearTimeout(timeout);
+                acknowledgements.delete(id);
+                reject(e);
+              });
+            });
+          },
+        };
         // For real broadcasts, the viewer already received the authoritative
         // listing from POST /live/rooms/:id/watch — enter the room immediately
         // instead of blocking on a fragile first-connect DataChannel round-trip.
@@ -597,77 +685,6 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
         } else if (!coordinates())
           await send({ type: "hello" }, coordinator()).catch(fail);
         if (disposed) return;
-        channel.current = {
-          disconnect,
-          act: async (action: LiveAction) => {
-            // Ending a broadcast (host) or leaving a room (viewer) must ALWAYS
-            // succeed immediately even if LiveKit is reconnecting or the data
-            // channel fails — never trap the user inside a Live room.
-            if (action.type === "end" && isHost) {
-              const ended = {
-                ...modelRef.current,
-                endedAt: Date.now(),
-                requests: [],
-                invitations: [],
-                audience: [],
-              };
-              update(ended);
-              if (rtc && rtc.state === ConnectionState.Connected) {
-                await broadcast().catch(() => {});
-              }
-              if (session.listing && session.controlToken) {
-                await liveDirectoryApi
-                  .end(session.listing.id, session.controlToken)
-                  .catch(() => {});
-              }
-              await disconnect().catch(() => {});
-              return roomState(modelRef.current);
-            }
-            if (action.type === "leave" && !isHost) {
-              if (rtc && rtc.state === ConnectionState.Connected) {
-                const leaveId = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
-                void send(
-                  { type: "action", id: leaveId, action: { type: "leave", roomId: session.code } },
-                  coordinator(),
-                ).catch(() => {});
-              }
-              await disconnect().catch(() => {});
-              return roomState(modelRef.current);
-            }
-            if (!rtc || rtc.state !== ConnectionState.Connected)
-              throw new Error("Wait for the room to reconnect.");
-            if (coordinates()) {
-              if (!isHost && !parseGuestAction(action, session.code, !!session.sample)) throw new Error("Only the host can do that.");
-              if (session.hosting && session.listing && (action.type === "accept" || action.type === "invite" || action.type === "remove" || action.type === "block")) {
-                await liveDirectoryApi.stage(session.listing.id, action.person.id, action.type);
-              }
-              if (session.hosting && session.listing && action.type === "updateTopic") {
-                await liveDirectoryApi.topic(session.listing.id, action.title);
-              }
-              const state = apply(personOf(rtc.localParticipant), action);
-              await broadcast();
-              return state;
-            }
-            const allowed = parseGuestAction(action, session.code, !!session.sample);
-            if (!allowed) throw new Error("Only the host can do that.");
-            const id = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
-            return new Promise<LiveState>((resolve, reject) => {
-              const timeout = setTimeout(() => {
-                acknowledgements.delete(id);
-                reject(new Error("The host didn't respond. Please try again."));
-              }, 8000);
-              acknowledgements.set(id, { resolve, reject, timer: timeout });
-              void send(
-                { type: "action", id, action: allowed },
-                coordinator(),
-              ).catch((e) => {
-                clearTimeout(timeout);
-                acknowledgements.delete(id);
-                reject(e);
-              });
-            });
-          },
-        };
       } catch (e) {
         fail(e);
         await disconnect().catch(() => {});
@@ -793,9 +810,29 @@ export function useLiveBroadcast(session: BroadcastSession, name: string) {
       if (kind === "flip") {
         const track = room.localParticipant.getTrackPublication(Track.Source.Camera)?.track;
         if (!track) throw new Error("Turn on your camera first.");
-        const nextFacing = facing.current === "user" ? "environment" : "user";
+        const prevFacing = facing.current;
+        const nextFacing = prevFacing === "user" ? "environment" : "user";
         facing.current = nextFacing;
-        await (track as import("livekit-client").LocalVideoTrack).restartTrack({ facingMode: nextFacing });
+        try {
+          await (track as import("livekit-client").LocalVideoTrack).restartTrack({ facingMode: nextFacing });
+        } catch {
+          // On several Android Camera2 devices, in-place restartTrack fails while
+          // the previous camera session is still active. Release then re-enable cleanly.
+          try {
+            await releaseLocalCapture(room, [Track.Source.Camera]);
+            if (Platform.OS === "android") {
+              await new Promise((resolve) => setTimeout(resolve, 220));
+            }
+            if (!allowed(room, epoch)) {
+              facing.current = prevFacing;
+              return;
+            }
+            await room.localParticipant.setCameraEnabled(true, { facingMode: nextFacing });
+          } catch (fallbackErr) {
+            facing.current = prevFacing;
+            throw fallbackErr;
+          }
+        }
         if (alive.current) setLocalFacing(nextFacing);
       }
       if (!allowed(room, epoch)) {

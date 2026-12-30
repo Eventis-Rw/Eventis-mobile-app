@@ -194,7 +194,19 @@ export function LiveRoomView({
   const [selectedViewer, setSelectedViewer] = useState<LivePerson | null>(null);
   const [selectedComment, setSelectedComment] = useState<LiveMessage | null>(null);
   useEffect(() => {
-    if (closeSignal) setPanel("leave");
+    if (!closeSignal) return;
+    if (typing) {
+      Keyboard.dismiss();
+      setTyping(false);
+    } else if (panel) {
+      setPanel(null);
+      setSelectedGuest(null);
+      setSelectedViewer(null);
+      setSelectedComment(null);
+      setError("");
+    } else {
+      setPanel("leave");
+    }
   }, [closeSignal]);
   useEffect(() => {
     if (
@@ -409,7 +421,7 @@ export function LiveRoomView({
       {isAudioRoom ? (
         <LinearGradient
           pointerEvents="none"
-          colors={["#1B150B", "#0C0C10", "#08080A"]}
+          colors={["#0A1628", "#070B14", "#000000"]}
           locations={[0, 0.38, 1]}
           style={StyleSheet.absoluteFill}
         />
@@ -469,7 +481,7 @@ export function LiveRoomView({
                 <Text numberOfLines={1} style={ui.hostName}>
                   {room.host.name}
                 </Text>
-                <MaterialIcons name="verified" size={13} color="#F5B82E" />
+                <MaterialIcons name="verified" size={13} color="#0A84FF" />
               </View>
               <View style={ui.hostMeta}>
                 <View style={ui.liveDot} />
@@ -504,7 +516,7 @@ export function LiveRoomView({
               <Ionicons
                 name={speakerOn ? "volume-high" : "volume-low-outline"}
                 size={16}
-                color={speakerOn ? "#F5B82E" : "rgba(255,255,255,0.72)"}
+                color={speakerOn ? "#0A84FF" : "rgba(255,255,255,0.72)"}
               />
             </Pressable>
             <Pressable
@@ -544,7 +556,7 @@ export function LiveRoomView({
             <Ionicons
               name={speakerOn ? "volume-high" : "ear-outline"}
               size={12}
-              color="#F5B82E"
+              color="#0A84FF"
             />
             <Text style={ui.speakerHintText}>{speakerHint}</Text>
           </View>
@@ -577,7 +589,7 @@ export function LiveRoomView({
                   { opacity: pressed ? 0.78 : 1 },
                 ]}
               >
-                <Ionicons name="calendar-outline" size={12} color="#F5B82E" />
+                <Ionicons name="calendar-outline" size={12} color="#0A84FF" />
                 <Text numberOfLines={1} style={ui.eventText}>
                   {featuredEvent?.title || "Pinned event"}
                 </Text>
@@ -620,11 +632,7 @@ export function LiveRoomView({
           ))}
         </View>
       ) : null}
-      <View
-        pointerEvents="box-none"
-        style={StyleSheet.absoluteFill}
-      >
-        {!typing ? (
+      {!typing ? (
         <View pointerEvents="box-none" onLayout={event => setBottomHeight(event.nativeEvent.layout.height)} style={[ui.bottomAnchor, sharedStage && !immersiveStage && ui.sharedBottom]}>
           {sharedStage && !immersiveStage && broadcast?.playbackControl ? (
             <View style={ui.mediaToolbar}>{broadcast.playbackControl}</View>
@@ -695,7 +703,7 @@ export function LiveRoomView({
                       { opacity: busy ? 0.45 : pressed ? 0.82 : 1 },
                     ]}
                   >
-                    <Ionicons name="checkmark" size={16} color="#141108" />
+                    <Ionicons name="checkmark" size={16} color="#FFFFFF" />
                     <Text style={ui.joinBtnPillText}>Accept</Text>
                   </Pressable>
                 </View>
@@ -745,7 +753,7 @@ export function LiveRoomView({
                     <Ionicons
                       name={room.mode === "voice" ? "mic" : "videocam"}
                       size={15}
-                      color="#141108"
+                      color="#FFFFFF"
                     />
                     <Text style={ui.joinBtnPillText}>Join</Text>
                   </Pressable>
@@ -803,7 +811,7 @@ export function LiveRoomView({
                       <Ionicons
                         name={speakerOn ? "volume-high" : "volume-low-outline"}
                         size={19}
-                        color={speakerOn ? "#F5B82E" : "#FFFFFF"}
+                        color={speakerOn ? "#0A84FF" : "#FFFFFF"}
                       />
                     </View>
                     <Text style={ui.callControlLabel}>
@@ -841,7 +849,7 @@ export function LiveRoomView({
                         size={22}
                         color={
                           (broadcast?.micOn ?? broadcast?.voice?.[person.id]?.microphone ?? true)
-                            ? "#141108"
+                            ? "#FFFFFF"
                             : "#FFFFFF"
                         }
                       />
@@ -891,7 +899,7 @@ export function LiveRoomView({
                           reactionTrayOpen && ui.callCircleBtnActive,
                         ]}
                       >
-                        <Ionicons name="heart" size={19} color="#F5B82E" />
+                        <Ionicons name="heart" size={19} color="#0A84FF" />
                       </View>
                       <Text style={ui.callControlLabel}>React</Text>
                     </Pressable>
@@ -948,7 +956,7 @@ export function LiveRoomView({
               >
                 {invited ? (
                   <View style={ui.audioInvitedHint}>
-                    <Ionicons name="mic-outline" size={15} color="#F5B82E" />
+                    <Ionicons name="mic-outline" size={15} color="#0A84FF" />
                     <Text numberOfLines={1} style={ui.audioInvitedHintText}>
                       Invited to speak
                     </Text>
@@ -973,7 +981,7 @@ export function LiveRoomView({
                     <Ionicons
                       name={requested ? "close-circle" : "mic-outline"}
                       size={18}
-                      color={requested ? "#141108" : "#F5B82E"}
+                      color={requested ? "#FFFFFF" : "#0A84FF"}
                     />
                     <Text
                       style={[
@@ -1018,7 +1026,7 @@ export function LiveRoomView({
                     { opacity: pressed ? 0.72 : 1 },
                   ]}
                 >
-                  <Ionicons name="heart" size={20} color="#F5B82E" />
+                  <Ionicons name="heart" size={20} color="#0A84FF" />
                 </Pressable>
               </View>
             )
@@ -1037,7 +1045,7 @@ export function LiveRoomView({
                     { opacity: pressed ? 0.78 : 1 },
                   ]}
                 >
-                  <Ionicons name="person-add-outline" size={15} color="#F5B82E" />
+                  <Ionicons name="person-add-outline" size={15} color="#0A84FF" />
                   <Text style={ui.hostInviteQuickText}>Invite</Text>
                 </Pressable>
               ) : guest ? (
@@ -1178,7 +1186,7 @@ export function LiveRoomView({
                     { opacity: pressed ? 0.72 : 1 },
                   ]}
                 >
-                  <Ionicons name="heart" size={20} color="#F5B82E" />
+                  <Ionicons name="heart" size={20} color="#0A84FF" />
                 </Pressable>
               </>
             )}
@@ -1252,7 +1260,7 @@ export function LiveRoomView({
                     <Ionicons
                       name={pinOnSend ? "pin" : "pin-outline"}
                       size={13}
-                      color={pinOnSend ? "#141108" : "#F5B82E"}
+                      color={pinOnSend ? "#FFFFFF" : "#0A84FF"}
                     />
                     <Text
                       style={[
@@ -1304,7 +1312,7 @@ export function LiveRoomView({
                   <Ionicons
                     name="send"
                     size={16}
-                    color={message.trim() ? "#141108" : "rgba(255,255,255,0.45)"}
+                    color={message.trim() ? "#FFFFFF" : "rgba(255,255,255,0.45)"}
                     style={{ marginLeft: 1.5 }}
                   />
                 </Pressable>
@@ -1312,7 +1320,6 @@ export function LiveRoomView({
             </View>
           </>
         )}
-      </View>
       {panel ? (
         <LiveSheet
           title={
@@ -1774,7 +1781,7 @@ export function LiveRoomView({
                     <Text numberOfLines={1} style={s.label}>
                       {room.host.name}
                     </Text>
-                    <Text style={[ui.personSub, { color: "#F5B82E" }]}>
+                    <Text style={[ui.personSub, { color: "#0A84FF" }]}>
                       Host
                     </Text>
                   </View>
@@ -2040,10 +2047,7 @@ export function LiveRoomView({
                 secondary
                 iconElement={<EventisShareIcon size={19} color="#FFFFFF" />}
                 label="Share Live"
-                onPress={() => {
-                  setPanel(null);
-                  share();
-                }}
+                onPress={share}
               />
               {!isAudioRoom ? (
                 <LiveButton
@@ -2131,9 +2135,9 @@ const ui = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.44)",
+    borderColor: "rgba(10, 132, 255, 0.44)",
   },
   hostInviteQuickText: {
     color: "#FFFFFF",
@@ -2182,8 +2186,8 @@ const ui = StyleSheet.create({
     gap: 7,
   },
   speakerBtnOn: {
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
-    borderColor: "rgba(245, 184, 46, 0.36)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
+    borderColor: "rgba(10, 132, 255, 0.36)",
   },
   subHeaderRow: {
     gap: 7,
@@ -2201,19 +2205,20 @@ const ui = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.14)",
   },
   likePillBtnActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderColor: "rgba(245, 184, 46, 0.44)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
+    borderColor: "rgba(10, 132, 255, 0.44)",
   },
   reactionTray: {
     position: "absolute",
     right: 14,
-    zIndex: 16,
+    zIndex: 26,
+    elevation: 26,
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
     backgroundColor: "rgba(20, 20, 26, 0.94)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.34)",
+    borderColor: "rgba(10, 132, 255, 0.34)",
     borderRadius: 999,
     paddingVertical: 6,
     paddingHorizontal: 8,
@@ -2221,7 +2226,6 @@ const ui = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.38,
     shadowRadius: 14,
-    elevation: 8,
   },
   reactionTrayBtn: {
     width: 38,
@@ -2243,7 +2247,7 @@ const ui = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: "rgba(12, 12, 16, 0.84)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.36)",
+    borderColor: "rgba(10, 132, 255, 0.36)",
   },
   speakerHintText: {
     color: "#FFFFFF",
@@ -2264,6 +2268,8 @@ const ui = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
+    zIndex: 24,
+    elevation: 24,
     paddingHorizontal: 14,
     gap: 8,
   },
@@ -2328,7 +2334,7 @@ const ui = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   roomTitle: {
     color: "#FFFFFF",
@@ -2346,7 +2352,15 @@ const ui = StyleSheet.create({
   },
   rail: { position: "absolute", right: 14, alignItems: "center", gap: 15 },
   reaction: { position: "absolute", bottom: 180, right: 22, fontSize: 56 },
-  bottomAnchor: { marginTop: "auto", paddingTop: 36 },
+  bottomAnchor: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 20,
+    elevation: 20,
+    paddingTop: 36,
+  },
   bottomContent: { paddingLeft: 14, gap: 10, marginBottom: 4 },
   commentName: {
     color: "#FFFFFFB3",
@@ -2369,7 +2383,7 @@ const ui = StyleSheet.create({
     gap: 8,
     backgroundColor: "rgba(12, 12, 16, 0.78)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.44)",
+    borderColor: "rgba(10, 132, 255, 0.44)",
     borderRadius: 14,
     paddingVertical: 8,
     paddingHorizontal: 10,
@@ -2378,12 +2392,12 @@ const ui = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   pinnedAuthor: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontFamily: "Inter_700Bold",
   },
   pinnedCommentText: {
@@ -2428,13 +2442,15 @@ const ui = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    zIndex: 18,
+    zIndex: 28,
+    elevation: 28,
   },
   typingDock: {
     position: "absolute",
     left: 0,
     right: 0,
-    zIndex: 20,
+    zIndex: 30,
+    elevation: 30,
     backgroundColor: "rgba(12, 12, 16, 0.94)",
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: "rgba(255, 255, 255, 0.12)",
@@ -2471,21 +2487,21 @@ const ui = StyleSheet.create({
     height: 30,
     paddingHorizontal: 11,
     borderRadius: 15,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.42)",
+    borderColor: "rgba(10, 132, 255, 0.42)",
   },
   pinTogglePillActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
+    borderColor: "#0A84FF",
   },
   pinToggleText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 11.5,
     fontFamily: "Inter_700Bold",
   },
   pinToggleTextActive: {
-    color: "#141108",
+    color: "#FFFFFF",
   },
   typingInputRow: {
     flexDirection: "row",
@@ -2522,7 +2538,7 @@ const ui = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -2551,7 +2567,7 @@ const ui = StyleSheet.create({
     maxWidth: "88%",
     backgroundColor: "rgba(255, 255, 255, 0.06)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.30)",
+    borderColor: "rgba(10, 132, 255, 0.30)",
     borderRadius: 999,
     gap: 6,
     paddingVertical: 5,
@@ -2594,12 +2610,12 @@ const ui = StyleSheet.create({
     height: 17,
     paddingHorizontal: 4,
     borderRadius: 8.5,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   callBadgeText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 10,
     fontFamily: "Inter_800ExtraBold",
   },
@@ -2613,12 +2629,12 @@ const ui = StyleSheet.create({
     gap: 8,
     backgroundColor: "rgba(255, 255, 255, 0.08)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.36)",
+    borderColor: "rgba(10, 132, 255, 0.36)",
     paddingHorizontal: 14,
   },
   audioRequestPillActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
+    borderColor: "#0A84FF",
   },
   audioRequestPillText: {
     color: "#FFFFFF",
@@ -2626,7 +2642,7 @@ const ui = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   audioRequestPillTextActive: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontFamily: "Inter_700Bold",
   },
   audioInvitedHint: {
@@ -2663,14 +2679,14 @@ const ui = StyleSheet.create({
     justifyContent: "center",
   },
   callCircleBtnActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderColor: "rgba(245, 184, 46, 0.44)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
+    borderColor: "rgba(10, 132, 255, 0.44)",
   },
   callMicBtn: {
     width: 50,
     height: 50,
     borderRadius: 25,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -2695,7 +2711,7 @@ const ui = StyleSheet.create({
   inviteCard: {
     backgroundColor: "rgba(22, 22, 28, 0.96)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.42)",
+    borderColor: "rgba(10, 132, 255, 0.42)",
     borderRadius: 22,
     padding: 14,
     gap: 12,
@@ -2703,7 +2719,6 @@ const ui = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.38,
     shadowRadius: 14,
-    elevation: 8,
   },
   inviteCardHeader: {
     flexDirection: "row",
@@ -2740,10 +2755,10 @@ const ui = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   joinBtnPillText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
@@ -2786,7 +2801,7 @@ const ui = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -2802,12 +2817,12 @@ const ui = StyleSheet.create({
     height: 34,
     paddingHorizontal: 15,
     borderRadius: 17,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   acceptPillText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 12.5,
     fontFamily: "Inter_700Bold",
   },
@@ -2849,9 +2864,9 @@ const ui = StyleSheet.create({
     height: 34,
     paddingHorizontal: 13,
     borderRadius: 17,
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.42)",
+    borderColor: "rgba(10, 132, 255, 0.42)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -2860,7 +2875,7 @@ const ui = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.12)",
   },
   inviteSmallPillText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },

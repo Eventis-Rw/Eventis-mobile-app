@@ -226,10 +226,10 @@ export function CreateChatListModal({
   const negativeSoftBg = isDark
     ? "rgba(248, 113, 113, 0.18)"
     : "rgba(220, 38, 38, 0.12)";
-  const warningInk = isDark ? "#FCD34D" : "#B45309";
+  const warningInk = isDark ? "#5EAFFF" : "#0055B8";
   const warningSoftBg = isDark
-    ? "rgba(245, 184, 46, 0.18)"
-    : "rgba(245, 158, 11, 0.16)";
+    ? "rgba(10, 132, 255, 0.18)"
+    : "rgba(10, 132, 255, 0.16)";
   const placeholderColor = isDark
     ? "rgba(161, 161, 170, 0.46)"
     : "rgba(100, 116, 139, 0.44)";
@@ -868,7 +868,7 @@ export function CreateChatListModal({
                     {
                       backgroundColor: colors.background,
                       borderColor: !category
-                        ? "rgba(245, 184, 46, 0.42)"
+                        ? "rgba(10, 132, 255, 0.42)"
                         : colors.border,
                     },
                   ]}
@@ -950,15 +950,15 @@ export function CreateChatListModal({
                 style={[
                   styles.chooseTypeCard,
                   {
-                    backgroundColor: "rgba(245, 184, 46, 0.06)",
-                    borderColor: "rgba(245, 184, 46, 0.22)",
+                    backgroundColor: "rgba(10, 132, 255, 0.06)",
+                    borderColor: "rgba(10, 132, 255, 0.22)",
                   },
                 ]}
               >
                 <View
                   style={[
                     styles.chooseTypeIconWrap,
-                    { backgroundColor: "rgba(245, 184, 46, 0.14)" },
+                    { backgroundColor: "rgba(10, 132, 255, 0.14)" },
                   ]}
                 >
                   <Ionicons
@@ -2697,12 +2697,12 @@ export function CreateChatListModal({
               canSubmit
                 ? {
                     backgroundColor: colors.primary,
-                    borderColor: "rgba(255, 232, 170, 0.35)",
+                    borderColor: "rgba(10, 132, 255, 0.45)",
                   }
                 : {
-                    backgroundColor: isDark ? "#26231C" : "#E5E7EB",
+                    backgroundColor: isDark ? "#1E1E1E" : "#E5E7EB",
                     borderColor: isDark
-                      ? "rgba(245, 184, 46, 0.22)"
+                      ? "rgba(255, 255, 255, 0.10)"
                       : "rgba(15, 23, 42, 0.10)",
                   },
               {
@@ -2721,7 +2721,7 @@ export function CreateChatListModal({
                     color: canSubmit
                       ? primaryInk
                       : isDark
-                        ? "#9C9278"
+                        ? "#8E8E93"
                         : "#64748B",
                   },
                 ]}
@@ -3335,7 +3335,7 @@ const styles = StyleSheet.create({
     elevation: 10,
   },
   submitText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 15,
     fontFamily: "Inter_700Bold",
     textAlign: "center",

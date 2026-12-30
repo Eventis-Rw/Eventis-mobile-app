@@ -14,7 +14,7 @@ interface Coords {
 const TILE_SIZE = 224;
 const MAP_HEIGHT = 220;
 const DEFAULT_ZOOM = 17;
-const BRAND_INK = "#141108";
+const BRAND_INK = "#FFFFFF";
 
 const NON_PHYSICAL_LOCATION_RE =
   /^(online|virtual|remote|livestream|live stream|zoom|google meet|microsoft teams|tba|tbd|to be announced|coming soon)$/i;

@@ -78,7 +78,7 @@ export function EventisSaveIcon({
   color = "#FFFFFF",
   strokeWidth = 1.85,
   saved = false,
-  checkColor = "#141108",
+  checkColor = "#FFFFFF",
 }: SaveIconProps) {
   const tagPath =
     "M6.5 3.5H17.5C18.88 3.5 20 4.62 20 6V17.4C20 19.35 17.85 20.48 16.25 19.38C14.78 18.36 13.45 17.9 12 17.9C10.55 17.9 9.22 18.36 7.75 19.38C6.15 20.48 4 19.35 4 17.4V6C4 4.62 5.12 3.5 6.5 3.5Z";

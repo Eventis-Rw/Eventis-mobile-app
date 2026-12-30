@@ -1,11 +1,7 @@
-import { useTheme } from "@/context/ThemeContext";
 import React from "react";
 import { Image, type ImageStyle, type StyleProp } from "react-native";
 
 const whiteLogo = require("../assets/images/logo-white.png");
-const primaryLogo = require("../assets/images/logo-primary.png");
-const vibrantLogo = require("../assets/images/logo-vibrant.png");
-const officialLogo = require("../assets/images/logo-official.png");
 
 export interface LogoProps {
   style?: StyleProp<ImageStyle>;
@@ -13,24 +9,12 @@ export interface LogoProps {
 }
 
 export function Logo({ style, variant = "auto" }: LogoProps) {
-  const { scheme } = useTheme();
-  const source =
-    variant === "white"
-      ? whiteLogo
-      : variant === "primary"
-      ? primaryLogo
-      : variant === "official"
-      ? officialLogo
-      : variant === "vibrant"
-      ? vibrantLogo
-      : scheme === "dark"
-      ? vibrantLogo
-      : primaryLogo;
+  const tintColor = variant === "white" ? "#FFFFFF" : "#0A84FF";
 
   return (
     <Image
-      source={source}
-      style={style}
+      source={whiteLogo}
+      style={[style, { tintColor }]}
       resizeMode="contain"
       accessibilityLabel="Eventis logo"
     />

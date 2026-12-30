@@ -86,12 +86,12 @@ export default function TermsScreen() {
                 styles.tabPill,
                 {
                   backgroundColor: isActive
-                    ? "#F5B82E"
+                    ? "#0A84FF"
                     : isDark
                     ? "#161616"
                     : colors.input,
                   borderColor: isActive
-                    ? "#F5B82E"
+                    ? "#0A84FF"
                     : isDark
                     ? "#262626"
                     : colors.border,
@@ -139,7 +139,7 @@ export default function TermsScreen() {
           style={styles.webLinkRow}
           accessibilityRole="link"
         >
-          <Ionicons name="open-outline" size={15} color="#F5B82E" />
+          <Ionicons name="open-outline" size={15} color="#0A84FF" />
           <Text style={styles.webLinkText}>
             View {selectedTab === "privacy" ? "Privacy Policy" : selectedTab === "terms" ? "Terms & Conditions" : "full policies"} online at eventis.today
           </Text>
@@ -159,8 +159,8 @@ export default function TermsScreen() {
             style={[
               styles.checkbox,
               {
-                backgroundColor: accepted ? "#F5B82E" : "transparent",
-                borderColor: accepted ? "#F5B82E" : colors.border,
+                backgroundColor: accepted ? "#0A84FF" : "transparent",
+                borderColor: accepted ? "#0A84FF" : colors.border,
               },
             ]}
           >
@@ -176,7 +176,7 @@ export default function TermsScreen() {
           style={[
             styles.primaryButton,
             {
-              backgroundColor: accepted ? "#F5B82E" : colors.secondary,
+              backgroundColor: accepted ? "#0A84FF" : colors.secondary,
               opacity: accepted ? 1 : 0.75,
             },
           ]}
@@ -278,7 +278,7 @@ const styles = StyleSheet.create({
   },
   webLinkText: {
     fontSize: 13,
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontFamily: "Inter_600SemiBold",
     textDecorationLine: "underline",
   },

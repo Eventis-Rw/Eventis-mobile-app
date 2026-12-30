@@ -47,7 +47,9 @@ export function ChatConfirmDialog({
       visible={visible}
       transparent
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (!busy) onClose();
+      }}
       statusBarTranslucent
       haptics={false}
       swipeToDismiss={false}
@@ -90,7 +92,7 @@ export function ChatConfirmDialog({
               <Text
                 style={[
                   styles.confirmText,
-                  destructive ? styles.destructiveText : { color: "#141108" },
+                  destructive ? styles.destructiveText : { color: "#FFFFFF" },
                 ]}
               >
                 {busy ? "Please wait…" : confirmLabel}

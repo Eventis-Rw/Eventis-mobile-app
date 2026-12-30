@@ -546,16 +546,16 @@ function EventWorkspaceCard({
             style={({ pressed }) => [
               styles.actionBtn,
               {
-                backgroundColor: "rgba(245, 184, 46, 0.14)",
-                borderColor: "rgba(245, 184, 46, 0.34)",
+                backgroundColor: "rgba(10, 132, 255, 0.14)",
+                borderColor: "rgba(10, 132, 255, 0.34)",
                 borderWidth: 1,
                 opacity: pressed ? 0.8 : 1,
                 transform: [{ scale: pressed ? 0.97 : 1 }],
               },
             ]}
           >
-            <Ionicons name="scan-outline" size={15} color="#F5B82E" />
-            <Text style={[styles.actionBtnSecondaryText, { color: "#F5B82E" }]}>
+            <Ionicons name="scan-outline" size={15} color="#0A84FF" />
+            <Text style={[styles.actionBtnSecondaryText, { color: "#0A84FF" }]}>
               Guests
             </Text>
           </Pressable>

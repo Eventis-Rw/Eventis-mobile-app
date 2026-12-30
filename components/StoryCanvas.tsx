@@ -102,8 +102,8 @@ export function getStoryTextVisuals(
   if (highlight === "solid") {
     backgroundColor = isWhite ? "#FFFFFF" : overlay.color;
     color = isWhite ? "#08111F" : isDark ? "#FFFFFF" : "#FFFFFF";
-    if (overlay.color.toUpperCase() === "#F5B82E" || overlay.color.toUpperCase() === "#FACC15") {
-      color = "#141108";
+    if (overlay.color.toUpperCase() === "#0A84FF" || overlay.color.toUpperCase() === "#FACC15") {
+      color = "#FFFFFF";
     }
     paddingHorizontal = 14;
     paddingVertical = 7;
@@ -143,7 +143,7 @@ export const STORY_BACKGROUNDS = [
   {
     name: "Sunset",
     color: "#EA580C",
-    gradient: ["#F59E0B", "#EA580C", "#BE185D"] as const,
+    gradient: ["#0A84FF", "#EA580C", "#BE185D"] as const,
     foreground: "#FFFFFF",
   },
   {
@@ -641,7 +641,7 @@ const styles = StyleSheet.create({
   },
   equalizerBar: {
     width: 3,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     borderRadius: 1.5,
   },
   locationBadgePill: {

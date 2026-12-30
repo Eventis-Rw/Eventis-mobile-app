@@ -360,7 +360,7 @@ export default function DoorScannerScreen() {
   if (booting) {
     return (
       <View style={styles.bootWrap}>
-        <ActivityIndicator color="#F5B82E" size="large" />
+        <ActivityIndicator color="#0A84FF" size="large" />
       </View>
     );
   }
@@ -400,7 +400,7 @@ export default function DoorScannerScreen() {
                 pressed && { opacity: 0.84 },
               ]}
             >
-              <Ionicons name="qr-code-outline" size={19} color="#F5B82E" />
+              <Ionicons name="qr-code-outline" size={19} color="#0A84FF" />
               <Text style={styles.scanInviteBtnText}>Scan invite QR</Text>
             </Pressable>
 
@@ -440,7 +440,7 @@ export default function DoorScannerScreen() {
                 ]}
               >
                 {joining ? (
-                  <ActivityIndicator color="#141108" />
+                  <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <Text style={styles.joinBtnText}>Join</Text>
                 )}
@@ -558,10 +558,10 @@ export default function DoorScannerScreen() {
                 {
                   backgroundColor:
                     session.activeGate?.status === "paused"
-                      ? "#F59E0B"
+                      ? "#0A84FF"
                       : isOnline
                         ? "#34D399"
-                        : "#F59E0B",
+                        : "#0A84FF",
                 },
               ]}
             />
@@ -577,7 +577,7 @@ export default function DoorScannerScreen() {
               </Text>
             </View>
             {canSwitchGate ? (
-              <Ionicons name="chevron-down" size={16} color="#F5B82E" />
+              <Ionicons name="chevron-down" size={16} color="#0A84FF" />
             ) : null}
           </Pressable>
 
@@ -586,12 +586,12 @@ export default function DoorScannerScreen() {
               hapticTick();
               setTorchOn((t) => !t);
             }}
-            style={[styles.circleBtn, torchOn && { backgroundColor: "#F5B82E" }]}
+            style={[styles.circleBtn, torchOn && { backgroundColor: "#0A84FF" }]}
           >
             <Ionicons
               name={torchOn ? "flashlight" : "flashlight-outline"}
               size={19}
-              color={torchOn ? "#141108" : "#FFFFFF"}
+              color={torchOn ? "#FFFFFF" : "#FFFFFF"}
             />
           </Pressable>
         </View>
@@ -606,7 +606,7 @@ export default function DoorScannerScreen() {
               <Ionicons
                 name={isOnline ? "cloud-upload-outline" : "cloud-offline-outline"}
                 size={14}
-                color="#F59E0B"
+                color="#0A84FF"
               />
               <Text style={styles.offlineChipText}>
                 {!isOnline
@@ -633,7 +633,7 @@ export default function DoorScannerScreen() {
                 <Text
                   style={[
                     styles.modeBtnText,
-                    scanMode === "check_in" && { color: "#141108" },
+                    scanMode === "check_in" && { color: "#FFFFFF" },
                   ]}
                 >
                   ENTRY IN
@@ -869,7 +869,7 @@ export default function DoorScannerScreen() {
                       <Ionicons
                         name="checkmark-circle"
                         size={20}
-                        color="#F5B82E"
+                        color="#0A84FF"
                       />
                     ) : null}
                   </Pressable>
@@ -972,7 +972,7 @@ function flashTheme(result: GateScanResult): {
     case "wrong_gate":
       return {
         bg: "rgba(69, 26, 3, 0.96)",
-        accent: "#F59E0B",
+        accent: "#0A84FF",
         icon: "swap-horizontal",
         headline: "WRONG ENTRANCE",
         detail: `${result.pass?.tierName ?? "Ticket"} is not assigned to this door (pass was NOT consumed).`,
@@ -990,7 +990,7 @@ function flashTheme(result: GateScanResult): {
     case "gate_paused":
       return {
         bg: "rgba(69, 26, 3, 0.96)",
-        accent: "#F59E0B",
+        accent: "#0A84FF",
         icon: "pause-circle",
         headline: "ENTRANCE PAUSED",
         detail: "This entrance was paused by the organiser. Re-open it in Doors & Staff.",
@@ -998,7 +998,7 @@ function flashTheme(result: GateScanResult): {
     case "not_checked_in":
       return {
         bg: "rgba(69, 26, 3, 0.96)",
-        accent: "#F59E0B",
+        accent: "#0A84FF",
         icon: "alert-circle",
         headline: "NOT INSIDE YET",
         detail: "Switch to ENTRY IN mode to check this guest in first.",
@@ -1064,9 +1064,9 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: 1.5,
-    borderColor: "rgba(245, 184, 46, 0.36)",
+    borderColor: "rgba(10, 132, 255, 0.36)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1087,16 +1087,16 @@ const styles = StyleSheet.create({
     width: "100%",
     height: 50,
     borderRadius: 14,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.4)",
+    borderColor: "rgba(10, 132, 255, 0.4)",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 9,
   },
   scanInviteBtnText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 15,
     fontFamily: "Inter_700Bold",
   },
@@ -1139,7 +1139,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
   },
   codeInput: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 22,
     letterSpacing: 3,
     paddingVertical: 4,
@@ -1155,12 +1155,12 @@ const styles = StyleSheet.create({
     marginTop: 8,
     height: 50,
     borderRadius: 25,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   joinBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 15,
     fontFamily: "Inter_700Bold",
   },
@@ -1200,10 +1200,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     paddingVertical: 11,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   grantBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_700Bold",
   },
@@ -1260,7 +1260,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   hudGateSub: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 11.5,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1280,7 +1280,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: "rgba(69, 26, 3, 0.9)",
     borderWidth: 1,
-    borderColor: "#F59E0B",
+    borderColor: "#0A84FF",
   },
   offlineChipText: {
     color: "#FDE68A",
@@ -1326,7 +1326,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     width: 32,
     height: 32,
-    borderColor: "#F5B82E",
+    borderColor: "#0A84FF",
     borderWidth: 4,
   },
   cornerTL: { top: 0, left: 0, borderRightWidth: 0, borderBottomWidth: 0, borderTopLeftRadius: 14 },
@@ -1410,7 +1410,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: "rgba(0,0,0,0.34)",
     borderWidth: 1,
-    borderColor: "rgba(245, 158, 11, 0.55)",
+    borderColor: "rgba(10, 132, 255, 0.55)",
     alignItems: "center",
     gap: 4,
   },
@@ -1495,12 +1495,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     height: 44,
     borderRadius: 11,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   manualSubmitText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_800ExtraBold",
   },
@@ -1547,8 +1547,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.06)",
   },
   gatePickRowActive: {
-    borderColor: "#F5B82E",
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    borderColor: "#0A84FF",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
   },
   gatePickName: {
     color: "#FFFFFF",

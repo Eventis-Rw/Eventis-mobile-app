@@ -195,7 +195,7 @@ export default function RegisterScreen() {
                   borderColor: errors.username
                     ? colors.destructive
                     : focusedField === "username"
-                    ? "#F5B82E"
+                    ? "#0A84FF"
                     : isDark
                     ? "#262626"
                     : colors.border,
@@ -205,7 +205,7 @@ export default function RegisterScreen() {
               <Ionicons
                 name="person-outline"
                 size={18}
-                color={focusedField === "username" ? "#F5B82E" : colors.mutedForeground}
+                color={focusedField === "username" ? "#0A84FF" : colors.mutedForeground}
                 style={styles.inputIcon}
               />
               <TextInput
@@ -250,7 +250,7 @@ export default function RegisterScreen() {
                   borderColor: errors.email
                     ? colors.destructive
                     : focusedField === "email"
-                    ? "#F5B82E"
+                    ? "#0A84FF"
                     : isDark
                     ? "#262626"
                     : colors.border,
@@ -260,7 +260,7 @@ export default function RegisterScreen() {
               <Ionicons
                 name="mail-outline"
                 size={18}
-                color={focusedField === "email" ? "#F5B82E" : colors.mutedForeground}
+                color={focusedField === "email" ? "#0A84FF" : colors.mutedForeground}
                 style={styles.inputIcon}
               />
               <TextInput
@@ -319,11 +319,11 @@ export default function RegisterScreen() {
                 style={[
                   styles.checkbox,
                   {
-                    backgroundColor: agreedToTerms ? "#F5B82E" : isDark ? "#161616" : colors.input,
+                    backgroundColor: agreedToTerms ? "#0A84FF" : isDark ? "#161616" : colors.input,
                     borderColor: errors.terms
                       ? colors.destructive
                       : agreedToTerms
-                      ? "#F5B82E"
+                      ? "#0A84FF"
                       : isDark
                       ? "#2E2E2E"
                       : colors.border,
@@ -339,7 +339,7 @@ export default function RegisterScreen() {
               <Text style={[styles.termsText, { color: colors.mutedForeground }]}>
                 I agree to the{" "}
                 <Text
-                  style={[styles.termsLink, { color: "#F5B82E" }]}
+                  style={[styles.termsLink, { color: "#0A84FF" }]}
                   onPress={() => void handleOpenLegalUrl(TERMS_URL)}
                   accessibilityRole="link"
                 >
@@ -347,7 +347,7 @@ export default function RegisterScreen() {
                 </Text>
                 {" "}and{" "}
                 <Text
-                  style={[styles.termsLink, { color: "#F5B82E" }]}
+                  style={[styles.termsLink, { color: "#0A84FF" }]}
                   onPress={() => void handleOpenLegalUrl(PRIVACY_POLICY_URL)}
                   accessibilityRole="link"
                 >
@@ -376,18 +376,13 @@ export default function RegisterScreen() {
               accessibilityRole="button"
               accessibilityLabel="Continue"
             >
-              <LinearGradient
-                colors={["#F5B82E", "#D97706"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={styles.primaryGradient}
-              >
+              <View style={[styles.primaryGradient, { backgroundColor: "#0A84FF" }]}>
                 {loading ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
                   <Text style={styles.primaryBtnText}>Continue</Text>
                 )}
-              </LinearGradient>
+              </View>
             </Pressable>
           </Animated.View>
 
@@ -637,7 +632,7 @@ const styles = StyleSheet.create({
   footerLink: {
     fontSize: 14,
     fontFamily: "Inter_700Bold",
-    color: "#F5B82E",
+    color: "#0A84FF",
   },
   termsWrapper: {
     paddingVertical: 2,

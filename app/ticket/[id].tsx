@@ -120,7 +120,7 @@ export default function TicketScreen() {
   const statusMeta = isCancelled
     ? { label: "Cancelled", color: "#F87171", bg: "rgba(248, 113, 113, 0.16)" }
     : isPending
-      ? { label: "Pending approval", color: "#F5B82E", bg: "rgba(245, 184, 46, 0.18)" }
+      ? { label: "Pending approval", color: "#0A84FF", bg: "rgba(10, 132, 255, 0.18)" }
       : isCheckedIn
         ? { label: "Checked in", color: "#34D399", bg: "rgba(52, 211, 153, 0.18)" }
         : isPast
@@ -251,7 +251,7 @@ export default function TicketScreen() {
                   <Ionicons
                     name="person-outline"
                     size={13}
-                    color={active ? "#141108" : "rgba(255,255,255,0.68)"}
+                    color={active ? "#FFFFFF" : "rgba(255,255,255,0.68)"}
                   />
                   <Text
                     style={[
@@ -397,7 +397,7 @@ function PassMeta({
         style={[
           styles.metaValue,
           align === "right" && { textAlign: "right" },
-          accent && { color: "#F5B82E" },
+          accent && { color: "#0A84FF" },
         ]}
         numberOfLines={2}
       >
@@ -482,8 +482,8 @@ const styles = StyleSheet.create({
     maxWidth: 180,
   },
   siblingPillActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
+    borderColor: "#0A84FF",
   },
   siblingPillText: {
     color: "rgba(255, 255, 255, 0.78)",
@@ -491,7 +491,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   siblingPillTextActive: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontFamily: "Inter_700Bold",
   },
   passCard: {
@@ -519,10 +519,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   tierChipText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 10.5,
     letterSpacing: 0.7,
     fontFamily: "Inter_700Bold",
@@ -637,9 +637,9 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.34)",
+    borderColor: "rgba(10, 132, 255, 0.34)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -649,7 +649,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   pendingRefText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12.5,
     letterSpacing: 1,
     fontFamily: "Inter_700Bold",
@@ -705,14 +705,14 @@ const styles = StyleSheet.create({
   pdfPrimaryBtn: {
     height: 52,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
   },
   pdfPrimaryBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 15,
     fontFamily: "Inter_700Bold",
   },

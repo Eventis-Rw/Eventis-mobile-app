@@ -1,34 +1,34 @@
 import { useColors } from "@/hooks/useColors";
-import { useTheme } from "@/context/ThemeContext";
-import { EVENTIS_CHAT_THEME } from "@/utils/chatThemes";
+import { useChatAppearance } from "@/utils/chatThemes";
 
 /**
- * Single unified Eventis blurred-glass chat palette applied across all Eventis chats.
+ * Dynamic Eventis chat palette that follows the user's selected chat theme
+ * (defaulting to OLED Dark + Eventis Blue #0A84FF & Crisp White #FFFFFF).
  */
 export function useChatColors() {
   const base = useColors();
-  const { scheme } = useTheme();
-  const isDark = scheme === "dark";
+  const { theme } = useChatAppearance();
+  const isDark = !theme.isLight;
   return {
     ...base,
     isDark,
-    wallpaper: EVENTIS_CHAT_THEME.wallpaperBase,
-    outgoing: EVENTIS_CHAT_THEME.outgoingGradient[0],
-    outgoingBorder: EVENTIS_CHAT_THEME.outgoingBorder,
-    outgoingText: EVENTIS_CHAT_THEME.outgoingText,
-    outgoingMeta: EVENTIS_CHAT_THEME.outgoingMeta,
-    outgoingReceipt: EVENTIS_CHAT_THEME.outgoingReceipt,
-    incoming: EVENTIS_CHAT_THEME.incomingGradient[0],
-    incomingBorder: EVENTIS_CHAT_THEME.incomingBorder,
-    incomingText: EVENTIS_CHAT_THEME.incomingText,
-    incomingMeta: EVENTIS_CHAT_THEME.incomingMeta,
-    receipt: EVENTIS_CHAT_THEME.outgoingReceipt,
-    datePillBg: EVENTIS_CHAT_THEME.datePillBg,
-    datePillText: EVENTIS_CHAT_THEME.datePillText,
-    encryptionBg: "rgba(22, 24, 30, 0.62)",
-    encryptionText: "rgba(229, 217, 182, 0.88)",
-    encryptionIcon: EVENTIS_CHAT_THEME.accent,
-    highlight: "rgba(92, 70, 24, 0.86)",
+    wallpaper: theme.wallpaperBase,
+    outgoing: theme.outgoingGradient[0],
+    outgoingBorder: theme.outgoingBorder,
+    outgoingText: theme.outgoingText,
+    outgoingMeta: theme.outgoingMeta,
+    outgoingReceipt: theme.outgoingReceipt,
+    incoming: theme.incomingGradient[0],
+    incomingBorder: theme.incomingBorder,
+    incomingText: theme.incomingText,
+    incomingMeta: theme.incomingMeta,
+    receipt: theme.isLight ? theme.accent : "#0A84FF",
+    datePillBg: theme.datePillBg,
+    datePillText: theme.datePillText,
+    encryptionBg: isDark ? "rgba(28, 28, 30, 0.76)" : "rgba(15, 23, 42, 0.06)",
+    encryptionText: isDark ? "rgba(232, 241, 255, 0.88)" : "rgba(15, 23, 42, 0.78)",
+    encryptionIcon: theme.accent,
+    highlight: isDark ? "rgba(10, 132, 255, 0.32)" : "rgba(10, 132, 255, 0.18)",
   };
 }
 

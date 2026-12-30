@@ -43,10 +43,10 @@ type LibraryTab = "saved" | "templates";
 
 function blueprintItemColor(item: VenueItem): { fill: string; border: string } {
   if (item.kind === "stage" || item.kind === "dj_booth") {
-    return { fill: "rgba(245, 184, 46, 0.34)", border: "rgba(245, 184, 46, 0.72)" };
+    return { fill: "rgba(10, 132, 255, 0.34)", border: "rgba(10, 132, 255, 0.72)" };
   }
   if (item.kind === "vip_booth" || item.kind === "vvip_section") {
-    return { fill: "rgba(245, 184, 46, 0.22)", border: "rgba(245, 184, 46, 0.56)" };
+    return { fill: "rgba(10, 132, 255, 0.22)", border: "rgba(10, 132, 255, 0.56)" };
   }
   if (item.kind === "dance_floor" || item.kind === "standing_zone") {
     return { fill: "rgba(148, 163, 184, 0.14)", border: "rgba(148, 163, 184, 0.36)" };
@@ -359,7 +359,7 @@ export default function VenueDesignsScreen() {
             accessibilityRole="button"
             accessibilityLabel="Create blank venue design"
           >
-            <Ionicons name="add" size={16} color="#141108" />
+            <Ionicons name="add" size={16} color="#FFFFFF" />
             <Text style={styles.newBtnText}>New</Text>
           </Pressable>
         }
@@ -484,7 +484,7 @@ export default function VenueDesignsScreen() {
         {activeTab === "saved" ? (
           loading ? (
             <View style={styles.emptyBox}>
-              <ActivityIndicator color="#F5B82E" />
+              <ActivityIndicator color="#0A84FF" />
               <Text style={styles.emptyText}>Loading your designs…</Text>
             </View>
           ) : filteredSaved.length === 0 ? (
@@ -836,10 +836,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 32,
     borderRadius: 10,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   newBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1039,10 +1039,10 @@ const styles = StyleSheet.create({
     height: 38,
     borderRadius: 10,
     justifyContent: "center",
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   primaryBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13.5,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1116,10 +1116,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 14,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   primaryActionText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13.5,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1209,12 +1209,12 @@ const styles = StyleSheet.create({
   modalPrimaryBtn: {
     height: 44,
     borderRadius: 12,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   modalPrimaryText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14.5,
     fontFamily: "Inter_600SemiBold",
   },

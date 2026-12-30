@@ -89,18 +89,18 @@ function getFileSpec(ext: string): FileVisualSpec {
     case "log":
       return {
         badge: ext.toUpperCase().slice(0, 4),
-        color: "#F5B82E",
-        foldColor: "#B45309",
-        textColor: "#141108",
+        color: "#0A84FF",
+        foldColor: "#0055B8",
+        textColor: "#FFFFFF",
         extLabel: ext,
         kind: "text",
       };
     default:
       return {
         badge: ext.toUpperCase().slice(0, 4) || "FILE",
-        color: "#F5B82E",
-        foldColor: "#B45309",
-        textColor: "#141108",
+        color: "#0A84FF",
+        foldColor: "#0055B8",
+        textColor: "#FFFFFF",
         extLabel: ext || "file",
         kind: "other",
       };
@@ -192,6 +192,7 @@ export const ChatDocumentCard = React.memo(function ChatDocumentCard({
   sizeBytes,
   opening = false,
   onPress,
+  onLongPress,
 }: {
   fileUri?: string;
   fileName?: string;
@@ -199,6 +200,7 @@ export const ChatDocumentCard = React.memo(function ChatDocumentCard({
   sizeBytes?: number;
   opening?: boolean;
   onPress: () => void;
+  onLongPress?: () => void;
 }) {
   const displayName = fileName || "Document";
   const ext = getExtension(fileName, mimeType);
@@ -209,7 +211,10 @@ export const ChatDocumentCard = React.memo(function ChatDocumentCard({
   }>({});
 
   useEffect(() => {
-    if (!fileUri) return;
+    if (!fileUri) {
+      setInspection({});
+      return;
+    }
     let active = true;
     void inspectLocalDocument(fileUri, displayName, mimeType).then((info) => {
       if (active) setInspection(info);
@@ -229,6 +234,7 @@ export const ChatDocumentCard = React.memo(function ChatDocumentCard({
   return (
     <Pressable
       onPress={onPress}
+      onLongPress={onLongPress}
       disabled={opening}
       accessibilityRole="button"
       accessibilityLabel={`Open ${displayName}${metaParts.length ? `, ${metaParts.join(", ")}` : ""}`}
@@ -316,7 +322,7 @@ export const ChatDocumentCard = React.memo(function ChatDocumentCard({
 
         {opening ? (
           <View style={styles.openingOverlay}>
-            <ActivityIndicator size="small" color="#F5B82E" />
+            <ActivityIndicator size="small" color="#0A84FF" />
             <Text style={styles.openingText}>Opening…</Text>
           </View>
         ) : null}

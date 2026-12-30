@@ -703,7 +703,7 @@ export function VenueMapCanvas({
                 <Ionicons
                   name={m === "3d" ? "cube-outline" : "move-outline"}
                   size={13}
-                  color={active ? "#141108" : "rgba(255,255,255,0.72)"}
+                  color={active ? "#FFFFFF" : "rgba(255,255,255,0.72)"}
                 />
                 <Text style={[styles.modePillText, active && styles.modePillTextActive]}>
                   {m === "3d" ? "3D" : "Arrange"}
@@ -806,17 +806,17 @@ export function VenueMapCanvas({
                   cy={`${stageFocal?.y ?? 12}%`}
                   r="55%"
                 >
-                  <Stop offset="0%" stopColor="#F5B82E" stopOpacity="0.22" />
-                  <Stop offset="55%" stopColor="#F5B82E" stopOpacity="0.05" />
+                  <Stop offset="0%" stopColor="#0A84FF" stopOpacity="0.22" />
+                  <Stop offset="55%" stopColor="#0A84FF" stopOpacity="0.05" />
                   <Stop offset="100%" stopColor="#0A0A0E" stopOpacity="0" />
                 </RadialGradient>
                 <SvgGradient id="stageTop" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0%" stopColor="#F5B82E" stopOpacity="0.34" />
-                  <Stop offset="100%" stopColor="#F5B82E" stopOpacity="0.14" />
+                  <Stop offset="0%" stopColor="#0A84FF" stopOpacity="0.34" />
+                  <Stop offset="100%" stopColor="#0A84FF" stopOpacity="0.14" />
                 </SvgGradient>
                 <SvgGradient id="goldSelected" x1="0" y1="0" x2="1" y2="1">
-                  <Stop offset="0%" stopColor="#FDE047" />
-                  <Stop offset="100%" stopColor="#F5B82E" />
+                  <Stop offset="0%" stopColor="#5EAFFF" />
+                  <Stop offset="100%" stopColor="#0A84FF" />
                 </SvgGradient>
               </Defs>
 
@@ -840,7 +840,7 @@ export function VenueMapCanvas({
                 height={96}
                 rx={5}
                 fill="#0E0E13"
-                stroke={is3D ? "rgba(245, 184, 46, 0.28)" : "rgba(255, 255, 255, 0.14)"}
+                stroke={is3D ? "rgba(10, 132, 255, 0.28)" : "rgba(255, 255, 255, 0.14)"}
                 strokeWidth={0.6}
               />
 
@@ -945,7 +945,7 @@ export function VenueMapCanvas({
                     height={primarySelectedItem.height + 2}
                     rx={1.5}
                     fill="none"
-                    stroke="#F5B82E"
+                    stroke="#0A84FF"
                     strokeWidth={0.45}
                     strokeDasharray="1.6 1"
                   />
@@ -955,15 +955,15 @@ export function VenueMapCanvas({
                     y1={primarySelectedItem.y - primarySelectedItem.height / 2 - 1}
                     x2={primarySelectedItem.x}
                     y2={primarySelectedItem.y - primarySelectedItem.height / 2 - 4.5}
-                    stroke="#F5B82E"
+                    stroke="#0A84FF"
                     strokeWidth={0.45}
                   />
                   <Circle
                     cx={primarySelectedItem.x}
                     cy={primarySelectedItem.y - primarySelectedItem.height / 2 - 4.8}
                     r={1.7}
-                    fill="#F5B82E"
-                    stroke="#141108"
+                    fill="#0A84FF"
+                    stroke="#FFFFFF"
                     strokeWidth={0.45}
                   />
                   {/* Resize handle (bottom-right corner) */}
@@ -1108,7 +1108,7 @@ function VenueItemSvg({
         <SvgText
           x={left + 2}
           y={top + 2.8}
-          fill="#F5B82E"
+          fill="#0A84FF"
           fontSize={2.1}
           fontWeight="700"
         >
@@ -1159,9 +1159,9 @@ function VenueItemSvg({
     const stroke = isOverlapping
       ? "#EF4444"
       : isSelected
-        ? "#F5B82E"
+        ? "#0A84FF"
         : isFocal
-          ? "rgba(245, 184, 46, 0.7)"
+          ? "rgba(10, 132, 255, 0.7)"
           : isExit
             ? "#EF4444"
             : isEntry
@@ -1197,7 +1197,7 @@ function VenueItemSvg({
           <SvgText
             x={item.x}
             y={item.y + 0.9}
-            fill={isFocal ? "#F5B82E" : isExit ? "#FCA5A5" : "rgba(255, 255, 255, 0.72)"}
+            fill={isFocal ? "#0A84FF" : isExit ? "#FCA5A5" : "rgba(255, 255, 255, 0.72)"}
             fontSize={Math.min(2.6, Math.max(1.7, item.height * 0.28))}
             fontWeight="700"
             textAnchor="middle"
@@ -1225,7 +1225,7 @@ function VenueItemSvg({
         <SvgText
           x={item.x}
           y={item.y + 0.8}
-          fill={isSelected ? "#141108" : statusSpec.textColor}
+          fill={isSelected ? "#FFFFFF" : statusSpec.textColor}
           fontSize={1.9}
           fontWeight="700"
           textAnchor="middle"
@@ -1247,7 +1247,7 @@ function VenueItemSvg({
           width={item.width}
           height={item.height}
           rx={2}
-          fill={isSelected ? "rgba(245,184,46,0.2)" : "rgba(255,255,255,0.04)"}
+          fill={isSelected ? "rgba(10, 132, 255,0.2)" : "rgba(255,255,255,0.04)"}
           stroke={strokeOverride}
           strokeWidth={isSelected || isOverlapping ? 0.75 : 0.35}
           strokeDasharray={isOverlapping ? "1.6 1" : undefined}
@@ -1271,7 +1271,7 @@ function VenueItemSvg({
         <SvgText
           x={item.x}
           y={top - 0.8}
-          fill={isSelected ? "#F5B82E" : "rgba(255,255,255,0.72)"}
+          fill={isSelected ? "#0A84FF" : "rgba(255,255,255,0.72)"}
           fontSize={1.85}
           fontWeight="700"
           textAnchor="middle"
@@ -1332,7 +1332,7 @@ function VenueItemSvg({
         <SvgText
           x={item.x}
           y={item.y + 0.2}
-          fill={isSelected ? "#141108" : "#FFFFFF"}
+          fill={isSelected ? "#FFFFFF" : "#FFFFFF"}
           fontSize={2.4}
           fontWeight="700"
           textAnchor="middle"
@@ -1406,7 +1406,7 @@ function VenueItemSvg({
         <SvgText
           x={item.x}
           y={item.y + 0.2}
-          fill={isSelected ? "#141108" : "#FFFFFF"}
+          fill={isSelected ? "#FFFFFF" : "#FFFFFF"}
           fontSize={2.3}
           fontWeight="700"
           textAnchor="middle"
@@ -1458,14 +1458,14 @@ function VenueItemSvg({
         <Path
           d={`M ${left + 2.0} ${top + item.height - 2.0} L ${left + 2.0} ${top + 2.0} L ${left + item.width - 2.0} ${top + 2.0} L ${left + item.width - 2.0} ${top + item.height - 2.0}`}
           fill="none"
-          stroke={isSelected ? "rgba(20,17,8,0.32)" : "rgba(245,184,46,0.35)"}
+          stroke={isSelected ? "rgba(20,17,8,0.32)" : "rgba(10, 132, 255,0.35)"}
           strokeWidth={0.5}
         />
       ) : null}
       <SvgText
         x={item.x}
         y={item.y + 0.2}
-        fill={isSelected ? "#141108" : "#FFFFFF"}
+        fill={isSelected ? "#FFFFFF" : "#FFFFFF"}
         fontSize={2.4}
         fontWeight="700"
         textAnchor="middle"
@@ -1515,7 +1515,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   modePillActive: {
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   modePillText: {
     color: "rgba(255, 255, 255, 0.72)",
@@ -1523,7 +1523,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   modePillTextActive: {
-    color: "#141108",
+    color: "#FFFFFF",
   },
   zoomRow: {
     flexDirection: "row",

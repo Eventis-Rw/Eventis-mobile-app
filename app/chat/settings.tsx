@@ -312,7 +312,7 @@ export default function ChatSettingsScreen() {
                       styles.themeChip,
                       {
                         backgroundColor: selected
-                          ? "rgba(245, 184, 46, 0.12)"
+                          ? "rgba(10, 132, 255, 0.12)"
                           : colors.secondary,
                         borderColor: selected ? colors.primary : colors.border,
                         borderWidth: selected ? 1.5 : 1,
@@ -400,7 +400,7 @@ export default function ChatSettingsScreen() {
                 }}
                 trackColor={{
                   false: "rgba(255, 255, 255, 0.14)",
-                  true: "rgba(245, 184, 46, 0.45)",
+                  true: "rgba(10, 132, 255, 0.45)",
                 }}
                 thumbColor={
                   appearance.showWallpaperPattern ? colors.primary : "#9CA3AF"
@@ -464,7 +464,7 @@ export default function ChatSettingsScreen() {
                 }}
                 trackColor={{
                   false: "rgba(255, 255, 255, 0.14)",
-                  true: "rgba(245, 184, 46, 0.45)",
+                  true: "rgba(10, 132, 255, 0.45)",
                 }}
                 thumbColor={away.enabled ? colors.primary : "#9CA3AF"}
               />
@@ -562,7 +562,7 @@ export default function ChatSettingsScreen() {
                       styles.presetChip,
                       {
                         backgroundColor: isCurrent
-                          ? "rgba(245, 184, 46, 0.16)"
+                          ? "rgba(10, 132, 255, 0.16)"
                           : colors.secondary,
                         borderColor: isCurrent ? colors.primary : colors.border,
                         opacity: pressed ? 0.78 : 1,
@@ -704,7 +704,7 @@ export default function ChatSettingsScreen() {
                           styles.useAsAwayPill,
                           {
                             backgroundColor: isUsedAsAway
-                              ? "rgba(245, 184, 46, 0.16)"
+                              ? "rgba(10, 132, 255, 0.16)"
                               : colors.secondary,
                             borderColor: isUsedAsAway
                               ? colors.primary
@@ -846,13 +846,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
   },
   activeDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   activePillText: {
     fontSize: 11,
@@ -1075,7 +1075,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
   },
   addHeaderBtnText: {
     fontSize: 12,

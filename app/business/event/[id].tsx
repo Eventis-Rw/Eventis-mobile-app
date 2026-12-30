@@ -708,16 +708,16 @@ export default function ManageEventScreen() {
               style={({ pressed }) => [
                 styles.controlBtn,
                 {
-                  backgroundColor: "rgba(245, 184, 46, 0.14)",
-                  borderColor: "rgba(245, 184, 46, 0.38)",
+                  backgroundColor: "rgba(10, 132, 255, 0.14)",
+                  borderColor: "rgba(10, 132, 255, 0.38)",
                   borderWidth: 1,
                   opacity: pressed ? 0.82 : busy ? 0.55 : 1,
                   transform: [{ scale: pressed ? 0.98 : 1 }],
                 },
               ]}
             >
-              <Ionicons name="cube-outline" size={16} color="#F5B82E" />
-              <Text style={[styles.controlBtnText, { color: "#F5B82E" }]}>Venue & Seating</Text>
+              <Ionicons name="cube-outline" size={16} color="#0A84FF" />
+              <Text style={[styles.controlBtnText, { color: "#0A84FF" }]}>Venue & Seating</Text>
             </Pressable>
 
             <Pressable

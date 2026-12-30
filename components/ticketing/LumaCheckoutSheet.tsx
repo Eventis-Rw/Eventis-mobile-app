@@ -1011,7 +1011,7 @@ export function LumaCheckoutSheet({
               <View style={styles.sectionStack}>
                 {/* Event compact meta strip */}
                 <View style={styles.eventMetaStrip}>
-                  <Ionicons name="calendar-outline" size={14} color="#F5B82E" />
+                  <Ionicons name="calendar-outline" size={14} color="#0A84FF" />
                   <Text style={styles.eventMetaText} numberOfLines={1}>
                     {event.date} · {event.time} · {formatEventLocation(event)}
                   </Text>
@@ -1039,7 +1039,7 @@ export function LumaCheckoutSheet({
                           <Ionicons
                             name={opt.icon}
                             size={14}
-                            color={active ? "#141108" : "rgba(255,255,255,0.72)"}
+                            color={active ? "#FFFFFF" : "rgba(255,255,255,0.72)"}
                           />
                           <Text style={[styles.mixedTabText, active && styles.mixedTabTextActive]}>
                             {opt.label}
@@ -1074,7 +1074,7 @@ export function LumaCheckoutSheet({
                               <Ionicons
                                 name={m.icon}
                                 size={13}
-                                color={active ? "#141108" : "rgba(255,255,255,0.72)"}
+                                color={active ? "#FFFFFF" : "rgba(255,255,255,0.72)"}
                               />
                               <Text style={[styles.mapListText, active && styles.mapListTextActive]}>
                                 {m.label}
@@ -1367,7 +1367,7 @@ export function LumaCheckoutSheet({
                     style={({ pressed }) => [styles.addCartBtn, pressed && { opacity: 0.82 }]}
                     accessibilityRole="button"
                   >
-                    <Ionicons name="bag-add-outline" size={15} color="#F5B82E" />
+                    <Ionicons name="bag-add-outline" size={15} color="#0A84FF" />
                     <Text style={styles.addCartBtnText}>
                       Add to Order (Combine multiple tables / GA tickets)
                     </Text>
@@ -1420,7 +1420,7 @@ export function LumaCheckoutSheet({
                 {/* Active 10-minute Atomic Table Hold Banner */}
                 {activeHold && holdSecondsLeft > 0 ? (
                   <View style={styles.holdCountdownPill}>
-                    <Ionicons name="time-outline" size={14} color="#F5B82E" />
+                    <Ionicons name="time-outline" size={14} color="#0A84FF" />
                     <Text style={styles.holdCountdownText}>
                       {activeSelectionName} held for you ·{" "}
                       {String(Math.floor(holdSecondsLeft / 60)).padStart(2, "0")}:
@@ -1433,13 +1433,13 @@ export function LumaCheckoutSheet({
                 {isDirectFreeRsvp ? (
                   <View style={styles.freeEventSummary}>
                     <View style={styles.freeEventMetaRow}>
-                      <Ionicons name="calendar-outline" size={15} color="#F5B82E" />
+                      <Ionicons name="calendar-outline" size={15} color="#0A84FF" />
                       <Text style={styles.freeEventMetaText} numberOfLines={1}>
                         {event.date} · {event.time}
                       </Text>
                     </View>
                     <View style={styles.freeEventMetaRow}>
-                      <Ionicons name="location-outline" size={15} color="#F5B82E" />
+                      <Ionicons name="location-outline" size={15} color="#0A84FF" />
                       <Text style={styles.freeEventMetaText} numberOfLines={1}>
                         {formatEventLocation(event)}
                       </Text>
@@ -1556,7 +1556,7 @@ export function LumaCheckoutSheet({
                         <Ionicons
                           name="call-outline"
                           size={16}
-                          color="#F5B82E"
+                          color="#0A84FF"
                         />
                         <TextInput
                           value={momoPhone}
@@ -1587,7 +1587,7 @@ export function LumaCheckoutSheet({
             {step === "awaiting_payment" && pendingOrder ? (
               <View style={styles.awaitingWrap}>
                 <View style={styles.awaitingIconRing}>
-                  <ActivityIndicator size="small" color="#F5B82E" />
+                  <ActivityIndicator size="small" color="#0A84FF" />
                 </View>
 
                 <Text style={styles.confirmedHeadline}>
@@ -1629,7 +1629,7 @@ export function LumaCheckoutSheet({
             {step === "confirmed" && issuedBooking ? (
               <View style={styles.confirmedWrap}>
                 <View style={styles.confirmedIconRing}>
-                  <Ionicons name="checkmark" size={28} color="#141108" />
+                  <Ionicons name="checkmark" size={28} color="#FFFFFF" />
                 </View>
 
                 <Text style={styles.confirmedHeadline}>
@@ -1693,7 +1693,7 @@ export function LumaCheckoutSheet({
                     <Ionicons
                       name={copied ? "checkmark" : "copy-outline"}
                       size={14}
-                      color="#F5B82E"
+                      color="#0A84FF"
                     />
                   </Pressable>
                 </View>
@@ -1724,7 +1724,7 @@ export function LumaCheckoutSheet({
                   accessibilityRole="button"
                 >
                   {holdingBusy ? (
-                    <ActivityIndicator size="small" color="#141108" />
+                    <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
                     <Text style={styles.primaryBtnText}>
                       {maxQty <= 0 ? "Unavailable" : "Continue"}
@@ -1752,7 +1752,7 @@ export function LumaCheckoutSheet({
                     accessibilityRole="button"
                   >
                     {busy ? (
-                      <ActivityIndicator size="small" color="#141108" />
+                      <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
                       <Text style={styles.primaryBtnText}>Pay</Text>
                     )}
@@ -1770,7 +1770,7 @@ export function LumaCheckoutSheet({
                   accessibilityRole="button"
                 >
                   {busy ? (
-                    <ActivityIndicator size="small" color="#141108" />
+                    <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
                     <Text style={styles.primaryBtnText}>Confirm</Text>
                   )}
@@ -1789,7 +1789,7 @@ export function LumaCheckoutSheet({
                   accessibilityRole="button"
                 >
                   {checkingPayment ? (
-                    <ActivityIndicator size="small" color="#141108" />
+                    <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
                     <Text style={styles.primaryBtnText}>Verify</Text>
                   )}
@@ -1820,7 +1820,7 @@ export function LumaCheckoutSheet({
                   ]}
                   accessibilityRole="button"
                 >
-                  <Ionicons name="qr-code-outline" size={17} color="#141108" />
+                  <Ionicons name="qr-code-outline" size={17} color="#FFFFFF" />
                   <Text style={styles.primaryBtnText}>Pass</Text>
                 </Pressable>
                 <Pressable
@@ -1830,9 +1830,9 @@ export function LumaCheckoutSheet({
                   accessibilityRole="button"
                 >
                   {downloadingPdf ? (
-                    <ActivityIndicator size="small" color="#F5B82E" />
+                    <ActivityIndicator size="small" color="#0A84FF" />
                   ) : (
-                    <Text style={[styles.secondaryGhostText, { color: "#F5B82E" }]}>
+                    <Text style={[styles.secondaryGhostText, { color: "#0A84FF" }]}>
                       Download
                     </Text>
                   )}
@@ -1944,8 +1944,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.10)",
   },
   tierRowSelected: {
-    backgroundColor: "rgba(245, 184, 46, 0.11)",
-    borderColor: "#F5B82E",
+    backgroundColor: "rgba(10, 132, 255, 0.11)",
+    borderColor: "#0A84FF",
   },
   selectedTableBanner: {
     flexDirection: "row",
@@ -1954,18 +1954,18 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 16,
-    backgroundColor: "rgba(245, 184, 46, 0.10)",
+    backgroundColor: "rgba(10, 132, 255, 0.10)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.42)",
+    borderColor: "rgba(10, 132, 255, 0.42)",
   },
   tableModeChip: {
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.18)",
+    backgroundColor: "rgba(10, 132, 255, 0.18)",
   },
   tableModeChipText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 10.5,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1987,10 +1987,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.18)",
+    backgroundColor: "rgba(10, 132, 255, 0.18)",
   },
   approvalPillText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 10.5,
     fontFamily: "Inter_600SemiBold",
   },
@@ -2011,7 +2011,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   tierPrice: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 14.5,
     fontFamily: "Inter_700Bold",
   },
@@ -2025,13 +2025,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   radioOuterSelected: {
-    borderColor: "#F5B82E",
+    borderColor: "#0A84FF",
   },
   radioInner: {
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   qtyBar: {
     flexDirection: "row",
@@ -2063,8 +2063,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.10)",
   },
   mixedTabActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
+    borderColor: "#0A84FF",
   },
   mixedTabText: {
     color: "rgba(255,255,255,0.75)",
@@ -2072,7 +2072,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   mixedTabTextActive: {
-    color: "#141108",
+    color: "#FFFFFF",
   },
   venueViewBar: {
     flexDirection: "row",
@@ -2097,7 +2097,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   mapListPillActive: {
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   mapListText: {
     color: "rgba(255,255,255,0.72)",
@@ -2105,7 +2105,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   mapListTextActive: {
-    color: "#141108",
+    color: "#FFFFFF",
   },
   catFilterRow: {
     gap: 6,
@@ -2121,8 +2121,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   catFilterChipActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderColor: "#F5B82E",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
+    borderColor: "#0A84FF",
   },
   catFilterText: {
     color: "rgba(255,255,255,0.75)",
@@ -2130,7 +2130,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   catFilterTextActive: {
-    color: "#F5B82E",
+    color: "#0A84FF",
   },
   promoNote: {
     color: "#38BDF8",
@@ -2170,8 +2170,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   seatPickChipActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
+    borderColor: "#0A84FF",
   },
   seatPickChipDisabled: {
     opacity: 0.35,
@@ -2184,7 +2184,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   seatPickTextActive: {
-    color: "#141108",
+    color: "#FFFFFF",
   },
   addCartBtn: {
     flexDirection: "row",
@@ -2193,12 +2193,12 @@ const styles = StyleSheet.create({
     gap: 7,
     height: 38,
     borderRadius: 12,
-    backgroundColor: "rgba(245, 184, 46, 0.10)",
+    backgroundColor: "rgba(10, 132, 255, 0.10)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.36)",
+    borderColor: "rgba(10, 132, 255, 0.36)",
   },
   addCartBtnText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
@@ -2207,7 +2207,7 @@ const styles = StyleSheet.create({
     padding: 11,
     backgroundColor: "#141418",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.30)",
+    borderColor: "rgba(10, 132, 255, 0.30)",
     gap: 8,
   },
   cartHeaderRow: {
@@ -2216,7 +2216,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   cartTitle: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
@@ -2300,7 +2300,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
   },
   orderSummaryAmount: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 15.5,
     fontFamily: "Inter_700Bold",
   },
@@ -2341,8 +2341,8 @@ const styles = StyleSheet.create({
     maxWidth: 150,
   },
   passTabActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.18)",
-    borderColor: "#F5B82E",
+    backgroundColor: "rgba(10, 132, 255, 0.18)",
+    borderColor: "#0A84FF",
   },
   passTabText: {
     color: "rgba(255, 255, 255, 0.72)",
@@ -2350,7 +2350,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   passTabTextActive: {
-    color: "#F5B82E",
+    color: "#0A84FF",
   },
   freeEventSummary: {
     gap: 7,
@@ -2417,8 +2417,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.11)",
   },
   methodPillActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
-    borderColor: "#F5B82E",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
+    borderColor: "#0A84FF",
   },
   methodDot: {
     width: 7,
@@ -2478,7 +2478,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   breakdownTotalVal: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 16,
     fontFamily: "Inter_700Bold",
   },
@@ -2491,14 +2491,14 @@ const styles = StyleSheet.create({
     width: 54,
     height: 54,
     borderRadius: 27,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   confirmedIconRingPending: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
     borderWidth: 1.5,
-    borderColor: "#F5B82E",
+    borderColor: "#0A84FF",
   },
   confirmedHeadline: {
     color: "#FFFFFF",
@@ -2525,9 +2525,9 @@ const styles = StyleSheet.create({
     width: "100%",
     padding: 16,
     borderRadius: 18,
-    backgroundColor: "rgba(245, 184, 46, 0.08)",
+    backgroundColor: "rgba(10, 132, 255, 0.08)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
     alignItems: "center",
     gap: 8,
   },
@@ -2539,7 +2539,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
   },
   pendingRefCode: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12,
     letterSpacing: 1,
     fontFamily: "Inter_700Bold",
@@ -2588,7 +2588,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 52,
     borderRadius: 26,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -2599,7 +2599,7 @@ const styles = StyleSheet.create({
     width: "100%",
     height: 52,
     borderRadius: 26,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -2609,7 +2609,7 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
   primaryBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 15,
     fontFamily: "Inter_700Bold",
   },
@@ -2634,12 +2634,12 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 12,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.32)",
+    borderColor: "rgba(10, 132, 255, 0.32)",
   },
   holdCountdownText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12.5,
     fontFamily: "Inter_600SemiBold",
   },
@@ -2652,9 +2652,9 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.34)",
+    borderColor: "rgba(10, 132, 255, 0.34)",
     alignItems: "center",
     justifyContent: "center",
   },

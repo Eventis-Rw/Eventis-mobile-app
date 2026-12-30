@@ -326,8 +326,8 @@ export default function OTPScreen() {
           entering={Platform.OS !== "web" ? FadeInDown.delay(60).duration(500).springify() : undefined}
           style={styles.iconContainer}
         >
-          <View style={[styles.iconCircle, { borderColor: isDark ? "rgba(245, 184, 46, 0.3)" : "rgba(245, 184, 46, 0.2)" }]}>
-            <Ionicons name="mail-unread-outline" size={36} color="#F5B82E" />
+          <View style={[styles.iconCircle, { borderColor: isDark ? "rgba(10, 132, 255, 0.3)" : "rgba(10, 132, 255, 0.2)" }]}>
+            <Ionicons name="mail-unread-outline" size={36} color="#0A84FF" />
           </View>
         </Animated.View>
 
@@ -341,7 +341,7 @@ export default function OTPScreen() {
             We sent a 6-digit verification code to
           </Text>
           <View style={[styles.contactPill, { backgroundColor: isDark ? "#121212" : colors.input, borderColor: isDark ? "#27272A" : colors.border }]}>
-            <Ionicons name="mail-outline" size={14} color="#F5B82E" />
+            <Ionicons name="mail-outline" size={14} color="#0A84FF" />
             <Text style={[styles.contactText, { color: colors.foreground }]}>{displayContact}</Text>
           </View>
         </Animated.View>
@@ -368,15 +368,15 @@ export default function OTPScreen() {
                 styles.contactPill,
                 {
                   marginTop: 12,
-                  backgroundColor: isDark ? "rgba(245, 184, 46, 0.14)" : "rgba(2, 132, 199, 0.1)",
-                  borderColor: "#F5B82E",
+                  backgroundColor: isDark ? "rgba(10, 132, 255, 0.14)" : "rgba(2, 132, 199, 0.1)",
+                  borderColor: "#0A84FF",
                 },
               ]}
               accessibilityRole="button"
               accessibilityLabel={`Paste detected code ${detectedCode}`}
             >
-              <Ionicons name="clipboard-outline" size={14} color="#F5B82E" />
-              <Text style={[styles.contactText, { color: "#F5B82E" }]}>
+              <Ionicons name="clipboard-outline" size={14} color="#0A84FF" />
+              <Text style={[styles.contactText, { color: "#0A84FF" }]}>
                 Use copied code {detectedCode}
               </Text>
             </Pressable>
@@ -384,8 +384,8 @@ export default function OTPScreen() {
 
           {verifying ? (
             <View style={styles.verifyingRow}>
-              <ActivityIndicator size="small" color="#F5B82E" />
-              <Text style={[styles.verifyingText, { color: "#F5B82E" }]}>Verifying code…</Text>
+              <ActivityIndicator size="small" color="#0A84FF" />
+              <Text style={[styles.verifyingText, { color: "#0A84FF" }]}>Verifying code…</Text>
             </View>
           ) : null}
 
@@ -408,10 +408,10 @@ export default function OTPScreen() {
           style={styles.resendSection}
         >
           {resending ? (
-            <ActivityIndicator size="small" color="#F5B82E" />
+            <ActivityIndicator size="small" color="#0A84FF" />
           ) : canResend ? (
             <Pressable onPress={handleResend} hitSlop={8} style={styles.resendBtn}>
-              <Ionicons name="refresh-outline" size={16} color="#F5B82E" />
+              <Ionicons name="refresh-outline" size={16} color="#0A84FF" />
               <Text style={styles.resendLink}>Resend code</Text>
             </Pressable>
           ) : (
@@ -458,11 +458,11 @@ const styles = StyleSheet.create({
     width: 80,
     height: 80,
     borderRadius: 40,
-    backgroundColor: "rgba(245, 184, 46, 0.1)",
+    backgroundColor: "rgba(10, 132, 255, 0.1)",
     borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#F5B82E",
+    shadowColor: "#0A84FF",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.2,
     shadowRadius: 10,
@@ -534,7 +534,7 @@ const styles = StyleSheet.create({
   resendLink: {
     fontSize: 15,
     fontFamily: "Inter_700Bold",
-    color: "#F5B82E",
+    color: "#0A84FF",
   },
   resendTimer: {
     fontSize: 14,

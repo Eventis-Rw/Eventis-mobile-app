@@ -3,7 +3,6 @@ import { LinearGradient } from "expo-linear-gradient";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -98,13 +97,7 @@ export function LiveGuestPreparation({
         : "Join with Mic Off";
 
   return (
-    <Modal
-      animationType="slide"
-      presentationStyle="fullScreen"
-      onRequestClose={() => {
-        if (!joining) onCancel();
-      }}
-    >
+    <View style={styles.overlayRoot}>
       <View style={styles.screen}>
         {camera && !joining ? (
           <View style={StyleSheet.absoluteFill}>
@@ -119,14 +112,14 @@ export function LiveGuestPreparation({
           </View>
         ) : (
           <LinearGradient
-            colors={["#211A0C", "#0F0F13", "#08080A"]}
+            colors={["#0A1628", "#070B14", "#000000"]}
             style={styles.audioBackdrop}
           >
             <View style={styles.audioRing}>
               <Ionicons
                 name={joining ? "radio-outline" : "mic-outline"}
                 size={46}
-                color="#F5B82E"
+                color="#0A84FF"
               />
             </View>
           </LinearGradient>
@@ -226,7 +219,7 @@ export function LiveGuestPreparation({
                         : "mic-off"
                   }
                   size={18}
-                  color={option.value ? "#F5B82E" : "#FF8A96"}
+                  color={option.value ? "#0A84FF" : "#FF8A96"}
                 />
                 <Text
                   style={[
@@ -261,23 +254,18 @@ export function LiveGuestPreparation({
                 { opacity: joining ? 0.65 : pressed ? 0.86 : 1 },
               ]}
             >
-              <LinearGradient
-                colors={["#FDE047", "#F5B82E"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={styles.primaryPillGradient}
-              >
+              <View style={styles.primaryPillGradient}>
                 {joining ? (
-                  <ActivityIndicator size="small" color="#141108" />
+                  <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
                   <Ionicons
                     name={camera ? "videocam" : "mic"}
                     size={18}
-                    color="#141108"
+                    color="#FFFFFF"
                   />
                 )}
                 <Text style={styles.primaryPillText}>{joinLabel}</Text>
-              </LinearGradient>
+              </View>
             </Pressable>
 
             <Pressable
@@ -295,11 +283,20 @@ export function LiveGuestPreparation({
           </View>
         </LinearGradient>
       </View>
-    </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  overlayRoot: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 900,
+    elevation: 900,
+  },
   screen: {
     flex: 1,
     backgroundColor: c.bg,
@@ -314,9 +311,9 @@ const styles = StyleSheet.create({
     width: 104,
     height: 104,
     borderRadius: 52,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.32)",
+    borderColor: "rgba(10, 132, 255, 0.32)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -324,6 +321,8 @@ const styles = StyleSheet.create({
     position: "absolute",
     left: 16,
     right: 16,
+    zIndex: 20,
+    elevation: 20,
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
@@ -371,7 +370,7 @@ const styles = StyleSheet.create({
   },
   togglePillOn: {
     backgroundColor: "rgba(255, 255, 255, 0.10)",
-    borderColor: "rgba(245, 184, 46, 0.36)",
+    borderColor: "rgba(10, 132, 255, 0.36)",
   },
   togglePillOff: {
     backgroundColor: "rgba(239, 68, 68, 0.18)",
@@ -392,6 +391,7 @@ const styles = StyleSheet.create({
   primaryPillBtn: {
     borderRadius: 999,
     overflow: "hidden",
+    backgroundColor: "#0A84FF",
   },
   primaryPillGradient: {
     height: 52,
@@ -402,7 +402,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   primaryPillText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 15.5,
     fontFamily: "Inter_700Bold",
   },

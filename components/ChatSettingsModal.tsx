@@ -158,13 +158,15 @@ export function ChatSettingsModal({
   const [phoneDraft, setPhoneDraft] = useState(away.emergencyPhone);
   const [awaySavedNotice, setAwaySavedNotice] = useState(false);
 
+  const wasVisibleRef = useRef(false);
   useEffect(() => {
-    if (visible) {
+    if (visible && !wasVisibleRef.current) {
       setSection(initialSection);
       setAwayDraft(away.message);
       setPhoneDraft(away.emergencyPhone);
       setAwaySavedNotice(false);
     }
+    wasVisibleRef.current = visible;
   }, [visible, initialSection, away.message, away.emergencyPhone]);
 
   const hapticSelect = () => {
@@ -215,6 +217,9 @@ export function ChatSettingsModal({
       });
       if (!result.canceled && result.assets?.[0]?.uri) {
         setCustomWallpaper(result.assets[0].uri);
+        if ((appearance.wallpaperOpacity ?? 0.08) < 0.25) {
+          setWallpaperOpacity(0.48);
+        }
       }
     } catch {
       // Picker cancelled or permission denied.
@@ -413,7 +418,7 @@ export function ChatSettingsModal({
                   {
                     backgroundColor: colors.card,
                     borderColor: away.enabled
-                      ? "rgba(245, 184, 46, 0.35)"
+                      ? "rgba(10, 132, 255, 0.35)"
                       : colors.border,
                     opacity: pressed ? 0.82 : 1,
                     transform: [{ scale: pressed ? 0.99 : 1 }],
@@ -609,7 +614,7 @@ export function ChatSettingsModal({
                         styles.themeChip,
                         {
                           backgroundColor: selected
-                            ? "rgba(245, 184, 46, 0.12)"
+                            ? "rgba(10, 132, 255, 0.12)"
                             : colors.card,
                           borderColor: selected
                             ? colors.primary
@@ -711,7 +716,7 @@ export function ChatSettingsModal({
                         styles.themeChip,
                         {
                           backgroundColor: selected
-                            ? "rgba(245, 184, 46, 0.12)"
+                            ? "rgba(10, 132, 255, 0.12)"
                             : colors.card,
                           borderColor: selected
                             ? colors.primary
@@ -1021,7 +1026,7 @@ export function ChatSettingsModal({
                         }}
                         trackColor={{
                           false: "rgba(255, 255, 255, 0.14)",
-                          true: "rgba(245, 184, 46, 0.45)",
+                          true: "rgba(10, 132, 255, 0.45)",
                         }}
                         thumbColor={
                           appearance.showWallpaperPattern
@@ -1150,7 +1155,7 @@ export function ChatSettingsModal({
                     }}
                     trackColor={{
                       false: "rgba(255, 255, 255, 0.14)",
-                      true: "rgba(245, 184, 46, 0.45)",
+                      true: "rgba(10, 132, 255, 0.45)",
                     }}
                     thumbColor={away.enabled ? colors.primary : "#9CA3AF"}
                   />
@@ -1251,7 +1256,7 @@ export function ChatSettingsModal({
                           styles.presetChip,
                           {
                             backgroundColor: isCurrent
-                              ? "rgba(245, 184, 46, 0.16)"
+                              ? "rgba(10, 132, 255, 0.16)"
                               : colors.secondary,
                             borderColor: isCurrent
                               ? colors.primary
@@ -1521,13 +1526,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2.5,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
   },
   activeDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   statusChipText: {
     fontSize: 10.5,
@@ -1721,7 +1726,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     marginLeft: -10,
     borderWidth: 2,
-    borderColor: "#141108",
+    borderColor: "#FFFFFF",
     shadowColor: "#000000",
     shadowOpacity: 0.35,
     shadowRadius: 4,

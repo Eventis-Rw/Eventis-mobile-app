@@ -149,14 +149,14 @@ export default function OnboardingScreen() {
                 resizeMode="cover"
               />
 
-              {/* Smooth Velvet Obsidian Scrim matching Eventis #08080A */}
+              {/* Smooth Pure Black Scrim matching Eventis Dark (#000000) */}
               <LinearGradient
                 colors={[
-                  "rgba(8, 8, 10, 0.24)",
-                  "rgba(8, 8, 10, 0.04)",
-                  "rgba(8, 8, 10, 0.72)",
-                  "#08080A",
-                  "#08080A",
+                  "rgba(0, 0, 0, 0.24)",
+                  "rgba(0, 0, 0, 0.04)",
+                  "rgba(0, 0, 0, 0.74)",
+                  "#000000",
+                  "#000000",
                 ]}
                 locations={[0, 0.34, 0.56, 0.68, 1]}
                 style={StyleSheet.absoluteFill}
@@ -237,7 +237,7 @@ export default function OnboardingScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: "#08080A",
+    backgroundColor: "#000000",
   },
   slide: {
     overflow: "hidden",
@@ -256,7 +256,7 @@ const styles = StyleSheet.create({
     lineHeight: 37,
     fontFamily: "Inter_700Bold",
     letterSpacing: -0.65,
-    color: "#F5C754",
+    color: "#FFFFFF",
   },
   description: {
     fontSize: 13.5,
@@ -279,7 +279,7 @@ const styles = StyleSheet.create({
     borderRadius: 3.5,
   },
   activeDot: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#0A84FF",
   },
   inactiveDot: {
     backgroundColor: "rgba(255, 255, 255, 0.28)",
@@ -305,17 +305,17 @@ const styles = StyleSheet.create({
     width: "100%",
     height: 54,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#F5B82E",
+    shadowColor: "#0A84FF",
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.22,
     shadowRadius: 14,
     elevation: 5,
   },
   primaryPillText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 15.5,
     fontFamily: "Inter_700Bold",
     letterSpacing: 0.1,

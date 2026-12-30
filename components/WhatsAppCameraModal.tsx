@@ -47,7 +47,7 @@ export function WhatsAppCameraModal({
   allowVideos = true,
   isDemoMode = false,
   maxSelection = 8,
-  accentColor = "#F5B82E",
+  accentColor = "#0A84FF",
   onCaptureOrSelect,
   onOpenFullGallery,
   onFallbackSystemCamera,
@@ -124,23 +124,38 @@ export function WhatsAppCameraModal({
     [allowVideos],
   );
 
+  const askedCameraPermRef = useRef(false);
+  const recordingStartAtRef = useRef<number>(0);
+  const recordingCancelledRef = useRef(false);
+
   // Request camera permission & load gallery strip when modal opens
   useEffect(() => {
     if (!visible) {
+      askedCameraPermRef.current = false;
+      recordingCancelledRef.current = false;
       setSelectedIds([]);
       setRecording(false);
       setRecordingSec(0);
       setCapturing(false);
+      setCameraReady(false);
       setCameraError(null);
       setCaptureMode("picture");
       return;
     }
 
-    if (Platform.OS !== "web" && cameraPermission && !cameraPermission.granted && cameraPermission.canAskAgain) {
+    if (
+      Platform.OS !== "web" &&
+      !askedCameraPermRef.current &&
+      cameraPermission &&
+      !cameraPermission.granted &&
+      cameraPermission.canAskAgain
+    ) {
+      askedCameraPermRef.current = true;
       void requestCameraPermission().catch(() => {});
     }
     void loadRecentGallery(galleryPerm === "unknown");
-  }, [visible, cameraPermission, requestCameraPermission, loadRecentGallery, galleryPerm]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
 
   // Live recording timer
   useEffect(() => {
@@ -166,6 +181,7 @@ export function WhatsAppCameraModal({
 
   const handleClose = () => {
     if (recording) {
+      recordingCancelledRef.current = true;
       try {
         cameraRef.current?.stopRecording();
       } catch {
@@ -229,19 +245,25 @@ export function WhatsAppCameraModal({
       }
     }
 
+    recordingCancelledRef.current = false;
+    recordingStartAtRef.current = Date.now();
     setRecording(true);
     onRecordingStateChange?.(true);
     try {
       const recorded = await cameraRef.current.recordAsync({
         maxDuration: 60,
       });
+      if (recordingCancelledRef.current) {
+        return;
+      }
       if (recorded?.uri) {
+        const elapsedMs = Math.max(1000, Date.now() - recordingStartAtRef.current);
         const item: PreviewMediaItem = {
           kind: "video",
           uri: recorded.uri,
           mimeType: "video/mp4",
           fileName: `video-${Date.now()}.mp4`,
-          durationMs: Math.max(1000, recordingSec * 1000),
+          durationMs: elapsedMs,
         };
         onClose();
         onCaptureOrSelect([item]);
@@ -381,7 +403,7 @@ export function WhatsAppCameraModal({
                         { backgroundColor: accentColor, opacity: pressed ? 0.85 : 1 },
                       ]}
                     >
-                      <Ionicons name="camera" size={16} color="#141108" />
+                      <Ionicons name="camera" size={16} color="#FFFFFF" />
                       <Text style={styles.permPrimaryText}>Take photo</Text>
                     </Pressable>
                   ) : null}
@@ -531,13 +553,13 @@ export function WhatsAppCameraModal({
                 ]}
               >
                 {resolving ? (
-                  <ActivityIndicator size="small" color="#141108" />
+                  <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
                   <>
                     <Text style={styles.selectionNextText}>
                       Next ({selectedIds.length})
                     </Text>
-                    <Ionicons name="arrow-forward" size={15} color="#141108" />
+                    <Ionicons name="arrow-forward" size={15} color="#FFFFFF" />
                   </>
                 )}
               </Pressable>
@@ -857,9 +879,9 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.30)",
+    borderColor: "rgba(10, 132, 255, 0.30)",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 4,
@@ -892,7 +914,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   permPrimaryText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13.5,
     fontFamily: "Inter_700Bold",
   },
@@ -948,7 +970,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   selectionNextText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
@@ -1010,7 +1032,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   selectBadgeText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 10.5,
     fontFamily: "Inter_700Bold",
   },

@@ -154,7 +154,7 @@ export default function LoginScreen() {
                   borderColor: error
                     ? colors.destructive
                     : focused
-                    ? "#F5B82E"
+                    ? "#0A84FF"
                     : isDark
                     ? "#262626"
                     : colors.border,
@@ -164,7 +164,7 @@ export default function LoginScreen() {
               <Ionicons
                 name="mail-outline"
                 size={18}
-                color={focused ? "#F5B82E" : colors.mutedForeground}
+                color={focused ? "#0A84FF" : colors.mutedForeground}
                 style={styles.inputIcon}
               />
               <TextInput
@@ -227,18 +227,13 @@ export default function LoginScreen() {
               accessibilityRole="button"
               accessibilityLabel="Continue"
             >
-              <LinearGradient
-                colors={["#F5B82E", "#D97706"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={styles.primaryGradient}
-              >
+              <View style={[styles.primaryGradient, { backgroundColor: "#0A84FF" }]}>
                 {loading ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
                   <Text style={styles.primaryBtnText}>Continue</Text>
                 )}
-              </LinearGradient>
+              </View>
             </Pressable>
           </Animated.View>
 
@@ -488,6 +483,6 @@ const styles = StyleSheet.create({
   footerLink: {
     fontSize: 14,
     fontFamily: "Inter_700Bold",
-    color: "#F5B82E",
+    color: "#0A84FF",
   },
 });

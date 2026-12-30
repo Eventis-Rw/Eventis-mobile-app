@@ -32,7 +32,7 @@ type ActivityFilter = "all" | "with_views" | "no_views";
 
 const PAGE_SIZE = 10;
 const PERIOD_OPTIONS: readonly (7 | 14 | 30)[] = [7, 14, 30];
-const BAR_COLORS = ["#F5B82E", "#FACC15", "#8B5CF6", "#10B981", "#F59E0B", "#EC4899"];
+const BAR_COLORS = ["#0A84FF", "#FACC15", "#8B5CF6", "#10B981", "#0A84FF", "#EC4899"];
 
 const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: "views", label: "Most views" },
@@ -99,11 +99,11 @@ export function PostPerformanceRow({
   const isTopRank = rank === 1;
   const rankBg =
     rank === 1
-      ? "#F59E0B"
+      ? "#0A84FF"
       : rank === 2
       ? "#94A3B8"
       : rank === 3
-      ? "#D97706"
+      ? "#0066D6"
       : palette.dark
       ? "rgba(18, 18, 22, 0.88)"
       : "rgba(10, 16, 34, 0.82)";
@@ -514,14 +514,14 @@ export function OrganiserAllPostsModal({
           {/* Compact live filtered summary strip */}
           <View style={styles.summaryStrip}>
             <View style={[styles.summaryChip, { backgroundColor: palette.surface, borderColor: palette.line }]}>
-              <Ionicons name="eye-outline" size={12} color="#F5B82E" />
+              <Ionicons name="eye-outline" size={12} color="#0A84FF" />
               <Text style={[styles.summaryChipVal, { color: palette.text }]}>
                 {formatCompactStat(totals.views)}
               </Text>
               <Text numberOfLines={1} style={[styles.summaryChipLbl, { color: palette.muted }]}>views</Text>
             </View>
             <View style={[styles.summaryChip, { backgroundColor: palette.surface, borderColor: palette.line }]}>
-              <Ionicons name="hand-left-outline" size={12} color="#F59E0B" />
+              <Ionicons name="hand-left-outline" size={12} color="#0A84FF" />
               <Text style={[styles.summaryChipVal, { color: palette.text }]}>
                 {formatCompactStat(totals.clicks)}
               </Text>

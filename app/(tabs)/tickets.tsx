@@ -153,7 +153,7 @@ export default function TicketsScreen() {
                 styles.emptyIcon,
                 {
                   backgroundColor: "#151519",
-                  borderColor: "rgba(245, 184, 46, 0.28)",
+                  borderColor: "rgba(10, 132, 255, 0.28)",
                   borderWidth: 1,
                 },
               ]}
@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
     marginTop: 18,
   },
   discoverBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_700Bold",
     letterSpacing: 0.5,

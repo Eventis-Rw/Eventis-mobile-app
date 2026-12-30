@@ -297,7 +297,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   addPhoneText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 13,
     fontFamily: "Inter_500Medium",
   },
@@ -365,10 +365,10 @@ const styles = StyleSheet.create({
     minHeight: 42,
     paddingHorizontal: 14,
     borderRadius: 12,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   primaryBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_600SemiBold",
   },

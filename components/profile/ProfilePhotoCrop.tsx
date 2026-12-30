@@ -149,7 +149,7 @@ export function ProfilePhotoCrop({
             style={styles.save}
           >
             {busy ? (
-              <ActivityIndicator color="#141108" size="small" />
+              <ActivityIndicator color="#FFFFFF" size="small" />
             ) : (
               <Text style={styles.saveText}>Save</Text>
             )}
@@ -233,9 +233,9 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
-  saveText: { color: "#141108", fontSize: 14, fontFamily: "Inter_700Bold" },
+  saveText: { color: "#FFFFFF", fontSize: 14, fontFamily: "Inter_700Bold" },
   stage: {
     flex: 1,
     justifyContent: "center",

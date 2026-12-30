@@ -183,13 +183,13 @@ export default function BecomeOrganiserScreen() {
                 styles.statusPill,
                 {
                   backgroundColor: palette.dark
-                    ? "rgba(245, 158, 11, 0.14)"
-                    : "rgba(245, 158, 11, 0.1)",
-                  borderColor: "rgba(245, 158, 11, 0.35)",
+                    ? "rgba(10, 132, 255, 0.14)"
+                    : "rgba(10, 132, 255, 0.1)",
+                  borderColor: "rgba(10, 132, 255, 0.35)",
                 },
               ]}
             >
-              <Ionicons name="time-outline" size={15} color="#F59E0B" />
+              <Ionicons name="time-outline" size={15} color="#0A84FF" />
               <Text style={styles.statusPillText}>Application under review</Text>
             </View>
 
@@ -400,7 +400,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   statusPillText: {
-    color: "#F59E0B",
+    color: "#0A84FF",
     fontSize: 12.5,
     fontFamily: "Inter_600SemiBold",
   },

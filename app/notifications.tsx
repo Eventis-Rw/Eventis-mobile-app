@@ -94,18 +94,18 @@ function visualFor(
     return { icon: "chatbubble", badgeIcon: "chatbubble", badgeBg: "#3B82F6" };
   }
   if (cat === "events" || t.includes("TICKET") || t.includes("BOOKING")) {
-    return { icon: "ticket", badgeIcon: "ticket", badgeBg: "#F5B82E" };
+    return { icon: "ticket", badgeIcon: "ticket", badgeBg: "#0A84FF" };
   }
   if (cat === "organizers") {
-    return { icon: "megaphone", badgeIcon: "megaphone", badgeBg: "#F5B82E" };
+    return { icon: "megaphone", badgeIcon: "megaphone", badgeBg: "#0A84FF" };
   }
   if (t.includes("REMINDER")) {
-    return { icon: "calendar", badgeIcon: "calendar", badgeBg: "#F5B82E" };
+    return { icon: "calendar", badgeIcon: "calendar", badgeBg: "#0A84FF" };
   }
   if (t.includes("CONTACT_JOINED")) {
     return { icon: "person-add", badgeIcon: "person-add", badgeBg: "#22C55E" };
   }
-  return { icon: "notifications", badgeIcon: "notifications", badgeBg: "#F5B82E" };
+  return { icon: "notifications", badgeIcon: "notifications", badgeBg: "#0A84FF" };
 }
 
 function groupByTime(items: AppNotification[]): NotificationSection[] {
@@ -382,7 +382,7 @@ export default function NotificationsScreen() {
           renderItem={({ item }) => {
             const showAvatar = Boolean(item.actorAvatarUrl && !failedAvatars[item.id]);
             const linkedEvent = item.eventId ? eventsById.get(item.eventId) : undefined;
-            const badgeIconColor = item.badgeBg === "#F5B82E" ? "#141108" : "#FFFFFF";
+            const badgeIconColor = item.badgeBg === "#0A84FF" ? "#FFFFFF" : "#FFFFFF";
 
             return (
               <Pressable
@@ -711,7 +711,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   iconCircleUnread: {
-    backgroundColor: "rgba(245, 184, 46, 0.13)",
+    backgroundColor: "rgba(10, 132, 255, 0.13)",
   },
   rowBody: {
     flex: 1,
@@ -860,7 +860,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   sheetPrimaryText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 15,
     fontFamily: "Inter_700Bold",
   },
