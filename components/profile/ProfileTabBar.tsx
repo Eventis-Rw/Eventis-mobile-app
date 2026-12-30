@@ -143,6 +143,6 @@ const styles = StyleSheet.create({
     right: 8,
     height: 2.5,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
 });

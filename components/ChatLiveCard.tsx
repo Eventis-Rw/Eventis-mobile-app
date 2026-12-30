@@ -53,23 +53,24 @@ export function ChatLiveCard({
 
   const titleColor = onPrimary ? "#FFFFFF" : "#F9FAFB";
   const subColor = onPrimary
-    ? "rgba(255, 244, 214, 0.78)"
+    ? "rgba(255, 255, 255, 0.80)"
     : "rgba(226, 232, 240, 0.68)";
+  const badgeColor = onPrimary ? "#93C5FD" : "#64B5FF";
 
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, onPrimary && styles.cardOnPrimary]}>
       <View style={styles.topRow}>
         <View style={styles.iconCircle}>
           <Ionicons
             name={isJoined ? "checkmark" : isAudio ? "mic" : "videocam"}
             size={16}
-            color="#141108"
+            color="#FFFFFF"
           />
         </View>
         <View style={styles.meta}>
           <View style={styles.badgeRow}>
             {!isJoined ? <View style={styles.liveDot} /> : null}
-            <Text style={styles.badgeText}>{badgeText}</Text>
+            <Text style={[styles.badgeText, { color: badgeColor }]}>{badgeText}</Text>
           </View>
           <Text numberOfLines={1} style={[styles.title, { color: titleColor }]}>
             {live.title}
@@ -93,9 +94,9 @@ export function ChatLiveCard({
         <Ionicons
           name={isAudio ? "headset-outline" : "play"}
           size={14}
-          color={isJoined ? "#F5B82E" : "#141108"}
+          color={isJoined ? "#FFFFFF" : "#FFFFFF"}
         />
-        <Text style={[styles.ctaText, isJoined && styles.ctaTextSecondary]}>
+        <Text style={[styles.ctaText, isJoined && { color: "#FFFFFF" }]}>
           {isJoined ? "Open Live" : "Join Live"}
         </Text>
       </Pressable>
@@ -109,9 +110,13 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 12,
     gap: 10,
-    backgroundColor: "rgba(12, 12, 16, 0.56)",
+    backgroundColor: "rgba(12, 12, 16, 0.68)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.34)",
+    borderColor: "rgba(10, 132, 255, 0.34)",
+  },
+  cardOnPrimary: {
+    backgroundColor: "rgba(0, 18, 46, 0.62)",
+    borderColor: "rgba(255, 255, 255, 0.22)",
   },
   topRow: {
     flexDirection: "row",
@@ -122,7 +127,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -143,7 +148,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#EF4444",
   },
   badgeText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 9.5,
     fontFamily: "Inter_700Bold",
     letterSpacing: 0.6,
@@ -160,23 +165,23 @@ const styles = StyleSheet.create({
   cta: {
     height: 36,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
   },
   ctaSecondary: {
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.42)",
+    borderColor: "rgba(10, 132, 255, 0.42)",
   },
   ctaText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
   ctaTextSecondary: {
-    color: "#F5B82E",
+    color: "#0A84FF",
   },
 });

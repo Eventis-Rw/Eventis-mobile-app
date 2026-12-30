@@ -44,7 +44,7 @@ function actionLabel(action: string): {
     case "rejected_duplicate":
       return { label: "Duplicate blocked", color: "#F87171", icon: "close-circle" };
     case "rejected_pending_payment":
-      return { label: "Pending payment", color: "#F59E0B", icon: "time-outline" };
+      return { label: "Pending payment", color: "#0A84FF", icon: "time-outline" };
     case "rejected_failed_payment":
       return { label: "Payment failed", color: "#F87171", icon: "card-outline" };
     case "rejected_refunded":
@@ -52,7 +52,7 @@ function actionLabel(action: string): {
     case "rejected_cancelled":
       return { label: "Cancelled ticket", color: "#F87171", icon: "ban" };
     case "rejected_wrong_gate":
-      return { label: "Wrong gate", color: "#F59E0B", icon: "swap-horizontal" };
+      return { label: "Wrong gate", color: "#0A84FF", icon: "swap-horizontal" };
     default:
       return { label: "Rejected scan", color: "#F87171", icon: "alert-circle" };
   }
@@ -84,8 +84,8 @@ export function CheckInActivityPanel({
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          tintColor="#F5B82E"
-          colors={["#F5B82E"]}
+          tintColor="#0A84FF"
+          colors={["#0A84FF"]}
           progressBackgroundColor="#151519"
         />
       }
@@ -97,7 +97,7 @@ export function CheckInActivityPanel({
         style={({ pressed }) => [styles.manageStaffBar, pressed && { opacity: 0.85 }]}
       >
         <View style={styles.manageIconWrap}>
-          <Ionicons name="people-outline" size={18} color="#F5B82E" />
+          <Ionicons name="people-outline" size={18} color="#0A84FF" />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.manageTitle}>Manage Ticket Scanning Staff</Text>
@@ -210,14 +210,14 @@ const styles = StyleSheet.create({
     backgroundColor: "#131317",
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
     padding: 13,
   },
   manageIconWrap: {
     width: 38,
     height: 38,
     borderRadius: 11,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -277,12 +277,12 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 9,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
   rankText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12.5,
     fontFamily: "Inter_800ExtraBold",
   },

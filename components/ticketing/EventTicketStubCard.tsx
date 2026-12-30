@@ -13,9 +13,9 @@ const FALLBACK_PALETTES: readonly TicketPalette[] = [
   {
     bgDeep: "#221116",
     bgPanel: "#321A21",
-    accentPrimary: "#F5B82E",
+    accentPrimary: "#0A84FF",
     accentSecondary: "#B91C1C",
-    textOnPrimary: "#141108",
+    textOnPrimary: "#FFFFFF",
     textOnSecondary: "#FFFFFF",
   },
   {

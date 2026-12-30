@@ -62,7 +62,7 @@ function statusColors(status: EventGateRecord["status"]) {
     return { text: "#34D399", bg: "rgba(52, 211, 153, 0.14)", label: "OPEN" };
   }
   if (status === "paused") {
-    return { text: "#F59E0B", bg: "rgba(245, 158, 11, 0.14)", label: "PAUSED" };
+    return { text: "#0A84FF", bg: "rgba(10, 132, 255, 0.14)", label: "PAUSED" };
   }
   return { text: "#F87171", bg: "rgba(248, 113, 113, 0.14)", label: "CLOSED" };
 }
@@ -369,7 +369,7 @@ export function EventGatesControlPanel({
   if (loading && !telemetry) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator color="#F5B82E" />
+        <ActivityIndicator color="#0A84FF" />
         <Text style={styles.loadingText}>Loading entrances & staff…</Text>
       </View>
     );
@@ -387,8 +387,8 @@ export function EventGatesControlPanel({
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void onRefresh()}
-            tintColor="#F5B82E"
-            colors={["#F5B82E"]}
+            tintColor="#0A84FF"
+            colors={["#0A84FF"]}
             progressBackgroundColor="#151519"
           />
         }
@@ -410,7 +410,7 @@ export function EventGatesControlPanel({
             <Text style={styles.kpiLabel}>Doors Open</Text>
           </View>
           <View style={styles.kpiTile}>
-            <Text style={[styles.kpiValue, { color: "#F5B82E" }]}>
+            <Text style={[styles.kpiValue, { color: "#0A84FF" }]}>
               {telemetry?.activeStaffCount ?? 0}
             </Text>
             <Text style={styles.kpiLabel}>Live Ushers</Text>
@@ -439,7 +439,7 @@ export function EventGatesControlPanel({
             ]}
             accessibilityRole="button"
           >
-            <Ionicons name="add-circle-outline" size={18} color="#141108" />
+            <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />
             <Text style={styles.primaryBtnText}>
               {gates.length === 0 ? "Create Entrances" : "Add Gates"}
             </Text>
@@ -453,7 +453,7 @@ export function EventGatesControlPanel({
             ]}
             accessibilityRole="button"
           >
-            <Ionicons name="person-add-outline" size={17} color="#F5B82E" />
+            <Ionicons name="person-add-outline" size={17} color="#0A84FF" />
             <Text style={styles.secondaryBtnText}>Invite Ushers</Text>
           </Pressable>
         </View>
@@ -518,7 +518,7 @@ export function EventGatesControlPanel({
                 <Ionicons
                   name="enter-outline"
                   size={34}
-                  color="rgba(245, 184, 46, 0.72)"
+                  color="rgba(10, 132, 255, 0.72)"
                 />
                 <Text style={styles.emptyTitle}>
                   {gates.length === 0
@@ -592,7 +592,7 @@ export function EventGatesControlPanel({
                       {item.wrongGateAttempts > 0 ? (
                         <>
                           <Text style={styles.gateMetricDot}>·</Text>
-                          <Text style={[styles.gateMetric, { color: "#F59E0B" }]}>
+                          <Text style={[styles.gateMetric, { color: "#0A84FF" }]}>
                             {item.wrongGateAttempts} redirected
                           </Text>
                         </>
@@ -622,8 +622,8 @@ export function EventGatesControlPanel({
                         onPress={() => openInviteModal(gate)}
                         style={styles.gateActionBtn}
                       >
-                        <Ionicons name="qr-code-outline" size={14} color="#F5B82E" />
-                        <Text style={[styles.gateActionText, { color: "#F5B82E" }]}>
+                        <Ionicons name="qr-code-outline" size={14} color="#0A84FF" />
+                        <Text style={[styles.gateActionText, { color: "#0A84FF" }]}>
                           Staff Invite
                         </Text>
                       </Pressable>
@@ -681,7 +681,7 @@ export function EventGatesControlPanel({
                       }}
                       style={styles.iconPillBtn}
                     >
-                      <Ionicons name="qr-code-outline" size={16} color="#F5B82E" />
+                      <Ionicons name="qr-code-outline" size={16} color="#0A84FF" />
                     </Pressable>
                     <Pressable
                       onPress={() => handleRevokeInvite(inv)}
@@ -749,7 +749,7 @@ export function EventGatesControlPanel({
             ) : (
               telemetry!.recentAlerts.map((alert) => {
                 const isDup = alert.action === "rejected_duplicate";
-                const color = isDup ? "#F87171" : "#F59E0B";
+                const color = isDup ? "#F87171" : "#0A84FF";
                 const title = isDup
                   ? "Duplicate Pass Blocked"
                   : alert.action === "rejected_wrong_gate"
@@ -922,7 +922,7 @@ export function EventGatesControlPanel({
                 <Switch
                   value={bulkReentry}
                   onValueChange={setBulkReentry}
-                  trackColor={{ false: "#2A2A32", true: "#F5B82E" }}
+                  trackColor={{ false: "#2A2A32", true: "#0A84FF" }}
                   thumbColor="#FFFFFF"
                 />
               </View>
@@ -933,7 +933,7 @@ export function EventGatesControlPanel({
                 style={[styles.modalSubmitBtn, bulkSaving && { opacity: 0.6 }]}
               >
                 {bulkSaving ? (
-                  <ActivityIndicator color="#141108" />
+                  <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <Text style={styles.modalSubmitText}>
                     Create {bulkCount || "1"} Entrance
@@ -1012,7 +1012,7 @@ export function EventGatesControlPanel({
               style={[styles.modalSubmitBtn, inviteSaving && { opacity: 0.6 }]}
             >
               {inviteSaving ? (
-                <ActivityIndicator color="#141108" />
+                <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <Text style={styles.modalSubmitText}>Generate Staff Invite QR</Text>
               )}
@@ -1059,7 +1059,7 @@ export function EventGatesControlPanel({
                   <Ionicons
                     name={copiedCode ? "checkmark" : "copy-outline"}
                     size={16}
-                    color="#F5B82E"
+                    color="#0A84FF"
                   />
                 </Pressable>
 
@@ -1072,7 +1072,7 @@ export function EventGatesControlPanel({
                     onPress={() => void handleShareInvite(activeInvite)}
                     style={[styles.primaryBtn, { flex: 1 }]}
                   >
-                    <Ionicons name="share-social-outline" size={17} color="#141108" />
+                    <Ionicons name="share-social-outline" size={17} color="#FFFFFF" />
                     <Text style={styles.primaryBtnText}>Share to WhatsApp</Text>
                   </Pressable>
                 </View>
@@ -1145,10 +1145,10 @@ const styles = StyleSheet.create({
     gap: 7,
     height: 44,
     borderRadius: 12,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   primaryBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_700Bold",
   },
@@ -1160,12 +1160,12 @@ const styles = StyleSheet.create({
     gap: 7,
     height: 44,
     borderRadius: 12,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.32)",
+    borderColor: "rgba(10, 132, 255, 0.32)",
   },
   secondaryBtnText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 14,
     fontFamily: "Inter_700Bold",
   },
@@ -1183,8 +1183,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   subTabPillActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
-    borderColor: "rgba(245, 184, 46, 0.45)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
+    borderColor: "rgba(10, 132, 255, 0.45)",
   },
   subTabText: {
     color: "rgba(255,255,255,0.65)",
@@ -1192,7 +1192,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   subTabTextActive: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontFamily: "Inter_700Bold",
   },
   sectionStack: {
@@ -1361,7 +1361,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
   },
   codeHighlight: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontFamily: "Inter_800ExtraBold",
   },
   staffBtns: {
@@ -1373,7 +1373,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 9,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1477,8 +1477,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.1)",
   },
   presetPillActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderColor: "#F5B82E",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
+    borderColor: "#0A84FF",
   },
   presetText: {
     color: "rgba(255,255,255,0.72)",
@@ -1486,7 +1486,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   presetTextActive: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontFamily: "Inter_700Bold",
   },
   tierChips: {
@@ -1503,8 +1503,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.1)",
   },
   tierChipSelected: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderColor: "#F5B82E",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
+    borderColor: "#0A84FF",
   },
   tierChipText: {
     color: "rgba(255,255,255,0.7)",
@@ -1512,7 +1512,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   tierChipTextSelected: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontFamily: "Inter_700Bold",
   },
   switchRow: {
@@ -1539,12 +1539,12 @@ const styles = StyleSheet.create({
     marginTop: 18,
     height: 48,
     borderRadius: 13,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   modalSubmitText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 15,
     fontFamily: "Inter_800ExtraBold",
   },
@@ -1566,12 +1566,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.42)",
+    borderColor: "rgba(10, 132, 255, 0.42)",
   },
   bigInviteCode: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 20,
     letterSpacing: 2,
     fontFamily: "Inter_800ExtraBold",

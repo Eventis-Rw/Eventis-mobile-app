@@ -26,6 +26,7 @@ import {
 } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 
+import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { KeyboardAvoidingView } from "@/components/KeyboardCompat";
 import { getEventImage } from "@/constants/eventImages";
 import type { Event } from "@/constants/events";
@@ -39,6 +40,127 @@ import { localToday } from "@/utils/dates";
 
 const RECENT_SEARCHES_KEY = "@eventis_recent_searches";
 const MAX_RECENT_SEARCHES = 6;
+
+type DateFilterPreset =
+  | "any"
+  | "today"
+  | "tomorrow"
+  | "weekend"
+  | "week"
+  | "month"
+  | "custom";
+
+const DATE_PRESETS: ReadonlyArray<{ id: Exclude<DateFilterPreset, "custom">; label: string }> = [
+  { id: "any", label: "Any date" },
+  { id: "today", label: "Today" },
+  { id: "tomorrow", label: "Tomorrow" },
+  { id: "weekend", label: "This weekend" },
+  { id: "week", label: "This week" },
+  { id: "month", label: "This month" },
+];
+
+const CALENDAR_MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+const CALENDAR_SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+const CALENDAR_WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
+function toLocalIsoDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function addLocalDays(base: Date, days: number): Date {
+  const next = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
+/** Normalizes any event date string ("YYYY-MM-DD" or ISO timestamp) to a local "YYYY-MM-DD" key. */
+function normalizeEventIsoDate(raw: string | undefined | null): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const plain = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+  if (plain && trimmed.length === 10) return plain[1];
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    return toLocalIsoDate(parsed);
+  }
+  return plain ? plain[1] : null;
+}
+
+function formatShortCustomDate(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) return iso;
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const nowYear = new Date().getFullYear();
+  const mon = CALENDAR_SHORT_MONTHS[monthIdx] ?? "";
+  return year === nowYear ? `${mon} ${day}` : `${mon} ${day}, ${year}`;
+}
+
+function matchesDateFilter(
+  eventDateRaw: string | undefined | null,
+  preset: DateFilterPreset,
+  customIso: string | null,
+  now: Date,
+): boolean {
+  if (preset === "any") return true;
+  const evIso = normalizeEventIsoDate(eventDateRaw);
+  if (!evIso) return false;
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayIso = toLocalIsoDate(today);
+
+  if (preset === "today") return evIso === todayIso;
+  if (preset === "tomorrow") return evIso === toLocalIsoDate(addLocalDays(today, 1));
+  if (preset === "custom") return Boolean(customIso && evIso === customIso);
+  if (preset === "week") {
+    const endIso = toLocalIsoDate(addLocalDays(today, 6));
+    return evIso >= todayIso && evIso <= endIso;
+  }
+  if (preset === "month") {
+    const monthPrefix = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
+    return evIso.startsWith(monthPrefix);
+  }
+  if (preset === "weekend") {
+    // Current/upcoming Friday through Sunday
+    const dow = today.getDay(); // 0=Sun, 5=Fri, 6=Sat
+    const daysToFri = dow === 0 ? -2 : dow === 6 ? -1 : 5 - dow;
+    const fri = addLocalDays(today, daysToFri);
+    const sun = addLocalDays(fri, 2);
+    const startIso = toLocalIsoDate(fri < today ? today : fri);
+    const endIso = toLocalIsoDate(sun);
+    return evIso >= startIso && evIso <= endIso;
+  }
+  return true;
+}
 
 const CATEGORY_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   Music: "musical-notes-outline",
@@ -208,6 +330,11 @@ export default function SearchScreen() {
   const [query, setQuery] = useState("");
   const { events, categories } = useEvents();
   const [selectedCategory, setSelectedCategory] = useState("All");
+  const [dateFilter, setDateFilter] = useState<DateFilterPreset>("any");
+  const [customDateIso, setCustomDateIso] = useState<string | null>(null);
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [calYear, setCalYear] = useState(() => new Date().getFullYear());
+  const [calMonth, setCalMonth] = useState(() => new Date().getMonth());
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [searchFocused, setSearchFocused] = useState(false);
 
@@ -301,6 +428,88 @@ export default function SearchScreen() {
   }, []);
 
   const hasActiveQuery = query.trim().length > 0;
+  const hasDateFilter = dateFilter !== "any";
+
+  const handleSelectDatePreset = useCallback((preset: Exclude<DateFilterPreset, "custom">) => {
+    if (Platform.OS !== "web") {
+      void Haptics.selectionAsync().catch(() => {});
+    }
+    setDateFilter((prev) => (prev === preset && preset !== "any" ? "any" : preset));
+    if (preset === "any") setCustomDateIso(null);
+  }, []);
+
+  const handleOpenDatePicker = useCallback(() => {
+    if (Platform.OS !== "web") {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    }
+    const base = customDateIso ? /^(\d{4})-(\d{2})/.exec(customDateIso) : null;
+    if (base) {
+      setCalYear(Number(base[1]));
+      setCalMonth(Number(base[2]) - 1);
+    } else {
+      const now = new Date();
+      setCalYear(now.getFullYear());
+      setCalMonth(now.getMonth());
+    }
+    setDatePickerOpen(true);
+  }, [customDateIso]);
+
+  const handlePickCalendarDay = useCallback((iso: string) => {
+    if (Platform.OS !== "web") {
+      void Haptics.selectionAsync().catch(() => {});
+    }
+    setCustomDateIso(iso);
+    setDateFilter("custom");
+    setDatePickerOpen(false);
+  }, []);
+
+  const handleStepMonth = useCallback((delta: number) => {
+    if (Platform.OS !== "web") {
+      void Haptics.selectionAsync().catch(() => {});
+    }
+    setCalMonth((prevMonth) => {
+      const next = prevMonth + delta;
+      if (next < 0) {
+        setCalYear((y) => y - 1);
+        return 11;
+      }
+      if (next > 11) {
+        setCalYear((y) => y + 1);
+        return 0;
+      }
+      return next;
+    });
+  }, []);
+
+  // Dates that have at least one event (respecting category/saved filters) so calendar shows blue dots.
+  const eventDatesSet = useMemo(() => {
+    const dates = new Set<string>();
+    const saved = showSavedOnly ? new Set(user?.savedEvents ?? []) : null;
+    for (const e of events) {
+      if (saved && !saved.has(e.id)) continue;
+      if (selectedCategory !== "All" && e.category !== selectedCategory) continue;
+      const iso = normalizeEventIsoDate(e.date);
+      if (iso) dates.add(iso);
+    }
+    return dates;
+  }, [events, selectedCategory, showSavedOnly, user?.savedEvents]);
+
+  const calendarCells = useMemo(() => {
+    const firstDow = new Date(calYear, calMonth, 1).getDay();
+    const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+    const cells: Array<{ key: string; day: number | null; iso?: string }> = [];
+    for (let i = 0; i < firstDow; i += 1) {
+      cells.push({ key: `pad-s-${i}`, day: null });
+    }
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const iso = `${calYear}-${String(calMonth + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      cells.push({ key: iso, day, iso });
+    }
+    while (cells.length % 7 !== 0) {
+      cells.push({ key: `pad-e-${cells.length}`, day: null });
+    }
+    return cells;
+  }, [calMonth, calYear]);
 
   const filteredRecentSearches = useMemo(() => {
     const catSet = new Set(displayCategories.map((c) => c.toLowerCase()));
@@ -309,9 +518,13 @@ export default function SearchScreen() {
 
   const results = useMemo(() => {
     let evts = [...events];
+    const now = new Date();
     if (showSavedOnly) {
       const savedSet = new Set(user?.savedEvents ?? []);
       evts = evts.filter((e) => savedSet.has(e.id));
+    }
+    if (dateFilter !== "any") {
+      evts = evts.filter((e) => matchesDateFilter(e.date, dateFilter, customDateIso, now));
     }
     if (query.trim()) {
       const q = query.trim().toLowerCase();
@@ -323,6 +536,8 @@ export default function SearchScreen() {
           e.location.toLowerCase().includes(q) ||
           e.organizer.toLowerCase().includes(q) ||
           e.description.toLowerCase().includes(q) ||
+          e.date.toLowerCase().includes(q) ||
+          formatSearchDateLine(e).text.toLowerCase().includes(q) ||
           e.tags.some((t) => t.toLowerCase().includes(q)),
       );
     }
@@ -330,7 +545,7 @@ export default function SearchScreen() {
       evts = evts.filter((e) => e.category === selectedCategory);
     }
     return evts;
-  }, [events, query, selectedCategory, showSavedOnly, user?.savedEvents]);
+  }, [customDateIso, dateFilter, events, query, selectedCategory, showSavedOnly, user?.savedEvents]);
 
   const savedSet = useMemo(() => new Set(user?.savedEvents ?? []), [user?.savedEvents]);
 
@@ -345,13 +560,33 @@ export default function SearchScreen() {
     void saveRecentSearch(term);
   };
 
+  const dateFilterLabel = useMemo(() => {
+    if (dateFilter === "today") return "Today";
+    if (dateFilter === "tomorrow") return "Tomorrow";
+    if (dateFilter === "weekend") return "This weekend";
+    if (dateFilter === "week") return "This week";
+    if (dateFilter === "month") return "This month";
+    if (dateFilter === "custom" && customDateIso) return formatShortCustomDate(customDateIso);
+    return null;
+  }, [customDateIso, dateFilter]);
+
   const sectionLabel = hasActiveQuery
-    ? `Results for "${query.trim()}"`
+    ? dateFilterLabel
+      ? `"${query.trim()}" · ${dateFilterLabel}`
+      : `Results for "${query.trim()}"`
     : showSavedOnly
-      ? "Saved events"
-      : selectedCategory !== "All"
-        ? `${selectedCategory} events`
-        : "Trending events";
+      ? dateFilterLabel
+        ? `Saved · ${dateFilterLabel}`
+        : "Saved events"
+      : dateFilterLabel
+        ? selectedCategory !== "All"
+          ? `${selectedCategory} · ${dateFilterLabel}`
+          : dateFilter === "custom"
+            ? `Events on ${dateFilterLabel}`
+            : `Events · ${dateFilterLabel}`
+        : selectedCategory !== "All"
+          ? `${selectedCategory} events`
+          : "Trending events";
 
   const webBlurStyle =
     Platform.OS === "web"
@@ -385,36 +620,155 @@ export default function SearchScreen() {
           ]}
           ListHeaderComponent={
             <View style={styles.listHeader}>
-              {/* Large bold Search title + Saved filter circle */}
+              {/* Large bold Search title + Date & Saved filter circles */}
               <View style={styles.titleRow}>
                 <Text style={[styles.pageTitle, { color: colors.foreground }]}>
                   Search
                 </Text>
 
-                <Pressable
-                  onPress={() => {
-                    if (requireAccount("save")) setShowSavedOnly((s) => !s);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={showSavedOnly ? "Show all events" : "Show saved events"}
-                  style={({ pressed }) => [
-                    styles.savedFilterBtn,
-                    {
-                      backgroundColor: showSavedOnly ? `${colors.primary}22` : "#18181D",
-                      borderColor: showSavedOnly ? colors.primary : "rgba(255, 255, 255, 0.12)",
-                      opacity: pressed ? 0.78 : 1,
-                    },
-                  ]}
+                <View style={styles.titleActions}>
+                  <Pressable
+                    onPress={handleOpenDatePicker}
+                    accessibilityRole="button"
+                    accessibilityLabel="Filter events by calendar date"
+                    style={({ pressed }) => [
+                      styles.savedFilterBtn,
+                      {
+                        backgroundColor: hasDateFilter ? `${colors.primary}22` : "#1C1C1E",
+                        borderColor: hasDateFilter ? colors.primary : "rgba(255, 255, 255, 0.14)",
+                        opacity: pressed ? 0.78 : 1,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={hasDateFilter ? "calendar" : "calendar-outline"}
+                      size={19}
+                      color={hasDateFilter ? colors.primary : colors.foreground}
+                    />
+                    {hasDateFilter ? (
+                      <View style={[styles.savedDot, { backgroundColor: colors.primary }]} />
+                    ) : null}
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => {
+                      if (requireAccount("save")) setShowSavedOnly((s) => !s);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={showSavedOnly ? "Show all events" : "Show saved events"}
+                    style={({ pressed }) => [
+                      styles.savedFilterBtn,
+                      {
+                        backgroundColor: showSavedOnly ? `${colors.primary}22` : "#1C1C1E",
+                        borderColor: showSavedOnly ? colors.primary : "rgba(255, 255, 255, 0.14)",
+                        opacity: pressed ? 0.78 : 1,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={showSavedOnly ? "bookmark" : "bookmark-outline"}
+                      size={19}
+                      color={showSavedOnly ? colors.primary : colors.foreground}
+                    />
+                    {savedCount > 0 && !showSavedOnly ? (
+                      <View style={[styles.savedDot, { backgroundColor: colors.primary }]} />
+                    ) : null}
+                  </Pressable>
+                </View>
+              </View>
+
+              {/* Quick Date Filter Strip */}
+              <View style={styles.dateStripBlock}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.dateStripContent}
                 >
-                  <Ionicons
-                    name={showSavedOnly ? "bookmark" : "bookmark-outline"}
-                    size={19}
-                    color={showSavedOnly ? colors.primary : colors.foreground}
-                  />
-                  {savedCount > 0 && !showSavedOnly ? (
-                    <View style={[styles.savedDot, { backgroundColor: colors.primary }]} />
-                  ) : null}
-                </Pressable>
+                  {DATE_PRESETS.map((preset) => {
+                    const active = dateFilter === preset.id;
+                    return (
+                      <Pressable
+                        key={preset.id}
+                        onPress={() => handleSelectDatePreset(preset.id)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        style={({ pressed }) => [
+                          styles.dateChip,
+                          active
+                            ? {
+                                backgroundColor: colors.primary,
+                                borderColor: colors.primary,
+                              }
+                            : {
+                                backgroundColor: "#1C1C1E",
+                                borderColor: "rgba(255, 255, 255, 0.14)",
+                              },
+                          pressed && { opacity: 0.8, transform: [{ scale: 0.97 }] },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.dateChipText,
+                            {
+                              color: active ? colors.primaryForeground : colors.foreground,
+                              fontFamily: active ? "Inter_700Bold" : "Inter_500Medium",
+                            },
+                          ]}
+                        >
+                          {preset.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+
+                  <Pressable
+                    onPress={handleOpenDatePicker}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: dateFilter === "custom" }}
+                    style={({ pressed }) => [
+                      styles.dateChip,
+                      dateFilter === "custom"
+                        ? {
+                            backgroundColor: colors.primary,
+                            borderColor: colors.primary,
+                          }
+                        : {
+                            backgroundColor: "#1C1C1E",
+                            borderColor: "rgba(255, 255, 255, 0.14)",
+                          },
+                      pressed && { opacity: 0.8, transform: [{ scale: 0.97 }] },
+                    ]}
+                  >
+                    <Ionicons
+                      name="calendar-outline"
+                      size={14}
+                      color={
+                        dateFilter === "custom"
+                          ? colors.primaryForeground
+                          : colors.foreground
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.dateChipText,
+                        {
+                          color:
+                            dateFilter === "custom"
+                              ? colors.primaryForeground
+                              : colors.foreground,
+                          fontFamily:
+                            dateFilter === "custom"
+                              ? "Inter_700Bold"
+                              : "Inter_500Medium",
+                        },
+                      ]}
+                    >
+                      {dateFilter === "custom" && customDateIso
+                        ? formatShortCustomDate(customDateIso)
+                        : "Pick date"}
+                    </Text>
+                  </Pressable>
+                </ScrollView>
               </View>
 
               {/* Top Categories wrapped pill grid */}
@@ -536,9 +890,11 @@ export default function SearchScreen() {
                     name={
                       showSavedOnly
                         ? "bookmark"
-                        : hasActiveQuery
-                          ? "search"
-                          : "flame"
+                        : hasDateFilter
+                          ? "calendar"
+                          : hasActiveQuery
+                            ? "search"
+                            : "flame"
                     }
                     size={20}
                     color={colors.primary}
@@ -551,11 +907,13 @@ export default function SearchScreen() {
                   </Text>
                 </View>
 
-                {selectedCategory !== "All" || showSavedOnly ? (
+                {selectedCategory !== "All" || showSavedOnly || hasDateFilter ? (
                   <Pressable
                     onPress={() => {
                       setSelectedCategory("All");
                       setShowSavedOnly(false);
+                      setDateFilter("any");
+                      setCustomDateIso(null);
                     }}
                     hitSlop={8}
                     accessibilityRole="button"
@@ -575,12 +933,18 @@ export default function SearchScreen() {
                   styles.emptyIconCircle,
                   {
                     backgroundColor: "#151519",
-                    borderColor: "rgba(245, 184, 46, 0.28)",
+                    borderColor: "rgba(10, 132, 255, 0.28)",
                   },
                 ]}
               >
                 <Ionicons
-                  name={showSavedOnly ? "bookmark-outline" : "search-outline"}
+                  name={
+                    showSavedOnly
+                      ? "bookmark-outline"
+                      : hasDateFilter
+                        ? "calendar-outline"
+                        : "search-outline"
+                  }
                   size={34}
                   color={colors.primary}
                 />
@@ -591,9 +955,11 @@ export default function SearchScreen() {
               <Text style={[styles.emptyMessage, { color: colors.mutedForeground }]}>
                 {showSavedOnly
                   ? "Tap the bookmark on any event to keep it saved right here."
-                  : query.trim()
-                    ? `No events match "${query.trim()}". Try another keyword or category.`
-                    : "No events available in this category yet."}
+                  : hasDateFilter && dateFilterLabel
+                    ? `No events found for ${dateFilterLabel}. Try another date or view all events.`
+                    : query.trim()
+                      ? `No events match "${query.trim()}". Try another keyword or category.`
+                      : "No events available in this category yet."}
               </Text>
               <Pressable
                 style={({ pressed }) => [
@@ -605,6 +971,8 @@ export default function SearchScreen() {
                   setShowSavedOnly(false);
                   setQuery("");
                   setSelectedCategory("All");
+                  setDateFilter("any");
+                  setCustomDateIso(null);
                 }}
                 accessibilityRole="button"
                 accessibilityLabel="Show all events"
@@ -681,7 +1049,7 @@ export default function SearchScreen() {
               webBlurStyle,
               {
                 borderColor: searchFocused
-                  ? "rgba(245, 184, 46, 0.50)"
+                  ? "rgba(10, 132, 255, 0.50)"
                   : "rgba(255, 255, 255, 0.14)",
               },
             ]}
@@ -724,6 +1092,144 @@ export default function SearchScreen() {
             ) : null}
           </View>
         </View>
+        {/* Calendar Date Picker Sheet */}
+        <BlurredSheetModal
+          visible={datePickerOpen}
+          transparent
+          animationType="slide"
+          statusBarTranslucent
+          onRequestClose={() => setDatePickerOpen(false)}
+        >
+          <View style={styles.calendarOverlay}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setDatePickerOpen(false)}
+              accessibilityLabel="Close calendar"
+            />
+            <BlurredSheetSurface
+              style={[
+                styles.calendarSheet,
+                { paddingBottom: Math.max(insets.bottom, 20) + 8 },
+              ]}
+            >
+              <View style={styles.calendarHandle} />
+              <View style={styles.calendarHeader}>
+                <Pressable
+                  onPress={() => handleStepMonth(-1)}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous month"
+                  style={styles.calendarNavBtn}
+                >
+                  <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
+                </Pressable>
+                <Text style={styles.calendarMonthTitle}>
+                  {CALENDAR_MONTH_NAMES[calMonth]} {calYear}
+                </Text>
+                <Pressable
+                  onPress={() => handleStepMonth(1)}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel="Next month"
+                  style={styles.calendarNavBtn}
+                >
+                  <Ionicons name="chevron-forward" size={20} color="#FFFFFF" />
+                </Pressable>
+              </View>
+
+              <View style={styles.calendarWeekRow}>
+                {CALENDAR_WEEKDAYS.map((wd) => (
+                  <Text key={wd} style={styles.calendarWeekdayText}>
+                    {wd}
+                  </Text>
+                ))}
+              </View>
+
+              <View style={styles.calendarGrid}>
+                {calendarCells.map((cell) => {
+                  if (!cell.day || !cell.iso) {
+                    return <View key={cell.key} style={styles.calendarCell} />;
+                  }
+                  const todayIso = localToday();
+                  const isToday = cell.iso === todayIso;
+                  const isSelected = dateFilter === "custom" && customDateIso === cell.iso;
+                  const hasEvents = eventDatesSet.has(cell.iso);
+                  return (
+                    <Pressable
+                      key={cell.key}
+                      onPress={() => handlePickCalendarDay(cell.iso!)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Select ${cell.iso}`}
+                      accessibilityState={{ selected: isSelected }}
+                      style={({ pressed }) => [
+                        styles.calendarCell,
+                        pressed && { opacity: 0.72 },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.calendarDayCircle,
+                          isSelected && { backgroundColor: colors.primary },
+                          !isSelected && isToday && styles.calendarTodayCircle,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.calendarDayText,
+                            isSelected && { color: "#FFFFFF", fontFamily: "Inter_700Bold" },
+                            !isSelected && !hasEvents && { color: "rgba(255, 255, 255, 0.56)" },
+                          ]}
+                        >
+                          {cell.day}
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.calendarEventDot,
+                          {
+                            backgroundColor: hasEvents
+                              ? isSelected
+                                ? "#FFFFFF"
+                                : colors.primary
+                              : "transparent",
+                          },
+                        ]}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View style={styles.calendarFooter}>
+                <Pressable
+                  onPress={() => {
+                    setDateFilter("any");
+                    setCustomDateIso(null);
+                    setDatePickerOpen(false);
+                  }}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.calendarSecondaryBtn,
+                    pressed && { opacity: 0.75 },
+                  ]}
+                >
+                  <Text style={styles.calendarSecondaryText}>Any date</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setDatePickerOpen(false)}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.calendarPrimaryBtn,
+                    { backgroundColor: colors.primary },
+                    pressed && { opacity: 0.85 },
+                  ]}
+                >
+                  <Text style={styles.calendarPrimaryText}>Done</Text>
+                </Pressable>
+              </View>
+            </BlurredSheetSurface>
+          </View>
+        </BlurredSheetModal>
       </KeyboardAvoidingView>
     </View>
   );
@@ -747,6 +1253,31 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+  },
+  titleActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  dateStripBlock: {
+    marginHorizontal: -18,
+  },
+  dateStripContent: {
+    paddingHorizontal: 18,
+    gap: 8,
+  },
+  dateChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  dateChipText: {
+    fontSize: 13,
+    letterSpacing: -0.1,
   },
   pageTitle: {
     fontSize: 30,
@@ -1016,5 +1547,120 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontFamily: "Inter_500Medium",
     paddingVertical: 0,
+  },
+  calendarOverlay: {
+    flex: 1,
+    justifyContent: "flex-end",
+    backgroundColor: "rgba(0, 0, 0, 0.48)",
+  },
+  calendarSheet: {
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    gap: 14,
+  },
+  calendarHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "rgba(255, 255, 255, 0.24)",
+    alignSelf: "center",
+    marginBottom: 4,
+  },
+  calendarHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  calendarNavBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calendarMonthTitle: {
+    color: "#FFFFFF",
+    fontSize: 17,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.3,
+  },
+  calendarWeekRow: {
+    flexDirection: "row",
+  },
+  calendarWeekdayText: {
+    flex: 1,
+    textAlign: "center",
+    color: "#8E8E93",
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+  },
+  calendarGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
+  calendarCell: {
+    width: "14.2857%",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 4,
+    gap: 3,
+  },
+  calendarDayCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calendarTodayCircle: {
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.32)",
+  },
+  calendarDayText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontFamily: "Inter_500Medium",
+  },
+  calendarEventDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+  },
+  calendarFooter: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 4,
+  },
+  calendarSecondaryBtn: {
+    flex: 1,
+    height: 46,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.09)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calendarSecondaryText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+  },
+  calendarPrimaryBtn: {
+    flex: 1,
+    height: 46,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  calendarPrimaryText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
   },
 });

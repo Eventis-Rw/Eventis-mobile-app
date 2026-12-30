@@ -1,5 +1,5 @@
 /**
- * Shared Eventis design system tokens (Celebrofy-inspired Luxury Obsidian + Amber-Gold).
+ * Shared Eventis design system tokens (Dark Blue & White brand palette).
  * Scoped strictly to Eventis screens — FindLove keeps its own independent styling.
  */
 export const EVENTIS_TOKENS = {
@@ -12,10 +12,10 @@ export const EVENTIS_TOKENS = {
   pillRadius: 999,
   iconBtnSize: 40,
   ctaHeight: 48,
-  surface: "#151519",
-  surfaceElevated: "#1C1C22",
-  surfaceGlass: "rgba(20, 20, 24, 0.72)",
-  borderSubtle: "rgba(255, 255, 255, 0.09)",
+  surface: "#1C1C1E",
+  surfaceElevated: "#242426",
+  surfaceGlass: "rgba(28, 28, 30, 0.78)",
+  borderSubtle: "#2A2A2A",
   borderGlass: "rgba(255, 255, 255, 0.14)",
-  inkOnGold: "#141108",
+  inkOnGold: "#FFFFFF",
 } as const;

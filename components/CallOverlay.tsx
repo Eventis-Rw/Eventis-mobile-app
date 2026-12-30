@@ -479,7 +479,7 @@ export function CallOverlay({
       ? "#F0599A"
       : "#DB2777"
     : colors.primary;
-  const brandOnAccent = isFindLove ? "#FFFFFF" : "#141108";
+  const brandOnAccent = isFindLove ? "#FFFFFF" : "#FFFFFF";
   const gradientColors: readonly [string, string, string] = isFindLove
     ? isDark
       ? [colors.background, colors.card, colors.background]
@@ -493,6 +493,11 @@ export function CallOverlay({
   const incoming = ringing && call.direction === "incoming";
   const peerRinging = Boolean(call.peerRinging);
   const connected = !ringing && call.connectionState === "connected";
+  const showCallTimer = Boolean(
+    connected &&
+      call.connectedAt &&
+      (!isGroup || groupParticipants.length > 1 || call.isPreview),
+  );
 
   const hasRemoteVideo =
     !isGroup &&
@@ -730,11 +735,11 @@ export function CallOverlay({
                       />
                       <Text
                         numberOfLines={1}
-                        style={[callStyles.minimizedStatus, { color: "#F5B82E" }]}
+                        style={[callStyles.minimizedStatus, { color: "#0A84FF" }]}
                       >
                         Sharing
                       </Text>
-                      {connected && call.connectedAt ? (
+                      {showCallTimer && call.connectedAt ? (
                         <CallDuration
                           start={call.connectedAt}
                           compact
@@ -742,7 +747,7 @@ export function CallOverlay({
                         />
                       ) : null}
                     </>
-                  ) : connected && !call.error && call.connectedAt ? (
+                  ) : showCallTimer && !call.error && call.connectedAt ? (
                     <CallDuration
                       start={call.connectedAt}
                       compact
@@ -1065,7 +1070,7 @@ export function CallOverlay({
                   >
                     {call.error}
                   </Text>
-                ) : connected && call.connectedAt ? (
+                ) : showCallTimer && call.connectedAt ? (
                   <>
                     <CallDuration
                       start={call.connectedAt}
@@ -1371,7 +1376,7 @@ export function CallOverlay({
                   <Animated.View
                     style={[callStyles.livePulseDot, { opacity: sharePulse }]}
                   />
-                  <MaterialIcons name="screen-share" size={14} color="#F5B82E" />
+                  <MaterialIcons name="screen-share" size={14} color="#0A84FF" />
                   <Text style={callStyles.screenShareBadgeText} numberOfLines={1}>
                     {activeScreenSharerName} is sharing
                   </Text>
@@ -1385,7 +1390,7 @@ export function CallOverlay({
                   accessibilityLabel="Reset screen zoom"
                   style={callStyles.screenControlPill}
                 >
-                  <Ionicons name="search-outline" size={12} color="#F5B82E" />
+                  <Ionicons name="search-outline" size={12} color="#0A84FF" />
                   <Text style={callStyles.screenControlPillText}>
                     {screenZoom.toFixed(1)}× · Reset
                   </Text>
@@ -1640,7 +1645,7 @@ export function CallOverlay({
                   callStyles.selfShareCard,
                   {
                     backgroundColor: "#141419",
-                    borderColor: "rgba(245, 184, 46, 0.30)",
+                    borderColor: "rgba(10, 132, 255, 0.30)",
                   },
                 ]}
               >
@@ -1648,8 +1653,8 @@ export function CallOverlay({
                   style={[
                     callStyles.selfShareIconRing,
                     {
-                      backgroundColor: "rgba(245, 184, 46, 0.14)",
-                      borderColor: "rgba(245, 184, 46, 0.38)",
+                      backgroundColor: "rgba(10, 132, 255, 0.14)",
+                      borderColor: "rgba(10, 132, 255, 0.38)",
                     },
                   ]}
                 >
@@ -2370,7 +2375,7 @@ export function CallOverlay({
                             callStyles.inCallChipDot,
                             {
                               backgroundColor: member.isRinging
-                                ? "#F5B82E"
+                                ? "#0A84FF"
                                 : "#22C55E",
                             },
                           ]}
@@ -2423,7 +2428,7 @@ export function CallOverlay({
                 <View
                   style={[
                     callStyles.addNoticeRow,
-                    { backgroundColor: "rgba(245, 184, 46, 0.14)" },
+                    { backgroundColor: "rgba(10, 132, 255, 0.14)" },
                   ]}
                 >
                   <Ionicons
@@ -2443,7 +2448,7 @@ export function CallOverlay({
                       backgroundColor:
                         addNoticeTone === "error"
                           ? "rgba(239, 68, 68, 0.16)"
-                          : "rgba(245, 184, 46, 0.14)",
+                          : "rgba(10, 132, 255, 0.14)",
                     },
                   ]}
                 >
@@ -2600,7 +2605,7 @@ export function CallOverlay({
                             <Text
                               style={[
                                 callStyles.addActionBtnText,
-                                { color: "#F5B82E" },
+                                { color: "#0A84FF" },
                               ]}
                             >
                               Ringing
@@ -2728,7 +2733,7 @@ function GroupParticipantTile({
           borderColor: member.isSpeaking
             ? accent
             : member.isRinging
-              ? "rgba(245, 184, 46, 0.36)"
+              ? "rgba(10, 132, 255, 0.36)"
               : "rgba(255, 255, 255, 0.08)",
           borderWidth: member.isSpeaking ? 2 : 1,
           opacity: member.isRinging ? 0.90 : 1,
@@ -2856,9 +2861,9 @@ function GroupParticipantTile({
               },
               member.isMuted
                 ? {
-                    backgroundColor: "rgba(245, 184, 46, 0.18)",
+                    backgroundColor: "rgba(10, 132, 255, 0.18)",
                     borderWidth: 1,
-                    borderColor: "rgba(245, 184, 46, 0.52)",
+                    borderColor: "rgba(10, 132, 255, 0.52)",
                   }
                 : {
                     backgroundColor: accent,
@@ -3142,7 +3147,7 @@ const callStyles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 3.5,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   cinemaTopRow: {
     width: "100%",
@@ -3281,7 +3286,7 @@ const callStyles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   shareStartText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14.5,
     fontFamily: "Inter_700Bold",
   },
@@ -3304,7 +3309,7 @@ const callStyles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: "rgba(9, 9, 11, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.36)",
+    borderColor: "rgba(10, 132, 255, 0.36)",
   },
   screenShareBadgeText: {
     flexShrink: 1,
@@ -3348,7 +3353,7 @@ const callStyles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: "rgba(9, 9, 11, 0.74)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.32)",
+    borderColor: "rgba(10, 132, 255, 0.32)",
   },
   selfShareCard: {
     width: "100%",
@@ -3814,13 +3819,13 @@ const callStyles = StyleSheet.create({
     gap: 6,
     backgroundColor: "rgba(10, 10, 14, 0.72)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 99,
   },
   groupRingingTopText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 11,
     fontFamily: "Inter_600SemiBold",
   },
@@ -3869,7 +3874,7 @@ const callStyles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 3.5,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   waitingBannerText: {
     color: "rgba(255, 255, 255, 0.78)",
@@ -3931,7 +3936,7 @@ const callStyles = StyleSheet.create({
     borderRadius: 9,
     borderWidth: 3,
   },
-  initials: { color: "#F5B82E", fontSize: 48, fontFamily: "Inter_700Bold", letterSpacing: -0.5 },
+  initials: { color: "#0A84FF", fontSize: 48, fontFamily: "Inter_700Bold", letterSpacing: -0.5 },
   peerName: {
     marginTop: 18,
     color: "#FFFFFF",
@@ -4295,7 +4300,7 @@ const callStyles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   addActionBtnText: {
     color: "#FFFFFF",

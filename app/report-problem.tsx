@@ -336,7 +336,7 @@ const styles = StyleSheet.create({
   link: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
   diagnostics: { flexDirection: "row", alignItems: "center", gap: 12, borderWidth: 1, borderRadius: 14, padding: 12 },
   primaryBtn: { minHeight: 52, borderRadius: 999, alignItems: "center", justifyContent: "center", alignSelf: "stretch" },
-  primaryText: { color: "#141108", fontSize: 15, fontFamily: "Inter_700Bold" },
+  primaryText: { color: "#FFFFFF", fontSize: 15, fontFamily: "Inter_700Bold" },
   done: { flex: 1, alignItems: "center", justifyContent: "center", gap: 14, padding: 24 },
   doneIcon: { width: 84, height: 84, borderRadius: 42, alignItems: "center", justifyContent: "center" },
   doneTitle: { fontSize: 22, fontFamily: "Inter_700Bold" },

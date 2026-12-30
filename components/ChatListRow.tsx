@@ -48,8 +48,15 @@ export const ChatListRow = React.memo(function ChatListRow({
   }, [contact.avatarUrl]);
 
   const showActivity = Boolean(activityHint && !contact.blocked);
-  const isMissedCall = !showActivity && !contact.blocked && subtitle.toLowerCase().includes("missed");
-  const isVideoMissed = isMissedCall && subtitle.toLowerCase().includes("video");
+  const trimmedSub = subtitle.trim().toLowerCase();
+  const isMissedCall =
+    !showActivity &&
+    !contact.blocked &&
+    (/^(?:missed\s+(?:voice|video|audio|group\s+(?:voice|video))?\s*call|no answer)/.test(
+      trimmedSub,
+    ) ||
+      trimmedSub === "missed call");
+  const isVideoMissed = isMissedCall && trimmedSub.includes("video");
 
   return (
     <View style={styles.row}>
@@ -83,9 +90,9 @@ export const ChatListRow = React.memo(function ChatListRow({
                 styles.avatar,
                 styles.avatarFallback,
                 {
-                  backgroundColor: isGroup ? "rgba(245, 184, 46, 0.14)" : colors.secondary,
+                  backgroundColor: isGroup ? "rgba(10, 132, 255, 0.14)" : colors.secondary,
                   borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: isGroup ? "rgba(245, 184, 46, 0.32)" : colors.border,
+                  borderColor: isGroup ? "rgba(10, 132, 255, 0.32)" : colors.border,
                 },
               ]}
             >
@@ -318,7 +325,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   count: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 11,
     fontFamily: "Inter_700Bold",
     includeFontPadding: false,

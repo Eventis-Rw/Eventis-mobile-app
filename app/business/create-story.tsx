@@ -56,7 +56,7 @@ const MAX_ITEMS = 10;
 const TEXT_COLORS = [
   "#FFFFFF",
   "#08111F",
-  "#F5B82E",
+  "#0A84FF",
   "#FF2D55",
   "#EC4899",
   "#A855F7",
@@ -856,7 +856,7 @@ export default function CreateStoryScreen() {
                 style={styles.cameraPermissionBtn}
                 accessibilityRole="button"
               >
-                <Ionicons name="camera-outline" size={20} color="#141108" />
+                <Ionicons name="camera-outline" size={20} color="#FFFFFF" />
                 <Text style={styles.cameraPermissionText}>Allow camera</Text>
               </Pressable>
             ) : null}
@@ -899,7 +899,7 @@ export default function CreateStoryScreen() {
             <Ionicons
               name={flashOn ? "flash" : "flash-off-outline"}
               size={22}
-              color={flashOn ? "#F5B82E" : "#FFFFFF"}
+              color={flashOn ? "#0A84FF" : "#FFFFFF"}
             />
           </Pressable>
         </View>
@@ -951,7 +951,7 @@ export default function CreateStoryScreen() {
             >
               <View style={styles.igShutterInner}>
                 {picking || capturing ? (
-                  <ActivityIndicator color="#141108" size="small" />
+                  <ActivityIndicator color="#FFFFFF" size="small" />
                 ) : null}
               </View>
             </Pressable>
@@ -1196,7 +1196,7 @@ export default function CreateStoryScreen() {
                     style={[
                       styles.thumb,
                       {
-                        borderColor: active ? "#F5B82E" : "rgba(255,255,255,0.28)",
+                        borderColor: active ? "#0A84FF" : "rgba(255,255,255,0.28)",
                         backgroundColor: STORY_BACKGROUNDS[draft.backgroundIndex].color,
                       },
                     ]}
@@ -1281,9 +1281,9 @@ export default function CreateStoryScreen() {
               ]}
             >
               {publishing ? (
-                <ActivityIndicator color="#141108" size="small" />
+                <ActivityIndicator color="#FFFFFF" size="small" />
               ) : (
-                <Ionicons name="arrow-forward" size={22} color="#141108" />
+                <Ionicons name="arrow-forward" size={22} color="#FFFFFF" />
               )}
               {drafts.length > 1 && !publishing ? (
                 <View style={styles.sendBadge}>
@@ -1425,7 +1425,7 @@ export default function CreateStoryScreen() {
                 onChangeText={(text) => updateLayer(editingLayer.id, { text })}
                 placeholder="Tap to type"
                 placeholderTextColor={isLightBg ? "rgba(8,17,31,0.34)" : "rgba(255,255,255,0.48)"}
-                selectionColor="#F5B82E"
+                selectionColor="#0A84FF"
                 multiline
                 maxLength={250}
                 textAlign={editingLayer.align || "center"}
@@ -1649,10 +1649,10 @@ function createStyles(INK: Ink) {
       paddingHorizontal: 20,
       height: 44,
       borderRadius: 999,
-      backgroundColor: "#F5B82E",
+      backgroundColor: "#0A84FF",
     },
     cameraPermissionText: {
-      color: "#141108",
+      color: "#FFFFFF",
       fontSize: 14.5,
       fontFamily: "Inter_700Bold",
     },
@@ -1797,7 +1797,7 @@ function createStyles(INK: Ink) {
       width: 58,
       height: 58,
       borderRadius: 29,
-      backgroundColor: "#F5B82E",
+      backgroundColor: "#0A84FF",
     },
     flipBtn: {
       alignItems: "center",
@@ -1994,7 +1994,7 @@ function createStyles(INK: Ink) {
       width: 48,
       height: 48,
       borderRadius: 24,
-      backgroundColor: "#F5B82E",
+      backgroundColor: "#0A84FF",
       alignItems: "center",
       justifyContent: "center",
     },
@@ -2006,7 +2006,7 @@ function createStyles(INK: Ink) {
       height: 20,
       borderRadius: 10,
       paddingHorizontal: 5,
-      backgroundColor: "#F5B82E",
+      backgroundColor: "#0A84FF",
       alignItems: "center",
       justifyContent: "center",
     },
@@ -2279,8 +2279,8 @@ function createStyles(INK: Ink) {
       borderColor: "transparent",
     },
     stickerFilterPillActive: {
-      backgroundColor: "#F5B82E",
-      borderColor: "#F5B82E",
+      backgroundColor: "#0A84FF",
+      borderColor: "#0A84FF",
     },
     stickerFilterPillText: {
       color: "rgba(255,255,255,0.7)",
@@ -2433,7 +2433,7 @@ function createStyles(INK: Ink) {
       borderRadius: 38,
       backgroundColor: "rgba(0, 163, 255, 0.15)",
       borderWidth: 2,
-      borderColor: "#F5B82E",
+      borderColor: "#0A84FF",
       alignItems: "center",
       justifyContent: "center",
     },

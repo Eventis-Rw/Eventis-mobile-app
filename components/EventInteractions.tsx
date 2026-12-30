@@ -107,8 +107,8 @@ function CommentPhoto({
           width: size,
           height: size,
           borderRadius: radius,
-          backgroundColor: "rgba(245, 184, 46, 0.16)",
-          borderColor: "rgba(245, 184, 46, 0.30)",
+          backgroundColor: "rgba(10, 132, 255, 0.16)",
+          borderColor: "rgba(10, 132, 255, 0.30)",
         },
       ]}
     >
@@ -227,7 +227,7 @@ const CommentItemRow = memoize(function CommentItemRow({
             {name}
           </Text>
           {isHost ? (
-            <View style={[styles.hostBadge, { backgroundColor: "rgba(245, 184, 46, 0.16)", borderColor: "rgba(245, 184, 46, 0.35)" }]}>
+            <View style={[styles.hostBadge, { backgroundColor: "rgba(10, 132, 255, 0.16)", borderColor: "rgba(10, 132, 255, 0.35)" }]}>
               <Text style={[styles.hostBadgeText, { color: colors.primary }]}>Host</Text>
             </View>
           ) : null}
@@ -245,7 +245,7 @@ const CommentItemRow = memoize(function CommentItemRow({
               hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel="Retry posting comment"
-              style={[styles.failedChip, { backgroundColor: "rgba(245, 184, 46, 0.16)" }]}
+              style={[styles.failedChip, { backgroundColor: "rgba(10, 132, 255, 0.16)" }]}
             >
               <Ionicons name="refresh" size={12} color={colors.primary} />
               <Text style={[styles.failedChipText, { color: colors.primary }]}>Tap to retry</Text>
@@ -1093,7 +1093,7 @@ export function EventInteractions({
                 <View style={styles.headingLeft}>
                   <Text style={[styles.title, { color: colors.foreground }]}>Comments</Text>
                   {commentsCount > 0 ? (
-                    <View style={[styles.countBadge, { backgroundColor: "rgba(245, 184, 46, 0.16)" }]}>
+                    <View style={[styles.countBadge, { backgroundColor: "rgba(10, 132, 255, 0.16)" }]}>
                       <Text style={[styles.countBadgeText, { color: colors.primary }]}>{commentsCount}</Text>
                     </View>
                   ) : null}
@@ -1259,7 +1259,7 @@ export function EventInteractions({
                   style={[
                     styles.composerPill,
                     {
-                      borderColor: canSend ? "rgba(245, 184, 46, 0.55)" : "rgba(255, 255, 255, 0.12)",
+                      borderColor: canSend ? "rgba(10, 132, 255, 0.55)" : "rgba(255, 255, 255, 0.12)",
                     },
                   ]}
                 >
@@ -1295,12 +1295,12 @@ export function EventInteractions({
                     ]}
                   >
                     {busy ? (
-                      <ActivityIndicator size="small" color={canSend ? "#141108" : colors.mutedForeground} />
+                      <ActivityIndicator size="small" color={canSend ? "#FFFFFF" : colors.mutedForeground} />
                     ) : (
                       <Ionicons
                         name={editing ? "checkmark" : "arrow-up"}
                         size={19}
-                        color={canSend ? "#141108" : colors.mutedForeground}
+                        color={canSend ? "#FFFFFF" : colors.mutedForeground}
                       />
                     )}
                   </Pressable>
@@ -1544,9 +1544,9 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 4,

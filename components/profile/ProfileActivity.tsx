@@ -325,12 +325,12 @@ export function CustomerOverview({
           accessibilityLabel="Become an organiser on Eventis"
         >
           <LinearGradient
-            colors={["rgba(245, 184, 46, 0.16)", "rgba(21, 21, 25, 0.96)"]}
+            colors={["rgba(10, 132, 255, 0.16)", "rgba(21, 21, 25, 0.96)"]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={styles.organiserSpotlightInner}
           >
-            <Ionicons name="megaphone-outline" size={22} color="#F5B82E" />
+            <Ionicons name="megaphone-outline" size={22} color="#0A84FF" />
             <View style={styles.spotlightCopy}>
               <Text style={styles.spotlightTitle}>Host on Eventis</Text>
               <Text style={styles.spotlightSub}>
@@ -439,7 +439,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   gridDate: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 9.5,
     fontFamily: "Inter_600SemiBold",
   },
@@ -470,10 +470,10 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: "rgba(8, 8, 10, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.35)",
+    borderColor: "rgba(10, 132, 255, 0.35)",
   },
   posterDateText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 11,
     fontFamily: "Inter_700Bold",
   },
@@ -498,7 +498,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   posterPrice: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
     marginTop: 2,
@@ -507,7 +507,7 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
   },
   organiserSpotlightInner: {
     flexDirection: "row",
@@ -519,9 +519,9 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 15,
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -545,10 +545,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   spotlightCtaText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
@@ -562,9 +562,9 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.3)",
+    borderColor: "rgba(10, 132, 255, 0.3)",
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
@@ -576,7 +576,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
   },
   workspaceAvatarLetter: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 16,
     fontFamily: "Inter_700Bold",
   },

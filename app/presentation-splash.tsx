@@ -119,8 +119,8 @@ export default function PresentationSplashScreen() {
       <StatusBar style="light" />
       <Animated.View style={[styles.center, animatedLogoStyle]}>
         <Image
-          source={require("../assets/images/splash-icon-gold.png")}
-          style={styles.logo}
+          source={require("../assets/images/logo-white.png")}
+          style={[styles.logo, { tintColor: "#0A84FF" }]}
           resizeMode="contain"
           accessibilityLabel="Eventis"
         />
@@ -134,8 +134,7 @@ export default function PresentationSplashScreen() {
         ]}
       >
         <Text style={styles.mottoText}>
-          Connecting people with{" "}
-          <Text style={styles.mottoAccent}>possibilities</Text>
+          Connecting people with possibilities
         </Text>
       </Animated.View>
     </Animated.View>
@@ -147,7 +146,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    backgroundColor: "#08080A",
+    backgroundColor: "#000000",
   },
   center: {
     alignItems: "center",
@@ -164,14 +163,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   mottoText: {
-    color: "rgba(255, 255, 255, 0.72)",
+    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_500Medium",
     letterSpacing: 0.3,
     textAlign: "center",
-  },
-  mottoAccent: {
-    color: "#F5B82E",
-    fontFamily: "Inter_600SemiBold",
   },
 });

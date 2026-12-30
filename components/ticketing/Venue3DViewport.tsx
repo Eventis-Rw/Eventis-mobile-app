@@ -178,7 +178,7 @@ export function Venue3DViewport({
 
       {readyCount === 0 ? (
         <View style={styles.loading} pointerEvents="none">
-          <ActivityIndicator color="#F5B82E" />
+          <ActivityIndicator color="#0A84FF" />
           <Text style={styles.loadingText}>Setting the stage…</Text>
         </View>
       ) : null}
@@ -197,7 +197,7 @@ export function Venue3DViewport({
               accessibilityRole="button"
               accessibilityLabel={focusView === "seat" ? "Back to section" : "Back to full venue"}
             >
-              <Ionicons name="arrow-back" size={13} color="#141108" />
+              <Ionicons name="arrow-back" size={13} color="#FFFFFF" />
               <Text style={[styles.camText, styles.camTextActive]}>Back</Text>
             </Pressable>
           ) : (
@@ -211,7 +211,7 @@ export function Venue3DViewport({
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                 >
-                  <Ionicons name={cam.icon} size={12} color={active ? "#141108" : "#E2E8F0"} />
+                  <Ionicons name={cam.icon} size={12} color={active ? "#FFFFFF" : "#E2E8F0"} />
                   <Text style={[styles.camText, active && styles.camTextActive]}>{cam.label}</Text>
                 </Pressable>
               );
@@ -224,7 +224,7 @@ export function Venue3DViewport({
             accessibilityRole="button"
             accessibilityLabel={`Lighting: ${currentLightingLabel}. Tap to change`}
           >
-            <Ionicons name="sunny-outline" size={12} color="#F5B82E" />
+            <Ionicons name="sunny-outline" size={12} color="#0A84FF" />
             <Text style={styles.lightText}>{currentLightingLabel}</Text>
           </Pressable>
         </ScrollView>
@@ -262,8 +262,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.14)",
   },
   camPillActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
+    borderColor: "#0A84FF",
   },
   camText: {
     color: "#E2E8F0",
@@ -271,7 +271,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   camTextActive: {
-    color: "#141108",
+    color: "#FFFFFF",
   },
   lightPill: {
     flexDirection: "row",
@@ -280,12 +280,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     height: 30,
     borderRadius: 999,
-    backgroundColor: "rgba(12, 12, 18, 0.80)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.42)",
+    borderColor: "rgba(10, 132, 255, 0.42)",
   },
   lightText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 11,
     fontFamily: "Inter_700Bold",
   },

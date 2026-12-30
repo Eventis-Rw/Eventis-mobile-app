@@ -256,7 +256,7 @@ export default function OrganiserProfileScreen() {
             />
           ) : (
             <LinearGradient
-              colors={["rgba(245, 184, 46, 0.24)", "rgba(245, 184, 46, 0.06)", OBSIDIAN]}
+              colors={["rgba(10, 132, 255, 0.24)", "rgba(10, 132, 255, 0.06)", OBSIDIAN]}
               locations={[0, 0.55, 1]}
               style={StyleSheet.absoluteFill}
             />

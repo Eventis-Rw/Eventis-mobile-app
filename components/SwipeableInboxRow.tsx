@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "@/utils/haptics";
-import React, { useCallback, useEffect, useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -91,10 +91,12 @@ const SwipeableInboxRowNative = React.memo(function SwipeableInboxRowNative({
 
   const translateX = useSharedValue(0);
   const startX = useSharedValue(0);
+  const [openSide, setOpenSide] = useState<"left" | "right" | null>(null);
 
   const notifyOpen = useCallback(
-    (isOpen: boolean) => {
-      if (isOpen) {
+    (side: "left" | "right" | null) => {
+      setOpenSide(side);
+      if (side) {
         void Haptics.selectionAsync();
         onSwipeOpen(rowId);
       } else if (activeOpenId === rowId) {
@@ -106,12 +108,16 @@ const SwipeableInboxRowNative = React.memo(function SwipeableInboxRowNative({
 
   // Close this row smoothly whenever another row opens or the list starts scrolling.
   useEffect(() => {
-    if (activeOpenId !== rowId && translateX.value !== 0) {
-      translateX.value = withSpring(0, SPRING_CONFIG);
+    if (activeOpenId !== rowId) {
+      setOpenSide(null);
+      if (translateX.value !== 0) {
+        translateX.value = withSpring(0, SPRING_CONFIG);
+      }
     }
   }, [activeOpenId, rowId, translateX]);
 
   const closeRow = useCallback(() => {
+    setOpenSide(null);
     translateX.value = withSpring(0, SPRING_CONFIG);
     if (activeOpenId === rowId) onSwipeOpen(null);
   }, [activeOpenId, onSwipeOpen, rowId, translateX]);
@@ -159,7 +165,9 @@ const SwipeableInboxRowNative = React.memo(function SwipeableInboxRowNative({
           }
 
           translateX.value = withSpring(target, SPRING_CONFIG);
-          runOnJS(notifyOpen)(target !== 0);
+          const nextSide: "left" | "right" | null =
+            target > 0 ? "left" : target < 0 ? "right" : null;
+          runOnJS(notifyOpen)(nextSide);
         }),
     [maxLeft, maxRight, notifyOpen, startX, translateX],
   );
@@ -170,12 +178,10 @@ const SwipeableInboxRowNative = React.memo(function SwipeableInboxRowNative({
 
   const leftTrayStyle = useAnimatedStyle(() => ({
     opacity: translateX.value > 2 ? 1 : 0,
-    pointerEvents: translateX.value > 20 ? ("auto" as const) : ("none" as const),
   }));
 
   const rightTrayStyle = useAnimatedStyle(() => ({
     opacity: translateX.value < -2 ? 1 : 0,
-    pointerEvents: translateX.value < -20 ? ("auto" as const) : ("none" as const),
   }));
 
   return (
@@ -183,7 +189,16 @@ const SwipeableInboxRowNative = React.memo(function SwipeableInboxRowNative({
       {/* Left tray (revealed by sliding right) */}
       {leftActions.length > 0 ? (
         <Animated.View
-          style={[styles.leftTray, { width: maxLeft }, leftTrayStyle]}
+          pointerEvents={openSide === "left" ? "auto" : "none"}
+          style={[
+            styles.leftTray,
+            {
+              width: maxLeft,
+              zIndex: openSide === "left" ? 2 : 0,
+              elevation: openSide === "left" ? 2 : 0,
+            },
+            leftTrayStyle,
+          ]}
         >
           {leftActions.map((action) => (
             <Pressable
@@ -225,7 +240,16 @@ const SwipeableInboxRowNative = React.memo(function SwipeableInboxRowNative({
       {/* Right tray (revealed by sliding left) */}
       {rightActions.length > 0 ? (
         <Animated.View
-          style={[styles.rightTray, { width: maxRight }, rightTrayStyle]}
+          pointerEvents={openSide === "right" ? "auto" : "none"}
+          style={[
+            styles.rightTray,
+            {
+              width: maxRight,
+              zIndex: openSide === "right" ? 2 : 0,
+              elevation: openSide === "right" ? 2 : 0,
+            },
+            rightTrayStyle,
+          ]}
         >
           {rightActions.map((action) => (
             <Pressable

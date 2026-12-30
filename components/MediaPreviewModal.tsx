@@ -307,7 +307,7 @@ export function MediaPreviewModal({
                   <Text
                     style={[
                       styles.viewOnceBtnText,
-                      { color: viewOnce ? "#141108" : "#FFFFFF" },
+                      { color: viewOnce ? "#FFFFFF" : "#FFFFFF" },
                     ]}
                   >
                     1
@@ -348,13 +348,13 @@ export function MediaPreviewModal({
                 ]}
               >
                 {sending ? (
-                  <ActivityIndicator size="small" color="#141108" />
+                  <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
                   <>
                     {items.length > 1 ? (
                       <Text style={styles.sendCountText}>{items.length}</Text>
                     ) : null}
-                    <Ionicons name="send" size={19} color="#141108" />
+                    <Ionicons name="send" size={19} color="#FFFFFF" />
                   </>
                 )}
               </Pressable>
@@ -566,7 +566,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   sendCountText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_700Bold",
   },

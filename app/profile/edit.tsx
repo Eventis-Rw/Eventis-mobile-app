@@ -490,7 +490,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  saveText: { color: "#141108", fontSize: 14, fontFamily: "Inter_700Bold" },
+  saveText: { color: "#FFFFFF", fontSize: 14, fontFamily: "Inter_700Bold" },
   content: { padding: 16, gap: 22 },
   banner: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 14, borderWidth: 1 },
   bannerText: { flex: 1, fontSize: 13, lineHeight: 18, fontFamily: "Inter_500Medium" },
@@ -506,7 +506,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   avatarImg: { width: 96, height: 96, borderRadius: 48 },
-  avatarLetter: { color: "#141108", fontSize: 38, fontFamily: "Inter_700Bold" },
+  avatarLetter: { color: "#FFFFFF", fontSize: 38, fontFamily: "Inter_700Bold" },
   cameraBadge: {
     position: "absolute",
     right: 0,
@@ -561,5 +561,5 @@ const styles = StyleSheet.create({
   orgShortcutTitle: { color: "#FFFFFF", fontSize: 14.5, fontFamily: "Inter_600SemiBold" },
   orgShortcutSub: { color: "rgba(255, 255, 255, 0.5)", fontSize: 12.5, fontFamily: "Inter_400Regular" },
   bottomSave: { minHeight: 52, borderRadius: 999, alignItems: "center", justifyContent: "center", marginTop: 4 },
-  bottomSaveText: { color: "#141108", fontSize: 15, fontFamily: "Inter_700Bold" },
+  bottomSaveText: { color: "#FFFFFF", fontSize: 15, fontFamily: "Inter_700Bold" },
 });

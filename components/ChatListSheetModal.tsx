@@ -65,8 +65,8 @@ function statusBadgeColors(status: IkibinaPaymentStatus, isDark: boolean) {
     case "submitted":
     case "verification":
       return {
-        bg: isDark ? "rgba(245, 184, 46, 0.20)" : "rgba(245, 158, 11, 0.18)",
-        color: isDark ? "#FCD34D" : "#B45309",
+        bg: isDark ? "rgba(10, 132, 255, 0.20)" : "rgba(10, 132, 255, 0.18)",
+        color: isDark ? "#5EAFFF" : "#0055B8",
         icon: "hourglass-outline" as const,
       };
     case "rejected":
@@ -227,10 +227,10 @@ export function ChatListSheetModal({
   const negativeSoftBg = isDark
     ? "rgba(248, 113, 113, 0.18)"
     : "rgba(220, 38, 38, 0.14)";
-  const warningInk = isDark ? "#FCD34D" : "#B45309";
+  const warningInk = isDark ? "#5EAFFF" : "#0055B8";
   const warningSoftBg = isDark
-    ? "rgba(245, 184, 46, 0.18)"
-    : "rgba(245, 158, 11, 0.14)";
+    ? "rgba(10, 132, 255, 0.18)"
+    : "rgba(10, 132, 255, 0.14)";
   const countdownInk = isDark ? "#2DD4BF" : "#0D9488";
   const panelBg = isDark ? "rgba(255, 255, 255, 0.045)" : colors.card;
   const subtleCardBg = isDark ? "rgba(255, 255, 255, 0.055)" : colors.secondary;

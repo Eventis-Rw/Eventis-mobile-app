@@ -415,7 +415,7 @@ export function buildVenue3DSceneHtml(
       ctx.font = "700 30px -apple-system, Roboto, sans-serif";
       ctx.fillText(titleText, c.width / 2, detail ? 29 : 29);
       if (detail) {
-        ctx.fillStyle = "#F5D48A";
+        ctx.fillStyle = "#64B5FF";
         ctx.font = "600 25px -apple-system, Roboto, sans-serif";
         ctx.fillText(detail, c.width / 2, 62);
       }
@@ -1252,7 +1252,7 @@ export function buildVenue3DSceneHtml(
         pickables.push(hit);
 
         if (it.selected) {
-          var pick = new THREE.Mesh(new THREE.PlaneGeometry(fw * 1.7, fd * 1.7), glowMat(0xffc145, 0.6));
+          var pick = new THREE.Mesh(new THREE.PlaneGeometry(fw * 1.7, fd * 1.7), glowMat(0x0a84ff, 0.6));
           pick.rotation.x = -Math.PI / 2;
           pick.position.y = 0.05;
           group.add(pick);
@@ -1277,7 +1277,7 @@ export function buildVenue3DSceneHtml(
           var tz = inward ? pos.z : sp.z;
           var spot = {
             x: wx, y: baseY + lift, z: wz, yaw: Math.atan2(-(tx - wx), -(tz - wz)), scale: chairScale,
-            style: seatStyle, color: n.node.status === "available" ? tierColor : n.node.status === "selected" ? "#FFF3C4" : n.node.color, itemId: it.id, seatId: n.node.id
+            style: seatStyle, color: n.node.status === "available" ? tierColor : n.node.status === "selected" ? "#64B5FF" : n.node.color, itemId: it.id, seatId: n.node.id
           };
           var sold = n.node.status === "sold_paid";
           if (sold) {
@@ -1299,7 +1299,7 @@ export function buildVenue3DSceneHtml(
 
         var labelY = baseY + topY + (isStage ? 0.8 + w * 0.05 : 0.9);
         if (it.kind === "stage" || it.kind === "dj_booth") {
-          addLabel(it.label, "", "#F5B82E", new THREE.Vector3(pos.x, labelY, pos.z), 60, it.id);
+          addLabel(it.label, "", "#0A84FF", new THREE.Vector3(pos.x, labelY, pos.z), 60, it.id);
         } else if (it.bookable && (items.length <= MAX_LABELS || it.selected) && (!isTable || tableCount <= 16 || it.selected)) {
           addLabel(it.label, it.soldOut ? it.statusLabel : formatPrice(it), accentHex,
             new THREE.Vector3(pos.x, labelY, pos.z), it.selected ? 90 : isTable ? 20 : 40, it.id);
@@ -1494,13 +1494,13 @@ export function buildVenue3DSceneHtml(
       holder.rotation.y = info.rotY;
       var w = info.w + 0.4;
       var d = info.d + 0.4;
-      var edge = new THREE.MeshBasicMaterial({ color: 0xffd166, toneMapped: false });
+      var edge = new THREE.MeshBasicMaterial({ color: 0x0a84ff, toneMapped: false });
       var t = 0.035;
       [-1, 1].forEach(function (side) {
         holder.add(box(w, t, t, edge, 0, 0.05, side * d / 2));
         holder.add(box(t, t, d, edge, side * w / 2, 0.05, 0));
       });
-      var pool = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.7, d * 1.9), glowMat(0xffc145, 0.4));
+      var pool = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.7, d * 1.9), glowMat(0x0a84ff, 0.4));
       pool.rotation.x = -Math.PI / 2;
       pool.position.y = 0.06;
       holder.add(pool);
@@ -2023,7 +2023,7 @@ export function buildVenue3DSceneHtml(
       ctx.fillRect(0, 0, w, h);
 
       // Floor slab
-      drawBox(0, -2, 0, 96, 2, 96, "#13131b", "#09090d", "rgba(245,184,46,0.3)", w, h);
+      drawBox(0, -2, 0, 96, 2, 96, "#13131b", "#09090d", "rgba(10,132,255,0.35)", w, h);
 
       var items = (currentSnapshot.items || []).slice();
       var enriched = items.map(function (it) {
@@ -2038,12 +2038,12 @@ export function buildVenue3DSceneHtml(
         var picked = it.selected || it.id === state.focusId;
         var bh = it.kind === "stage" || it.kind === "dj_booth" ? 6.5 : (it.bookable ? 4.0 : 3.0);
         var by = (it.elevation || 0) * 2.2;
-        var topCol = picked ? "#F5B82E" : (it.kind === "stage" ? "#3b2c12" : "#1c1f2b");
-        var sideCol = picked ? "#9a6c10" : "#101219";
+        var topCol = picked ? "#0A84FF" : (it.kind === "stage" ? "#122645" : "#1c1f2b");
+        var sideCol = picked ? "#0051A8" : "#101219";
         var bounds = drawBox(it.x - 50, by, it.y - 50, it.width, bh, it.height, topCol, sideCol, it.statusColor || "#64748B", w, h);
         state.hitBoxes.push({ itemId: it.id, bounds: bounds });
 
-        ctx.fillStyle = picked ? "#141108" : "#FFFFFF";
+        ctx.fillStyle = "#FFFFFF";
         ctx.font = "bold 10px -apple-system, sans-serif";
         ctx.textAlign = "center";
         ctx.fillText(String(it.label || "").slice(0, 12), bounds.cx, bounds.cy + 3);

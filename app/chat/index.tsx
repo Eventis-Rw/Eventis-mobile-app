@@ -102,7 +102,7 @@ const InboxConversationRow = React.memo(function InboxConversationRow({
           key: "read",
           label: "Read",
           icon: "checkmark-done-outline",
-          backgroundColor: "#2563EB",
+          backgroundColor: "#0A84FF",
           onPress: () => onMarkRead(item),
         },
       ];
@@ -112,7 +112,7 @@ const InboxConversationRow = React.memo(function InboxConversationRow({
         key: "mute",
         label: item.muted ? "Unmute" : "Mute",
         icon: item.muted ? "notifications-outline" : "notifications-off-outline",
-        backgroundColor: "#B45309",
+        backgroundColor: "#0A84FF",
         onPress: () => onToggleMute(item),
       },
     ];
@@ -124,21 +124,21 @@ const InboxConversationRow = React.memo(function InboxConversationRow({
         key: "more",
         label: "More",
         icon: "ellipsis-horizontal",
-        backgroundColor: "#334155",
+        backgroundColor: "#2C2C2E",
         onPress: () => onPeek(item),
       },
       {
         key: "mute",
         label: item.muted ? "Unmute" : "Mute",
         icon: item.muted ? "notifications-outline" : "notifications-off-outline",
-        backgroundColor: "#B45309",
+        backgroundColor: "#0A84FF",
         onPress: () => onToggleMute(item),
       },
       {
         key: "delete",
         label: "Delete",
         icon: "trash-outline",
-        backgroundColor: "#DC2626",
+        backgroundColor: "#FF453A",
         onPress: () => onDelete(item),
       },
     ],
@@ -218,14 +218,16 @@ export default function ChatScreen() {
   const [groupsLoading, setGroupsLoading] = useState(false);
   const [groupsSearchError, setGroupsSearchError] = useState<string | null>(null);
 
+  const searchGroupsFn = chat.searchGroups;
+  const searchUsersFn = chat.searchUsers;
+
   useEffect(() => {
     if (!joinGroupOpen) return;
     let active = true;
     setGroupsLoading(true);
     setGroupsSearchError(null);
     const timeout = setTimeout(() => {
-      void chat
-        .searchGroups({ query: searchGroupQuery.trim() || undefined, limit: 30 })
+      void searchGroupsFn({ query: searchGroupQuery.trim() || undefined, limit: 30 })
         .then((result) => {
           if (active) setGroupResults(result.items);
         })
@@ -243,7 +245,7 @@ export default function ChatScreen() {
       active = false;
       clearTimeout(timeout);
     };
-  }, [joinGroupOpen, searchGroupQuery, chat]);
+  }, [joinGroupOpen, searchGroupQuery, searchGroupsFn]);
 
   // Add Members search: looks up every Eventis account, not just existing contacts.
   const [memberSearchQuery, setMemberSearchQuery] = useState("");
@@ -265,8 +267,7 @@ export default function ChatScreen() {
     setMemberSearchLoading(true);
     setMemberSearchError(null);
     const timeout = setTimeout(() => {
-      void chat
-        .searchUsers(needle, 1)
+      void searchUsersFn(needle, 1)
         .then((result) => {
           if (active) setMemberSearchResults(result.items);
         })
@@ -284,10 +285,18 @@ export default function ChatScreen() {
       active = false;
       clearTimeout(timeout);
     };
-  }, [createGroupOpen, memberSearchQuery, chat]);
+  }, [createGroupOpen, memberSearchQuery, searchUsersFn]);
 
   const availableContacts = useMemo(
-    () => chat.contacts.filter((c) => !c.blocked && !c.isGroup && !c.id.startsWith("group:")),
+    () =>
+      chat.contacts.filter(
+        (c) =>
+          !c.blocked &&
+          !c.isGroup &&
+          !c.id.startsWith("group:") &&
+          !c.id.startsWith("phone:") &&
+          c.isEventisUser !== false,
+      ),
     [chat.contacts],
   );
 
@@ -350,10 +359,6 @@ export default function ChatScreen() {
       setGroupModalError("Group name cannot exceed 50 characters.");
       return;
     }
-    if (selectedMembers.length === 0) {
-      setGroupModalError("Please select at least 1 member to add to the group.");
-      return;
-    }
     setGroupBusy(true);
     setGroupModalError(null);
     try {
@@ -386,7 +391,7 @@ export default function ChatScreen() {
     setJoinGroupOpen(false);
     resetCreateGroupForm();
     setGroupTitle(name);
-    setCreateGroupOpen(true);
+    setTimeout(() => setCreateGroupOpen(true), Platform.OS === "ios" ? 180 : 0);
   };
 
   const handleJoinByInviteCode = async () => {
@@ -583,14 +588,18 @@ export default function ChatScreen() {
 
   const handleSwipeMarkRead = useCallback(
     (conversation: ChatConversation) => {
-      void chatMarkConversationRead(conversation.id).catch(() => {});
+      void chatMarkConversationRead(conversation.id).catch((err) => {
+        setActionError(err instanceof Error ? err.message : "Could not mark as read.");
+      });
     },
     [chatMarkConversationRead],
   );
 
   const handleSwipeToggleMute = useCallback(
     (conversation: ChatConversation) => {
-      void chatSetMuted(conversation.id, !conversation.muted).catch(() => {});
+      void chatSetMuted(conversation.id, !conversation.muted).catch((err) => {
+        setActionError(err instanceof Error ? err.message : "Could not update mute setting.");
+      });
     },
     [chatSetMuted],
   );
@@ -810,7 +819,7 @@ export default function ChatScreen() {
                     backgroundColor: colors.secondary,
                     borderWidth: 1,
                     borderColor: awayReply.enabled
-                      ? "rgba(245, 184, 46, 0.45)"
+                      ? "rgba(10, 132, 255, 0.45)"
                       : colors.border,
                     opacity: pressed ? 0.78 : 1,
                   },
@@ -961,8 +970,8 @@ export default function ChatScreen() {
             style={[
               styles.awayBanner,
               {
-                backgroundColor: "rgba(245, 184, 46, 0.11)",
-                borderColor: "rgba(245, 184, 46, 0.28)",
+                backgroundColor: "rgba(10, 132, 255, 0.11)",
+                borderColor: "rgba(10, 132, 255, 0.28)",
               },
             ]}
           >
@@ -1175,13 +1184,13 @@ export default function ChatScreen() {
             styles.fab,
             {
               bottom: Math.max(insets.bottom, 16) + 14,
-              backgroundColor: "#F5B82E",
+              backgroundColor: "#0A84FF",
               opacity: pressed ? 0.86 : 1,
               transform: [{ scale: pressed ? 0.94 : 1 }],
             },
           ]}
         >
-          <Ionicons name="add" size={34} color="#141108" />
+          <Ionicons name="add" size={34} color="#FFFFFF" />
         </Pressable>
       </View>
 
@@ -1256,7 +1265,7 @@ export default function ChatScreen() {
               onPress={() => {
                 setActionSheetOpen(false);
                 resetCreateGroupForm();
-                setCreateGroupOpen(true);
+                setTimeout(() => setCreateGroupOpen(true), Platform.OS === "ios" ? 180 : 0);
               }}
               style={[styles.actionOption, { borderBottomColor: colors.border }]}
             >
@@ -1293,7 +1302,7 @@ export default function ChatScreen() {
                 setSearchGroupQuery("");
                 setGroupModalError(null);
                 setJoinSuccessNotice(null);
-                setJoinGroupOpen(true);
+                setTimeout(() => setJoinGroupOpen(true), Platform.OS === "ios" ? 180 : 0);
               }}
               style={[styles.actionOption, { borderBottomColor: "transparent" }]}
             >
@@ -1487,7 +1496,7 @@ export default function ChatScreen() {
                     styles.privacyIconWrap,
                     {
                       backgroundColor: groupIsPublic
-                        ? "rgba(245,184,46,0.12)"
+                        ? "rgba(10, 132, 255,0.12)"
                         : colors.isDark
                           ? "#262732"
                           : "#E2E8F0",
@@ -1544,7 +1553,7 @@ export default function ChatScreen() {
                         { color: colors.isDark ? "#CBD5E1" : "#475569" },
                       ]}
                     >
-                      Select at least 1 contact below to add to your group.
+                      Optional — select contacts now or invite people after creating.
                     </Text>
                   </View>
                 ) : null}
@@ -1757,10 +1766,6 @@ export default function ChatScreen() {
                     setGroupModalError("Group name must be at least 3 characters.");
                     return;
                   }
-                  if (selectedMembers.length === 0) {
-                    setGroupModalError("Please select at least 1 member to add to the group.");
-                    return;
-                  }
                   void handleCreateGroup();
                 }}
                 disabled={groupBusy}
@@ -1772,11 +1777,7 @@ export default function ChatScreen() {
                         ? colors.isDark
                           ? "#27272A"
                           : "#CBD5E1"
-                        : selectedMembers.length === 0
-                          ? colors.isDark
-                            ? "#1E293B"
-                            : "#E2E8F0"
-                          : colors.primary,
+                        : colors.primary,
                     opacity: groupBusy ? 0.7 : 1,
                   },
                 ]}
@@ -1789,9 +1790,7 @@ export default function ChatScreen() {
                       name={
                         !groupTitle.trim() || groupTitle.trim().length < 3
                           ? "alert-circle-outline"
-                          : selectedMembers.length === 0
-                            ? "people"
-                            : "checkmark-circle"
+                          : "checkmark-circle"
                       }
                       size={18}
                       color={
@@ -1799,9 +1798,7 @@ export default function ChatScreen() {
                           ? colors.isDark
                             ? "#71717A"
                             : "#94A3B8"
-                          : selectedMembers.length === 0
-                            ? colors.primary
-                            : colors.primaryForeground
+                          : colors.primaryForeground
                       }
                     />
                     <Text
@@ -1813,9 +1810,7 @@ export default function ChatScreen() {
                               ? colors.isDark
                                 ? "#71717A"
                                 : "#94A3B8"
-                              : selectedMembers.length === 0
-                                ? colors.primary
-                                : colors.primaryForeground,
+                              : colors.primaryForeground,
                         },
                       ]}
                     >
@@ -1824,7 +1819,7 @@ export default function ChatScreen() {
                         : groupTitle.trim().length < 3
                           ? "Name Too Short (Min 3 Chars)"
                           : selectedMembers.length === 0
-                            ? "Next: Select Members (1+ Required)"
+                            ? "Create Group"
                             : `Create Group with ${selectedMembers.length} Member${selectedMembers.length === 1 ? "" : "s"}`}
                     </Text>
                   </View>
@@ -1844,8 +1839,8 @@ export default function ChatScreen() {
         onRequestClose={() => setJoinGroupOpen(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          automaticOffset={Platform.OS === "ios"}
+          behavior="padding"
+          automaticOffset={Platform.OS !== "web"}
           style={styles.modalOverlay}
         >
           <Pressable
@@ -2013,7 +2008,7 @@ export default function ChatScreen() {
                             styles.groupBadge,
                             {
                               backgroundColor: group.requiresApproval
-                                ? "rgba(245, 158, 11, 0.15)"
+                                ? "rgba(10, 132, 255, 0.15)"
                                 : "rgba(34, 197, 94, 0.15)",
                             },
                           ]}
@@ -2023,8 +2018,8 @@ export default function ChatScreen() {
                               styles.groupBadgeText,
                               {
                                 color: group.requiresApproval
-                                  ? "#D97706"
-                                  : "#16A34A",
+                                  ? "#64B5FF"
+                                  : "#32D74B",
                               },
                             ]}
                           >
@@ -2101,7 +2096,10 @@ export default function ChatScreen() {
           {
             label: "Chat settings",
             icon: "settings-outline",
-            onPress: () => openChatSettingsModal("menu"),
+            onPress: () => {
+              setAbout(false);
+              setTimeout(() => openChatSettingsModal("menu"), Platform.OS === "ios" ? 180 : 0);
+            },
           },
         ]}
         onClose={() => setAbout(false)}
@@ -2117,7 +2115,7 @@ export default function ChatScreen() {
         }
         subtitle={
           peekIsGroup
-            ? `${options?.memberIds?.length ?? 0} members`
+            ? `${options?.memberCount ?? options?.memberIds?.length ?? 0} members`
             : peekContact?.isOnline
               ? "Online"
               : "Offline"
@@ -2127,8 +2125,8 @@ export default function ChatScreen() {
         isOnline={Boolean(peekContact?.isOnline)}
         showPresenceDot={!peekIsGroup && !peekContact?.blocked}
         accentColor={colors.primary}
-        outgoingBubbleColor="#2A2616"
-        outgoingTextColor="#FFFDF5"
+        outgoingBubbleColor={colors.primary}
+        outgoingTextColor="#FFFFFF"
         messages={peekMessages}
         loading={peekLoading}
         actions={peekActions}
@@ -2308,9 +2306,9 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 4,
@@ -2398,7 +2396,7 @@ const styles = StyleSheet.create({
     borderRadius: 32,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#F5B82E",
+    shadowColor: "#0A84FF",
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.36,
     shadowRadius: 12,
@@ -2559,7 +2557,7 @@ const styles = StyleSheet.create({
     borderRadius: 25,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#F5B82E",
+    shadowColor: "#0A84FF",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
     shadowRadius: 8,
@@ -2970,7 +2968,7 @@ const styles = StyleSheet.create({
   joinPillBtnText: {
     fontSize: 12,
     fontFamily: "Inter_700Bold",
-    color: "#141108",
+    color: "#FFFFFF",
   },
   createAndJoinBtn: {
     flexDirection: "row",

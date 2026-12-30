@@ -53,16 +53,16 @@ const STATUS_META: Record<
     badge: "Unverified",
     body: "Earn the verified shield on your organiser profile and events so attendees trust every post.",
     icon: "shield-checkmark-outline",
-    accent: "#F5B82E",
-    glow: ["rgba(245, 184, 46, 0.16)", "rgba(21, 21, 25, 0.96)"],
+    accent: "#0A84FF",
+    glow: ["rgba(10, 132, 255, 0.16)", "rgba(21, 21, 25, 0.96)"],
   },
   pending: {
     title: "Verification in review",
     badge: "In review",
     body: "Our team is reviewing your business documents. Most reviews complete within 1–2 working days.",
     icon: "time-outline",
-    accent: "#F5B82E",
-    glow: ["rgba(245, 184, 46, 0.14)", "rgba(21, 21, 25, 0.96)"],
+    accent: "#0A84FF",
+    glow: ["rgba(10, 132, 255, 0.14)", "rgba(21, 21, 25, 0.96)"],
   },
   verified: {
     title: "Verified business",
@@ -323,11 +323,11 @@ export default function BusinessVerificationScreen() {
                   style={({ pressed }) => [styles.phoneBanner, { opacity: pressed ? 0.82 : 1 }]}
                   accessibilityRole="button"
                 >
-                  <Ionicons name="call-outline" size={16} color="#F5B82E" />
+                  <Ionicons name="call-outline" size={16} color="#0A84FF" />
                   <Text style={styles.phoneBannerText}>
                     Verify your phone number to unlock submission
                   </Text>
-                  <Ionicons name="chevron-forward" size={15} color="#F5B82E" />
+                  <Ionicons name="chevron-forward" size={15} color="#0A84FF" />
                 </Pressable>
               ) : null}
 
@@ -447,7 +447,7 @@ export default function BusinessVerificationScreen() {
                         {idx > 0 ? <View style={styles.divider} /> : null}
                         <View style={styles.perkRow}>
                           <View style={styles.perkIcon}>
-                            <Ionicons name={perk.icon} size={17} color="#F5B82E" />
+                            <Ionicons name={perk.icon} size={17} color="#0A84FF" />
                           </View>
                           <View style={styles.flex}>
                             <Text style={styles.reqLabel}>{perk.title}</Text>
@@ -494,7 +494,7 @@ export default function BusinessVerificationScreen() {
                               <Ionicons
                                 name={r.completed ? "checkmark" : "ellipse"}
                                 size={r.completed ? 13 : 6}
-                                color={r.completed ? "#141108" : "rgba(255, 255, 255, 0.35)"}
+                                color={r.completed ? "#FFFFFF" : "rgba(255, 255, 255, 0.35)"}
                               />
                             </View>
                             <View style={styles.flex}>
@@ -622,7 +622,7 @@ export default function BusinessVerificationScreen() {
                               pointerEvents="none"
                             />
                             <View style={styles.docAttachedBadge}>
-                              <Ionicons name="checkmark-circle" size={14} color="#141108" />
+                              <Ionicons name="checkmark-circle" size={14} color="#FFFFFF" />
                               <Text style={styles.docAttachedBadgeText}>Certificate attached</Text>
                             </View>
                           </View>
@@ -671,7 +671,7 @@ export default function BusinessVerificationScreen() {
                       ) : (
                         <View style={styles.docEmptyDropzone}>
                           <View style={styles.docEmptyIcon}>
-                            <Ionicons name="document-attach-outline" size={24} color="#F5B82E" />
+                            <Ionicons name="document-attach-outline" size={24} color="#0A84FF" />
                           </View>
                           <Text style={styles.docEmptyTitle}>Upload RDB certificate</Text>
                           <Text style={styles.docEmptySub}>
@@ -689,7 +689,7 @@ export default function BusinessVerificationScreen() {
                               accessibilityRole="button"
                               accessibilityLabel="Choose certificate from gallery"
                             >
-                              <Ionicons name="images-outline" size={16} color="#141108" />
+                              <Ionicons name="images-outline" size={16} color="#FFFFFF" />
                               <Text style={styles.docPrimaryPickText}>Gallery</Text>
                             </Pressable>
 
@@ -731,13 +731,13 @@ export default function BusinessVerificationScreen() {
                       accessibilityState={{ busy: submitting, disabled: !phoneVerified }}
                     >
                       {submitting ? (
-                        <ActivityIndicator size="small" color="#141108" />
+                        <ActivityIndicator size="small" color="#FFFFFF" />
                       ) : (
                         <>
                           <Ionicons
                             name="shield-checkmark"
                             size={18}
-                            color={phoneVerified ? "#141108" : "rgba(255, 255, 255, 0.4)"}
+                            color={phoneVerified ? "#FFFFFF" : "rgba(255, 255, 255, 0.4)"}
                           />
                           <Text
                             style={[
@@ -762,7 +762,7 @@ export default function BusinessVerificationScreen() {
                     style={({ pressed }) => [styles.submitBtn, { opacity: pressed ? 0.88 : 1 }]}
                     accessibilityRole="button"
                   >
-                    <Ionicons name="add-circle" size={19} color="#141108" />
+                    <Ionicons name="add-circle" size={19} color="#FFFFFF" />
                     <Text style={styles.submitBtnText}>Post an event</Text>
                   </Pressable>
                 </View>
@@ -830,12 +830,12 @@ function TimelineRow({
         ]}
       >
         {state === "done" ? (
-          <Ionicons name="checkmark" size={14} color="#141108" />
+          <Ionicons name="checkmark" size={14} color="#FFFFFF" />
         ) : (
           <Text
             style={[
               styles.timelineStepText,
-              { color: state === "active" ? "#F5B82E" : "rgba(255, 255, 255, 0.42)" },
+              { color: state === "active" ? "#0A84FF" : "rgba(255, 255, 255, 0.42)" },
             ]}
           >
             {step}
@@ -943,7 +943,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
   },
   progressValue: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
@@ -956,7 +956,7 @@ const styles = StyleSheet.create({
   progressFill: {
     height: "100%",
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
 
   section: { gap: 10 },
@@ -970,12 +970,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2.5,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
   },
   stepPillText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 10.5,
     fontFamily: "Inter_700Bold",
     letterSpacing: 0.4,
@@ -1011,9 +1011,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 12,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.22)",
+    borderColor: "rgba(10, 132, 255, 0.22)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1054,12 +1054,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     height: 30,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   verifyPhonePillText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
@@ -1086,9 +1086,9 @@ const styles = StyleSheet.create({
     backgroundColor: "#22C55E",
   },
   timelineBadgeActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
     borderWidth: 1.5,
-    borderColor: "#F5B82E",
+    borderColor: "#0A84FF",
   },
   timelineBadgeUpcoming: {
     backgroundColor: "#1C1C22",
@@ -1124,7 +1124,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
     borderStyle: "dashed",
-    borderColor: "rgba(245, 184, 46, 0.34)",
+    borderColor: "rgba(10, 132, 255, 0.34)",
     backgroundColor: "#101014",
     gap: 8,
   },
@@ -1132,9 +1132,9 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.26)",
+    borderColor: "rgba(10, 132, 255, 0.26)",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 2,
@@ -1164,14 +1164,14 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 44,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 7,
   },
   docPrimaryPickText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13.5,
     fontFamily: "Inter_700Bold",
   },
@@ -1201,7 +1201,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     backgroundColor: "#101014",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.35)",
+    borderColor: "rgba(10, 132, 255, 0.35)",
   },
   docFullPreview: {
     width: "100%",
@@ -1224,10 +1224,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   docAttachedBadgeText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 11.5,
     fontFamily: "Inter_700Bold",
   },
@@ -1277,13 +1277,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderRadius: 16,
-    backgroundColor: "rgba(245, 184, 46, 0.1)",
+    backgroundColor: "rgba(10, 132, 255, 0.1)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
   },
   phoneBannerText: {
     flex: 1,
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 13,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1292,7 +1292,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 28,
     height: 52,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -1304,7 +1304,7 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.1)",
   },
   submitBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 15.5,
     fontFamily: "Inter_700Bold",
   },

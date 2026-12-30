@@ -48,6 +48,7 @@ export function LiveCommentsPanel({
         ref={chat}
         style={{ maxHeight: 420 }}
         showsVerticalScrollIndicator={false}
+        nestedScrollEnabled
         onScroll={(event) => {
           const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
           followChat.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 48;
@@ -97,7 +98,7 @@ export function LiveCommentsPanel({
                     <Ionicons
                       name={room.pinnedMessageId === m.id ? "pin" : "pin-outline"}
                       size={13}
-                      color={room.pinnedMessageId === m.id ? "#141108" : "#F5B82E"}
+                      color={room.pinnedMessageId === m.id ? "#FFFFFF" : "#0A84FF"}
                     />
                     <Text
                       style={[
@@ -144,7 +145,7 @@ export function LiveCommentsPanel({
           onPress={onSend}
           style={[styles.send, { opacity: busy || !message.trim() ? 0.4 : 1 }]}
         >
-          <Ionicons name="send" size={16} color="#141108" style={{ marginLeft: 1.5 }} />
+          <Ionicons name="send" size={16} color="#FFFFFF" style={{ marginLeft: 1.5 }} />
         </Pressable>
       </View>
     </>
@@ -163,21 +164,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.38)",
+    borderColor: "rgba(10, 132, 255, 0.38)",
   },
   pinPillActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
+    borderColor: "#0A84FF",
   },
   pinPillText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 11,
     fontFamily: "Inter_700Bold",
   },
   pinPillTextActive: {
-    color: "#141108",
+    color: "#FFFFFF",
   },
   deleteBtn: {
     width: 28,

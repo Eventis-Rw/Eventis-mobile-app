@@ -307,7 +307,7 @@ export function OrganiserVenueDashboard({
   if (loading) {
     return (
       <View style={styles.loadingWrap}>
-        <ActivityIndicator color="#F5B82E" />
+        <ActivityIndicator color="#0A84FF" />
         <Text style={styles.loadingText}>Loading live venue dashboard...</Text>
       </View>
     );
@@ -323,7 +323,7 @@ export function OrganiserVenueDashboard({
         <RefreshControl
           refreshing={refreshing}
           onRefresh={() => void handleRefresh()}
-          tintColor="#F5B82E"
+          tintColor="#0A84FF"
         />
       }
     >
@@ -333,7 +333,7 @@ export function OrganiserVenueDashboard({
           <View
             style={[
               styles.liveDot,
-              { backgroundColor: liveConnected ? "#22C55E" : "#F5B82E" },
+              { backgroundColor: liveConnected ? "#22C55E" : "#0A84FF" },
             ]}
           />
           <Text style={styles.liveText}>
@@ -350,7 +350,7 @@ export function OrganiserVenueDashboard({
           }
           style={({ pressed }) => [styles.editVenueBtn, pressed && { opacity: 0.84 }]}
         >
-          <Ionicons name="create-outline" size={14} color="#141108" />
+          <Ionicons name="create-outline" size={14} color="#FFFFFF" />
           <Text style={styles.editVenueBtnText}>
             {layout ? "Edit Venue" : "Design Venue"}
           </Text>
@@ -364,7 +364,7 @@ export function OrganiserVenueDashboard({
         <KpiCard
           label="Sold"
           value={`${kpis.soldSeats}${kpis.soldTablesCount > 0 ? ` (${kpis.soldTablesCount}t)` : ""}`}
-          accent="#F5B82E"
+          accent="#0A84FF"
         />
         <KpiCard label="Pending Pay" value={String(kpis.pendingPayments)} accent="#FB923C" />
         <KpiCard label="Checked In" value={String(kpis.checkedIn)} accent="#38BDF8" />
@@ -562,12 +562,12 @@ export function OrganiserVenueDashboard({
                           <Ionicons
                             name={guest.checkedInAt ? "checkmark-circle" : "scan-outline"}
                             size={14}
-                            color={guest.checkedInAt ? "#141108" : "#F5B82E"}
+                            color={guest.checkedInAt ? "#FFFFFF" : "#0A84FF"}
                           />
                           <Text
                             style={[
                               styles.checkInBtnText,
-                              guest.checkedInAt && { color: "#141108" },
+                              guest.checkedInAt && { color: "#FFFFFF" },
                             ]}
                           >
                             {guest.checkedInAt ? "Checked in" : "Check in"}
@@ -591,7 +591,7 @@ export function OrganiserVenueDashboard({
         </View>
       ) : (
         <View style={styles.emptyVenueCard}>
-          <Ionicons name="cube-outline" size={26} color="#F5B82E" />
+          <Ionicons name="cube-outline" size={26} color="#0A84FF" />
           <Text style={styles.cardTitle}>No 3D venue layout attached</Text>
           <Text style={styles.emptyInspectorMsg}>
             Design a custom venue or import a saved template to monitor live table & seat occupancy.
@@ -760,10 +760,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 32,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   editVenueBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
@@ -803,7 +803,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   cardEyebrow: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 10,
     letterSpacing: 0.9,
     fontFamily: "Inter_700Bold",
@@ -832,8 +832,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   filterChipActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderColor: "#F5B82E",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
+    borderColor: "#0A84FF",
   },
   filterChipText: {
     color: "rgba(255,255,255,0.72)",
@@ -842,7 +842,7 @@ const styles = StyleSheet.create({
     textTransform: "capitalize",
   },
   filterChipTextActive: {
-    color: "#F5B82E",
+    color: "#0A84FF",
   },
   sectionCard: {
     borderRadius: 18,
@@ -872,7 +872,7 @@ const styles = StyleSheet.create({
     padding: 12,
     backgroundColor: "#0E0E12",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
     gap: 10,
   },
   inspectorHeader: {
@@ -967,16 +967,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     height: 30,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.45)",
+    borderColor: "rgba(10, 132, 255, 0.45)",
   },
   checkedInBtn: {
     backgroundColor: "#22C55E",
     borderColor: "#22C55E",
   },
   checkInBtnText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 11,
     fontFamily: "Inter_700Bold",
   },
@@ -1002,7 +1002,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   barValue: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
@@ -1015,6 +1015,6 @@ const styles = StyleSheet.create({
   barFill: {
     height: "100%",
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
 });

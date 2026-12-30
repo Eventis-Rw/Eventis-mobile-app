@@ -194,7 +194,7 @@ export function SettingsToggleRow({
           onChange(next);
         }}
         disabled={disabled || pending}
-        trackColor={{ true: "#F5B82E", false: "#2A2A32" }}
+        trackColor={{ true: "#0A84FF", false: "#2A2A32" }}
         thumbColor="#FFFFFF"
         ios_backgroundColor="#2A2A32"
         accessibilityLabel={label}
@@ -241,11 +241,11 @@ export function AppearanceRow() {
               accessibilityState={{ checked: selected }}
               accessibilityLabel={`${option.label} theme`}
             >
-              <Ionicons name={option.icon} size={14} color={selected ? "#141108" : "rgba(255, 255, 255, 0.6)"} />
+              <Ionicons name={option.icon} size={14} color={selected ? "#FFFFFF" : "rgba(255, 255, 255, 0.6)"} />
               <Text
                 style={[
                   styles.segmentText,
-                  { color: selected ? "#141108" : "rgba(255, 255, 255, 0.6)", fontFamily: selected ? "Inter_600SemiBold" : "Inter_400Regular" },
+                  { color: selected ? "#FFFFFF" : "rgba(255, 255, 255, 0.6)", fontFamily: selected ? "Inter_600SemiBold" : "Inter_400Regular" },
                 ]}
               >
                 {option.label}

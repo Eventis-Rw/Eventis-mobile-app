@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import React, { useCallback, useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Image, StyleSheet, Text } from "react-native";
 import Animated, {
   Easing,
@@ -12,7 +12,11 @@ import Animated, {
   withSequence,
   withTiming,
 } from "react-native-reanimated";
-import { ONBOARDING_COMPLETE_KEY } from "@/constants/onboarding";
+import {
+  LAST_ACTIVE_AT_KEY,
+  ONBOARDING_COMPLETE_KEY,
+  PRELOADER_IDLE_THRESHOLD_MS,
+} from "@/constants/onboarding";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { getToken } from "@/utils/apiClient";
 import { readPendingOtpSession } from "@/utils/otpSession";
@@ -21,65 +25,97 @@ export default function AppEntryScreen() {
   const router = useRouter();
   const insets = useAppSafeAreaInsets();
   const hasNavigated = useRef(false);
+  const [preloaderTarget, setPreloaderTarget] = useState<"/onboarding" | "/(tabs)" | null>(null);
 
-  // Start at 1/1 to match expo-splash-screen seamlessly with zero blink when JS mounts.
   const logoScale = useSharedValue(1);
   const logoOpacity = useSharedValue(1);
   const mottoOpacity = useSharedValue(0);
   const mottoTranslateY = useSharedValue(10);
 
-  const navigateNext = useCallback(async () => {
-    if (hasNavigated.current) return;
+  const finishPreloader = useCallback(() => {
+    if (hasNavigated.current || !preloaderTarget) return;
     hasNavigated.current = true;
-
-    try {
-      const [token, pendingOtp, onboardingDone] = await Promise.all([
-        getToken().catch(() => null),
-        readPendingOtpSession(),
-        AsyncStorage.getItem(ONBOARDING_COMPLETE_KEY).catch(() => null),
-      ]);
-      if (!token && pendingOtp) {
-        if (pendingOtp.route === "email") {
-          router.replace({
-            pathname: "/auth/email",
-            params: { mode: pendingOtp.purpose === "register" ? "register" : "login" },
-          } as any);
-          return;
-        }
-        router.replace({
-          pathname: "/auth/otp",
-          params: {
-            email: pendingOtp.email,
-            challengeId: pendingOtp.challengeId,
-            purpose: pendingOtp.purpose,
-            ...(pendingOtp.username ? { username: pendingOtp.username } : {}),
-            ...(pendingOtp.fullName ? { fullName: pendingOtp.fullName } : {}),
-            ...(pendingOtp.phone ? { phone: pendingOtp.phone } : {}),
-          },
-        } as any);
-        return;
-      }
-      if (onboardingDone !== "true") {
-        router.replace("/onboarding" as any);
-        return;
-      }
-    } catch {
-      // Fall through to home tabs.
-    }
-
-    router.replace("/(tabs)");
-  }, [router]);
+    router.replace(preloaderTarget as any);
+  }, [preloaderTarget, router]);
 
   useEffect(() => {
     let mounted = true;
 
-    const onComplete = () => {
-      if (mounted) {
-        void navigateNext();
+    void (async () => {
+      try {
+        const [token, pendingOtp, onboardingDone, lastActiveRaw] = await Promise.all([
+          getToken().catch(() => null),
+          readPendingOtpSession(),
+          AsyncStorage.getItem(ONBOARDING_COMPLETE_KEY).catch(() => null),
+          AsyncStorage.getItem(LAST_ACTIVE_AT_KEY).catch(() => null),
+        ]);
+        if (!mounted || hasNavigated.current) return;
+
+        const now = Date.now();
+        void AsyncStorage.setItem(LAST_ACTIVE_AT_KEY, String(now)).catch(() => {});
+
+        if (!token && pendingOtp) {
+          hasNavigated.current = true;
+          if (pendingOtp.route === "email") {
+            router.replace({
+              pathname: "/auth/email",
+              params: { mode: pendingOtp.purpose === "register" ? "register" : "login" },
+            } as any);
+            return;
+          }
+          router.replace({
+            pathname: "/auth/otp",
+            params: {
+              email: pendingOtp.email,
+              challengeId: pendingOtp.challengeId,
+              purpose: pendingOtp.purpose,
+              ...(pendingOtp.username ? { username: pendingOtp.username } : {}),
+              ...(pendingOtp.fullName ? { fullName: pendingOtp.fullName } : {}),
+              ...(pendingOtp.phone ? { phone: pendingOtp.phone } : {}),
+            },
+          } as any);
+          return;
+        }
+
+        // First-time users see the animated preloader followed by onboarding.
+        if (onboardingDone !== "true") {
+          setPreloaderTarget("/onboarding");
+          return;
+        }
+
+        // Returning users see the animated preloader only if away for 30+ minutes;
+        // otherwise they jump straight into Home with zero delay.
+        const lastActiveAt = lastActiveRaw ? Number(lastActiveRaw) : NaN;
+        const awayLongEnough =
+          !Number.isFinite(lastActiveAt) || now - lastActiveAt >= PRELOADER_IDLE_THRESHOLD_MS;
+
+        if (awayLongEnough) {
+          setPreloaderTarget("/(tabs)");
+          return;
+        }
+
+        hasNavigated.current = true;
+        router.replace("/(tabs)");
+      } catch {
+        if (!mounted || hasNavigated.current) return;
+        hasNavigated.current = true;
+        router.replace("/(tabs)");
       }
+    })();
+
+    return () => {
+      mounted = false;
+    };
+  }, [router]);
+
+  useEffect(() => {
+    if (!preloaderTarget) return;
+    let mounted = true;
+
+    const onComplete = () => {
+      if (mounted) finishPreloader();
     };
 
-    // Refined breathing pulse followed by a clean soft scale-fade exit (no pixelated blowup).
     logoScale.value = withSequence(
       withTiming(1.04, { duration: 600, easing: Easing.inOut(Easing.quad) }),
       withTiming(1.0, { duration: 600, easing: Easing.inOut(Easing.quad) }),
@@ -111,16 +147,14 @@ export default function AppEntryScreen() {
     );
 
     const fallbackTimer = setTimeout(() => {
-      if (mounted) {
-        void navigateNext();
-      }
+      if (mounted) finishPreloader();
     }, 1850);
 
     return () => {
       mounted = false;
       clearTimeout(fallbackTimer);
     };
-  }, [logoOpacity, logoScale, mottoOpacity, mottoTranslateY, navigateNext]);
+  }, [preloaderTarget, logoOpacity, logoScale, mottoOpacity, mottoTranslateY, finishPreloader]);
 
   const animatedLogoStyle = useAnimatedStyle(() => ({
     transform: [{ scale: logoScale.value }],
@@ -135,27 +169,30 @@ export default function AppEntryScreen() {
   return (
     <Animated.View style={styles.root}>
       <StatusBar style="light" />
-      <Animated.View style={[styles.center, animatedLogoStyle]}>
-        <Image
-          source={require("../assets/images/splash-icon-gold.png")}
-          style={styles.logo}
-          resizeMode="contain"
-          accessibilityLabel="Eventis"
-        />
-      </Animated.View>
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.mottoWrap,
-          { bottom: Math.max(insets.bottom, 24) + 22 },
-          animatedMottoStyle,
-        ]}
-      >
-        <Text style={styles.mottoText}>
-          Connecting people with{" "}
-          <Text style={styles.mottoAccent}>possibilities</Text>
-        </Text>
-      </Animated.View>
+      {preloaderTarget ? (
+        <>
+          <Animated.View style={[styles.center, animatedLogoStyle]}>
+            <Image
+              source={require("../assets/images/logo-white.png")}
+              style={[styles.logo, { tintColor: "#0A84FF" }]}
+              resizeMode="contain"
+              accessibilityLabel="Eventis"
+            />
+          </Animated.View>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.mottoWrap,
+              { bottom: Math.max(insets.bottom, 24) + 22 },
+              animatedMottoStyle,
+            ]}
+          >
+            <Text style={styles.mottoText}>
+              Connecting people with possibilities
+            </Text>
+          </Animated.View>
+        </>
+      ) : null}
     </Animated.View>
   );
 }
@@ -165,7 +202,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    backgroundColor: "#08080A",
+    backgroundColor: "#000000",
   },
   center: {
     alignItems: "center",
@@ -182,14 +219,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   mottoText: {
-    color: "rgba(255, 255, 255, 0.72)",
+    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_500Medium",
     letterSpacing: 0.3,
     textAlign: "center",
-  },
-  mottoAccent: {
-    color: "#F5B82E",
-    fontFamily: "Inter_600SemiBold",
   },
 });

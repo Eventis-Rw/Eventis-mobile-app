@@ -88,7 +88,7 @@ const TIER_PRESETS: ReadonlyArray<{
 }> = [
   { preset: "early_bird", name: "Early Bird", price: "5000", color: "#38BDF8", description: "Limited discounted early access" },
   { preset: "regular", name: "Regular", price: "10000", color: "#22C55E", description: "Standard event access & QR pass" },
-  { preset: "vip", name: "VIP", price: "25000", color: "#F5B82E", description: "Priority entry & reserved VIP zone" },
+  { preset: "vip", name: "VIP", price: "25000", color: "#0A84FF", description: "Priority entry & reserved VIP zone" },
   { preset: "vvip", name: "VVIP", price: "100000", color: "#C084FC", description: "Front-row VVIP seating & hospitality" },
   { preset: "student", name: "Student", price: "4000", color: "#2DD4BF", description: "Discounted student ticket (valid ID)" },
   { preset: "corporate", name: "Corporate", price: "150000", color: "#60A5FA", description: "Reserved corporate table & invoice" },
@@ -154,7 +154,7 @@ export function TicketTierBuilder({
         capacity: "",
         description: preset?.description ?? "",
         categoryPreset: preset?.preset ?? "custom",
-        color: preset?.color ?? "#F5B82E",
+        color: preset?.color ?? "#0A84FF",
         perOrderMax: "10",
         salesStartAt: "",
         salesEndAt: "",
@@ -187,8 +187,8 @@ export function TicketTierBuilder({
               hapticTick();
               onChangeRsvpEnabled(v);
             }}
-            trackColor={{ false: "rgba(255,255,255,0.14)", true: "#F5B82E" }}
-            thumbColor={rsvpEnabled ? "#141108" : "#F4F4F5"}
+            trackColor={{ false: "rgba(255,255,255,0.14)", true: "#0A84FF" }}
+            thumbColor={rsvpEnabled ? "#FFFFFF" : "#F4F4F5"}
           />
         </View>
       </View>
@@ -233,7 +233,7 @@ export function TicketTierBuilder({
                     <View
                       style={[
                         styles.tierDot,
-                        { backgroundColor: tier.color || "#F5B82E" },
+                        { backgroundColor: tier.color || "#0A84FF" },
                       ]}
                     />
                     <Text style={[styles.tierIndex, { color: palette.muted }]}>
@@ -397,15 +397,15 @@ export function TicketTierBuilder({
               style={({ pressed }) => [
                 styles.presetChip,
                 {
-                  borderColor: "rgba(245, 184, 46, 0.42)",
-                  backgroundColor: "rgba(245, 184, 46, 0.10)",
+                  borderColor: "rgba(10, 132, 255, 0.42)",
+                  backgroundColor: "rgba(10, 132, 255, 0.10)",
                   opacity: pressed ? 0.75 : 1,
                 },
               ]}
               accessibilityRole="button"
             >
-              <Ionicons name="add-circle-outline" size={14} color="#F5B82E" />
-              <Text style={[styles.presetText, { color: "#F5B82E" }]}>
+              <Ionicons name="add-circle-outline" size={14} color="#0A84FF" />
+              <Text style={[styles.presetText, { color: "#0A84FF" }]}>
                 Custom
               </Text>
             </Pressable>
@@ -447,7 +447,7 @@ const styles = StyleSheet.create({
   startingBadge: {
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
-    color: "#F5B82E",
+    color: "#0A84FF",
   },
   tierCard: {
     borderRadius: 16,
@@ -517,7 +517,7 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     letterSpacing: 0.9,
     fontFamily: "Inter_700Bold",
-    color: "#F5B82E",
+    color: "#0A84FF",
   },
   tierNameInput: {
     fontSize: 15,

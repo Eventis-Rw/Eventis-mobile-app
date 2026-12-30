@@ -636,7 +636,7 @@ export default function EventDetailScreen() {
       : null;
 
   return (
-    <View style={[styles.root, { backgroundColor: "#08080A" }]}>
+    <View style={[styles.root, { backgroundColor: "#000000" }]}>
       {/* LAYER 1: EVENT BANNER BACKDROP — recognizable banner with slight clean blur at rest, deepening on scroll */}
       <Animated.View
         pointerEvents="none"
@@ -713,8 +713,8 @@ export default function EventDetailScreen() {
               </View>
 
               {/* Price Indicator */}
-              <View style={styles.heroGlassPill}>
-                <Text style={[styles.heroGlassPillText, { color: colors.primary }]}>{price}</Text>
+              <View style={[styles.heroGlassPill, styles.heroPricePill]}>
+                <Text style={[styles.heroGlassPillText, { color: "#FFFFFF" }]}>{price}</Text>
               </View>
             </View>
 
@@ -751,7 +751,7 @@ export default function EventDetailScreen() {
                   {Platform.OS === "ios" ? (
                     <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} pointerEvents="none" />
                   ) : null}
-                  <Ionicons name="navigate-outline" size={18} color={colors.primary} />
+                  <Ionicons name="navigate-outline" size={18} color="#FFFFFF" />
                 </View>
                 <Text style={styles.quickCircleLabel} numberOfLines={1}>Directions</Text>
               </Pressable>
@@ -772,7 +772,7 @@ export default function EventDetailScreen() {
                   {Platform.OS === "ios" ? (
                     <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} pointerEvents="none" />
                   ) : null}
-                  <EventisShareIcon size={18} color={colors.primary} />
+                  <EventisShareIcon size={18} color="#FFFFFF" />
                 </View>
                 <Text style={styles.quickCircleLabel} numberOfLines={1}>Share</Text>
               </Pressable>
@@ -793,7 +793,7 @@ export default function EventDetailScreen() {
                   {Platform.OS === "ios" ? (
                     <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} pointerEvents="none" />
                   ) : null}
-                  <Ionicons name="person-outline" size={18} color={colors.primary} />
+                  <Ionicons name="person-outline" size={18} color="#FFFFFF" />
                 </View>
                 <Text style={styles.quickCircleLabel} numberOfLines={1}>Host</Text>
               </Pressable>
@@ -836,7 +836,7 @@ export default function EventDetailScreen() {
               <Ionicons
                 name="calendar-outline"
                 size={20}
-                color={colors.primary}
+                color="#64B5FF"
                 style={styles.specBareIcon}
               />
               <View style={styles.specInfoCol}>
@@ -856,7 +856,7 @@ export default function EventDetailScreen() {
               <Ionicons
                 name={activeUserBooking ? "qr-code-outline" : "ticket-outline"}
                 size={20}
-                color={colors.primary}
+                color="#64B5FF"
                 style={styles.specBareIcon}
               />
               <View style={styles.specInfoCol}>
@@ -886,62 +886,18 @@ export default function EventDetailScreen() {
                             : "Price on the organiser's ticket page"
                           : "Open admission · No ticket needed"}
                 </Text>
-                {timing.kind !== "ended" ? (
+                {timing.kind !== "ended" &&
+                ((activeUserBooking && event.isPaid && useInAppTicketing) || isEventHost) ? (
                   <View style={styles.ticketActionRow}>
-                    {activeUserBooking ? (
-                      <>
-                        <Pressable
-                          onPress={openUserTicket}
-                          accessibilityRole="button"
-                          accessibilityLabel="View your digital pass"
-                          style={({ pressed }) => [styles.getTicketsBtn, { opacity: pressed ? 0.85 : 1 }]}
-                        >
-                          <Ionicons name="qr-code-outline" size={14} color={colors.primaryForeground} />
-                          <Text style={styles.getTicketsText}>
-                            {activeUserBookings.length > 1
-                              ? `Open ${activeUserBookings.length} passes`
-                              : "Open pass"}
-                          </Text>
-                        </Pressable>
-                        {event.isPaid && useInAppTicketing ? (
-                          <Pressable
-                            onPress={openLumaCheckout}
-                            accessibilityRole="button"
-                            accessibilityLabel="Book another ticket for someone else"
-                            style={({ pressed }) => [styles.hostGuestsBtn, { opacity: pressed ? 0.82 : 1 }]}
-                          >
-                            <Ionicons name="person-add-outline" size={14} color="#F5B82E" />
-                            <Text style={styles.hostGuestsBtnText}>Book for another</Text>
-                          </Pressable>
-                        ) : null}
-                      </>
-                    ) : useInAppTicketing ? (
+                    {activeUserBooking && event.isPaid && useInAppTicketing ? (
                       <Pressable
                         onPress={openLumaCheckout}
                         accessibilityRole="button"
-                        accessibilityLabel={isPaidTicket ? "Buy tickets" : "Register for free"}
-                        testID="get-tickets"
-                        style={({ pressed }) => [styles.getTicketsBtn, { opacity: pressed ? 0.85 : 1 }]}
+                        accessibilityLabel="Book another ticket for someone else"
+                        style={({ pressed }) => [styles.hostGuestsBtn, { opacity: pressed ? 0.82 : 1 }]}
                       >
-                        <Ionicons name="ticket" size={15} color={colors.primaryForeground} />
-                        <Text style={styles.getTicketsText}>
-                          {isPaidTicket ? "Buy" : "Register"}
-                        </Text>
-                      </Pressable>
-                    ) : useExternalTicketing ? (
-                      <Pressable
-                        onPress={openTickets}
-                        accessibilityRole="link"
-                        accessibilityLabel={isPaidTicket ? "Buy tickets" : "Register for free"}
-                        accessibilityHint="Opens the organiser's ticket page"
-                        testID="get-tickets"
-                        style={({ pressed }) => [styles.getTicketsBtn, { opacity: pressed ? 0.85 : 1 }]}
-                      >
-                        <Ionicons name="ticket" size={15} color={colors.primaryForeground} />
-                        <Text style={styles.getTicketsText}>
-                          {isPaidTicket ? "Buy" : "Register"}
-                        </Text>
-                        <Ionicons name="open-outline" size={13} color={colors.primaryForeground} />
+                        <Ionicons name="person-add-outline" size={14} color="#64B5FF" />
+                        <Text style={styles.hostGuestsBtnText}>Book for another</Text>
                       </Pressable>
                     ) : null}
 
@@ -952,18 +908,18 @@ export default function EventDetailScreen() {
                         accessibilityLabel="Open guest list and QR check-in scanner"
                         style={({ pressed }) => [styles.hostGuestsBtn, { opacity: pressed ? 0.82 : 1 }]}
                       >
-                        <Ionicons name="scan-outline" size={14} color="#F5B82E" />
+                        <Ionicons name="scan-outline" size={14} color="#64B5FF" />
                         <Text style={styles.hostGuestsBtnText}>Guests & Check-in</Text>
                       </Pressable>
                     ) : null}
                   </View>
-                ) : isEventHost ? (
+                ) : timing.kind === "ended" && isEventHost ? (
                   <Pressable
                     onPress={openGuestManager}
                     accessibilityRole="button"
                     style={({ pressed }) => [styles.hostGuestsBtn, { marginTop: 10, opacity: pressed ? 0.82 : 1 }]}
                   >
-                    <Ionicons name="people-outline" size={14} color="#F5B82E" />
+                    <Ionicons name="people-outline" size={14} color="#64B5FF" />
                     <Text style={styles.hostGuestsBtnText}>View guest list</Text>
                   </Pressable>
                 ) : null}
@@ -990,7 +946,7 @@ export default function EventDetailScreen() {
                   style={({ pressed }) => [styles.venuePreviewCta, pressed && { opacity: 0.85 }]}
                   accessibilityRole="button"
                 >
-                  <Ionicons name="ticket-outline" size={14} color="#141108" />
+                  <Ionicons name="ticket-outline" size={14} color="#FFFFFF" />
                   <Text style={styles.venuePreviewCtaText}>Pick Seat</Text>
                 </Pressable>
               </View>
@@ -1129,7 +1085,7 @@ export default function EventDetailScreen() {
                   <Ionicons
                     name={descriptionExpanded ? "chevron-up" : "chevron-down"}
                     size={14}
-                    color={colors.primary}
+                    color="#64B5FF"
                   />
                 </Pressable>
               )}
@@ -1164,7 +1120,7 @@ export default function EventDetailScreen() {
                       idx < instructions.length - 1 && styles.guidelineRowBorder,
                     ]}
                   >
-                    <Ionicons name="checkmark-circle-outline" size={18} color={colors.primary} style={{ marginTop: 1 }} />
+                    <Ionicons name="checkmark-circle-outline" size={18} color="#64B5FF" style={{ marginTop: 1 }} />
                     <Text style={styles.guidelineText}>{item}</Text>
                   </View>
                 ))}
@@ -1213,14 +1169,14 @@ export default function EventDetailScreen() {
 
                     <View style={styles.featuredTopRow}>
                       <View style={styles.featuredMiniPrice}>
-                        <Text style={[styles.featuredMiniPriceText, { color: colors.primary }]} numberOfLines={1}>
+                        <Text style={[styles.featuredMiniPriceText, { color: "#FFFFFF" }]} numberOfLines={1}>
                           {admissionLabel(item)}
                         </Text>
                       </View>
                     </View>
 
                     <View style={styles.featuredCardBody}>
-                      <Text style={[styles.featuredDateText, { color: colors.primary }]} numberOfLines={1}>
+                      <Text style={[styles.featuredDateText, { color: "#64B5FF" }]} numberOfLines={1}>
                         {formatDate(item.date)} · {item.time}
                       </Text>
                       <Text style={styles.featuredCardTitle} numberOfLines={2}>
@@ -1284,7 +1240,7 @@ export default function EventDetailScreen() {
             {Platform.OS === "ios" ? (
               <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} pointerEvents="none" />
             ) : null}
-            <Ionicons name="navigate-outline" size={14} color={colors.primary} />
+            <Ionicons name="navigate-outline" size={14} color="#FFFFFF" />
             <Text style={styles.collapsedPillText} numberOfLines={1}>Directions</Text>
           </Pressable>
 
@@ -1304,7 +1260,7 @@ export default function EventDetailScreen() {
             {Platform.OS === "ios" ? (
               <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} pointerEvents="none" />
             ) : null}
-            <EventisShareIcon size={14} color={colors.primary} />
+            <EventisShareIcon size={14} color="#FFFFFF" />
             <Text style={styles.collapsedPillText} numberOfLines={1}>Share</Text>
           </Pressable>
 
@@ -1324,7 +1280,7 @@ export default function EventDetailScreen() {
             {Platform.OS === "ios" ? (
               <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} pointerEvents="none" />
             ) : null}
-            <Ionicons name="person-outline" size={14} color={colors.primary} />
+            <Ionicons name="person-outline" size={14} color="#FFFFFF" />
             <Text style={styles.collapsedPillText} numberOfLines={1}>Host</Text>
           </Pressable>
         </View>
@@ -1453,14 +1409,14 @@ export default function EventDetailScreen() {
                   <EventisSaveIcon
                     saved={isSaved}
                     size={18}
-                    color={isSaved ? colors.primary : "#FFFFFF"}
-                    checkColor={colors.primaryForeground}
+                    color={isSaved ? "#64B5FF" : "#FFFFFF"}
+                    checkColor="#FFFFFF"
                   />
                   <Text
                     numberOfLines={1}
                     style={[
                       styles.stickyBookmarkText,
-                      { color: isSaved ? colors.primary : "#FFFFFF" },
+                      { color: "#FFFFFF" },
                     ]}
                   >
                     {isSaved ? "Saved" : "Save"}
@@ -1482,6 +1438,7 @@ export default function EventDetailScreen() {
                             : handleOpenShare
                   }
                   disabled={isEnded}
+                  testID="get-tickets"
                   accessibilityRole="button"
                   accessibilityLabel={
                     isEnded
@@ -1503,28 +1460,18 @@ export default function EventDetailScreen() {
                     pressed && !isEnded && { opacity: 0.9, transform: [{ scale: 0.975 }] },
                   ]}
                 >
-                  {isEnded ? (
-                    Platform.OS === "ios" ? (
-                      <BlurView tint="dark" intensity={70} style={StyleSheet.absoluteFill} pointerEvents="none" />
-                    ) : null
-                  ) : (
-                    <LinearGradient
-                      pointerEvents="none"
-                      colors={["#FAD267", "#F5B82E", "#E3A117"]}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 1 }}
-                      style={StyleSheet.absoluteFill}
-                    />
-                  )}
+                  {isEnded && Platform.OS === "ios" ? (
+                    <BlurView tint="dark" intensity={70} style={StyleSheet.absoluteFill} pointerEvents="none" />
+                  ) : null}
 
                   {isEnded ? (
                     <View style={styles.endedStatusDot} />
                   ) : activeUserBooking ? (
-                    <Ionicons name="qr-code-outline" size={18} color="#141108" />
+                    <Ionicons name="qr-code-outline" size={18} color="#FFFFFF" />
                   ) : useInAppTicketing || useExternalTicketing ? (
-                    <Ionicons name="ticket" size={18} color="#141108" />
+                    <Ionicons name="ticket" size={18} color="#FFFFFF" />
                   ) : (
-                    <EventisShareIcon size={18} color="#141108" />
+                    <EventisShareIcon size={18} color="#FFFFFF" />
                   )}
 
                   <Text
@@ -2149,8 +2096,8 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     overflow: "hidden",
   },
   frostedCircleBtnActive: {
-    borderColor: "rgba(245, 184, 46, 0.5)",
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    borderColor: "rgba(10, 132, 255, 0.5)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
   },
   heroBottomWrap: {
     paddingHorizontal: 18,
@@ -2195,8 +2142,12 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: "rgba(12, 12, 18, 0.42)",
+    backgroundColor: "rgba(12, 12, 18, 0.54)",
     borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.24)",
+  },
+  heroPricePill: {
+    backgroundColor: "#0A84FF",
     borderColor: "rgba(255, 255, 255, 0.22)",
   },
   heroGlassPillText: {
@@ -2317,7 +2268,7 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     borderRadius: 20,
     backgroundColor: "rgba(20, 20, 26, 0.88)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.22)",
+    borderColor: "rgba(10, 132, 255, 0.22)",
     gap: 12,
   },
   venuePreviewHeader: {
@@ -2327,7 +2278,7 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     gap: 10,
   },
   venuePreviewEyebrow: {
-    color: "#F5B82E",
+    color: "#64B5FF",
     fontSize: 10,
     letterSpacing: 1.0,
     fontFamily: "Inter_700Bold",
@@ -2349,10 +2300,10 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     paddingHorizontal: 13,
     height: 34,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   venuePreviewCtaText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
@@ -2410,8 +2361,8 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     shadowRadius: 14,
   },
   stickyBookmarkBtnActive: {
-    backgroundColor: "rgba(28, 21, 8, 0.92)",
-    borderColor: "rgba(245, 184, 46, 0.65)",
+    backgroundColor: "rgba(12, 25, 41, 0.92)",
+    borderColor: "rgba(10, 132, 255, 0.72)",
   },
   stickyBookmarkText: {
     fontSize: 15,
@@ -2419,9 +2370,9 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     letterSpacing: -0.15,
   },
   stickyPrimaryCtaActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "rgba(255, 245, 214, 0.50)",
-    shadowColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
+    borderColor: "rgba(255, 255, 255, 0.22)",
+    shadowColor: "#0A84FF",
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.36,
     shadowRadius: 16,
@@ -2450,7 +2401,7 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     letterSpacing: -0.15,
   },
   stickyPrimaryCtaActiveText: {
-    color: "#141108",
+    color: "#FFFFFF",
   },
   stickyPrimaryCtaEndedText: {
     color: "rgba(255, 255, 255, 0.68)",
@@ -2539,7 +2490,7 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1.5,
-    borderColor: "rgba(245, 184, 46, 0.35)",
+    borderColor: "rgba(10, 132, 255, 0.35)",
     overflow: "hidden",
   },
   organizerAvatarImg: {
@@ -2548,7 +2499,7 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     borderRadius: 24,
   },
   organizerAvatarLetter: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 19,
     fontFamily: "Inter_800ExtraBold",
   },
@@ -2573,8 +2524,8 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     borderColor: "rgba(255, 255, 255, 0.18)",
   },
   saveOrganiserPillActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
-    borderColor: "rgba(245, 184, 46, 0.45)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
+    borderColor: "rgba(10, 132, 255, 0.45)",
   },
   saveOrganiserPillText: {
     color: "#FFFFFF",
@@ -2629,12 +2580,12 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     paddingVertical: 9,
     paddingHorizontal: 14,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(12, 25, 41, 0.88)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.36)",
+    borderColor: "rgba(10, 132, 255, 0.55)",
   },
   hostGuestsBtnText: {
-    color: "#F5B82E",
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
@@ -2665,7 +2616,7 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     marginTop: 8,
   },
   readMoreText: {
-    color: colors.primary,
+    color: "#64B5FF",
     fontSize: 13,
     fontFamily: "Inter_600SemiBold",
   },
@@ -2747,12 +2698,12 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
   },
   featuredMiniPrice: {
     alignSelf: "flex-start",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: "rgba(12, 12, 16, 0.72)",
+    backgroundColor: "#0A84FF",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.36)",
+    borderColor: "rgba(255, 255, 255, 0.22)",
   },
   featuredMiniPriceText: {
     fontSize: 10.5,

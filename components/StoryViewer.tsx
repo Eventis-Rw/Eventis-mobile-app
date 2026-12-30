@@ -730,7 +730,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
             <View style={styles.identity}>
               <View style={styles.nameRow}>
                 <Text style={styles.name} numberOfLines={1}>{story.organizerName}</Text>
-                <MaterialIcons name="verified" size={14} color="#F5B82E" />
+                <MaterialIcons name="verified" size={14} color="#0A84FF" />
               </View>
               <Text style={styles.time}>{timestamp} · {activeIndex + 1}/{group.items.length}</Text>
             </View>
@@ -743,7 +743,7 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
         {/* Floating Toast Notification */}
         {toastMessage ? (
           <Animated.View style={[styles.toastBubble, { top: insets.top + 62, opacity: toastAnim }]}>
-            <Ionicons name="checkmark-circle" size={17} color="#F5B82E" />
+            <Ionicons name="checkmark-circle" size={17} color="#0A84FF" />
             <Text style={styles.toastText}>{toastMessage}</Text>
           </Animated.View>
         ) : null}
@@ -1044,8 +1044,8 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
                           {contact?.avatarUrl ? (
                             <Image source={{ uri: contact.avatarUrl }} style={styles.shareAvatar} />
                           ) : (
-                            <View style={[styles.shareAvatarFallback, { backgroundColor: "#F5B82E" }]}>
-                              <Text style={[styles.shareAvatarLetter, { color: "#141108" }]}>
+                            <View style={[styles.shareAvatarFallback, { backgroundColor: "#0A84FF" }]}>
+                              <Text style={[styles.shareAvatarLetter, { color: "#FFFFFF" }]}>
                                 {(contact?.name || "E").charAt(0).toUpperCase()}
                               </Text>
                             </View>
@@ -1063,14 +1063,14 @@ function StoryPlayback({ story, group, own, onNext, onPrevious, onClose, onViewe
                             disabled={sent || Boolean(sendingTarget)}
                             style={[
                               styles.shareSendBtn,
-                              sent ? styles.shareSentBtn : { backgroundColor: "#F5B82E" },
+                              sent ? styles.shareSentBtn : { backgroundColor: "#0A84FF" },
                             ]}
                             accessibilityRole="button"
                           >
                             {busy ? (
-                              <ActivityIndicator size="small" color="#141108" />
+                              <ActivityIndicator size="small" color="#FFFFFF" />
                             ) : (
-                              <Text style={[styles.shareSendText, { color: sent ? "rgba(255,255,255,0.72)" : "#141108" }]}>
+                              <Text style={[styles.shareSendText, { color: sent ? "rgba(255,255,255,0.72)" : "#FFFFFF" }]}>
                                 {sent ? "Sent" : "Send"}
                               </Text>
                             )}
@@ -1239,7 +1239,7 @@ const styles = StyleSheet.create({
 
   // Viewer interactive bottom bar styles
   viewerContainer: { width: "100%", alignItems: "center", gap: 10 },
-  eventPill: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(245, 184, 46, 0.28)", paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderColor: "rgba(245, 184, 46, 0.62)" },
+  eventPill: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(10, 132, 255, 0.28)", paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderColor: "rgba(10, 132, 255, 0.62)" },
   eventPillText: { color: "white", fontSize: 13, fontFamily: "Inter_600SemiBold", maxWidth: 200 },
   interactiveBar: { flexDirection: "row", alignItems: "center", width: "100%", gap: 12 },
   messagePill: { flex: 1, height: 46, borderRadius: 24, borderWidth: 1.2, borderColor: "rgba(255,255,255,0.4)", backgroundColor: "rgba(0,0,0,0.35)", flexDirection: "row", alignItems: "center", paddingHorizontal: 16 },
@@ -1254,7 +1254,7 @@ const styles = StyleSheet.create({
   replyInputRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   replyCloseBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: "rgba(255,255,255,0.12)", alignItems: "center", justifyContent: "center" },
   replyInput: { flex: 1, minHeight: 40, maxHeight: 90, color: "white", fontSize: 14, fontFamily: "Inter_500Medium", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: "rgba(255,255,255,0.1)", textAlignVertical: "center" },
-  replySendBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: "#F5B82E", alignItems: "center", justifyContent: "center" },
+  replySendBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: "#0A84FF", alignItems: "center", justifyContent: "center" },
 
   // Toast feedback bubble
   toastBubble: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "rgba(15, 23, 42, 0.92)", paddingHorizontal: 16, paddingVertical: 9, borderRadius: 20, borderWidth: 1, borderColor: "rgba(255,255,255,0.2)", zIndex: 99 },

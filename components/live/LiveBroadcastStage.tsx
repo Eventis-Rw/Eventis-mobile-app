@@ -292,7 +292,7 @@ function AudioSeat({
                 size={density === "compact" ? 20 : 24}
                 color={
                   isRequested || actions.isHost
-                    ? "#F5B82E"
+                    ? "#0A84FF"
                     : actions.emptyDisabled
                       ? "#52525B"
                       : "rgba(255, 255, 255, 0.78)"
@@ -361,7 +361,7 @@ function ListenerSeat({
       </View>
       <Text
         numberOfLines={1}
-        style={[styles.listenerName, own && { color: "#F5B82E" }]}
+        style={[styles.listenerName, own && { color: "#0A84FF" }]}
       >
         {own ? "You" : person.name}
       </Text>
@@ -617,7 +617,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.06)",
   },
-  speakingTile: { borderColor: "#F5B82E" },
+  speakingTile: { borderColor: "#0A84FF" },
   fallback: {
     flex: 1,
     justifyContent: "center",
@@ -634,7 +634,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: "rgba(8, 8, 10, 0.68)",
   },
-  hostText: { color: "#F5B82E", fontSize: 10, fontFamily: "Inter_700Bold" },
+  hostText: { color: "#0A84FF", fontSize: 10, fontFamily: "Inter_700Bold" },
   namePlate: {
     position: "absolute",
     bottom: 7,
@@ -704,7 +704,7 @@ const styles = StyleSheet.create({
     borderRadius: 10.5,
     backgroundColor: "#141418",
     borderWidth: 1.5,
-    borderColor: "#F5B82E",
+    borderColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -730,8 +730,8 @@ const styles = StyleSheet.create({
   },
   audioAddRequested: {
     borderWidth: 1.5,
-    borderColor: "#F5B82E",
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    borderColor: "#0A84FF",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
   },
   audioAddDisabled: { opacity: 0.4 },
   audioName: {
@@ -746,9 +746,9 @@ const styles = StyleSheet.create({
   audioNameCompact: {
     fontSize: 11.5,
   },
-  audioNameOwn: { color: "#F5B82E" },
+  audioNameOwn: { color: "#0A84FF" },
   audioEmptyName: { color: "rgba(255, 255, 255, 0.78)" },
-  audioEmptyRequested: { color: "#F5B82E" },
+  audioEmptyRequested: { color: "#0A84FF" },
   audioRole: {
     color: "rgba(255, 255, 255, 0.46)",
     fontSize: 10.5,
@@ -756,11 +756,11 @@ const styles = StyleSheet.create({
     marginTop: 1.5,
   },
   audioRoleHost: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontFamily: "Inter_600SemiBold",
   },
   audioRoleSpeaking: {
-    color: "rgba(245, 184, 46, 0.85)",
+    color: "rgba(10, 132, 255, 0.85)",
   },
   listenersDivider: {
     flexDirection: "row",
@@ -781,7 +781,7 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255, 255, 255, 0.10)",
   },
   listenersHint: {
-    color: "rgba(245, 184, 46, 0.78)",
+    color: "rgba(10, 132, 255, 0.78)",
     fontSize: 11,
     fontFamily: "Inter_600SemiBold",
   },

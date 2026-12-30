@@ -4,7 +4,7 @@ import * as Clipboard from "expo-clipboard";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -40,7 +40,7 @@ import { buildGroupInviteMessage, shareViaWhatsApp } from "@/utils/inviteShare";
 import { isViewOnceContent } from "@/utils/viewOnce";
 
 const INITIAL_VISIBLE_MEMBERS = 6;
-const URL_REGEX = /https?:\/\/[^\s<>()]+/gi;
+const URL_REGEX = /(?:https?:\/\/|www\.)[^\s<>()]+/gi;
 
 function formatVideoDuration(ms?: number): string {
   if (!ms || ms <= 0) return "";
@@ -107,14 +107,19 @@ export default function GroupInfoScreen() {
   const [mediaModalOpen, setMediaModalOpen] = useState(false);
   const [mediaTab, setMediaTab] = useState<"media" | "docs" | "links">("media");
   const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
+  const [hydratedMediaUris, setHydratedMediaUris] = useState<Record<string, string>>({});
 
   const loadMessagesFn = chat.loadMessages;
+  const loadAttachmentFn = chat.loadAttachment;
+  const loadedMessagesForIdRef = useRef<string | null>(null);
+  const hydratingIdsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     if (!id) return;
-    if (!chat.messagesByConversation[id]?.length) {
-      void loadMessagesFn(id).catch(() => {});
-    }
-  }, [chat.messagesByConversation, id, loadMessagesFn]);
+    if (loadedMessagesForIdRef.current === id) return;
+    loadedMessagesForIdRef.current = id;
+    void loadMessagesFn(id).catch(() => {});
+  }, [id, loadMessagesFn]);
 
   const groupMessages = useMemo(
     () => (id ? chat.messagesByConversation[id] ?? [] : []),
@@ -125,7 +130,7 @@ export default function GroupInfoScreen() {
     const media: Array<{
       id: string;
       kind: "image" | "video";
-      uri: string;
+      uri?: string;
       durationMs?: number;
       sentAt: string;
     }> = [];
@@ -147,28 +152,32 @@ export default function GroupInfoScreen() {
     );
     for (const msg of ordered) {
       if (msg.deleted) continue;
-      if (msg.imageUri && !isViewOnceContent(msg.text)) {
+      const mime = (msg.attachmentMimeType || "").toLowerCase();
+      const isImage =
+        (Boolean(msg.imageUri) || mime.startsWith("image/")) &&
+        !isViewOnceContent(msg.text);
+      const isVideo = Boolean(msg.videoUri) || mime.startsWith("video/");
+      const isAudio = Boolean(msg.audioUri) || mime.startsWith("audio/");
+
+      if (isImage) {
         media.push({
           id: msg.id,
           kind: "image",
-          uri: msg.imageUri,
+          uri: msg.imageUri || hydratedMediaUris[msg.id],
           sentAt: msg.sentAt,
         });
-      } else if (msg.videoUri) {
+      } else if (isVideo) {
         media.push({
           id: msg.id,
           kind: "video",
-          uri: msg.videoUri,
+          uri: msg.videoUri || hydratedMediaUris[msg.id],
           durationMs: msg.videoDurationMs,
           sentAt: msg.sentAt,
         });
       } else if (
         msg.fileUri ||
-        (msg.attachmentName &&
-          !msg.audioUri &&
-          !msg.attachmentMimeType?.startsWith("image/") &&
-          !msg.attachmentMimeType?.startsWith("video/") &&
-          !msg.attachmentMimeType?.startsWith("audio/"))
+        (msg.attachmentName && !isAudio) ||
+        (mime && !isAudio && !mime.startsWith("image/") && !mime.startsWith("video/"))
       ) {
         docs.push({
           id: msg.id,
@@ -177,12 +186,15 @@ export default function GroupInfoScreen() {
           sentAt: msg.sentAt,
         });
       }
-      if (msg.text && !msg.groupEvent) {
+      if (msg.text && !msg.groupEvent && !msg.callInfo) {
         const found = msg.text.match(URL_REGEX);
         if (found) {
           for (const rawUrl of found) {
-            const cleanUrl = rawUrl.replace(/[.,;!?)]+$/, "");
-            let host = cleanUrl;
+            const trimmed = rawUrl.replace(/[.,;!?)]+$/, "");
+            const cleanUrl = /^https?:\/\//i.test(trimmed)
+              ? trimmed
+              : `https://${trimmed}`;
+            let host = trimmed;
             try {
               host = new URL(cleanUrl).hostname.replace(/^www\./, "");
             } catch {}
@@ -197,7 +209,32 @@ export default function GroupInfoScreen() {
       }
     }
     return { sharedMedia: media, sharedDocs: docs, sharedLinks: links };
-  }, [groupMessages]);
+  }, [groupMessages, hydratedMediaUris]);
+
+  // Hydrate deferred photo/video thumbnails automatically for the preview strip & full Media browser.
+  useEffect(() => {
+    if (!id) return;
+    const limit = mediaModalOpen ? 24 : 10;
+    const pending = sharedMedia
+      .filter((item) => !item.uri && !hydratingIdsRef.current.has(item.id))
+      .slice(0, limit);
+    for (const item of pending) {
+      hydratingIdsRef.current.add(item.id);
+      void loadAttachmentFn(item.id)
+        .then((resolved) => {
+          const uri = resolved.imageUri || resolved.videoUri;
+          if (uri) {
+            setHydratedMediaUris((prev) =>
+              prev[item.id] === uri ? prev : { ...prev, [item.id]: uri },
+            );
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          hydratingIdsRef.current.delete(item.id);
+        });
+    }
+  }, [id, loadAttachmentFn, mediaModalOpen, sharedMedia]);
 
   const totalSharedCount =
     sharedMedia.length + sharedDocs.length + sharedLinks.length;
@@ -233,7 +270,11 @@ export default function GroupInfoScreen() {
     try {
       const result = await refreshGroup(id);
       setConversation(result.conversation);
-      setMembers(result.members);
+      setMembers(
+        result.members.filter(
+          (m) => !m.status || m.status === "ACTIVE",
+        ),
+      );
       const self = result.members.find((m) => m.userId === yourUserId);
       const isAdmin = self?.role === "OWNER" || self?.role === "ADMIN";
       if (isAdmin && result.conversation.requiresApproval) {
@@ -338,12 +379,12 @@ export default function GroupInfoScreen() {
     [members, resolveMemberPresence, yourUserId],
   );
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<void>, skipReload = false) {
     setBusy(true);
     setError(null);
     try {
       await action();
-      await load();
+      if (!skipReload) await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "That action could not be completed.");
     } finally {
@@ -364,11 +405,20 @@ export default function GroupInfoScreen() {
 
   async function saveEdit() {
     if (!id) return;
+    const trimmedTitle = editTitle.trim();
+    if (trimmedTitle.length < 3) {
+      setEditError("Group name must be at least 3 characters.");
+      return;
+    }
+    if (trimmedTitle.length > 50) {
+      setEditError("Group name cannot exceed 50 characters.");
+      return;
+    }
     setBusy(true);
     setEditError(null);
     try {
       await chat.updateGroupSettings(id, {
-        title: editTitle.trim() || undefined,
+        title: trimmedTitle,
         description: editDescription.trim() || null,
         category: editCategory.trim() || null,
         isPublic: editIsPublic,
@@ -444,13 +494,17 @@ export default function GroupInfoScreen() {
         label: "Remove from group",
         icon: "person-remove-outline",
         destructive: true,
-        onPress: () => setConfirmMemberAction({ kind: "remove", member }),
+        onPress: () => {
+          setTimeout(() => setConfirmMemberAction({ kind: "remove", member }), 160);
+        },
       });
       actions.push({
         label: "Ban from group",
         icon: "ban-outline",
         destructive: true,
-        onPress: () => setConfirmMemberAction({ kind: "ban", member }),
+        onPress: () => {
+          setTimeout(() => setConfirmMemberAction({ kind: "ban", member }), 160);
+        },
       });
     }
     return actions;
@@ -466,8 +520,37 @@ export default function GroupInfoScreen() {
 
   if (!conversation) {
     return (
-      <View style={[styles.center, { backgroundColor: colors.background }]}>
-        <Text style={{ color: colors.foreground }}>{error ?? "Group not found."}</Text>
+      <View style={[styles.center, { backgroundColor: colors.background, gap: 16, paddingHorizontal: 24 }]}>
+        <Text style={{ color: colors.foreground, textAlign: "center", fontFamily: "Inter_500Medium" }}>
+          {error ?? "Group not found."}
+        </Text>
+        <View style={{ flexDirection: "row", gap: 10 }}>
+          <Pressable
+            onPress={back}
+            style={{
+              paddingHorizontal: 18,
+              paddingVertical: 10,
+              borderRadius: 999,
+              backgroundColor: colors.secondary,
+            }}
+          >
+            <Text style={{ color: colors.foreground, fontFamily: "Inter_600SemiBold" }}>Back</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setLoading(true);
+              void load();
+            }}
+            style={{
+              paddingHorizontal: 18,
+              paddingVertical: 10,
+              borderRadius: 999,
+              backgroundColor: colors.primary,
+            }}
+          >
+            <Text style={{ color: colors.primaryForeground, fontFamily: "Inter_600SemiBold" }}>Retry</Text>
+          </Pressable>
+        </View>
       </View>
     );
   }
@@ -555,9 +638,9 @@ export default function GroupInfoScreen() {
                   styles.avatar,
                   styles.avatarFallback,
                   {
-                    backgroundColor: "rgba(245, 184, 46, 0.13)",
+                    backgroundColor: "rgba(10, 132, 255, 0.13)",
                     borderWidth: 1,
-                    borderColor: "rgba(245, 184, 46, 0.28)",
+                    borderColor: "rgba(10, 132, 255, 0.28)",
                   },
                 ]}
               >
@@ -706,7 +789,25 @@ export default function GroupInfoScreen() {
                   key={item.id}
                   onPress={() => {
                     if (item.kind === "image") {
-                      setPreviewImageUri(item.uri);
+                      if (item.uri) {
+                        setMediaTab("media");
+                        setMediaModalOpen(true);
+                        setPreviewImageUri(item.uri);
+                      } else {
+                        void loadAttachmentFn(item.id)
+                          .then((resolved) => {
+                            if (resolved.imageUri) {
+                              setHydratedMediaUris((prev) => ({
+                                ...prev,
+                                [item.id]: resolved.imageUri!,
+                              }));
+                              setMediaTab("media");
+                              setMediaModalOpen(true);
+                              setPreviewImageUri(resolved.imageUri);
+                            }
+                          })
+                          .catch(() => {});
+                      }
                     } else {
                       router.replace({
                         pathname: "/chat/[id]",
@@ -720,11 +821,17 @@ export default function GroupInfoScreen() {
                   ]}
                 >
                   {item.kind === "image" ? (
-                    <Image
-                      source={{ uri: item.uri }}
-                      style={styles.mediaThumbImg}
-                      resizeMode="cover"
-                    />
+                    item.uri ? (
+                      <Image
+                        source={{ uri: item.uri }}
+                        style={styles.mediaThumbImg}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View style={styles.mediaVideoThumb}>
+                        <ActivityIndicator size="small" color={colors.primary} />
+                      </View>
+                    )
                   ) : (
                     <View style={styles.mediaVideoThumb}>
                       <Ionicons name="videocam" size={22} color="#FFFFFF" />
@@ -1200,7 +1307,21 @@ export default function GroupInfoScreen() {
                       key={item.id}
                       onPress={() => {
                         if (item.kind === "image") {
-                          setPreviewImageUri(item.uri);
+                          if (item.uri) {
+                            setPreviewImageUri(item.uri);
+                          } else {
+                            void loadAttachmentFn(item.id)
+                              .then((resolved) => {
+                                if (resolved.imageUri) {
+                                  setHydratedMediaUris((prev) => ({
+                                    ...prev,
+                                    [item.id]: resolved.imageUri!,
+                                  }));
+                                  setPreviewImageUri(resolved.imageUri);
+                                }
+                              })
+                              .catch(() => {});
+                          }
                         } else {
                           setMediaModalOpen(false);
                           router.replace({
@@ -1212,11 +1333,17 @@ export default function GroupInfoScreen() {
                       style={[styles.mediaGridCell, { backgroundColor: colors.secondary }]}
                     >
                       {item.kind === "image" ? (
-                        <Image
-                          source={{ uri: item.uri }}
-                          style={styles.mediaThumbImg}
-                          resizeMode="cover"
-                        />
+                        item.uri ? (
+                          <Image
+                            source={{ uri: item.uri }}
+                            style={styles.mediaThumbImg}
+                            resizeMode="cover"
+                          />
+                        ) : (
+                          <View style={styles.mediaVideoThumb}>
+                            <ActivityIndicator size="small" color={colors.primary} />
+                          </View>
+                        )
                       ) : (
                         <View style={styles.mediaVideoThumb}>
                           <Ionicons name="videocam" size={26} color="#FFFFFF" />
@@ -1309,7 +1436,7 @@ export default function GroupInfoScreen() {
                     <View
                       style={[
                         styles.mediaDocIcon,
-                        { backgroundColor: "rgba(245, 184, 46, 0.14)" },
+                        { backgroundColor: "rgba(10, 132, 255, 0.14)" },
                       ]}
                     >
                       <Ionicons name="link-outline" size={19} color={colors.primary} />
@@ -1334,32 +1461,29 @@ export default function GroupInfoScreen() {
               </View>
             )}
           </ScrollView>
-        </View>
-      </Modal>
-
-      {/* Full-Screen Shared Image Preview */}
-      <Modal
-        visible={Boolean(previewImageUri)}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setPreviewImageUri(null)}
-      >
-        <View style={styles.imagePreviewBackdrop}>
-          <Pressable
-            onPress={() => setPreviewImageUri(null)}
-            accessibilityRole="button"
-            accessibilityLabel="Close preview"
-            style={[styles.imagePreviewClose, { top: insets.top + 12 }]}
-          >
-            <Ionicons name="close" size={22} color="#FFFFFF" />
-          </Pressable>
+          {/* In-Modal Full-Screen Shared Image Preview (avoids stacked iOS Modal freeze) */}
           {previewImageUri ? (
-            <Image
-              source={{ uri: previewImageUri }}
-              style={styles.imagePreviewFull}
-              resizeMode="contain"
-            />
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                styles.imagePreviewBackdrop,
+                { zIndex: 50, elevation: 50 },
+              ]}
+            >
+              <Pressable
+                onPress={() => setPreviewImageUri(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Close preview"
+                style={[styles.imagePreviewClose, { top: insets.top + 12 }]}
+              >
+                <Ionicons name="close" size={22} color="#FFFFFF" />
+              </Pressable>
+              <Image
+                source={{ uri: previewImageUri }}
+                style={styles.imagePreviewFull}
+                resizeMode="contain"
+              />
+            </View>
           ) : null}
         </View>
       </Modal>
@@ -1518,7 +1642,10 @@ export default function GroupInfoScreen() {
         busy={busy}
         onConfirm={() => {
           setConfirmAction(null);
-          void run(() => chat.leaveGroup(id!).then(() => router.dismissTo("/chat")));
+          void run(
+            () => chat.leaveGroup(id!).then(() => router.dismissTo("/chat")),
+            true,
+          );
         }}
         onClose={() => setConfirmAction(null)}
       />
@@ -1549,10 +1676,13 @@ export default function GroupInfoScreen() {
         busy={busy}
         onConfirm={() => {
           setConfirmAction(null);
-          void run(async () => {
-            await chat.clearConversation(id!, true);
-            router.dismissTo("/chat");
-          });
+          void run(
+            async () => {
+              await chat.clearConversation(id!, true);
+              router.dismissTo("/chat");
+            },
+            true,
+          );
         }}
         onClose={() => setConfirmAction(null)}
       />
@@ -1567,8 +1697,8 @@ export default function GroupInfoScreen() {
       >
         <KeyboardAvoidingView
           style={styles.sheetOverlay}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          automaticOffset={Platform.OS === "ios"}
+          behavior="padding"
+          automaticOffset={Platform.OS !== "web"}
         >
           <Pressable
             style={StyleSheet.absoluteFill}
@@ -1645,9 +1775,9 @@ export default function GroupInfoScreen() {
                 style={[styles.modalActionBtn, { backgroundColor: colors.primary }]}
               >
                 {busy ? (
-                  <ActivityIndicator size="small" color="#141108" />
+                  <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Text style={{ color: "#141108", fontFamily: "Inter_700Bold" }}>
+                  <Text style={{ color: "#FFFFFF", fontFamily: "Inter_700Bold" }}>
                     Save
                   </Text>
                 )}
@@ -2007,7 +2137,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   pillBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },

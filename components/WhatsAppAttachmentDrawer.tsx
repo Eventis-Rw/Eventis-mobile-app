@@ -269,9 +269,9 @@ export function WhatsAppAttachmentDrawer({
                 styles.hubRow,
                 {
                   backgroundColor: colors.isDark
-                    ? "rgba(245, 184, 46, 0.10)"
-                    : "rgba(245, 184, 46, 0.12)",
-                  borderColor: "rgba(245, 184, 46, 0.28)",
+                    ? "rgba(10, 132, 255, 0.10)"
+                    : "rgba(10, 132, 255, 0.12)",
+                  borderColor: "rgba(10, 132, 255, 0.28)",
                   opacity: pressed ? 0.78 : 1,
                 },
               ]}

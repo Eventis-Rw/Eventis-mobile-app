@@ -438,7 +438,14 @@ export function LiveBroadcastEntry({
       animationType="slide"
       presentationStyle="fullScreen"
       onRequestClose={() => {
-        if (session) setCloseSignal((n) => n + 1);
+        if (eventPicker) setEventPicker(false);
+        else if (requestModalOpen) {
+          if (!requestBusy) {
+            setRequestModalOpen(false);
+            setRequestError("");
+          }
+        } else if (rulesOpen) setRulesOpen(false);
+        else if (session) setCloseSignal((n) => n + 1);
         else if (countdown !== null) setCountdown(null);
         else close();
       }}
@@ -486,7 +493,7 @@ export function LiveBroadcastEntry({
                 <View style={[entry.voiceCanvas, { backgroundColor: "#08080A" }]} />
               ) : (
                 <LinearGradient
-                  colors={["#211A0C", "#0F0F13", "#08080A"]}
+                  colors={["#0A1628", "#070B14", "#000000"]}
                   style={[
                     entry.voiceCanvas,
                     { paddingTop: insets.top + 64 },
@@ -501,7 +508,7 @@ export function LiveBroadcastEntry({
                     {person.name}
                   </Text>
                   <View style={entry.voiceRolePill}>
-                    <BootstrapIcon name="soundwave" size={13} color="#F5B82E" />
+                    <BootstrapIcon name="soundwave" size={13} color="#0A84FF" />
                     <Text style={entry.voiceRoleText}>Audio Live</Text>
                   </View>
                   <Text style={entry.voiceHint} numberOfLines={2}>
@@ -636,7 +643,7 @@ export function LiveBroadcastEntry({
               }}
             >
               <View style={{ alignItems: "center", gap: 12 }}>
-                <BootstrapIcon name="broadcast" size={44} color="#F5B82E" />
+                <BootstrapIcon name="broadcast" size={44} color="#0A84FF" />
                 <Text style={s.title}>
                   {queue.ready ? "You’re ready to go live!" : "Getting your stage ready…"}
                 </Text>
@@ -689,7 +696,7 @@ export function LiveBroadcastEntry({
                     <BootstrapIcon
                       name={mode === "voice" ? "soundwave" : "broadcast"}
                       size={15}
-                      color="#F5B82E"
+                      color="#0A84FF"
                     />
                     <TextInput
                       value={title}
@@ -724,7 +731,7 @@ export function LiveBroadcastEntry({
                         <BootstrapIcon
                           name="calendar-event"
                           size={15}
-                          color={event ? "#FFD84D" : "#FFFFFF"}
+                          color={event ? "#0A84FF" : "#FFFFFF"}
                         />
                         <Text
                           numberOfLines={1}
@@ -753,7 +760,7 @@ export function LiveBroadcastEntry({
                         <BootstrapIcon
                           name={chatEnabled ? "chat-dots-fill" : "chat-dots"}
                           size={15}
-                          color={chatEnabled ? "#F5B82E" : "#A5A2B8"}
+                          color={chatEnabled ? "#0A84FF" : "#A5A2B8"}
                         />
                         <Text
                           style={[
@@ -832,7 +839,7 @@ export function LiveBroadcastEntry({
                     </View>
                   ) : null}
 
-                  {/* Giant Glowing "Start Live" Button */}
+                  {/* Primary "Start Live" Button */}
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Start live broadcast"
@@ -846,21 +853,16 @@ export function LiveBroadcastEntry({
                       },
                     ]}
                   >
-                    <LinearGradient
-                      colors={["#FDE047", "#F5B82E"]}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 0 }}
-                      style={entry.goLiveGradient}
-                    >
+                    <View style={entry.goLiveGradient}>
                       {busy ? (
-                        <ActivityIndicator color="#141108" />
+                        <ActivityIndicator color="#FFFFFF" />
                       ) : (
-                        <BootstrapIcon name="broadcast" size={22} color="#141108" />
+                        <BootstrapIcon name="broadcast" size={22} color="#FFFFFF" />
                       )}
                       <Text style={entry.goLiveText}>
                         {busy ? "Connecting…" : "Start Live"}
                       </Text>
-                    </LinearGradient>
+                    </View>
                   </Pressable>
                 </View>
               </View>
@@ -880,7 +882,7 @@ export function LiveBroadcastEntry({
                 style={StyleSheet.absoluteFill}
               />
               <View style={entry.countdownPill}>
-                <BootstrapIcon name="broadcast" size={30} color="#F5B82E" />
+                <BootstrapIcon name="broadcast" size={30} color="#0A84FF" />
                 <Text style={entry.countdownNumber}>{countdown || ""}</Text>
                 <Text style={entry.countdownSub}>Going Live · Tap anywhere to cancel</Text>
               </View>
@@ -919,7 +921,7 @@ export function LiveBroadcastEntry({
                     <BootstrapIcon
                       name="calendar-event"
                       size={20}
-                      color={eventId === e.id ? "#F5B82E" : "#9B97AD"}
+                      color={eventId === e.id ? "#0A84FF" : "#9B97AD"}
                     />
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text numberOfLines={1} style={entry.eventTitle}>
@@ -930,7 +932,7 @@ export function LiveBroadcastEntry({
                       </Text>
                     </View>
                     {eventId === e.id ? (
-                      <BootstrapIcon name="check-circle-fill" size={20} color="#F5B82E" />
+                      <BootstrapIcon name="check-circle-fill" size={20} color="#0A84FF" />
                     ) : null}
                   </Pressable>
                 ))
@@ -1004,7 +1006,7 @@ export function LiveBroadcastEntry({
                 </View>
 
                 <View style={entry.guidelineRow}>
-                  <BootstrapIcon name="people-fill" size={19} color="#F5B82E" />
+                  <BootstrapIcon name="people-fill" size={19} color="#0A84FF" />
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text style={entry.guidelineTitle}>Invite guests</Text>
                     <Text style={entry.guidelineBody}>
@@ -1014,7 +1016,7 @@ export function LiveBroadcastEntry({
                 </View>
 
                 <View style={entry.guidelineRow}>
-                  <BootstrapIcon name="sliders" size={19} color="#F5B82E" />
+                  <BootstrapIcon name="sliders" size={19} color="#0A84FF" />
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text style={entry.guidelineTitle}>Full control</Text>
                     <Text style={entry.guidelineBody}>
@@ -1081,8 +1083,23 @@ function ConnectedBroadcast({
   }, [coinsEnabled, session.sample]);
 
   useEffect(() => {
-    if (closeSignal && !live.ready) onClose();
-  }, [closeSignal, live.ready, onClose]);
+    if (!closeSignal) return;
+    if (!live.ready) {
+      onClose();
+      return;
+    }
+    if (
+      !session.hosting &&
+      live.approvedGuest &&
+      (!live.stageConsent || live.joiningStage) &&
+      !live.model.endedAt &&
+      !live.joiningStage
+    ) {
+      void live
+        .act(own, { type: "leaveSeat", roomId: live.model.id })
+        .catch((e) => setNotice(e.message));
+    }
+  }, [closeSignal]);
 
   const abortFailedBroadcast = () => {
     if (
@@ -1200,6 +1217,12 @@ function ConnectedBroadcast({
     state.wallets[own.id] = liveBalance(wallet.state, session.profile.id);
   else if (!session.sample) state.wallets[own.id] = realBalance;
 
+  const guestPrepOpen =
+    !session.hosting &&
+    live.approvedGuest &&
+    (!live.stageConsent || live.joiningStage) &&
+    !live.model.endedAt;
+
   return (
     <>
       <LiveRoomView
@@ -1212,7 +1235,7 @@ function ConnectedBroadcast({
         person={own}
         state={state}
         now={live.now}
-        closeSignal={closeSignal}
+        closeSignal={guestPrepOpen ? 0 : closeSignal}
         act={act}
         onClose={onClose}
         onBalanceChange={setRealBalance}
@@ -1298,7 +1321,7 @@ function ConnectedBroadcast({
             <BootstrapIcon
               name={session.mode === "video" ? "camera-video-fill" : "mic-fill"}
               size={14}
-              color="#141108"
+              color="#FFFFFF"
             />
             <Text style={entry.resumeBannerText}>
               {session.mode === "video"
@@ -1344,6 +1367,8 @@ const entry = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
+    zIndex: 20,
+    elevation: 20,
   },
   circleToolBtn: {
     width: 42,
@@ -1425,14 +1450,14 @@ const entry = StyleSheet.create({
   voiceHaloOuter: {
     padding: 14,
     borderRadius: 120,
-    backgroundColor: "rgba(245, 184, 46, 0.08)",
+    backgroundColor: "rgba(10, 132, 255, 0.08)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.24)",
+    borderColor: "rgba(10, 132, 255, 0.24)",
   },
   voiceHaloInner: {
     padding: 7,
     borderRadius: 100,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
   },
   voiceName: {
     color: "#FFFFFF",
@@ -1448,12 +1473,12 @@ const entry = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.34)",
+    borderColor: "rgba(10, 132, 255, 0.34)",
   },
   voiceRoleText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1492,8 +1517,8 @@ const entry = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.14)",
   },
   pillToolActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderColor: "rgba(245, 184, 46, 0.36)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
+    borderColor: "rgba(10, 132, 255, 0.36)",
   },
   pillToolText: {
     color: "#D4D4D8",
@@ -1541,7 +1566,7 @@ const entry = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 999,
@@ -1552,14 +1577,15 @@ const entry = StyleSheet.create({
     elevation: 6,
   },
   resumeBannerText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 12.5,
     fontFamily: "Inter_700Bold",
   },
   goLiveBtn: {
     borderRadius: 999,
     overflow: "hidden",
-    shadowColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
+    shadowColor: "#0A84FF",
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.34,
     shadowRadius: 18,
@@ -1573,7 +1599,7 @@ const entry = StyleSheet.create({
     paddingVertical: 16,
   },
   goLiveText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 16.5,
     fontFamily: "Inter_700Bold",
     letterSpacing: 0.2,
@@ -1614,8 +1640,8 @@ const entry = StyleSheet.create({
     backgroundColor: "rgba(255, 255, 255, 0.06)",
   },
   eventCardActive: {
-    borderColor: "#F5B82E",
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    borderColor: "#0A84FF",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
   },
   eventTitle: {
     color: "#FFFFFF",
@@ -1674,10 +1700,10 @@ const entry = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 9,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   accessBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },

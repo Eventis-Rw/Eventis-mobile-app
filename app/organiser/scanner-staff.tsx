@@ -41,7 +41,7 @@ function statusTone(status: ScannerStaffMember["status"]) {
     return { label: "ACTIVE", color: "#34D399", bg: "rgba(52, 211, 153, 0.14)" };
   }
   if (status === "invited") {
-    return { label: "INVITED", color: "#F5B82E", bg: "rgba(245, 184, 46, 0.14)" };
+    return { label: "INVITED", color: "#0A84FF", bg: "rgba(10, 132, 255, 0.14)" };
   }
   return { label: "INACTIVE", color: "#F87171", bg: "rgba(248, 113, 113, 0.14)" };
 }
@@ -289,7 +289,7 @@ export default function OrganiserScannerStaffScreen() {
             }}
             style={styles.addHeaderBtn}
           >
-            <Ionicons name="add" size={18} color="#141108" />
+            <Ionicons name="add" size={18} color="#FFFFFF" />
             <Text style={styles.addHeaderText}>Invite</Text>
           </Pressable>
         }
@@ -297,7 +297,7 @@ export default function OrganiserScannerStaffScreen() {
 
       {loading ? (
         <View style={styles.centered}>
-          <ActivityIndicator color="#F5B82E" />
+          <ActivityIndicator color="#0A84FF" />
         </View>
       ) : (
         <ScrollView
@@ -309,14 +309,14 @@ export default function OrganiserScannerStaffScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => void onRefresh()}
-              tintColor="#F5B82E"
-              colors={["#F5B82E"]}
+              tintColor="#0A84FF"
+              colors={["#0A84FF"]}
               progressBackgroundColor="#151519"
             />
           }
         >
           <View style={styles.infoCard}>
-            <Ionicons name="shield-checkmark-outline" size={20} color="#F5B82E" />
+            <Ionicons name="shield-checkmark-outline" size={20} color="#0A84FF" />
             <Text style={styles.infoText}>
               Invited staff receive the restricted TICKET_SCANNER role via email with a secure web scanner link. They can only scan tickets for assigned events and cannot view your revenue, full guest list, or other staff.
             </Text>
@@ -337,7 +337,7 @@ export default function OrganiserScannerStaffScreen() {
                 }}
                 style={styles.primaryBtn}
               >
-                <Ionicons name="person-add-outline" size={17} color="#141108" />
+                <Ionicons name="person-add-outline" size={17} color="#FFFFFF" />
                 <Text style={styles.primaryBtnText}>Invite First Staff Member</Text>
               </Pressable>
             </View>
@@ -401,8 +401,8 @@ export default function OrganiserScannerStaffScreen() {
                       }}
                       style={styles.actionBtn}
                     >
-                      <Ionicons name="calendar-outline" size={14} color="#F5B82E" />
-                      <Text style={[styles.actionBtnText, { color: "#F5B82E" }]}>
+                      <Ionicons name="calendar-outline" size={14} color="#0A84FF" />
+                      <Text style={[styles.actionBtnText, { color: "#0A84FF" }]}>
                         Events
                       </Text>
                     </Pressable>
@@ -513,7 +513,7 @@ export default function OrganiserScannerStaffScreen() {
                         <Ionicons
                           name={checked ? "checkbox" : "square-outline"}
                           size={19}
-                          color={checked ? "#F5B82E" : "rgba(255,255,255,0.4)"}
+                          color={checked ? "#0A84FF" : "rgba(255,255,255,0.4)"}
                         />
                         <View style={{ flex: 1 }}>
                           <Text style={styles.eventSelectTitle} numberOfLines={1}>
@@ -535,7 +535,7 @@ export default function OrganiserScannerStaffScreen() {
                 style={[styles.modalSubmitBtn, saving && { opacity: 0.6 }]}
               >
                 {saving ? (
-                  <ActivityIndicator color="#141108" />
+                  <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <Text style={styles.modalSubmitText}>
                     Send Invitation Email
@@ -586,7 +586,7 @@ export default function OrganiserScannerStaffScreen() {
                       <Ionicons
                         name={checked ? "checkbox" : "square-outline"}
                         size={19}
-                        color={checked ? "#F5B82E" : "rgba(255,255,255,0.4)"}
+                        color={checked ? "#0A84FF" : "rgba(255,255,255,0.4)"}
                       />
                       <View style={{ flex: 1 }}>
                         <Text style={styles.eventSelectTitle} numberOfLines={1}>
@@ -608,7 +608,7 @@ export default function OrganiserScannerStaffScreen() {
               style={[styles.modalSubmitBtn, saving && { opacity: 0.6 }]}
             >
               {saving ? (
-                <ActivityIndicator color="#141108" />
+                <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <Text style={styles.modalSubmitText}>Save Event Access</Text>
               )}
@@ -678,7 +678,7 @@ export default function OrganiserScannerStaffScreen() {
                     }}
                     style={[styles.primaryBtn, { flex: 1, height: 44 }]}
                   >
-                    <Ionicons name="share-social-outline" size={16} color="#141108" />
+                    <Ionicons name="share-social-outline" size={16} color="#FFFFFF" />
                     <Text style={styles.primaryBtnText}>Share Link</Text>
                   </Pressable>
                 </View>
@@ -707,10 +707,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 34,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   addHeaderText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
@@ -725,7 +725,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#131317",
     borderRadius: 13,
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.25)",
+    borderColor: "rgba(10, 132, 255, 0.25)",
     padding: 13,
   },
   infoText: {
@@ -765,11 +765,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     height: 44,
     borderRadius: 12,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     marginTop: 4,
   },
   primaryBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 14,
     fontFamily: "Inter_700Bold",
   },
@@ -790,14 +790,14 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.35)",
+    borderColor: "rgba(10, 132, 255, 0.35)",
     alignItems: "center",
     justifyContent: "center",
   },
   avatarText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 15,
     fontFamily: "Inter_800ExtraBold",
   },
@@ -940,8 +940,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.08)",
   },
   eventSelectRowActive: {
-    borderColor: "#F5B82E",
-    backgroundColor: "rgba(245, 184, 46, 0.1)",
+    borderColor: "#0A84FF",
+    backgroundColor: "rgba(10, 132, 255, 0.1)",
   },
   eventSelectTitle: {
     color: "#FFFFFF",
@@ -958,12 +958,12 @@ const styles = StyleSheet.create({
     marginTop: 16,
     height: 48,
     borderRadius: 13,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   modalSubmitText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 15,
     fontFamily: "Inter_800ExtraBold",
   },
@@ -975,7 +975,7 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.1)",
   },
   linkText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
   },

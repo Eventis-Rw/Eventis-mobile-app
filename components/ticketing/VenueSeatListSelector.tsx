@@ -205,8 +205,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.09)",
   },
   rowSelected: {
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
-    borderColor: "#F5B82E",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
+    borderColor: "#0A84FF",
   },
   rowDisabled: {
     opacity: 0.48,
@@ -269,7 +269,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   priceText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 13.5,
     fontFamily: "Inter_700Bold",
   },

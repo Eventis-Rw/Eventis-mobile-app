@@ -275,7 +275,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 22, fontFamily: "Inter_700Bold", textAlign: "center" },
   body: { fontSize: 14, lineHeight: 21, fontFamily: "Inter_400Regular", textAlign: "center" },
   primaryBtn: { minHeight: 52, borderRadius: 999, alignItems: "center", justifyContent: "center", alignSelf: "stretch" },
-  primaryText: { color: "#141108", fontSize: 15, fontFamily: "Inter_700Bold" },
+  primaryText: { color: "#FFFFFF", fontSize: 15, fontFamily: "Inter_700Bold" },
   codeWrap: { alignItems: "center" },
   hint: { fontSize: 12, lineHeight: 17, fontFamily: "Inter_400Regular", textAlign: "center" },
   codeActions: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 8 },

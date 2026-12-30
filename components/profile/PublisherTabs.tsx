@@ -345,7 +345,7 @@ function VerificationSection({
       ? "#22C55E"
       : status === "rejected"
         ? "#EF4444"
-        : "#F5B82E";
+        : "#0A84FF";
 
   return (
     <ProfileSection title="Verification">
@@ -372,7 +372,7 @@ function VerificationSection({
                   <Ionicons
                     name={r.completed ? "checkmark" : "ellipse"}
                     size={r.completed ? 11 : 5}
-                    color={r.completed ? "#141108" : "rgba(255, 255, 255, 0.35)"}
+                    color={r.completed ? "#FFFFFF" : "rgba(255, 255, 255, 0.35)"}
                   />
                 </View>
                 <Text style={[styles.requirementText, { color: "rgba(255, 255, 255, 0.86)" }]}>{r.label}</Text>
@@ -385,7 +385,7 @@ function VerificationSection({
               <Ionicons
                 name={isPhoneVerified ? "checkmark" : "ellipse"}
                 size={isPhoneVerified ? 11 : 5}
-                color={isPhoneVerified ? "#141108" : "rgba(255, 255, 255, 0.35)"}
+                color={isPhoneVerified ? "#FFFFFF" : "rgba(255, 255, 255, 0.35)"}
               />
             </View>
             <Text style={[styles.requirementText, { color: "rgba(255, 255, 255, 0.86)" }]}>
@@ -398,7 +398,7 @@ function VerificationSection({
           <Ionicons
             name={canPublishPaidEvents ? "megaphone-outline" : "lock-closed-outline"}
             size={15}
-            color={canPublishPaidEvents ? "#F5B82E" : "rgba(255, 255, 255, 0.45)"}
+            color={canPublishPaidEvents ? "#0A84FF" : "rgba(255, 255, 255, 0.45)"}
           />
           <Text style={[styles.verifyText, { color: "rgba(255, 255, 255, 0.62)", flex: 1 }]}>
             {canPublishPaidEvents ? "Ready to publish events on Eventis." : paidEventsBlockedReason}
@@ -407,7 +407,7 @@ function VerificationSection({
         {action ? (
           <Pressable
             onPress={action.onPress}
-            style={({ pressed }) => [styles.verifyBtn, { backgroundColor: "#F5B82E", opacity: pressed ? 0.85 : 1 }]}
+            style={({ pressed }) => [styles.verifyBtn, { backgroundColor: "#0A84FF", opacity: pressed ? 0.85 : 1 }]}
             accessibilityRole="button"
           >
             <Text style={styles.verifyBtnText}>{action.label}</Text>
@@ -809,7 +809,7 @@ const styles = StyleSheet.create({
   description: { fontSize: 14, lineHeight: 21, fontFamily: "Inter_400Regular", paddingVertical: 13 },
   categoryBlock: { paddingVertical: 13, gap: 8 },
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
-  categoryChip: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: "rgba(245, 184, 46, 0.24)" },
+  categoryChip: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: "rgba(10, 132, 255, 0.24)" },
   categoryText: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
   detailRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12 },
   detailCopy: { flex: 1, minWidth: 0 },
@@ -842,7 +842,7 @@ const styles = StyleSheet.create({
   verifyCheckPending: { backgroundColor: "#1C1C22", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.14)" },
   requirementText: { fontSize: 13, fontFamily: "Inter_500Medium", flex: 1 },
   verifyBtn: { minHeight: 46, borderRadius: 999, alignItems: "center", justifyContent: "center" },
-  verifyBtnText: { color: "#141108", fontSize: 14, fontFamily: "Inter_700Bold" },
+  verifyBtnText: { color: "#FFFFFF", fontSize: 14, fontFamily: "Inter_700Bold" },
   paidRow: { flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(255, 255, 255, 0.08)", paddingTop: 12 },
   sampleNote: { flexDirection: "row", alignItems: "center", gap: 8, padding: 12, borderRadius: 16, borderWidth: 1 },
   sampleText: { flex: 1, fontSize: 12, lineHeight: 17, fontFamily: "Inter_500Medium" },

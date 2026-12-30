@@ -548,8 +548,8 @@ export class ApiChatService implements ChatService {
       (id) => !id.startsWith("phone:") && !id.startsWith("group:"),
     );
 
-    if (memberContactIds.length === 0 || userIds.length === 0) {
-      throw new Error("Please select at least 1 member to add to the group.");
+    if (memberContactIds.length > 0 && userIds.length === 0) {
+      throw new Error("Selected contacts are not registered on Eventis yet.");
     }
 
     try {
@@ -575,9 +575,6 @@ export class ApiChatService implements ChatService {
         msg.toLowerCase().includes("too small") ||
         msg.toLowerCase().includes("must contain at least")
       ) {
-        if (msg.toLowerCase().includes("user") || msg.toLowerCase().includes("participant") || msg.toLowerCase().includes("array")) {
-          throw new Error("Please select at least 1 member to create the group.");
-        }
         if (msg.toLowerCase().includes("title") || msg.toLowerCase().includes("string") || msg.toLowerCase().includes("character")) {
           throw new Error("Group name must be at least 3 characters.");
         }
@@ -1547,9 +1544,15 @@ export class ApiChatService implements ChatService {
     const conversation = [...this.messageCache.values()].find(
       (message) => message.id === messageId,
     );
+    const trimmedReason = reason.trim().slice(0, 80) || "Inappropriate content";
+    const resolvedUserId =
+      conversation?.senderId && !conversation.senderId.startsWith("group:")
+        ? conversation.senderId
+        : contactId;
     const result = await api.post<{ id: string }>("/api/v1/chat/reports", {
-      userId: contactId,
-      reason,
+      userId: resolvedUserId,
+      reason: trimmedReason,
+      ...(messageId ? { messageId } : {}),
       ...(conversation ? { conversationId: conversation.conversationId } : {}),
     });
     return {

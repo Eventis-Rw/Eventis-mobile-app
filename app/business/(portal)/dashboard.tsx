@@ -38,9 +38,9 @@ export default function OrganiserDashboard() {
     { label: "Go live", icon: "videocam-outline", tint: "#EF4444", onPress: () => router.push("/(tabs)/live") },
     { label: "My events", icon: "ticket-outline", tint: "#F472B6", onPress: () => router.navigate("/business/events") },
     { label: "Edit org", icon: "business-outline", tint: "#10B981", onPress: () => router.push("/business/edit-organisation" as any) },
-    { label: "Subscription", icon: "card-outline", tint: "#F59E0B", onPress: () => router.push("/organiser/subscribe" as any) },
+    { label: "Subscription", icon: "card-outline", tint: "#0A84FF", onPress: () => router.push("/organiser/subscribe" as any) },
     { label: "Payments", icon: "receipt-outline", tint: "#14B8A6", onPress: () => router.push("/organiser/payments" as any) },
-    { label: "Venue Designs", icon: "cube-outline", tint: "#F5B82E", onPress: () => router.push("/business/venue-designs" as any) },
+    { label: "Venue Designs", icon: "cube-outline", tint: "#0A84FF", onPress: () => router.push("/business/venue-designs" as any) },
   ];
 
   const handleRefresh = async () => {

@@ -64,12 +64,12 @@ function roleBadge(role: LiveMessageRole): {
   fg: string;
 } | null {
   if (role === "host")
-    return { label: "HOST", bg: "#F5B82E", fg: "#141108" };
+    return { label: "HOST", bg: "#0A84FF", fg: "#FFFFFF" };
   if (role === "cohost")
     return {
       label: "GUEST",
-      bg: "rgba(245, 184, 46, 0.22)",
-      fg: "#F5B82E",
+      bg: "rgba(10, 132, 255, 0.22)",
+      fg: "#0A84FF",
     };
   if (role === "moderator")
     return {
@@ -230,6 +230,13 @@ export const LiveFloatingComments = React.memo(function LiveFloatingComments({
   }, [activeGifts.length]);
 
   if (!visible) return null;
+  if (
+    invertedMessages.length === 0 &&
+    !pinnedMessage &&
+    activeGifts.length === 0
+  ) {
+    return null;
+  }
 
   const availableHeight = Math.max(110, areaBottom - areaTop);
   const feedHeight = Math.min(
@@ -263,7 +270,8 @@ export const LiveFloatingComments = React.memo(function LiveFloatingComments({
       ) : null}
 
       {/* Pure transparent bottom-anchored chat stream directly over live video (no box/div background) */}
-      <View pointerEvents="box-none" style={[styles.feedBox, { height: feedHeight }]}>
+      <View pointerEvents="box-none" style={[styles.feedBox, { maxHeight: feedHeight }]}>
+        {invertedMessages.length > 0 ? (
         <FlatList
           data={invertedMessages}
           inverted
@@ -271,7 +279,7 @@ export const LiveFloatingComments = React.memo(function LiveFloatingComments({
           showsVerticalScrollIndicator={false}
           nestedScrollEnabled
           keyboardShouldPersistTaps="handled"
-          style={styles.feedList}
+          style={[styles.feedList, { maxHeight: feedHeight }]}
           contentContainerStyle={styles.feedContent}
           ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
           renderItem={({ item, index }) => {
@@ -294,6 +302,7 @@ export const LiveFloatingComments = React.memo(function LiveFloatingComments({
             );
           }}
         />
+        ) : null}
         {pinnedMessage ? (
           <View style={styles.pinnedInlineRow}>
             <Pressable
@@ -307,7 +316,7 @@ export const LiveFloatingComments = React.memo(function LiveFloatingComments({
               <LiveAvatar person={pinnedMessage.person} size={22} />
               <View style={styles.chatBody}>
                 <View style={styles.metaRow}>
-                  <Ionicons name="pin" size={11} color="#F5B82E" />
+                  <Ionicons name="pin" size={11} color="#0A84FF" />
                   <Text numberOfLines={1} style={styles.pinnedName}>
                     {pinnedMessage.person.name}
                   </Text>
@@ -328,7 +337,7 @@ export const LiveFloatingComments = React.memo(function LiveFloatingComments({
                   { opacity: pressed ? 0.6 : 1 },
                 ]}
               >
-                <Ionicons name="close" size={14} color="#F5B82E" />
+                <Ionicons name="close" size={14} color="#0A84FF" />
               </Pressable>
             ) : null}
           </View>
@@ -404,7 +413,7 @@ function CommentRow({
       <View style={styles.chatBody}>
         <View style={styles.metaRow}>
           {badge ? (
-            <Text style={[styles.roleText, { color: badge.fg === "#141108" ? "#F5B82E" : badge.fg }]}>
+            <Text style={[styles.roleText, { color: badge.fg === "#FFFFFF" ? "#0A84FF" : badge.fg }]}>
               {badge.label}
             </Text>
           ) : null}
@@ -412,7 +421,7 @@ function CommentRow({
             {message.person.name}
           </Text>
           {isPinned ? (
-            <Ionicons name="pin" size={10} color="#F5B82E" />
+            <Ionicons name="pin" size={10} color="#0A84FF" />
           ) : null}
         </View>
         <Text style={styles.chatText}>{message.text}</Text>
@@ -484,6 +493,7 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
   },
   feedList: {
+    flexGrow: 0,
     backgroundColor: "transparent",
   },
   feedContent: {
@@ -549,7 +559,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   pinnedName: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 11,
     lineHeight: 14,
     fontFamily: "Inter_700Bold",
@@ -559,7 +569,7 @@ const styles = StyleSheet.create({
     textShadowRadius: 4,
   },
   pinnedText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 13,
     lineHeight: 17.5,
     fontFamily: "Inter_600SemiBold",
@@ -584,7 +594,7 @@ const styles = StyleSheet.create({
     width: 5,
     height: 5,
     borderRadius: 2.5,
-    backgroundColor: "rgba(245, 184, 46, 0.72)",
+    backgroundColor: "rgba(10, 132, 255, 0.72)",
   },
   systemText: {
     color: "rgba(255, 255, 255, 0.62)",
@@ -606,7 +616,7 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
   },
   giftRowName: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontFamily: "Inter_700Bold",
   },
   giftRowText: {
@@ -627,7 +637,7 @@ const styles = StyleSheet.create({
     maxWidth: "96%",
     backgroundColor: "rgba(20, 17, 8, 0.84)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.6)",
+    borderColor: "rgba(10, 132, 255, 0.6)",
     borderRadius: 20,
     paddingHorizontal: 12,
     paddingVertical: 7,
@@ -646,7 +656,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
   },
   giftQty: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 15,
     fontFamily: "Inter_800ExtraBold",
     marginLeft: 4,

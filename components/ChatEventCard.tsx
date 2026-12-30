@@ -27,9 +27,11 @@ import { getApiEvent, mapApiEvent } from "@/services/eventApi";
 export function ChatEventCard({
   eventId,
   onPrimary = false,
+  onLongPress,
 }: {
   eventId: string;
   onPrimary?: boolean;
+  onLongPress?: () => void;
 }) {
   const colors = useChatColors();
   const router = useRouter();
@@ -41,17 +43,18 @@ export function ChatEventCard({
     retry: 1,
   });
 
+  const accentColor = onPrimary ? "#FFFFFF" : colors.primary;
   const dividerColor = onPrimary
-    ? "rgba(255, 244, 214, 0.16)"
+    ? "rgba(255, 255, 255, 0.22)"
     : "rgba(255, 255, 255, 0.10)";
   const subTextColor = onPrimary
-    ? "rgba(255, 244, 214, 0.74)"
+    ? "rgba(255, 255, 255, 0.84)"
     : "rgba(226, 232, 240, 0.72)";
 
   if (isLoading) {
     return (
       <View style={[styles.card, styles.stateCard]}>
-        <ActivityIndicator color={colors.primary} size="small" />
+        <ActivityIndicator color={accentColor} size="small" />
         <Text style={[styles.stateText, { color: subTextColor }]}>
           Loading event…
         </Text>
@@ -80,6 +83,7 @@ export function ChatEventCard({
   return (
     <Pressable
       onPress={() => router.push(`/event/${event.id}` as any)}
+      onLongPress={onLongPress}
       accessibilityRole="button"
       accessibilityLabel={`Open event ${event.title}`}
       style={({ pressed }) => [
@@ -97,10 +101,10 @@ export function ChatEventCard({
           />
         ) : (
           <LinearGradient
-            colors={["#3A2C10", "#1E170A"]}
+            colors={["#0A1F3D", "#081224"]}
             style={styles.posterFallback}
           >
-            <Ionicons name="calendar" size={28} color={colors.primary} />
+            <Ionicons name="calendar" size={28} color="#0A84FF" />
           </LinearGradient>
         )}
         <LinearGradient
@@ -134,7 +138,7 @@ export function ChatEventCard({
               style={[
                 styles.posterDateText,
                 {
-                  color: timing.kind === "live" ? "#FFFFFF" : "#141108",
+                  color: timing.kind === "live" ? "#FFFFFF" : "#FFFFFF",
                 },
               ]}
             >
@@ -148,7 +152,7 @@ export function ChatEventCard({
       <View style={styles.body}>
         <Text
           numberOfLines={2}
-          style={[styles.title, { color: "#FFFFFF" }]}
+          style={[styles.title, { color: onPrimary ? "#FFFFFF" : colors.incomingText }]}
         >
           {event.title}
         </Text>
@@ -157,11 +161,11 @@ export function ChatEventCard({
           <Ionicons
             name="time-outline"
             size={13}
-            color={colors.primary}
+            color={accentColor}
           />
           <Text
             numberOfLines={1}
-            style={[styles.metaText, { color: colors.primary }]}
+            style={[styles.metaText, { color: accentColor }]}
           >
             {timing.label}
             {event.time ? ` · ${event.time}` : ""}
@@ -187,10 +191,10 @@ export function ChatEventCard({
 
       {/* Subtle Footer CTA */}
       <View style={[styles.footer, { borderTopColor: dividerColor }]}>
-        <Text style={[styles.footerCta, { color: colors.primary }]}>
+        <Text style={[styles.footerCta, { color: accentColor }]}>
           View event
         </Text>
-        <Ionicons name="arrow-forward" size={14} color={colors.primary} />
+        <Ionicons name="arrow-forward" size={14} color={accentColor} />
       </View>
     </Pressable>
   );

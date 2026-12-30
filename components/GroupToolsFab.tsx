@@ -48,7 +48,7 @@ export function GroupToolsFab({
   topOffset,
   bottomOffset,
   activeCount = 0,
-  accentColor = "#F5B82E",
+  accentColor = "#0A84FF",
   onPress,
   onHide,
 }: GroupToolsFabProps) {
@@ -298,7 +298,7 @@ export function GroupToolsFab({
           ]}
         >
           <View style={styles.innerRing}>
-            <Ionicons name="grid" size={21} color="#141108" />
+            <Ionicons name="grid" size={21} color="#FFFFFF" />
           </View>
           {activeCount > 0 ? (
             <View style={[styles.badge, { borderColor: accentColor }]}>
@@ -320,7 +320,8 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    zIndex: 24,
+    zIndex: 28,
+    elevation: 28,
   },
   hideTargetWrap: {
     position: "absolute",
@@ -361,7 +362,7 @@ const styles = StyleSheet.create({
         shadowOffset: { width: 0, height: 6 },
       },
       android: {
-        elevation: 8,
+        elevation: 28,
       },
       default: {
         boxShadow: "0px 6px 18px rgba(0, 0, 0, 0.4)",

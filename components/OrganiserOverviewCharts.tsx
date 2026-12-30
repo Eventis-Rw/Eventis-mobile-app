@@ -35,7 +35,7 @@ import type { EventAnalyticsOverview } from "@/services/eventAnalyticsService";
 import { getEventInteractions } from "@/services/eventInteractionService";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const VIEWS_COLOR = "#F5B82E";
+const VIEWS_COLOR = "#0A84FF";
 
 interface OrganiserOverviewChartsProps {
   days: 7 | 14 | 30;
@@ -333,12 +333,12 @@ export function OrganiserOverviewCharts({
       ? selectedPost.clicks
       : (totals?.CLICK ?? 0) + (totals?.WEBSITE_CLICK ?? 0);
     const raw = [
-      { key: "views", label: "Views", value: views, color: "#F5B82E" },
+      { key: "views", label: "Views", value: views, color: "#0A84FF" },
       { key: "likes", label: "Likes", value: likes, color: "#F43F5E" },
       { key: "comments", label: "Comments", value: comments, color: "#EC4899" },
       { key: "saves", label: "Saves", value: saves, color: "#10B981" },
       { key: "shares", label: "Shares", value: shares, color: "#A855F7" },
-      { key: "clicks", label: "Clicks", value: clicks, color: "#F59E0B" },
+      { key: "clicks", label: "Clicks", value: clicks, color: "#0A84FF" },
     ];
     const total = raw.reduce((sum, item) => sum + item.value, 0);
     return { items: raw, total };
@@ -752,7 +752,7 @@ export function OrganiserOverviewCharts({
         ) : (
           <View style={styles.topFiveList}>
             {allPosts.topFive.map((item, idx) => {
-              const paletteColors = ["#F5B82E", "#FACC15", "#8B5CF6", "#10B981", "#F59E0B"];
+              const paletteColors = ["#0A84FF", "#FACC15", "#8B5CF6", "#10B981", "#0A84FF"];
               const barColor = paletteColors[idx % paletteColors.length];
               return (
                 <PostPerformanceRow

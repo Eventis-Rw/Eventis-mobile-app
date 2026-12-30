@@ -294,7 +294,7 @@ export function VenuePromoRulesModal({
               {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
               <Pressable onPress={handleAddRule} style={styles.addBtn}>
-                <Ionicons name="pricetag-outline" size={14} color="#141108" />
+                <Ionicons name="pricetag-outline" size={14} color="#FFFFFF" />
                 <Text style={styles.addBtnText}>Add Promotional Rule</Text>
               </Pressable>
             </View>
@@ -469,8 +469,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   scopeBtnActive: {
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
-    borderColor: "#F5B82E",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
+    borderColor: "#0A84FF",
   },
   scopeText: {
     color: "rgba(255,255,255,0.72)",
@@ -478,7 +478,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   scopeTextActive: {
-    color: "#F5B82E",
+    color: "#0A84FF",
   },
   errorText: {
     color: "#FCA5A5",
@@ -492,10 +492,10 @@ const styles = StyleSheet.create({
     gap: 6,
     height: 40,
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   addBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },

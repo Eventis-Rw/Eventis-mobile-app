@@ -111,7 +111,7 @@ export function AccountSettings({ capabilities }: { capabilities: AccountCapabil
       ) : !capabilities.isPublisher ? (
         <SettingsRow
           icon="megaphone-outline"
-          iconColor="#F5B82E"
+          iconColor="#0A84FF"
           label="Become an organiser"
           sublabel="Host and publish events on Eventis"
           onPress={() => openOrganiserFlow()}

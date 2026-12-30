@@ -1,3 +1,5 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { LAST_ACTIVE_AT_KEY } from "@/constants/onboarding";
 import { AccountPromptProvider, useRequireAccount } from "@/context/AccountPromptContext";
 import { isGuestRoute } from "@/utils/guestAccess";
 import { useFonts } from "expo-font";
@@ -9,7 +11,7 @@ import * as SplashScreen from "expo-splash-screen";
 import * as SystemUI from "expo-system-ui";
 import { StatusBar } from "expo-status-bar";
 import React, { useEffect, useRef } from "react";
-import { Platform, View } from "react-native";
+import { AppState, Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -61,6 +63,18 @@ function RootLayoutNav() {
   const { user, isAuthenticated, isLoading } = useAuth();
   useEffect(() => {
     void loadHapticsEnabled();
+    const recordActive = () => {
+      void AsyncStorage.setItem(LAST_ACTIVE_AT_KEY, String(Date.now())).catch(() => {});
+    };
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "background" || nextState === "inactive") {
+        recordActive();
+      }
+    });
+    return () => {
+      recordActive();
+      sub.remove();
+    };
   }, []);
   useDevicePush(isAuthenticated && !user?.isDemo ? user?.id : undefined);
   useLocationEventNotifications(isAuthenticated && !user?.isDemo);

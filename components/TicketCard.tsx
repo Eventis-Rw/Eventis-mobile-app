@@ -197,7 +197,7 @@ const styles = StyleSheet.create({
   priceValue: {
     fontSize: 13,
     fontFamily: "Inter_700Bold",
-    color: "#141108",
+    color: "#FFFFFF",
   },
   qrPad: {
     backgroundColor: "#FFFFFF",

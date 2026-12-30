@@ -169,7 +169,7 @@ export default function ProfileScreen() {
       <View style={styles.root}>
         {topBar}
         <View style={styles.centered}>
-          <ActivityIndicator color="#F5B82E" size="large" />
+          <ActivityIndicator color="#0A84FF" size="large" />
           <Text style={styles.centeredText}>Loading your profile…</Text>
         </View>
       </View>
@@ -182,7 +182,7 @@ export default function ProfileScreen() {
         {topBar}
         <View style={styles.centered}>
           <View style={styles.guestAvatar}>
-            <Ionicons name="person-outline" size={38} color="#F5B82E" />
+            <Ionicons name="person-outline" size={38} color="#0A84FF" />
           </View>
           <Text style={styles.guestTitle}>Sign in to your profile</Text>
           <Text style={styles.centeredText}>
@@ -200,7 +200,7 @@ export default function ProfileScreen() {
             style={({ pressed }) => [styles.scannerGuestBtn, { opacity: pressed ? 0.85 : 1 }]}
             accessibilityRole="button"
           >
-            <Ionicons name="scan-outline" size={17} color="#F5B82E" />
+            <Ionicons name="scan-outline" size={17} color="#0A84FF" />
             <Text style={styles.scannerGuestBtnText}>Join as Door Scanner</Text>
           </Pressable>
         </View>
@@ -338,8 +338,8 @@ export default function ProfileScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor="#F5B82E"
-            colors={["#F5B82E"]}
+            tintColor="#0A84FF"
+            colors={["#0A84FF"]}
             progressBackgroundColor="#151519"
           />
         }
@@ -515,12 +515,12 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: "rgba(245, 184, 46, 0.18)",
+    backgroundColor: "rgba(10, 132, 255, 0.18)",
     alignItems: "center",
     justifyContent: "center",
   },
   pillAvatarLetter: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 11,
     fontFamily: "Inter_700Bold",
   },
@@ -547,9 +547,9 @@ const styles = StyleSheet.create({
     width: 88,
     height: 88,
     borderRadius: 44,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
     borderWidth: 1.5,
-    borderColor: "rgba(245, 184, 46, 0.32)",
+    borderColor: "rgba(10, 132, 255, 0.32)",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 4,
@@ -567,9 +567,9 @@ const styles = StyleSheet.create({
     minHeight: 50,
     justifyContent: "center",
     borderRadius: 999,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
-  primaryBtnText: { color: "#141108", fontSize: 15, fontFamily: "Inter_700Bold" },
+  primaryBtnText: { color: "#FFFFFF", fontSize: 15, fontFamily: "Inter_700Bold" },
   scannerGuestBtn: {
     marginTop: 4,
     paddingHorizontal: 22,
@@ -579,11 +579,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 8,
     borderRadius: 999,
-    backgroundColor: "rgba(245, 184, 46, 0.12)",
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
     borderWidth: 1,
-    borderColor: "rgba(245, 184, 46, 0.34)",
+    borderColor: "rgba(10, 132, 255, 0.34)",
   },
-  scannerGuestBtnText: { color: "#F5B82E", fontSize: 14, fontFamily: "Inter_700Bold" },
+  scannerGuestBtnText: { color: "#0A84FF", fontSize: 14, fontFamily: "Inter_700Bold" },
   version: {
     color: "rgba(255, 255, 255, 0.34)",
     fontSize: 12,

@@ -81,7 +81,7 @@ export function ChatActivityBubble({
                 styles.avatarCircle,
                 {
                   marginLeft: idx > 0 ? -8 : 0,
-                  backgroundColor: "rgba(245, 184, 46, 0.16)",
+                  backgroundColor: "rgba(10, 132, 255, 0.16)",
                   borderColor: colors.background,
                 },
               ]}
@@ -109,7 +109,7 @@ export function ChatActivityBubble({
             backgroundColor: colors.incoming,
             borderColor:
               kind === "recording" || kind === "recording_video"
-                ? "rgba(245, 184, 46, 0.35)"
+                ? "rgba(10, 132, 255, 0.35)"
                 : colors.incomingBorder,
           },
         ]}
@@ -277,7 +277,7 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: "rgba(245, 184, 46, 0.16)",
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -285,7 +285,7 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: "rgba(245, 184, 46, 0.18)",
+    backgroundColor: "rgba(10, 132, 255, 0.18)",
     alignItems: "center",
     justifyContent: "center",
   },

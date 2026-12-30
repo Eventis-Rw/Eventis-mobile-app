@@ -7,13 +7,13 @@ import { useColors } from "@/hooks/useColors";
 
 /**
  * Eventis Luxury Amber-Gold Story Ring Gradient:
- * Soft Champagne (#FDE68A) -> Celebrofy Amber Gold (#F5B82E) -> Rich Gold (#D97706) -> Deep Bronze (#B45309)
+ * Soft Champagne (#FDE68A) -> Celebrofy Amber Gold (#0A84FF) -> Rich Gold (#0066D6) -> Deep Bronze (#0055B8)
  */
 export const EVENTIS_STORY_GRADIENT = [
   "#FDE68A",
-  "#F5B82E",
-  "#D97706",
-  "#B45309",
+  "#0A84FF",
+  "#0066D6",
+  "#0055B8",
 ] as const;
 
 export const INSTAGRAM_STORY_GRADIENT = EVENTIS_STORY_GRADIENT;
@@ -127,7 +127,7 @@ export function StoryAvatar({
             },
           ]}
         >
-          <Ionicons name="add" size={plusSize * 0.72} color="#141108" />
+          <Ionicons name="add" size={plusSize * 0.72} color="#FFFFFF" />
         </View>
       ) : null}
     </View>
@@ -151,7 +151,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     bottom: 0,
     right: 0,
-    backgroundColor: "#F5B82E", // Eventis luxury amber-gold
+    backgroundColor: "#0A84FF", // Eventis luxury amber-gold
     borderWidth: 2.5,
     alignItems: "center",
     justifyContent: "center",

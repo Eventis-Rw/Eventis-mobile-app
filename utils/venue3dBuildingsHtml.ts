@@ -411,10 +411,10 @@ function createBuildings(THREE, S, lowPower, seeded) {
     x.font = "400 25px sans-serif";
     x.fillStyle = "#bfe3e2";
     x.fillText("Opening session", 50, 146);
-    x.fillStyle = "#f5b82e";
+    x.fillStyle = "#0a84ff";
     x.fillRect(50, 168, 92, 5);
     [70, 112, 92, 150, 186, 168].forEach(function (h, i) {
-      x.fillStyle = i === 4 ? "#f5b82e" : "#5fb0b5";
+      x.fillStyle = i === 4 ? "#0a84ff" : "#5fb0b5";
       x.fillRect(452 + i * 45, 250 - h, 30, h);
     });
     x.fillStyle = "rgba(255,255,255,0.4)";

@@ -505,7 +505,7 @@ export default function VenueBuilderScreen() {
             <Ionicons
               name={templateSavedNotice ? "checkmark" : "bookmark-outline"}
               size={16}
-              color={templateSavedNotice ? "#141108" : "#F5B82E"}
+              color={templateSavedNotice ? "#FFFFFF" : "#0A84FF"}
             />
           </Pressable>
         ) : null}
@@ -521,7 +521,7 @@ export default function VenueBuilderScreen() {
           <Ionicons
             name="options-outline"
             size={16}
-            color={showProTools ? "#141108" : "#FFFFFF"}
+            color={showProTools ? "#FFFFFF" : "#FFFFFF"}
           />
         </Pressable>
       </View>
@@ -659,7 +659,7 @@ export default function VenueBuilderScreen() {
             </>
           ) : null}
           <Pressable onPress={handleGroup} style={styles.toolBtn}>
-            <Text style={[styles.toolBtnText, { color: "#F5B82E" }]}>Group</Text>
+            <Text style={[styles.toolBtnText, { color: "#0A84FF" }]}>Group</Text>
           </Pressable>
         </ScrollView>
       ) : null}
@@ -735,7 +735,7 @@ export default function VenueBuilderScreen() {
                   <Ionicons
                     name={layer.locked ? "lock-closed" : "lock-open-outline"}
                     size={15}
-                    color={layer.locked ? "#F5B82E" : "rgba(255,255,255,0.4)"}
+                    color={layer.locked ? "#0A84FF" : "rgba(255,255,255,0.4)"}
                   />
                 </Pressable>
               </View>
@@ -831,7 +831,7 @@ export default function VenueBuilderScreen() {
               }}
               style={styles.emptyAddBtn}
             >
-              <Ionicons name="add" size={16} color="#141108" />
+              <Ionicons name="add" size={16} color="#FFFFFF" />
               <Text style={styles.emptyAddBtnText}>Add item</Text>
             </Pressable>
           </View>
@@ -872,7 +872,7 @@ export default function VenueBuilderScreen() {
                 style={({ pressed }) => [styles.addTile, pressed && styles.addTilePressed]}
                 accessibilityRole="button"
               >
-                <Ionicons name={entry.icon as any} size={17} color="#F5B82E" />
+                <Ionicons name={entry.icon as any} size={17} color="#0A84FF" />
                 <Text style={styles.addTileText} numberOfLines={1}>
                   {entry.label}
                 </Text>
@@ -899,7 +899,7 @@ export default function VenueBuilderScreen() {
                 onPress={() => applySavedTemplate(tpl)}
                 style={styles.tplBtn}
               >
-                <Ionicons name="bookmark" size={13} color="#F5B82E" />
+                <Ionicons name="bookmark" size={13} color="#0A84FF" />
                 <Text style={styles.tplBtnText} numberOfLines={1}>
                   {tpl.name}
                 </Text>
@@ -1053,12 +1053,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     height: 32,
     borderRadius: 10,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   saveBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1083,12 +1083,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     height: 26,
     borderRadius: 8,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
     alignItems: "center",
     justifyContent: "center",
   },
   recoveryBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1120,8 +1120,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   quickBtnActive: {
-    backgroundColor: "#F5B82E",
-    borderColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
+    borderColor: "#0A84FF",
   },
   quickBtnDisabled: {
     opacity: 0.45,
@@ -1317,10 +1317,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     height: 36,
     borderRadius: 10,
-    backgroundColor: "#F5B82E",
+    backgroundColor: "#0A84FF",
   },
   emptyAddBtnText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 13.5,
     fontFamily: "Inter_600SemiBold",
   },
@@ -1391,7 +1391,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
   },
   manageLink: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontSize: 13,
     fontFamily: "Inter_600SemiBold",
   },

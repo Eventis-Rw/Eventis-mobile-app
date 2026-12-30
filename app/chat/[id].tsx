@@ -130,6 +130,7 @@ import {
   formatTargetList,
   parseRichMessageContent,
   setPendingPrivateReply,
+  stripRichMessageTags,
   type RichPrivateReply,
 } from "@/utils/chatRichMessages";
 import {
@@ -226,6 +227,7 @@ const MessageBubble = React.memo(function MessageBubble({
   onReply,
   onInfo,
   onOpenGroupQuote,
+  onJumpToReply,
   replyEnabled,
   contactName,
   onCallBack,
@@ -269,6 +271,7 @@ const MessageBubble = React.memo(function MessageBubble({
   onReply: (message: ChatMessage) => void;
   onInfo?: (message: ChatMessage) => void;
   onOpenGroupQuote?: (groupId: string, messageId?: string) => void;
+  onJumpToReply?: (messageId: string) => void;
   replyEnabled: boolean;
   contactName: string;
   onCallBack?: (type: "VOICE" | "VIDEO") => void;
@@ -986,13 +989,15 @@ const MessageBubble = React.memo(function MessageBubble({
                     !own && viewOnceOpened
                       ? styles.viewOnceCircleOpened
                       : {
-                          borderColor: chatTheme.accent,
-                          backgroundColor: `${chatTheme.accent}1F`,
+                          borderColor: own ? "#FFFFFF" : chatTheme.accent,
+                          backgroundColor: own
+                            ? "rgba(255, 255, 255, 0.22)"
+                            : `${chatTheme.accent}1F`,
                         },
                   ]}
                 >
                   {viewOnceLoading ? (
-                    <ActivityIndicator size="small" color={chatTheme.accent} />
+                    <ActivityIndicator size="small" color={own ? "#FFFFFF" : chatTheme.accent} />
                   ) : (
                     <Text
                       style={[
@@ -1001,7 +1006,9 @@ const MessageBubble = React.memo(function MessageBubble({
                           color:
                             !own && viewOnceOpened
                               ? bubbleMetaColor
-                              : chatTheme.accent,
+                              : own
+                                ? "#FFFFFF"
+                                : chatTheme.accent,
                         },
                       ]}
                     >
@@ -1073,6 +1080,7 @@ const MessageBubble = React.memo(function MessageBubble({
                 <Pressable
                   disabled={!onCallBack}
                   onPress={() => onCallBack?.(ci.type)}
+                  onLongPress={showActions}
                   accessibilityRole="button"
                   accessibilityLabel={`${callTitle}, ${callSubtitle}`}
                   style={({ pressed }) => [
@@ -1137,14 +1145,14 @@ const MessageBubble = React.memo(function MessageBubble({
                   <Ionicons
                     name="people-outline"
                     size={12}
-                    color={own ? chatTheme.accent : colors.primary}
+                    color={own ? "#FFFFFF" : colors.primary}
                     style={{ marginRight: 4 }}
                   />
                   <Text
                     numberOfLines={1}
                     style={[
                       styles.quoteAuthor,
-                      { color: own ? chatTheme.accent : colors.primary, flexShrink: 1 },
+                      { color: own ? "#FFFFFF" : colors.primary, flexShrink: 1 },
                     ]}
                   >
                     {resolvedPrivateReply.senderName} · {resolvedPrivateReply.groupName}
@@ -1154,7 +1162,7 @@ const MessageBubble = React.memo(function MessageBubble({
                   numberOfLines={3}
                   style={[
                     styles.quoteText,
-                    { color: "rgba(248, 250, 252, 0.86)" },
+                    { color: own ? "rgba(255, 255, 255, 0.88)" : bubbleMetaColor },
                   ]}
                 >
                   {stripChatListTags(resolvedPrivateReply.quotedText) || "Message"}
@@ -1162,13 +1170,23 @@ const MessageBubble = React.memo(function MessageBubble({
               </Pressable>
             ) : null}
             {message.replyTo ? (
-              <View style={styles.quote}>
+              <Pressable
+                disabled={!onJumpToReply}
+                onPress={() => {
+                  if (message.replyTo?.id) onJumpToReply?.(message.replyTo.id);
+                }}
+                onLongPress={showActions}
+                style={({ pressed }) => [
+                  styles.quote,
+                  pressed && onJumpToReply ? { opacity: 0.78 } : null,
+                ]}
+              >
                 <View style={styles.quoteAuthorRow}>
                   <Text
                     numberOfLines={1}
                     style={[
                       styles.quoteAuthor,
-                      { color: own ? chatTheme.accent : colors.primary },
+                      { color: own ? "#FFFFFF" : colors.primary },
                     ]}
                   >
                     {message.replyTo.direction === "outgoing"
@@ -1180,12 +1198,12 @@ const MessageBubble = React.memo(function MessageBubble({
                   numberOfLines={3}
                   style={[
                     styles.quoteText,
-                    { color: "rgba(248, 250, 252, 0.86)" },
+                    { color: own ? "rgba(255, 255, 255, 0.88)" : bubbleMetaColor },
                   ]}
                 >
                   {stripChatListTags(message.replyTo.text) || "Attachment"}
                 </Text>
-              </View>
+              </Pressable>
             ) : null}
             {message.imageUri ? (
               <Image
@@ -1222,6 +1240,7 @@ const MessageBubble = React.memo(function MessageBubble({
                 sizeBytes={message.attachmentSizeBytes}
                 opening={openingDoc}
                 onPress={() => onOpenDocument?.(message)}
+                onLongPress={showActions}
               />
             ) : null}
             {groupCallInvite ? (() => {
@@ -1351,7 +1370,11 @@ const MessageBubble = React.memo(function MessageBubble({
               )
             ) : null}
             {sharedEventId ? (
-              <ChatEventCard eventId={sharedEventId} onPrimary={own} />
+              <ChatEventCard
+                eventId={sharedEventId}
+                onPrimary={own}
+                onLongPress={showActions}
+              />
             ) : null}
             {sharedLive ? (
               <ChatLiveCard
@@ -2921,8 +2944,8 @@ export default function ConversationScreen() {
     setComposerSelection({ start: cursor, end: cursor });
   };
 
-  async function startVoiceRecording() {
-    if (busy || editing || composer.trim() || media || recordingActive) return;
+  async function startVoiceRecording(allowWithDraft = false) {
+    if (busy || editing || (!allowWithDraft && composer.trim()) || media || recordingActive) return;
     setError(null);
     setEmojiOpen(false);
     Keyboard.dismiss();
@@ -3162,7 +3185,10 @@ export default function ConversationScreen() {
               {
                 label: "Message info",
                 icon: "information-circle-outline" as const,
-                onPress: () => setInfoMessage(selected),
+                onPress: () => {
+                  const target = selected;
+                  setTimeout(() => setInfoMessage(target), Platform.OS === "ios" ? 160 : 0);
+                },
               },
             ]
           : []),
@@ -3188,7 +3214,8 @@ export default function ConversationScreen() {
                   setQuickReplyOpen(false);
                   setEditing(selected);
                   setReply(null);
-                  setComposer(selected.text);
+                  setPrivateReply(null);
+                  setComposer(stripRichMessageTags(selected.text));
                   setTimeout(() => input.current?.focus(), 60);
                 },
               },
@@ -3207,27 +3234,31 @@ export default function ConversationScreen() {
         {
           label: "Report message",
           icon: "flag-outline",
-          onPress: () =>
-            setConfirm({
-              title: chat.isDemoMode
-                ? "Save a report?"
-                : "Report this message?",
-              description: chat.isDemoMode
-                ? "The report stays on this device. It will not reach a moderation team until a backend is connected."
-                : "This message and its details are sent to Eventis moderation.",
-              action: async () => {
-                await chat.reportContact(
-                  contact!.id,
-                  "Inappropriate message",
-                  selected.id,
-                );
-                setNotice(
-                  chat.isDemoMode
-                    ? "Report saved locally — not submitted"
-                    : "Report submitted to Eventis moderation",
-                );
-              },
-            }),
+          onPress: () => {
+            const target = selected;
+            setTimeout(() => {
+              setConfirm({
+                title: chat.isDemoMode
+                  ? "Save a report?"
+                  : "Report this message?",
+                description: chat.isDemoMode
+                  ? "The report stays on this device. It will not reach a moderation team until a backend is connected."
+                  : "This message and its details are sent to Eventis moderation.",
+                action: async () => {
+                  await chat.reportContact(
+                    contact!.id,
+                    "Inappropriate message",
+                    target.id,
+                  );
+                  setNotice(
+                    chat.isDemoMode
+                      ? "Report saved locally — not submitted"
+                      : "Report submitted to Eventis moderation",
+                  );
+                },
+              });
+            }, Platform.OS === "ios" ? 160 : 0);
+          },
         },
       ]
     : [];
@@ -3255,6 +3286,7 @@ export default function ConversationScreen() {
     setAttachOpen(false);
     setQuickReplyOpen(false);
     setReply(message);
+    setPrivateReply(null);
     setEditing(null);
     setTimeout(() => input.current?.focus(), 60);
   }, []);
@@ -3356,6 +3388,10 @@ export default function ConversationScreen() {
         onReply={handleBubbleReply}
         onInfo={handleBubbleInfo}
         onOpenGroupQuote={handleOpenGroupQuote}
+        onJumpToReply={(targetMsgId) => {
+          setFocusedMessageId(undefined);
+          setTimeout(() => setFocusedMessageId(targetMsgId), 20);
+        }}
         onActions={handleBubbleActions}
         onImage={setImagePreview}
         loadAttachment={chat.loadAttachment}
@@ -3758,8 +3794,8 @@ export default function ConversationScreen() {
                           style={({ pressed }) => [
                             styles.emptyGroupActionBtn,
                             {
-                              backgroundColor: "rgba(245, 184, 46, 0.14)",
-                              borderColor: "rgba(245, 184, 46, 0.36)",
+                              backgroundColor: "rgba(10, 132, 255, 0.14)",
+                              borderColor: "rgba(10, 132, 255, 0.36)",
                               opacity: pressed ? 0.78 : 1,
                             },
                           ]}
@@ -3888,12 +3924,12 @@ export default function ConversationScreen() {
                             styles.avatarFallback,
                             {
                               backgroundColor: isGroupChat
-                                ? "rgba(245, 184, 46, 0.16)"
+                                ? "rgba(10, 132, 255, 0.16)"
                                 : chatTheme.isLight
                                   ? "rgba(15, 23, 42, 0.08)"
                                   : "rgba(255, 255, 255, 0.10)",
                               borderColor: isGroupChat
-                                ? "rgba(245, 184, 46, 0.36)"
+                                ? "rgba(10, 132, 255, 0.36)"
                                 : chatTheme.isLight
                                   ? "rgba(15, 23, 42, 0.12)"
                                   : "rgba(255, 255, 255, 0.16)",
@@ -4073,6 +4109,23 @@ export default function ConversationScreen() {
                     <Ionicons
                       name="call-outline"
                       size={19}
+                      color={chatTheme.headerFg}
+                    />
+                  </Pressable>
+                  <Pressable
+                    ref={menuButton}
+                    onPress={openMenu}
+                    accessibilityRole="button"
+                    accessibilityLabel="Chat options"
+                    hitSlop={4}
+                    style={({ pressed }) => [
+                      styles.headerActionBtn,
+                      pressed && { opacity: 0.65 },
+                    ]}
+                  >
+                    <Ionicons
+                      name="ellipsis-vertical"
+                      size={18}
                       color={chatTheme.headerFg}
                     />
                   </Pressable>
@@ -4496,7 +4549,17 @@ export default function ConversationScreen() {
                         ? "Editing your message"
                         : privateReply
                           ? `Replying privately · ${privateReply.groupName}`
-                          : `Replying to ${reply?.direction === "outgoing" ? "yourself" : contact.name}`}
+                          : `Replying to ${
+                              reply?.direction === "outgoing"
+                                ? "yourself"
+                                : isGroupChat
+                                  ? reply?.senderName ||
+                                    (reply?.senderId
+                                      ? chat.getContact(reply.senderId)?.name
+                                      : undefined) ||
+                                    contact.name
+                                  : contact.name
+                            }`}
                     </Text>
                     <Text
                       numberOfLines={1}
@@ -4621,7 +4684,7 @@ export default function ConversationScreen() {
                       styles.recordingPill,
                       {
                         backgroundColor: chatTheme.composerPillBg,
-                        borderColor: "rgba(245, 184, 46, 0.35)",
+                        borderColor: "rgba(10, 132, 255, 0.35)",
                       },
                     ]}
                   >
@@ -4695,13 +4758,8 @@ export default function ConversationScreen() {
                 >
                   {/* Floating Liquid-Glass "+" Circle */}
                   <Pressable
-                    onPressIn={() => {
-                      if (busy || editing) return;
-                      attachPressInAtRef.current = Date.now();
-                      openAttachments();
-                    }}
                     onPress={() => {
-                      if (Date.now() - attachPressInAtRef.current < 500) return;
+                      if (busy || editing) return;
                       openAttachments();
                     }}
                     disabled={busy || Boolean(editing)}
@@ -4811,13 +4869,8 @@ export default function ConversationScreen() {
 
                   {composer.trim() || media || editing ? (
                     <Pressable
-                      onPressIn={() => {
-                        if (busy) return;
-                        sendPressInAtRef.current = Date.now();
-                        void send();
-                      }}
                       onPress={() => {
-                        if (Date.now() - sendPressInAtRef.current < 500) return;
+                        if (busy) return;
                         void send();
                       }}
                       disabled={busy}
@@ -4955,7 +5008,7 @@ export default function ConversationScreen() {
                     label: "Event",
                     icon: "calendar" as const,
                     iconColor: "#FFFFFF",
-                    iconBg: "#F59E0B",
+                    iconBg: "#0A84FF",
                     onPress: () => {
                       setAttachOpen(false);
                       if (!conversation?.id) return;
@@ -4984,14 +5037,14 @@ export default function ConversationScreen() {
                     icon: "mic" as const,
                     iconColor: "#FFFFFF",
                     iconBg: "#F97316",
-                    onPress: () => void startVoiceRecording(),
+                    onPress: () => void startVoiceRecording(true),
                   },
                   ...(isGroupChat && groupFabHidden
                     ? [
                         {
                           label: "Show button",
                           icon: "grid" as const,
-                          iconColor: "#141108",
+                          iconColor: "#FFFFFF",
                           iconBg: colors.primary,
                           onPress: () => setGroupFabHiddenPersisted(false),
                         },
@@ -5562,7 +5615,7 @@ export default function ConversationScreen() {
                 ]}
               >
                 <View style={[styles.groupHubFeatureIcon, { backgroundColor: colors.primary }]}>
-                  <Ionicons name="checkbox" size={20} color="#141108" />
+                  <Ionicons name="checkbox" size={20} color="#FFFFFF" />
                 </View>
                 <View style={styles.groupHubFeatureCopy}>
                   <Text style={styles.groupHubFeatureTitle}>List</Text>
@@ -5850,7 +5903,9 @@ export default function ConversationScreen() {
             ? "Save"
             : confirm?.title.startsWith("Clear")
               ? "Clear"
-              : "Delete"
+              : confirm?.title.startsWith("Report")
+                ? "Report"
+                : "Delete"
         }
         destructive={!confirm?.title.startsWith("Save")}
         onConfirm={() => {
@@ -5897,10 +5952,10 @@ export default function ConversationScreen() {
             {viewOnceObscured || !viewOnceProtected ? (
               <View style={styles.viewOncePrivacyShield}>
                 {!viewOnceProtected ? (
-                  <ActivityIndicator color="#F5B82E" />
+                  <ActivityIndicator color="#0A84FF" />
                 ) : (
                   <>
-                    <Ionicons name="lock-closed-outline" size={32} color="#F5B82E" />
+                    <Ionicons name="lock-closed-outline" size={32} color="#0A84FF" />
                     <Text style={styles.viewOnceShieldTitle}>Protected photo</Text>
                   </>
                 )}
@@ -6113,15 +6168,6 @@ export default function ConversationScreen() {
                   </Pressable>
                 );
               }}
-              ListHeaderComponent={
-                activityHint && !contact.blocked ? (
-                  <ChatActivityBubble
-                    kind={activityHint.kind}
-                    label={activityHint.label}
-                    actors={activityActors}
-                  />
-                ) : undefined
-              }
               ListFooterComponent={
                 addMemberSearchHasMore && addMemberSearchQuery.trim() ? (
                   <Pressable
@@ -6885,13 +6931,13 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 11,
     borderWidth: 1.5,
-    borderColor: "#F5B82E",
+    borderColor: "#0A84FF",
     borderStyle: "dashed",
     alignItems: "center",
     justifyContent: "center",
   },
   viewOnceOneBadgeText: {
-    color: "#F5B82E",
+    color: "#0A84FF",
     fontFamily: "Inter_700Bold",
     fontSize: 11,
   },
@@ -7037,9 +7083,9 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(245, 184, 46, 0.28)",
+    borderColor: "rgba(10, 132, 255, 0.28)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -7669,7 +7715,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: "rgba(245, 184, 46, 0.14)",
+    backgroundColor: "rgba(10, 132, 255, 0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -7717,7 +7763,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   groupHubPrimaryText: {
-    color: "#141108",
+    color: "#FFFFFF",
     fontSize: 15,
     fontFamily: "Inter_700Bold",
   },
