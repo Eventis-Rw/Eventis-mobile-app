@@ -5,6 +5,7 @@ import { type BottomTabBarProps } from "expo-router/tabs";
 import React, { useEffect, useRef, useState } from "react";
 import { Animated, Image, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
+import { EvieFab } from "@/components/assistant/EvieFab";
 import { FindLoveIntro } from "@/components/love/FindLoveIntro";
 import { LoveHeader, useExitFindLove } from "@/components/love/LoveHeader";
 import { SectionState } from "@/components/profile/ProfileSection";
@@ -343,48 +344,51 @@ function LoveTabs() {
   const bottomOffset = isWeb ? 14 : Math.max(insets.bottom, 12);
 
   return (
-    <Tabs
-      backBehavior="history"
-      safeAreaInsets={{ ...insets, bottom: 0 }}
-      tabBar={(props) => (
-        <FloatingLoveTabBar
-          {...props}
-          bottomOffset={bottomOffset}
-          connectionsCount={connectionsCount}
-          inboxCount={inboxCount}
-          meAvatarUrl={meAvatarUrl}
-        />
-      )}
-      screenOptions={{
-        headerShown: false,
-        sceneStyle: { backgroundColor: colors.background },
-        tabBarShowLabel: false,
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.mutedForeground,
-      }}
-    >
-      {TABS.map((tab) => (
-        <Tabs.Screen
-          key={tab.name}
-          name={tab.name}
-          // The Eventis tab is a way out of FindLove, not a screen.
-          listeners={
-            tab.name === "eventis"
-              ? {
-                  tabPress: (event) => {
-                    event.preventDefault();
-                    exit();
-                  },
-                }
-              : undefined
-          }
-          options={{
-            title: tab.title,
-            tabBarAccessibilityLabel: tab.accessibilityLabel ?? tab.title,
-          }}
-        />
-      ))}
-    </Tabs>
+    <>
+      <Tabs
+        backBehavior="history"
+        safeAreaInsets={{ ...insets, bottom: 0 }}
+        tabBar={(props) => (
+          <FloatingLoveTabBar
+            {...props}
+            bottomOffset={bottomOffset}
+            connectionsCount={connectionsCount}
+            inboxCount={inboxCount}
+            meAvatarUrl={meAvatarUrl}
+          />
+        )}
+        screenOptions={{
+          headerShown: false,
+          sceneStyle: { backgroundColor: colors.background },
+          tabBarShowLabel: false,
+          tabBarActiveTintColor: colors.primary,
+          tabBarInactiveTintColor: colors.mutedForeground,
+        }}
+      >
+        {TABS.map((tab) => (
+          <Tabs.Screen
+            key={tab.name}
+            name={tab.name}
+            // The Eventis tab is a way out of FindLove, not a screen.
+            listeners={
+              tab.name === "eventis"
+                ? {
+                    tabPress: (event) => {
+                      event.preventDefault();
+                      exit();
+                    },
+                  }
+                : undefined
+            }
+            options={{
+              title: tab.title,
+              tabBarAccessibilityLabel: tab.accessibilityLabel ?? tab.title,
+            }}
+          />
+        ))}
+      </Tabs>
+      <EvieFab platform="FINDLOVE" visible />
+    </>
   );
 }
 

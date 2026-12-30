@@ -2,7 +2,7 @@ import { useRequireAccount } from "@/context/AccountPromptContext";
 import { ChromeVisibilityProvider, useChromeVisibility } from "@/context/ChromeVisibilityContext";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
-import { Tabs, useRouter } from "expo-router";
+import { Tabs, useRouter, useSegments } from "expo-router";
 import { type BottomTabBarProps } from "expo-router/tabs";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
@@ -21,6 +21,7 @@ import {
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { mainTabBarHeight } from "@/constants/tabLayout";
 
+import { EvieFab } from "@/components/assistant/EvieFab";
 import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
@@ -35,6 +36,9 @@ const USE_NATIVE_DRIVER = Platform.OS !== "web";
 
 // Set to false to switch Live off: the tab then stays visible but greyed out and does nothing.
 const LIVE_ENABLED = true;
+
+// Tabs with the Evie button. Live, Chat and Create have their own floating controls.
+const EVIE_TABS = ["index", "tickets", "profile", "settings"];
 
 interface TabIconProps {
   color: ColorValue;
@@ -525,6 +529,7 @@ function FloatingPillTabBar({
 
 function TabLayoutInner() {
   const router = useRouter();
+  const [, activeTab = "index"] = useSegments() as string[];
   const { user, isRestoringOrganiser } = useAuth();
   const requireAccount = useRequireAccount();
   const { hasOrganiserAccess, openOrganiserFlow } = useOrganiserAccess();
@@ -686,6 +691,8 @@ function TabLayoutInner() {
         <Tabs.Screen name="settings" options={HIDDEN_TAB_OPTIONS} />
         <Tabs.Screen name="profile" options={HIDDEN_TAB_OPTIONS} />
       </Tabs>
+
+      <EvieFab platform="EVENTIS" visible={EVIE_TABS.includes(activeTab)} />
 
       {/* Create / Organiser frosted bottom sheet */}
       <BlurredSheetModal

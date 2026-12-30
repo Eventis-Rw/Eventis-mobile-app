@@ -32,7 +32,7 @@ const guest = load("utils/guestAccess.ts");
 const event = { id: "11111111-1111-4111-8111-111111111111", ownerId: "host", title: "Kigali Live", organizer: "Kigali Universe", description: "A live music night", category: "Music", city: "Kigali", location: "Convention Centre", image: "https://cdn.example/event.jpg", date: "2026-12-20", time: "19:00", price: 0, tags: [], interactions: { likeCount: 3, commentCount: 2, liked: false } };
 
 test("guests can open the feed, event details and search while private routes stay protected", () => {
-  for (const segments of [[], ["(tabs)"], ["(tabs)", "index"], ["event", "[id]"], ["search"], ["auth", "register"]]) assert.equal(guest.isGuestRoute(segments), true, segments.join("/"));
+  for (const segments of [[], ["(tabs)"], ["(tabs)", "index"], ["event", "[id]"], ["search"], ["assistant"], ["auth", "register"]]) assert.equal(guest.isGuestRoute(segments), true, segments.join("/"));
   for (const segments of [["(tabs)", "profile"], ["chat"], ["love"], ["business"], ["saved-events"], ["event", "create"], ["notifications"]]) assert.equal(guest.isGuestRoute(segments), false, segments.join("/"));
 });
 
