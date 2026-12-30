@@ -28,6 +28,7 @@ import {
   tiersToEditable,
   type EditableTier,
 } from "@/components/ticketing/TicketTierBuilder";
+import { VenueMapCanvas } from "@/components/ticketing/VenueMapCanvas";
 import {
   defaultFreeTier,
   defaultPaidTiers,
@@ -123,7 +124,7 @@ const SEATING_OPTIONS: ReadonlyArray<{
   {
     value: "reserved",
     title: "Reserved Seating",
-    subtitle: "Assigned tables & seats on 2D/3D map",
+    subtitle: "Assigned tables & seats on 3D map",
     icon: "grid-outline",
   },
   {
@@ -644,7 +645,7 @@ export default function CreateEventScreen() {
       form.seatingType === "reserved" &&
       !venueLayout
     ) {
-      setError("Choose a saved venue template or design your 2D/3D venue map for reserved seating.");
+      setError("Choose a saved venue template or design your 3D venue map for reserved seating.");
       return;
     }
     const input = toInput(form, venueLayout);
@@ -974,7 +975,7 @@ export default function CreateEventScreen() {
                 <Pressable
                   onPress={() => chooseEventImage("library")}
                   disabled={pickingImage}
-                  accessibilityRole="button"
+                  accessibilityRole={Platform.OS === "web" ? undefined : "button"}
                   accessibilityLabel="Add cover photo"
                   style={({ pressed }) => [
                     styles.imageEmpty,
@@ -1325,7 +1326,7 @@ export default function CreateEventScreen() {
                         <Ionicons name="cube-outline" size={18} color="#F5B82E" />
                         <View style={{ flex: 1, gap: 2 }}>
                           <Text style={[styles.venueCardTitle, { color: palette.text }]}>
-                            2D / 3D Venue Designer{" "}
+                            3D Venue Designer{" "}
                             <Text style={{ color: form.seatingType === "reserved" ? "#F5B82E" : palette.muted, fontFamily: "Inter_500Medium" }}>
                               {form.seatingType === "reserved" ? "(Required)" : "(Reserved + GA)"}
                             </Text>
@@ -1336,10 +1337,25 @@ export default function CreateEventScreen() {
                                   const s = summarizeVenueLayout(venueLayout);
                                   return `${venueLayout.name} · ${s.totalBookable} bookable units · ${s.totalSeats} seats${s.lowestPrice ? ` · From RWF ${s.lowestPrice.toLocaleString()}` : ""}`;
                                 })()
-                              : "Pick a reusable layout from My Venue Designs or build a new 2D & 3D floor plan."}
+                              : "Pick a reusable layout from My Venue Designs or build a new 3D floor plan."}
                           </Text>
                         </View>
                       </View>
+
+                      {venueLayout ? (
+                        <View style={styles.venuePreview}>
+                          <Text style={[styles.venueCardSub, { color: palette.muted }]}>
+                            This is what buyers will see. Tap a section, then a seat, to check its view.
+                          </Text>
+                          <VenueMapCanvas
+                            layout={venueLayout}
+                            mode="select"
+                            confirmSelection
+                            height={360}
+                            showLegend={false}
+                          />
+                        </View>
+                      ) : null}
 
                       <View style={styles.venueCardActions}>
                         <Pressable
@@ -1362,7 +1378,7 @@ export default function CreateEventScreen() {
                             color="#141108"
                           />
                           <Text style={styles.venuePrimaryPillText}>
-                            {venueLayout ? "Edit 2D / 3D Venue" : "New Venue Design"}
+                            {venueLayout ? "Edit 3D Venue" : "New Venue Design"}
                           </Text>
                         </Pressable>
 
@@ -1840,6 +1856,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 12,
     gap: 10,
+  },
+  venuePreview: {
+    gap: 8,
   },
   venueCardHeader: {
     flexDirection: "row",

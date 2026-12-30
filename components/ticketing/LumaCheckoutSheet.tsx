@@ -92,6 +92,8 @@ interface LumaCheckoutSheetProps {
   venueLayout?: VenueLayout | null;
   /** Optional table/zone pre-selected from the event page inline 2D/3D preview. */
   initialTableId?: string | null;
+  /** Optional seats pre-selected with `initialTableId`; seats taken meanwhile are dropped. */
+  initialSeatIds?: string[];
   onClose: () => void;
   onOpenTicket: (bookingId: string) => void;
   onBooked?: (booking: Booking) => void;
@@ -126,6 +128,7 @@ export function LumaCheckoutSheet({
   config,
   venueLayout,
   initialTableId = null,
+  initialSeatIds,
   onClose,
   onOpenTicket,
   onBooked,
@@ -269,7 +272,13 @@ export function LumaCheckoutSheet({
       bookableTables[0] ??
       null;
     setSelectedTableId(firstOpenTable?.id ?? null);
-    setSelectedSeatIds([]);
+    const preferredSeatIds =
+      preferredTable?.bookMode === "seat"
+        ? (initialSeatIds ?? []).filter((id) =>
+            preferredTable.seatMap?.some((s) => s.id === id && s.status === "available"),
+          )
+        : [];
+    setSelectedSeatIds(preferredSeatIds);
     setCartLines([]);
     extraHoldsRef.current = [];
     setCategoryFilter(null);
@@ -279,7 +288,7 @@ export function LumaCheckoutSheet({
       firstOpenTable && firstOpenTable.bookMode === "variable"
         ? Math.max(1, firstOpenTable.minOccupancy ?? 1)
         : 1;
-    setQuantity(minInitQty);
+    setQuantity(Math.max(minInitQty, preferredSeatIds.length));
     setStep(isDirectFreeRsvp ? "checkout" : "select");
     setGuestNames([user?.username ?? ""]);
     setAttendeeEmail(user?.email ?? "");
@@ -1142,7 +1151,8 @@ export function LumaCheckoutSheet({
                             }
                             toggleSeatPick(seat.id);
                           }}
-                          height={275}
+                          pickedSeatIds={selectedSeatIds}
+                          height={340}
                           showLegend={false}
                         />
                         <VenueStatusLegend variant="customer" />

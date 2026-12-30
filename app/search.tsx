@@ -116,7 +116,7 @@ function TrendingEventRow({
   return (
     <Pressable
       onPress={onPress}
-      accessibilityRole="button"
+      accessibilityRole={Platform.OS === "web" ? undefined : "button"}
       accessibilityLabel={event.title}
       style={({ pressed }) => [
         styles.eventRow,

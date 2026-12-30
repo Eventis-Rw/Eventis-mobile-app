@@ -100,6 +100,8 @@ test("guest cards open event details freely but sharing and saving never execute
   h.mount(() => EventCard({ event, variant: "feed" }));
   const tree = await h.flush();
   find(tree, (node) => node.props?.testID === `event-card-${event.id}`).props.onPress();
+  assert.deepEqual(routes, [], "a single tap waits briefly in case it becomes a double-tap like");
+  await new Promise((resolve) => setTimeout(resolve, 300));
   assert.deepEqual(routes, [{ pathname: "/event/[id]", params: { id: event.id, source: "home" } }]);
   find(tree, (node) => node.props?.accessibilityLabel === "Share event, 0 shares").props.onPress({ stopPropagation() {} });
   await find(tree, (node) => node.props?.accessibilityLabel === "Save post, 0 saves").props.onPress({ stopPropagation() {} });
@@ -210,8 +212,13 @@ test("main profile logout confirms, blocks duplicate taps, and reports failed lo
     assert.equal(find(tree, n => n.type === Dialog).props.visible, true);
     find(tree, n => n.type === Dialog).props.onConfirm();
     tree = await h.flush();
-    assert.equal(calls, 1);
+    // The dialog closes before the session is cleared, so Android never unmounts an open window
+    assert.equal(find(tree, n => n.type === Dialog).props.visible, false);
     assert.equal(find(tree, n => n.type === Dialog).props.busy, true);
+    find(tree, n => n.type === Dialog).props.onConfirm();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    tree = await h.flush();
+    assert.equal(calls, 1);
     assert.equal(find(tree, n => n.type === Row).props.onPress, undefined);
     finish(); tree = await h.flush();
     assert.equal(find(tree, n => n.type === Dialog).props.visible, false);
@@ -229,15 +236,15 @@ test("a rejected story reply keeps its draft and shows an error instead of a sen
   const { StoryPlayback } = load("components/StoryViewer.tsx", {
     react: { ...h.react, useEffect: () => {} }, "react/jsx-runtime": runtime,
     "react-native": { ...native, Keyboard: { dismiss() {} }, TextInput: "TextInput", KeyboardAvoidingView: "KeyboardAvoidingView", useWindowDimensions: () => ({ width: 400, height: 800 }), PanResponder: { create: () => ({ panHandlers: {} }) }, Animated: { Value, View: "AnimatedView", timing: animation, spring: animation, sequence: animation, parallel: animation, delay: animation } },
-    "@expo/vector-icons": { Ionicons: "Icon" }, "expo-haptics": { notificationAsync: async () => {}, NotificationFeedbackType: { Success: "success" } },
+    "@expo/vector-icons": { Ionicons: "Icon" }, "expo-linear-gradient": { LinearGradient: "LinearGradient" }, "@/utils/haptics": { impactAsync: async () => {}, ImpactFeedbackStyle: {}, notificationAsync: async () => {}, NotificationFeedbackType: { Success: "success" } },
     "expo-router": { useRouter: () => ({}) }, "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }), SafeAreaProvider: "SafeAreaProvider" },
     "@/context/AuthContext": { useAuth: () => ({ user: { id: "me" } }) },
     "@/context/AccountPromptContext": { useRequireAccount: () => () => true },
     "@/context/ChatContext": { useChatOptional: () => ({ startConversation: async () => ({ id: "conversation" }), sendMessage: async (_id, text, options) => { sends++; assert.equal(text, "Nice event!"); assert.equal(options.storyReply.storyId, "story"); if (fail) throw new Error("Couldn't reach server. Please try again."); } }) },
-    "@/context/EventsContext": { useListedEvent: () => ({ event: undefined }) }, "@/context/AnalyticsContext": { useAnalytics: () => ({ track() {} }) },
+    "@/context/FindLoveChatContext": { useFindLoveChatOptional: () => null }, "@/context/FindLoveDemoContext": { useFindLoveDemoOptional: () => null }, "@/context/EventsContext": { useListedEvent: () => ({ event: undefined }) }, "@/context/AnalyticsContext": { useAnalytics: () => ({ track() {} }) },
     "@/components/StoryCanvas": { StoryCanvas: "StoryCanvas" }, "@/components/StoryVideo": { StoryVideo: "StoryVideo" }, "@/components/StoryAvatar": { StoryAvatar: "StoryAvatar" },
     "@/components/KeyboardCompat": { KeyboardAvoidingView: "KeyboardAvoidingView" },
-    "@/services/storyService": { storyKey: item => item.id, isStoryAvailable: () => true }, "@/services/statusService": {}, "@/utils/storyPlayback": {},
+    "@/services/storyService": { storyKey: item => item.id, isStoryAvailable: () => true, isStoryLikedCached: () => false, getLikedStories: async () => new Set(), persistStoryLike: async () => {} }, "@/services/statusService": {}, "@/utils/storyPlayback": {},
   }, "\nexport { StoryPlayback };\n");
   h.mount(() => StoryPlayback({ story, group: { items: [story] }, own: false, closeRequest: { current: null }, onViewed() {}, onClose() {}, onNext() {}, onPrevious() {}, onDelete: async () => {} }));
   let tree = await h.flush();

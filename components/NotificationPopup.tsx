@@ -355,7 +355,7 @@ export function NotificationPopupHost() {
             ]}
           >
             <Pressable
-              accessibilityRole="button"
+              accessibilityRole={Platform.OS === "web" ? undefined : "button"}
               accessibilityLabel={
                 message
                   ? `Open chat with ${primaryTitle}`

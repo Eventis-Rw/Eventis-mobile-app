@@ -195,7 +195,7 @@ test("organiser events use the owner-only endpoint so paused events remain manag
 test("create uploads the cover and sends the backend's event field names", async () => {
   const { createApiEvent } = loadEventApi();
   const input = {
-    organisationId: "org-1",
+    organisationId: "123e4567-e89b-42d3-a456-426614174000",
     image: "file:///event-cover.jpg",
     title: "Kigali Music Night",
     description: "Live music",
@@ -213,7 +213,7 @@ test("create uploads the cover and sends the backend's event field names", async
   const call = calls[0];
   assert.equal(call.method, "POST");
   assert.equal(call.url, "/api/v1/events");
-  assert.equal(call.body.parts.get("organisation_id").value, "org-1");
+  assert.equal(call.body.parts.get("organisation_id").value, "123e4567-e89b-42d3-a456-426614174000");
   assert.equal(call.body.parts.has("city"), false);
   assert.equal(call.body.parts.get("start_date").value, "2026-12-10");
   assert.equal(call.body.parts.get("is_paid").value, "true");
@@ -241,7 +241,7 @@ test("paid entry without a ticket price sends the ticket link and clears the pri
 
   await createApiEvent(input);
   assert.equal(calls[0].body.parts.get("is_paid").value, "true");
-  assert.equal(calls[0].body.parts.get("price_minor").value, "null");
+  assert.equal(calls[0].body.parts.has("price_minor"), false, "a new event simply omits an unset price");
   assert.equal(calls[0].body.parts.get("booking_url").value, "https://tickets.example.rw/night");
 
   await updateApiEvent("event-1", { ...input, image: "https://cdn.eventis.rw/event.jpg" });
@@ -349,13 +349,15 @@ test("create and update serialize optional endTime and endDate fields cleanly", 
 test("publisher create and update use backend event routes by default", async () => {
   const eventApi = loadEventApi();
   const publisherService = loadPublisherService(eventApi);
+  // Publishing rejects past dates, so this must stay ahead of today
+  const date = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
   const input = {
     image: "file:///event-cover.jpg",
     title: "Kigali Music Night",
     description: "Live music",
     category: "Music",
     location: "Kigali Arena",
-    date: "2026-12-10",
+    date,
     time: "18:30",
     capacity: 250,
     isPaid: false,

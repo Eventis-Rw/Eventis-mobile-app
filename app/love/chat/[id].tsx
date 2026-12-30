@@ -238,7 +238,7 @@ const LoveMessageBubble = React.memo(function LoveMessageBubble({
               }
               delayLongPress={280}
               onAccessibilityTap={openActions}
-              accessibilityRole="button"
+              accessibilityRole={Platform.OS === "web" ? undefined : "button"}
               accessibilityLabel={`${item.own ? "You" : peerUsername}: ${loveMessagePreview(item)}`}
               accessibilityHint="Long press for message actions"
               style={[

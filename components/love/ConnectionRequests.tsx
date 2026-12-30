@@ -410,7 +410,7 @@ export function RequestMessageSheet({ profile, onClose }: { profile: LoveProfile
   return (
     <BlurredSheetModal visible={!!profile} transparent animationType="slide" onRequestClose={close} statusBarTranslucent>
       <KeyboardAvoidingView style={styles.flex} behavior="padding" automaticOffset={Platform.OS !== "web"}>
-        <Pressable style={styles.overlay} onPress={close} accessibilityRole="button" accessibilityLabel="Close">
+        <Pressable style={styles.overlay} onPress={close} accessibilityRole={Platform.OS === "web" ? undefined : "button"} accessibilityLabel="Close">
           <Pressable
             onPress={() => undefined}
             accessibilityViewIsModal

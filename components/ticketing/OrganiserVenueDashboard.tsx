@@ -592,7 +592,7 @@ export function OrganiserVenueDashboard({
       ) : (
         <View style={styles.emptyVenueCard}>
           <Ionicons name="cube-outline" size={26} color="#F5B82E" />
-          <Text style={styles.cardTitle}>No 2D/3D venue layout attached</Text>
+          <Text style={styles.cardTitle}>No 3D venue layout attached</Text>
           <Text style={styles.emptyInspectorMsg}>
             Design a custom venue or import a saved template to monitor live table & seat occupancy.
           </Text>

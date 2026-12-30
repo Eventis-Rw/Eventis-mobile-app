@@ -1,11 +1,15 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useImperativeHandle, useRef } from "react";
 import { StyleSheet, View } from "react-native";
 
 import type { Venue3DHostMessage } from "@/utils/venue3dProtocol";
 
+export interface Venue3DFrameHandle {
+  send: (message: Venue3DHostMessage) => void;
+}
+
 export interface Venue3DFrameProps {
+  ref?: React.Ref<Venue3DFrameHandle>;
   html: string;
-  outgoingMessage: Venue3DHostMessage | null;
   onRawMessage: (raw: string) => void;
 }
 
@@ -13,8 +17,8 @@ export interface Venue3DFrameProps {
  * Web Three.js / WebGL host using a lightweight sandboxed iframe with postMessage sync.
  */
 export function Venue3DFrame({
+  ref,
   html,
-  outgoingMessage,
   onRawMessage,
 }: Venue3DFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -24,7 +28,8 @@ export function Venue3DFrame({
 
   useEffect(() => {
     const listener = (event: MessageEvent) => {
-      if (typeof event.data === "string") {
+      // Two scenes can be mounted at once (event page + checkout); only listen to our own
+      if (event.source === iframeRef.current?.contentWindow && typeof event.data === "string") {
         onRawRef.current(event.data);
       }
     };
@@ -32,10 +37,11 @@ export function Venue3DFrame({
     return () => window.removeEventListener("message", listener);
   }, []);
 
-  useEffect(() => {
-    if (!outgoingMessage || !iframeRef.current?.contentWindow) return;
-    iframeRef.current.contentWindow.postMessage(JSON.stringify(outgoingMessage), "*");
-  }, [outgoingMessage]);
+  useImperativeHandle(ref, () => ({
+    send: (message) => {
+      iframeRef.current?.contentWindow?.postMessage(JSON.stringify(message), "*");
+    },
+  }), []);
 
   return (
     <View style={styles.container}>

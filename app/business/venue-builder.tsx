@@ -399,6 +399,17 @@ export default function VenueBuilderScreen() {
     setTimeout(() => setTemplateSavedNotice(false), 2400);
   };
 
+  // After a page refresh there is no screen to go back to
+  const leave = () => {
+    if (router.canGoBack()) router.back();
+    else {
+      router.replace({
+        pathname: "/business/create-event",
+        params: eventId && eventId !== "draft" ? { id: eventId } : {},
+      } as any);
+    }
+  };
+
   const handleSaveRoom = async () => {
     hapticRefreshDone();
     const toSave: VenueLayout = { ...layout, snapToGrid };
@@ -407,7 +418,7 @@ export default function VenueBuilderScreen() {
       await saveEventVenueLayout({ ...toSave, eventId });
     }
     await clearVenueAutosaveDraft(scopeKey);
-    router.back();
+    leave();
   };
 
   const dims = layout.dimensions ?? DEFAULT_VENUE_DIMENSIONS;
@@ -922,7 +933,7 @@ export default function VenueBuilderScreen() {
       <EventisHeader
         title="Venue Designer"
         align="center"
-        onBack={() => router.back()}
+        onBack={leave}
         right={
           <Pressable
             onPress={() => void handleSaveRoom()}

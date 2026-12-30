@@ -198,7 +198,7 @@ export function EventScheduleFields({
         </Text>
         <Pressable
           onPress={() => open(type)}
-          accessibilityRole="button"
+          accessibilityRole={Platform.OS === "web" ? undefined : "button"}
           accessibilityLabel={`${label}: ${displayValue || placeholder}`}
           style={({ pressed }) => [
             styles.input,
