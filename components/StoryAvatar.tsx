@@ -6,11 +6,11 @@ import { Image, StyleSheet, Text, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
 
 /**
- * Eventis Luxury Amber-Gold Story Ring Gradient:
- * Soft Champagne (#FDE68A) -> Celebrofy Amber Gold (#0A84FF) -> Rich Gold (#0066D6) -> Deep Bronze (#0055B8)
+ * Eventis Brand Blue Story Ring Gradient:
+ * Sky Blue (#64B5FF) -> Eventis Blue (#0A84FF) -> Royal Blue (#0066D6) -> Deep Blue (#0055B8)
  */
 export const EVENTIS_STORY_GRADIENT = [
-  "#FDE68A",
+  "#64B5FF",
   "#0A84FF",
   "#0066D6",
   "#0055B8",

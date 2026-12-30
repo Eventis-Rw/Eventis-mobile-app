@@ -111,7 +111,7 @@ export function HomeDiscovery({ events, onOpenSearch, onOpenOrganizer, stories }
       {stories}
 
       <View style={styles.organizerWrap}>
-        <LinearGradient colors={["#2A1F08", "#9A6700", "#0A84FF"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.organizerCard}>
+        <LinearGradient colors={["#0C1929", "#0055B8", "#0A84FF"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.organizerCard}>
           <View style={styles.organizerGlow} />
           <View style={styles.organizerIcon}><Ionicons name="megaphone" size={24} color="#0A84FF" /></View>
           <View style={styles.organizerCopy}>
@@ -175,7 +175,7 @@ const styles = StyleSheet.create({
   pickBadge: { flexDirection: "row", alignItems: "center", gap: 7, borderRadius: 999, backgroundColor: "rgba(8,8,10,0.76)", paddingHorizontal: 12, paddingVertical: 8 }, liveBadge: { backgroundColor: "#E5484D" },
   pickDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#0A84FF" }, liveDot: { backgroundColor: "#FFFFFF" }, pickText: { color: "#FFFFFF", fontSize: 10, letterSpacing: 1.1, fontFamily: "Inter_700Bold" },
   heroArrow: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.18)" }, arrowTilt: { transform: [{ rotate: "45deg" }] },
-  heroCopy: { padding: 20, gap: 8 }, heroEyebrow: { color: "#FDE68A", fontSize: 12, letterSpacing: 0.7, fontFamily: "Inter_700Bold", textTransform: "uppercase" },
+  heroCopy: { padding: 20, gap: 8 }, heroEyebrow: { color: "#64B5FF", fontSize: 12, letterSpacing: 0.7, fontFamily: "Inter_700Bold", textTransform: "uppercase" },
   heroTitle: { color: "#FFFFFF", fontSize: 34, lineHeight: 37, letterSpacing: -1, fontFamily: "Inter_900Black" }, heroMetaRow: { flexDirection: "row", alignItems: "center", gap: 6 }, heroMeta: { flex: 1, color: "rgba(255,255,255,0.8)", fontSize: 13, fontFamily: "Inter_500Medium" },
   heroBottomRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 7 }, heroPrice: { color: "#0A84FF", fontSize: 15, fontFamily: "Inter_700Bold" }, heroCta: { flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "#0A84FF", borderRadius: 999, paddingHorizontal: 18, paddingVertical: 11 }, heroCtaText: { color: "#FFFFFF", fontSize: 13, fontFamily: "Inter_700Bold" },
   quickGrid: { flexDirection: "row", gap: 10, paddingHorizontal: 16, paddingTop: 16 }, quickCard: { flex: 1, borderWidth: 1, borderRadius: 20, padding: 12, minWidth: 0 }, quickIcon: { width: 34, height: 34, borderRadius: 12, alignItems: "center", justifyContent: "center", marginBottom: 12 }, quickLabel: { fontSize: 13, fontFamily: "Inter_700Bold" }, quickCaption: { fontSize: 9, fontFamily: "Inter_500Medium", marginTop: 3 },
