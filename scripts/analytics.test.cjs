@@ -128,7 +128,7 @@ test("native shares count only successful handoffs, include an event link, and t
   let action = "shared"; let failure = false; let payload;
   const { shareEvent } = load("utils/shareEvent.ts", (name) => name === "@/constants/eventPresentation" ? load("constants/eventPresentation.ts") : name === "react-native" ? { Share: {
     sharedAction: "shared", share: async (value) => { payload = value; if (failure) throw Error("Cancelled"); return { action }; },
-  } } : name === "expo-haptics" ? { ImpactFeedbackStyle: { Light: "light" }, impactAsync: async () => { throw Error("Unavailable"); } } : undefined);
+  } } : name === "@/utils/haptics" ? { ImpactFeedbackStyle: { Light: "light" }, impactAsync: async () => { throw Error("Unavailable"); } } : undefined);
   const item = { id: "test-event", title: "Test event", date: "2026-10-20", location: "Venue", city: "Kigali" };
   assert.equal(await shareEvent(item), true);
   assert.match(payload.message, /https:\/\/eventis.app\/event\/test-event/);

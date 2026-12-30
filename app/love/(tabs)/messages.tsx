@@ -641,7 +641,7 @@ const ConversationRow = React.memo(function ConversationRow({
         onPress={handleOpen}
         onLongPress={handleLongPress}
         delayLongPress={300}
-        accessibilityRole="button"
+        accessibilityRole={Platform.OS === "web" ? undefined : "button"}
         accessibilityLabel={`Chat with ${profile.username}. ${isOnline ? "Online" : "Offline"}. ${unread ? `${unreadCount} unread. ` : ""}${preview}`}
         accessibilityHint="Hold to peek without marking read, or swipe for shortcuts"
         style={({ pressed }) => [

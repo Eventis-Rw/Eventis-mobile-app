@@ -45,6 +45,19 @@ test("storage failures surface instead of silently changing the sign-out prefere
   await assert.rejects(service.isFindLoveSignedOut("alice"), /restore your FindLove session/);
 });
 
+// The provider polls while active; never let that timer hold the test process open
+const realSetInterval = globalThis.setInterval;
+globalThis.setInterval = (...args) => realSetInterval(...args).unref();
+
+test("interactions stay locked without an active plan", async () => {
+  const host = providerFixture();
+  host.fetchProfile(async () => ({ username: "alice", membership: { type: "public", status: "inactive" } }));
+  let state = await host.flush();
+  state.ensureLoaded(); state = await host.flush();
+  assert.equal(state.requiresPayment, true);
+  assert.equal(state.canInteract, false);
+});
+
 // Render the real provider with a small hook host so transitions can be exercised without RN or a device.
 function providerFixture(fixture = sessionFixture(), { phoneEnabled } = {}) {
   const hooks = [];
@@ -53,7 +66,7 @@ function providerFixture(fixture = sessionFixture(), { phoneEnabled } = {}) {
   const effects = [];
   const counts = { profile: 0, authLogout: 0, saves: 0 };
   let verificationStatus = "verified";
-  let fetchProfile = async () => ({ username: "alice", membership: { type: "public", status: "inactive" } });
+  let fetchProfile = async () => ({ username: "alice", membership: { type: "public", status: "active" } });
   const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
   const memo = (factory, deps) => {
     const index = cursor++;
@@ -83,6 +96,7 @@ function providerFixture(fixture = sessionFixture(), { phoneEnabled } = {}) {
   const phoneService = load("services/findLovePhoneVerification.ts", { "@react-native-async-storage/async-storage": { __esModule: true, default: fixture.storage } });
   const { MyLoveProfileProvider } = load("context/MyLoveProfileContext.tsx", {
     react,
+    "react-native": { AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } },
     "react/jsx-runtime": { jsx: (type, props) => ({ type, props }) },
     "@/context/AuthContext": { useAuth: () => ({ user, logout: async () => { counts.authLogout++; } }) },
     "@/services/organiserService": { describeError: (err) => err.message },
@@ -92,7 +106,7 @@ function providerFixture(fixture = sessionFixture(), { phoneEnabled } = {}) {
     "@/services/findLoveSession": fixture.service,
     "@/utils/findLoveAgeVerification": { AGE_VERIFICATION_NOT_STARTED: { status: "not_started" } },
     "@/utils/findLoveOnboarding": {},
-    "@/utils/findLoveMembership": { activeAccountType: () => "public", hasActiveMembership: () => false },
+    "@/utils/findLoveMembership": { activeAccountType: () => "public", hasActiveMembership: (membership) => membership?.status === "active" },
   });
   const flush = async () => {
     for (let i = 0; i < 15; i++) {

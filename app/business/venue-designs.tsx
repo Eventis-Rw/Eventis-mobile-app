@@ -245,7 +245,7 @@ export default function VenueDesignsScreen() {
     const copy = instantiateEventLayoutFromTemplate(tpl, eventId || "draft");
     await saveDraftVenueLayout(copy);
     if (isPickerMode) {
-      router.back();
+      leave();
     } else {
       router.push({
         pathname: "/business/venue-builder",
@@ -254,12 +254,23 @@ export default function VenueDesignsScreen() {
     }
   };
 
+  // After a page refresh there is no screen to go back to
+  const leave = () => {
+    if (router.canGoBack()) router.back();
+    else if (isPickerMode) {
+      router.replace({
+        pathname: "/business/create-event",
+        params: eventId ? { id: eventId } : {},
+      } as any);
+    } else router.replace("/business/dashboard" as any);
+  };
+
   const handleUseStarterBlueprint = async (templateId: VenueTemplateId) => {
     hapticLight();
     const layout = createTemplateLayout(templateId, eventId || "draft");
     await saveDraftVenueLayout(layout);
     if (isPickerMode) {
-      router.back();
+      leave();
     } else {
       router.push({
         pathname: "/business/venue-builder",
@@ -340,7 +351,7 @@ export default function VenueDesignsScreen() {
       <EventisHeader
         title={isPickerMode ? "Choose Venue" : "Venue Designs"}
         align="center"
-        onBack={() => router.back()}
+        onBack={leave}
         right={
           <Pressable
             onPress={() => void handleOpenNewBlank()}
@@ -724,7 +735,7 @@ export default function VenueDesignsScreen() {
               style={({ pressed }) => [styles.sheetRow, pressed && styles.sheetRowPressed]}
             >
               <Ionicons name="eye-outline" size={19} color="rgba(255, 255, 255, 0.8)" />
-              <Text style={styles.sheetRowText}>Preview 2D / 3D</Text>
+              <Text style={styles.sheetRowText}>Preview in 3D</Text>
             </Pressable>
 
             <View style={styles.sheetDivider} />

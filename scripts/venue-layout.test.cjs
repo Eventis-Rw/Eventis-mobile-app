@@ -71,6 +71,8 @@ function loadVenueModules() {
   });
   const html3dMod = loadTsModule("utils/venue3dSceneHtml.ts", (name) => {
     if (name === "@/utils/venue3dProtocol") return proto3dMod;
+    if (name === "@/utils/venue3dSceneryHtml") return loadTsModule("utils/venue3dSceneryHtml.ts", () => ({}));
+    if (name === "@/utils/venue3dBuildingsHtml") return loadTsModule("utils/venue3dBuildingsHtml.ts", () => ({}));
     throw new Error(`Unexpected module in venue3dSceneHtml: ${name}`);
   });
   const realtimeMod = loadTsModule("services/venueRealtimeService.ts", (name) => {
@@ -390,9 +392,48 @@ test("3D visualizer protocol syncs 2D layout edits, filters hidden layers, parse
 
   // HTML generation escapes script tags safely & embeds Three.js + offline Canvas3D fallback
   snap.name = "</script><script>alert(1)</script>";
-  const html = html3d.buildVenue3DSceneHtml(snap);
+  const html = html3d.buildVenue3DSceneHtml(snap, "/*engine-source*/");
   assert.equal(html.includes("</script><script>alert(1)"), false);
   assert.ok(html.includes("startThreeEngine") && html.includes("startOfflineCanvas3D"));
+  assert.ok(html.includes("<script>/*engine-source*/</script>"), "3D engine must be inlined");
+  assert.equal(/<script[^>]+src=|https?:\/\//.test(html), false, "scene must not need the network");
+
+  const { THREE_SOURCE } = loadTsModule("utils/vendor/threeSource.ts", () => ({}));
+  assert.equal(/<\/script|<!--/i.test(THREE_SOURCE), false, "engine must be safe to inline");
+});
+
+test("3D snapshot keeps sold seats distinct, marks picked seats, and adds stands only to large venues", () => {
+  const { svc, proto3d } = loadVenueModules();
+  const surroundOf = (id) => proto3d.serializeLayoutFor3D(svc.createTemplateLayout(id, "e")).surround;
+  assert.equal(surroundOf("arena_stadium"), "arena");
+  assert.equal(surroundOf("festival_grounds"), "festival");
+  for (const id of ["club_vip", "concert_stage", "gala_banquet", "conference", "restaurant", "wedding_hall", "blank"]) {
+    assert.equal(surroundOf(id), null, `${id} must stay true to its layout`);
+  }
+
+  const arena = svc.createTemplateLayout("arena_stadium", "e");
+  const row = arena.items.find((i) => i.id === "arena_row_A");
+  row.bookMode = "seat";
+  row.seatMap = row.seatMap.map((s, i) => ({ ...s, status: i === 0 ? "sold_paid" : "available" }));
+  const picked = row.seatMap[2].id;
+  const seats = proto3d
+    .serializeLayoutFor3D(arena, [row.id], "concert", [picked])
+    .items.find((i) => i.id === row.id).seatNodes;
+  assert.equal(seats[0].status, "sold_paid");
+  assert.equal(seats[1].status, "available");
+  assert.equal(seats[2].status, "selected");
+});
+
+test("3D venue key changes when another venue is loaded but not when the current one is edited or booked", () => {
+  const { svc, proto3d } = loadVenueModules();
+  const key = (layout) => proto3d.serializeLayoutFor3D(layout).venueKey;
+  const gala = svc.createTemplateLayout("gala_banquet", "draft");
+  assert.notEqual(key(gala), key(svc.createTemplateLayout("arena_stadium", "draft")));
+  assert.notEqual(key(gala), key({ ...gala, sourceTemplateId: "saved-design" }));
+  assert.equal(
+    key(gala),
+    key({ ...gala, name: "Renamed", layoutVersion: 9, updatedAt: "later", items: gala.items.slice(1) }),
+  );
 });
 
 test("customer venue layout sanitizer strips organizer booking references and PII", () => {

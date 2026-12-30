@@ -318,7 +318,7 @@ function Chip({
   return (
     <Pressable
       onPress={onPress}
-      accessibilityRole="button"
+      accessibilityRole={Platform.OS === "web" ? undefined : "button"}
       accessibilityState={{ selected }}
       style={({ pressed }) => [
         styles.chip,

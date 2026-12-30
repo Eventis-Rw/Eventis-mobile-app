@@ -111,7 +111,7 @@ function verificationScreen(status) {
     react: { useState: (initial) => [initial, () => {}], useEffect: (effect) => effects.push(effect) },
     "react/jsx-runtime": runtime,
     "react-native": native,
-    "@expo/vector-icons": { Ionicons: "Icon" }, "expo-haptics": {}, "expo-image-picker": {}, "expo-web-browser": {},
+    "@expo/vector-icons": { Ionicons: "Icon" }, "@/utils/haptics": {}, "expo-image-picker": {}, "expo-web-browser": {},
     "expo-router": { useRouter: () => router, useLocalSearchParams: () => ({ from: "interaction" }), Stack: { Screen: "StackScreen" } },
     "@/components/love/DateOfBirthPicker": { DateOfBirthPicker: "DatePicker" },
     "@/components/love/LoveScreenShell": { LoveScreenShell: "Shell" },

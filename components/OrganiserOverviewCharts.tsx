@@ -5,6 +5,7 @@ import {
   FlatList,
   Image,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -678,11 +679,13 @@ export function OrganiserOverviewCharts({
                           fill="none"
                           stroke={seg.color}
                           strokeWidth={strokeWidth}
-                          strokeDasharray={`${segmentLen} ${circumference}`}
+                          strokeDasharray={`${segmentLen} ${circumference - segmentLen}`}
                           strokeDashoffset={dashOffset}
                           strokeLinecap="round"
-                          rotation={-90}
-                          origin={`${donutSize / 2}, ${donutSize / 2}`}
+                          // On web, react-native-svg turns origin into an attribute React rejects
+                          {...(Platform.OS === "web"
+                            ? { transform: `rotate(-90 ${donutSize / 2} ${donutSize / 2})` }
+                            : { rotation: -90, origin: `${donutSize / 2}, ${donutSize / 2}` })}
                         />
                       );
                     });

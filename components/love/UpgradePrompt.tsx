@@ -33,7 +33,7 @@ export function UpgradePrompt({
   const insets = useAppSafeAreaInsets();
   return (
     <BlurredSheetModal visible={!!username} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <Pressable style={styles.overlay} onPress={onClose} accessibilityLabel="Close" accessibilityRole="button">
+      <Pressable style={styles.overlay} onPress={onClose} accessibilityLabel="Close" accessibilityRole={Platform.OS === "web" ? undefined : "button"}>
         <Pressable
           accessibilityViewIsModal
           onPress={() => undefined}
@@ -92,7 +92,7 @@ export function PrivateFeaturePrompt({
   const insets = useAppSafeAreaInsets();
   return (
     <BlurredSheetModal visible={!!feature} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <Pressable style={styles.overlay} onPress={onClose} accessibilityLabel="Close" accessibilityRole="button">
+      <Pressable style={styles.overlay} onPress={onClose} accessibilityLabel="Close" accessibilityRole={Platform.OS === "web" ? undefined : "button"}>
         <Pressable
           accessibilityViewIsModal
           onPress={() => undefined}
@@ -171,7 +171,7 @@ export function ConnectNoteSheet({
   return (
     <BlurredSheetModal visible={!!profile} transparent animationType="slide" onRequestClose={close} statusBarTranslucent>
       <KeyboardAvoidingView style={styles.flex} behavior="padding" automaticOffset={Platform.OS !== "web"}>
-        <Pressable style={styles.overlay} onPress={close} accessibilityLabel="Close" accessibilityRole="button">
+        <Pressable style={styles.overlay} onPress={close} accessibilityLabel="Close" accessibilityRole={Platform.OS === "web" ? undefined : "button"}>
           <Pressable
             accessibilityViewIsModal
             onPress={() => undefined}

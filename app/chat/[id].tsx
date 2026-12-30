@@ -778,7 +778,7 @@ const MessageBubble = React.memo(function MessageBubble({
                         : undefined
               }
               delayLongPress={300}
-              accessibilityRole="button"
+              accessibilityRole={Platform.OS === "web" ? undefined : "button"}
               accessibilityLabel={`${own ? "You" : contactName}: ${chatMessagePreview(message)}`}
               accessibilityHint="Long press for message actions"
               onAccessibilityTap={showActions}

@@ -321,7 +321,7 @@ function LoveProfileCardComponent({
   return (
     <Pressable
       onPress={onOpen}
-      accessibilityRole="button"
+      accessibilityRole={Platform.OS === "web" ? undefined : "button"}
       accessibilityLabel={`View ${profile.username}'s profile`}
       style={({ pressed }) => [
         styles.card,

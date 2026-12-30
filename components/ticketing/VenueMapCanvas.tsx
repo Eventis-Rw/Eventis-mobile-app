@@ -23,7 +23,8 @@ import Svg, {
   Text as SvgText,
 } from "react-native-svg";
 
-import { Venue3DViewport } from "@/components/ticketing/Venue3DViewport";
+import { VENUE_OVERVIEW_FOCUS, Venue3DViewport } from "@/components/ticketing/Venue3DViewport";
+import { VenueFocusCard } from "@/components/ticketing/VenueFocusCard";
 import {
   availableSeatsForItem,
   isVenueItemSoldOut,
@@ -45,7 +46,9 @@ import {
   snapToGridCoord,
 } from "@/utils/venueGeometry";
 
-export type VenueViewMode = "2d" | "3d";
+import { showsIndividualSeats, venue3DKey, type Venue3DFocus } from "@/utils/venue3dProtocol";
+
+type VenueViewMode = "arrange" | "3d";
 
 interface VenueMapCanvasProps {
   layout: VenueLayout;
@@ -57,16 +60,17 @@ interface VenueMapCanvasProps {
   onSelectItem?: (item: VenueItem) => void;
   onSelectionChange?: (ids: string[]) => void;
   onSelectSeat?: (item: VenueItem, seat: VenueSeat) => void;
-  /** Called during single-item drag in `"edit"` mode with normalized `x, y` (0..100). */
+  /** Seats already in the buyer's selection, shown as picked in 3D. */
+  pickedSeatIds?: string[];
+  /** On the flat plan, show the details card first instead of selecting on tap. 3D always does this for buyers. */
+  confirmSelection?: boolean;
+  /** Called during single-item drag in `"edit"` mode with normalized `x, y` (0..100). Enables the flat Arrange plan; without it the venue is 3D only. */
   onMoveItem?: (id: string, x: number, y: number) => void;
   /** Called during multi-item / grouped drag in `"edit"` mode. */
   onMoveItems?: (updates: Array<{ id: string; x: number; y: number }>) => void;
   onResizeItem?: (id: string, width: number, height: number) => void;
   onRotateItem?: (id: string, rotation: number) => void;
   onDragEnd?: () => void;
-  initialViewMode?: VenueViewMode;
-  viewMode?: VenueViewMode;
-  onChangeViewMode?: (mode: VenueViewMode) => void;
   /** Optional slot for a custom 3D renderer; defaults to interactive Three.js Venue3DViewport. */
   render3DView?: () => React.ReactNode;
   /** Disable WebGL 3D view and fall back to tilted SVG perspective if explicitly needed. */
@@ -93,7 +97,7 @@ function normalizeAngle(deg: number): number {
 }
 
 /**
- * Interactive 2D CAD Blueprint & 3D Architectural Venue Canvas.
+ * Interactive 3D venue, plus the flat Arrange plan where organisers drag, resize & rotate items.
  * Supports all 26 Eventis venue object types, true rotation, resize & rotate handles,
  * snap-to-grid, alignment guides, measurements, overlap warnings, multi-select,
  * layer visibility/locking, LOD large-venue rendering, and non-color-only 8-state indicators.
@@ -107,14 +111,13 @@ export function VenueMapCanvas({
   onSelectItem,
   onSelectionChange,
   onSelectSeat,
+  pickedSeatIds,
+  confirmSelection = false,
   onMoveItem,
   onMoveItems,
   onResizeItem,
   onRotateItem,
   onDragEnd,
-  initialViewMode = "2d",
-  viewMode: controlledViewMode,
-  onChangeViewMode,
   render3DView,
   disableWebGL3D = false,
   showGrid = true,
@@ -125,8 +128,12 @@ export function VenueMapCanvas({
   height = 330,
   showLegend = true,
 }: VenueMapCanvasProps) {
-  const [internalViewMode, setInternalViewMode] = useState<VenueViewMode>(initialViewMode);
-  const viewMode = controlledViewMode ?? internalViewMode;
+  // Items can only be dragged on the flat plan, so the builder keeps it; everywhere else is 3D only
+  const canArrange = mode === "edit" && Boolean(onMoveItem);
+  const [builderView, setBuilderView] = useState<VenueViewMode>("arrange");
+  const viewMode: VenueViewMode = canArrange ? builderView : "3d";
+  const [focus, setFocus] = useState<Venue3DFocus>(VENUE_OVERVIEW_FOCUS);
+  const [seatViewSupported, setSeatViewSupported] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [stageSize, setStageSize] = useState({ width: 320, height });
@@ -140,10 +147,14 @@ export function VenueMapCanvas({
     if (selectedIds && selectedIds.length > 0) return selectedIds;
     return selectedId ? [selectedId] : [];
   }, [selectedIds, selectedId]);
-  const selectedIdSet = useMemo(() => new Set(resolvedSelectedIds), [resolvedSelectedIds]);
+  const confirmFocusId = confirmSelection && mode === "select" ? focus.itemId : null;
+  const selectedIdSet = useMemo(
+    () => new Set(confirmFocusId ? [confirmFocusId] : resolvedSelectedIds),
+    [confirmFocusId, resolvedSelectedIds],
+  );
   const primarySelectedId = resolvedSelectedIds[0] ?? null;
 
-  // Animated 0 -> 1 progress for smooth 2D <-> 3D tilt transition (fallback when render3DView not provided)
+  // Animated 0 -> 1 progress for smooth flat <-> 3D tilt transition (fallback when render3DView not provided)
   const tiltAnim = useRef(new Animated.Value(viewMode === "3d" ? 1 : 0)).current;
   useEffect(() => {
     Animated.spring(tiltAnim, {
@@ -180,6 +191,16 @@ export function VenueMapCanvas({
     );
   }, [layout.items, hiddenLayerIds]);
 
+  // Drop the focused section when another venue is loaded or the section is removed
+  const venueKey = venue3DKey(layout);
+  const [focusVenueKey, setFocusVenueKey] = useState(venueKey);
+  if (focusVenueKey !== venueKey) {
+    setFocusVenueKey(venueKey);
+    setFocus(VENUE_OVERVIEW_FOCUS);
+  } else if (focus.itemId && !visibleItems.some((i) => i.id === focus.itemId)) {
+    setFocus(VENUE_OVERVIEW_FOCUS);
+  }
+
   // Refs for smooth PanResponder without re-creating mid-gesture
   const visibleItemsRef = useRef(visibleItems);
   visibleItemsRef.current = visibleItems;
@@ -207,6 +228,8 @@ export function VenueMapCanvas({
   onSelectionChangeRef.current = onSelectionChange;
   const onSelectSeatRef = useRef(onSelectSeat);
   onSelectSeatRef.current = onSelectSeat;
+  const confirmRef = useRef(confirmSelection);
+  confirmRef.current = confirmSelection;
   const onMoveRef = useRef(onMoveItem);
   onMoveRef.current = onMoveItem;
   const onMoveItemsRef = useRef(onMoveItems);
@@ -380,6 +403,13 @@ export function VenueMapCanvas({
           }
 
           if (modeRef.current === "select") {
+            if (confirmRef.current) {
+              const seat = hit.bookMode === "seat" ? hitTestSeat(hit, nx, ny) : undefined;
+              hapticTick();
+              setFocus({ itemId: hit.id, seatId: seat?.id ?? null, view: "section" });
+              dragStateRef.current = null;
+              return;
+            }
             if (onSelectSeatRef.current && hit.bookMode === "seat") {
               const seatHit = hitTestSeat(hit, nx, ny);
               if (seatHit && seatHit.status === "available") {
@@ -568,8 +598,7 @@ export function VenueMapCanvas({
   const toggleViewMode = (next: VenueViewMode) => {
     if (next === viewMode) return;
     hapticTick();
-    if (onChangeViewMode) onChangeViewMode(next);
-    else setInternalViewMode(next);
+    setBuilderView(next);
   };
 
   const adjustZoom = (delta: number) => {
@@ -613,6 +642,42 @@ export function VenueMapCanvas({
     [visibleItems, primarySelectedId],
   );
 
+  // Buyer's focused section / seat, resolved from the live layout so availability stays current
+  const focusItem = useMemo(
+    () => (focus.itemId ? visibleItems.find((i) => i.id === focus.itemId) ?? null : null),
+    [visibleItems, focus.itemId],
+  );
+  const focusSeat = focus.seatId
+    ? focusItem?.seatMap?.find((s) => s.id === focus.seatId) ?? null
+    : null;
+  const focusNeedsSeat = Boolean(
+    focusItem?.bookMode === "seat" &&
+      focusItem.kind !== "standing_zone" &&
+      focusItem.seatMap?.length &&
+      showsIndividualSeats(visibleItems),
+  );
+  const showFocusCard = mode === "select" && Boolean(focusItem) && (is3D ? !render3DView && !disableWebGL3D : confirmSelection);
+  const canBookFocus = Boolean(onSelectItem || onSelectSeat);
+
+  const chooseFocus = () => {
+    if (!focusItem) return;
+    if (isVenueItemSoldOut(focusItem)) {
+      hapticWarning();
+      return;
+    }
+    hapticTick();
+    if (focusNeedsSeat && focusSeat && onSelectSeat) onSelectSeat(focusItem, focusSeat);
+    else onSelectItem?.(focusItem);
+    setFocus({ itemId: focusItem.id, seatId: null, view: "section" });
+  };
+
+  const seeFocusView = () => {
+    if (!focusItem) return;
+    hapticTick();
+    setFocus({ itemId: focusItem.id, seatId: focus.seatId, view: "seat" });
+    if (!is3D) toggleViewMode("3d");
+  };
+
   // Level-of-detail threshold for large stadiums/arenas (> 400 total seats zoomed out)
   const useLodSeats = useMemo(() => {
     const totalSeats = visibleItems.reduce((sum, it) => sum + (it.bookable ? it.seats : 0), 0);
@@ -621,10 +686,11 @@ export function VenueMapCanvas({
 
   return (
     <View style={styles.wrapper}>
-      {/* Top Floating Controls: 2D / 3D Switcher + Zoom + Fit */}
+      {/* Builder controls: Arrange / 3D switcher + Zoom + Fit */}
+      {canArrange ? (
       <View style={styles.toolbar}>
         <View style={styles.modeToggle}>
-          {(["2d", "3d"] as const).map((m) => {
+          {(["arrange", "3d"] as const).map((m) => {
             const active = viewMode === m;
             return (
               <Pressable
@@ -635,12 +701,12 @@ export function VenueMapCanvas({
                 accessibilityState={{ selected: active }}
               >
                 <Ionicons
-                  name={m === "3d" ? "cube-outline" : "grid-outline"}
+                  name={m === "3d" ? "cube-outline" : "move-outline"}
                   size={13}
                   color={active ? "#141108" : "rgba(255,255,255,0.72)"}
                 />
                 <Text style={[styles.modePillText, active && styles.modePillTextActive]}>
-                  {m.toUpperCase()}
+                  {m === "3d" ? "3D" : "Arrange"}
                 </Text>
               </Pressable>
             );
@@ -657,6 +723,7 @@ export function VenueMapCanvas({
             </View>
           ) : null}
 
+          {is3D && !render3DView && !disableWebGL3D ? null : (
           <View style={styles.zoomBtns}>
             <Pressable
               onPress={() => adjustZoom(-0.25)}
@@ -680,10 +747,12 @@ export function VenueMapCanvas({
               <Ionicons name="add" size={14} color="#FFFFFF" />
             </Pressable>
           </View>
+          )}
         </View>
       </View>
+      ) : null}
 
-      {/* Architectural Viewport (True Three.js 3D in 3D mode, CAD SVG in 2D mode) */}
+      {/* Three.js venue in 3D, flat SVG plan while arranging */}
       <View style={[styles.viewport, { height }]}>
         {is3D && (render3DView || !disableWebGL3D) ? (
           render3DView ? (
@@ -693,14 +762,11 @@ export function VenueMapCanvas({
               layout={layout}
               selectedIds={resolvedSelectedIds}
               height={height}
+              pickedSeatIds={pickedSeatIds}
+              focus={mode === "select" ? focus : undefined}
+              onFocusChange={mode === "select" ? setFocus : undefined}
+              onSeatViewSupport={setSeatViewSupported}
               onSelectItem={(item) => {
-                if (mode === "select") {
-                  if (!item.bookable) return;
-                  if (isVenueItemSoldOut(item)) {
-                    hapticWarning();
-                    return;
-                  }
-                }
                 onSelectionChange?.([item.id]);
                 onSelectItem?.(item);
               }}
@@ -951,6 +1017,19 @@ export function VenueMapCanvas({
             </Svg>
           </Animated.View>
         )}
+
+        {showFocusCard && focusItem ? (
+          <VenueFocusCard
+            item={focusItem}
+            seat={focusSeat}
+            layout={layout}
+            needsSeat={focusNeedsSeat}
+            seatPicked={Boolean(focusSeat && pickedSeatIds?.includes(focusSeat.id))}
+            onSeeView={focus.view !== "seat" && seatViewSupported ? seeFocusView : undefined}
+            onChoose={canBookFocus ? chooseFocus : undefined}
+            onClose={() => setFocus(VENUE_OVERVIEW_FOCUS)}
+          />
+        ) : null}
       </View>
 
       {/* Non-Color-Only Status Legend (Symbol + Color + Label) */}

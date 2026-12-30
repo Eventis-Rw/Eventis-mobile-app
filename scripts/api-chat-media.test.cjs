@@ -31,15 +31,17 @@ function setup({ username = null, downloadFailure = false, initialSize, unauthor
       ? { items: [{ id: "u1", username, displayName: "Eden", firstName: null, lastName: null, avatarUrl: null }], page: 1, hasMore: false }
       : { items: [message] },
   };
-  const loadTsUtil = (relPath) => {
+  const loadTsUtil = (relPath, deps = {}) => {
     const src = fs.readFileSync(path.join(__dirname, relPath), "utf8");
     const out = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
     const mod = {};
-    new Function("require", "exports", out)(() => ({}), mod);
+    new Function("require", "exports", out)((name) => deps[name] ?? {}, mod);
     return mod;
   };
-  const richExports = loadTsUtil("../utils/chatRichMessages.ts");
   const inviteExports = loadTsUtil("../utils/groupCallInvite.ts");
+  const viewOnceExports = loadTsUtil("../utils/viewOnce.ts");
+  const chatListsExports = loadTsUtil("../utils/chatLists.ts");
+  const richExports = loadTsUtil("../utils/chatRichMessages.ts", { "@/utils/chatLists": chatListsExports, "@/utils/viewOnce": viewOnceExports });
   const shareEventExports = loadTsUtil("../utils/shareEvent.ts");
 
   const source = fs.readFileSync(path.join(__dirname, "../services/apiChatService.ts"), "utf8");
@@ -51,6 +53,8 @@ function setup({ username = null, downloadFailure = false, initialSize, unauthor
     if (name === "@/utils/chatRichMessages") return richExports;
     if (name === "@/utils/groupCallInvite") return inviteExports;
     if (name === "@/utils/shareEvent") return shareEventExports;
+    if (name === "@/utils/viewOnce") return viewOnceExports;
+    if (name === "@/utils/chatLists") return chatListsExports;
     if (name === "@/utils/apiClient") return {
       api, API_BASE: "https://api.example.test",
       getToken: async () => token,
@@ -75,8 +79,8 @@ test("directory profiles with usernames retain their handle", async () => {
   assert.equal(result.items[0].headline, "@aline · On Eventis");
 });
 
-test("voice downloads refresh expired credentials and discard incomplete cached files", async () => {
-  const { service, calls, files } = setup({ initialSize: 50, unauthorized: true });
+test("voice downloads refresh expired credentials and discard empty cached files", async () => {
+  const { service, calls, files } = setup({ initialSize: 0, unauthorized: true });
   const [message] = await service.getMessages("c1");
   assert.equal(message.audioUri, "cache/chat-v2-self-a1.m4a");
   assert.equal(files.get(message.audioUri), 123);
@@ -215,5 +219,8 @@ test("story replies retain their body and story card after acknowledgement and a
   assert.equal(received.text, "Nice event!");
   assert.deepEqual(received.storyReply, storyReply);
   stored.deletedAt = "2026-12-02T13:00:00Z";
-  assert.deepEqual(await recipient.service.getMessages("c1", true), []);
+  const [removed] = await recipient.service.getMessages("c1", true);
+  assert.equal(removed.deleted, true, "a deleted message leaves a marker in the chat");
+  assert.equal(removed.text, "");
+  assert.equal(removed.storyReply, undefined);
 });

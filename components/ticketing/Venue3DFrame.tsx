@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useImperativeHandle, useRef } from "react";
 import { StyleSheet, View } from "react-native";
 import {
   WebView,
@@ -10,15 +10,20 @@ import type { Venue3DHostMessage } from "@/utils/venue3dProtocol";
 
 type WebViewHandle = {
   injectJavaScript: (script: string) => void;
+  reload: () => void;
 };
 
 const NativeWebView = WebView as unknown as React.ComponentType<
   WebViewProps & { ref?: React.Ref<WebViewHandle> }
 >;
 
+export interface Venue3DFrameHandle {
+  send: (message: Venue3DHostMessage) => void;
+}
+
 export interface Venue3DFrameProps {
+  ref?: React.Ref<Venue3DFrameHandle>;
   html: string;
-  outgoingMessage: Venue3DHostMessage | null;
   onRawMessage: (raw: string) => void;
 }
 
@@ -27,22 +32,22 @@ export interface Venue3DFrameProps {
  * Syncs layout & camera updates live via injectJavaScript without reloading the WebView.
  */
 export function Venue3DFrame({
+  ref,
   html,
-  outgoingMessage,
   onRawMessage,
 }: Venue3DFrameProps) {
   const webViewRef = useRef<WebViewHandle | null>(null);
   const initialHtmlRef = useRef(html);
 
-  useEffect(() => {
-    if (!outgoingMessage || !webViewRef.current) return;
-    const serialized = JSON.stringify(outgoingMessage)
-      .replace(/\\/g, "\\\\")
-      .replace(/'/g, "\\'");
-    webViewRef.current.injectJavaScript(
-      `window.__EVENTIS_3D_RECEIVE && window.__EVENTIS_3D_RECEIVE('${serialized}'); true;`,
-    );
-  }, [outgoingMessage]);
+  useImperativeHandle(ref, () => ({
+    send: (message) => {
+      // Double-encoded so any layout text is a safe JavaScript string literal
+      const literal = JSON.stringify(JSON.stringify(message));
+      webViewRef.current?.injectJavaScript(
+        `window.__EVENTIS_3D_RECEIVE && window.__EVENTIS_3D_RECEIVE(${literal}); true;`,
+      );
+    },
+  }), []);
 
   const handleMessage = (event: WebViewMessageEvent) => {
     if (event.nativeEvent?.data) {
@@ -57,6 +62,7 @@ export function Venue3DFrame({
         originWhitelist={["*"]}
         source={{ html: initialHtmlRef.current }}
         onMessage={handleMessage}
+        onContentProcessDidTerminate={() => webViewRef.current?.reload()}
         javaScriptEnabled
         domStorageEnabled
         scrollEnabled={false}

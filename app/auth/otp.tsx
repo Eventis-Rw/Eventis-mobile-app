@@ -144,10 +144,12 @@ export default function OTPScreen() {
     setResending(true);
     try {
       if (resolvedEmail) {
+        const registering = resolvedPurpose === "register";
         const resp = await sendEmailCode({
           email: resolvedEmail,
-          purpose: resolvedPurpose === "register" ? "register" : "login",
-          username: resolvedUsername || resolvedFullName,
+          purpose: registering ? "register" : "login",
+          // Only sign-up has a name; the server rejects an empty one
+          ...(registering ? { username: resolvedUsername || resolvedFullName } : {}),
         });
         const nextResendAt = Date.now() + (resp.retryAfterSeconds || 60) * 1000;
         setChallengeId(resp.challengeId);

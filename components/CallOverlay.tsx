@@ -1239,7 +1239,7 @@ export function CallOverlay({
           {hasLocalVideo ? (
             <Pressable
               onPress={() => setSelfExpanded((prev) => !prev)}
-              accessibilityRole="button"
+              accessibilityRole={Platform.OS === "web" ? undefined : "button"}
               accessibilityLabel={
                 showSelfFullScreen
                   ? `Switch back to ${call.peerName}'s video`

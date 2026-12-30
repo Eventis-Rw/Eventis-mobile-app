@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { BlurredSheetSurface } from "@/components/BlurredSheet";
 import { useChatColors } from "@/hooks/useChatColors";
@@ -118,7 +118,7 @@ export function ChatQuickReplyPanel({
             <Pressable
               key={reply.id}
               onPress={() => onSelect(reply.text)}
-              accessibilityRole="button"
+              accessibilityRole={Platform.OS === "web" ? undefined : "button"}
               accessibilityLabel={`Insert quick reply: ${reply.text}`}
               style={[styles.row, { borderColor: colors.border }]}
             >

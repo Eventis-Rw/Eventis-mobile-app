@@ -228,6 +228,7 @@ export default function EventDetailScreen() {
   const [savedTicketingCfg, setSavedTicketingCfg] = useState<EventTicketingConfig | null>(null);
   const [venueLayout, setVenueLayout] = useState<VenueLayout | null>(null);
   const [previewTableId, setPreviewTableId] = useState<string | null>(null);
+  const [previewSeatIds, setPreviewSeatIds] = useState<string[]>([]);
   const [showCheckoutSheet, setShowCheckoutSheet] = useState(false);
 
   const safeCustomerVenueLayout = useMemo(
@@ -876,7 +877,7 @@ export default function EventDetailScreen() {
                       : useInAppTicketing
                         ? event.isPaid
                           ? venueLayout
-                            ? `${venueLayout.name} · Choose your table in 2D / 3D (${summarizeVenueLayout(venueLayout).availableTables} open)`
+                            ? `${venueLayout.name} · Choose your table in 3D (${summarizeVenueLayout(venueLayout).availableTables} open)`
                             : `${ticketingConfig && ticketingConfig.tiers.length > 1 ? `${ticketingConfig.tiers.length} ticket tiers · ` : ""}MTN MoMo & Airtel Money · Instant QR pass`
                           : "1-tap RSVP · Instant digital QR pass"
                         : event.isPaid
@@ -1000,9 +1001,16 @@ export default function EventDetailScreen() {
                 selectedId={previewTableId}
                 onSelectItem={(item) => {
                   setPreviewTableId(item.id);
+                  setPreviewSeatIds([]);
                   openLumaCheckout();
                 }}
-                height={235}
+                onSelectSeat={(item, seat) => {
+                  setPreviewTableId(item.id);
+                  setPreviewSeatIds([seat.id]);
+                  openLumaCheckout();
+                }}
+                confirmSelection
+                height={380}
                 showLegend
               />
             </View>
@@ -1543,9 +1551,11 @@ export default function EventDetailScreen() {
           config={ticketingConfig}
           venueLayout={venueLayout}
           initialTableId={previewTableId}
+          initialSeatIds={previewSeatIds}
           onClose={() => {
             setShowCheckoutSheet(false);
             setPreviewTableId(null);
+            setPreviewSeatIds([]);
           }}
           onOpenTicket={(bookingId) =>
             router.push({ pathname: "/ticket/[id]", params: { id: bookingId } } as any)

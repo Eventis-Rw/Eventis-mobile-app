@@ -1190,7 +1190,7 @@ export default function CreateStoryScreen() {
                     key={draft.key}
                     onPress={() => selectItem(i)}
                     disabled={publishing}
-                    accessibilityRole="button"
+                    accessibilityRole={Platform.OS === "web" ? undefined : "button"}
                     accessibilityLabel={`Story ${i + 1} of ${drafts.length}`}
                     accessibilityState={{ selected: active }}
                     style={[

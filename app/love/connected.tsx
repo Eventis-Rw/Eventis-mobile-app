@@ -608,7 +608,7 @@ function ConnectedRowCard({
   return (
     <Pressable
       onPress={onOpenProfile}
-      accessibilityRole="button"
+      accessibilityRole={Platform.OS === "web" ? undefined : "button"}
       accessibilityLabel={`View ${profile.username}'s profile`}
       style={({ pressed }) => [
         styles.memberCard,

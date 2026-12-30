@@ -312,7 +312,7 @@ export default function LoveNotificationsScreen() {
             return (
               <Pressable
                 onPress={() => handlePressNotification(item)}
-                accessibilityRole="button"
+                accessibilityRole={Platform.OS === "web" ? undefined : "button"}
                 accessibilityLabel={`${item.title}. ${item.description}`}
                 style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
               >
