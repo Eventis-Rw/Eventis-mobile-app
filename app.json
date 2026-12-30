@@ -93,7 +93,7 @@
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon-foreground.png",
-        "backgroundColor": "#08080A"
+        "backgroundColor": "#000000"
       },
       "package": "com.eventis.app",
       "softwareKeyboardLayoutMode": "resize"
@@ -163,9 +163,9 @@
           "image": "./assets/images/splash-icon-gold.png",
           "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#08080A",
+          "backgroundColor": "#000000",
           "dark": {
-            "backgroundColor": "#08080A",
+            "backgroundColor": "#000000",
             "image": "./assets/images/splash-icon-gold.png"
           }
         }
@@ -191,7 +191,7 @@
       [
         "expo-notifications",
         {
-          "color": "#F5B82E",
+          "color": "#0A84FF",
           "defaultChannel": "messages",
           "enableRemoteNotifications": true,
           "enableBackgroundRemoteNotifications": true,

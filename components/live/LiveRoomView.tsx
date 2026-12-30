@@ -322,13 +322,10 @@ export function LiveRoomView({
             ? "The host has removed your access to this Live."
             : `${room.title} has ended. Thanks for being part of it.`}
         </Text>
-        {!blocked ? (
+        {!blocked && !broadcast && giftsFeatureEnabled && received > 0 ? (
           <View style={s.card}>
             <Text style={s.label}>
-              {room.reactions} reactions
-              {broadcast || !giftsFeatureEnabled
-                ? ""
-                : ` · ${received.toLocaleString("en-US")} coins in gifts`}
+              {received.toLocaleString("en-US")} coins in gifts
             </Text>
           </View>
         ) : null}

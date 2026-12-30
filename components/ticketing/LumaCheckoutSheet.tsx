@@ -42,7 +42,7 @@ import {
   type VenueItem,
   type VenueLayout,
 } from "@/services/venueLayoutService";
-import { resolveEffectiveItemPrice } from "@/utils/venueGeometry";
+import { generateSeatsForItem, resolveEffectiveItemPrice } from "@/utils/venueGeometry";
 import {
   hapticLight,
   hapticRefreshDone,
@@ -272,10 +272,15 @@ export function LumaCheckoutSheet({
       bookableTables[0] ??
       null;
     setSelectedTableId(firstOpenTable?.id ?? null);
+    const preferredSeatPool = preferredTable
+      ? preferredTable.seatMap && preferredTable.seatMap.length > 0
+        ? preferredTable.seatMap
+        : generateSeatsForItem(preferredTable)
+      : [];
     const preferredSeatIds =
       preferredTable?.bookMode === "seat"
         ? (initialSeatIds ?? []).filter((id) =>
-            preferredTable.seatMap?.some((s) => s.id === id && s.status === "available"),
+            preferredSeatPool.some((s) => s.id === id && s.status === "available"),
           )
         : [];
     setSelectedSeatIds(preferredSeatIds);
@@ -472,11 +477,13 @@ export function LumaCheckoutSheet({
     hapticLight();
     setError(null);
     if (hasVenueMap && selectedTable) {
-      const seatObjs = selectedTable.seatMap
-        ? selectedSeatIds
-            .map((sid) => selectedTable.seatMap!.find((s) => s.id === sid))
-            .filter(Boolean)
-        : [];
+      const seatPool =
+        selectedTable.seatMap && selectedTable.seatMap.length > 0
+          ? selectedTable.seatMap
+          : generateSeatsForItem(selectedTable);
+      const seatObjs = selectedSeatIds
+        .map((sid) => seatPool.find((s) => s.id === sid))
+        .filter(Boolean);
       const lineId = `venue:${selectedTable.id}`;
       const nextLine: CheckoutCartLine = {
         id: lineId,
@@ -790,12 +797,15 @@ export function LumaCheckoutSheet({
         const perPassPrice = isWholeTableOrder
           ? Math.round(totalPrice / Math.max(1, cleanedNames.length))
           : unitPrice;
-        const chosenSeats =
-          hasVenueMap && selectedTable?.seatMap
-            ? selectedSeatIds
-                .map((sid) => selectedTable.seatMap!.find((s) => s.id === sid))
-                .filter(Boolean)
+        const selectedSeatPool =
+          hasVenueMap && selectedTable
+            ? selectedTable.seatMap && selectedTable.seatMap.length > 0
+              ? selectedTable.seatMap
+              : generateSeatsForItem(selectedTable)
             : [];
+        const chosenSeats = selectedSeatIds
+          .map((sid) => selectedSeatPool.find((s) => s.id === sid))
+          .filter(Boolean);
         return cleanedNames.map((guestName, idx) => {
           const seatObj = chosenSeats[idx];
           return {
@@ -1216,48 +1226,52 @@ export function LumaCheckoutSheet({
                     )}
 
                     {/* Individual Seat Picker Chips for per-seat tables/rows */}
-                    {selectedTable &&
-                    selectedTable.bookMode === "seat" &&
-                    selectedTable.seatMap &&
-                    selectedTable.seatMap.length > 0 &&
-                    selectedTable.seatMap.length <= 48 ? (
-                      <View style={styles.seatPickBox}>
-                        <Text style={styles.seatPickTitle}>
-                          Pick exact seats (optional · {selectedSeatIds.length} selected)
-                        </Text>
-                        <ScrollView
-                          horizontal
-                          showsHorizontalScrollIndicator={false}
-                          contentContainerStyle={styles.seatPickRow}
-                        >
-                          {selectedTable.seatMap.map((seat) => {
-                            const picked = selectedSeatIds.includes(seat.id);
-                            const disabled = seat.status !== "available";
-                            return (
-                              <Pressable
-                                key={seat.id}
-                                disabled={disabled}
-                                onPress={() => toggleSeatPick(seat.id)}
-                                style={[
-                                  styles.seatPickChip,
-                                  picked && styles.seatPickChipActive,
-                                  disabled && styles.seatPickChipDisabled,
-                                ]}
-                              >
-                                <Text
+                    {(() => {
+                      if (!selectedTable || selectedTable.bookMode !== "seat") return null;
+                      const tableSeats =
+                        selectedTable.seatMap && selectedTable.seatMap.length > 0
+                          ? selectedTable.seatMap
+                          : generateSeatsForItem(selectedTable);
+                      if (tableSeats.length === 0 || tableSeats.length > 48) return null;
+                      return (
+                        <View style={styles.seatPickBox}>
+                          <Text style={styles.seatPickTitle}>
+                            Pick exact seats (optional · {selectedSeatIds.length} selected)
+                          </Text>
+                          <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            contentContainerStyle={styles.seatPickRow}
+                          >
+                            {tableSeats.map((seat) => {
+                              const picked = selectedSeatIds.includes(seat.id);
+                              const disabled = seat.status !== "available";
+                              return (
+                                <Pressable
+                                  key={seat.id}
+                                  disabled={disabled}
+                                  onPress={() => toggleSeatPick(seat.id)}
                                   style={[
-                                    styles.seatPickText,
-                                    picked && styles.seatPickTextActive,
+                                    styles.seatPickChip,
+                                    picked && styles.seatPickChipActive,
+                                    disabled && styles.seatPickChipDisabled,
                                   ]}
                                 >
-                                  {seat.label}
-                                </Text>
-                              </Pressable>
-                            );
-                          })}
-                        </ScrollView>
-                      </View>
-                    ) : null}
+                                  <Text
+                                    style={[
+                                      styles.seatPickText,
+                                      picked && styles.seatPickTextActive,
+                                    ]}
+                                  >
+                                    {seat.label}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </ScrollView>
+                        </View>
+                      );
+                    })()}
                   </>
                 ) : (
                   config.tiers.map((tier) => {
