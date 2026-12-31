@@ -4,8 +4,12 @@ import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { useColors } from "@/hooks/useColors";
+import { hapticTick } from "@/utils/haptics";
 
-/** Opens Evie from the start of the Home category row. */
+/**
+ * Leading "Ask Evie" entry in the Home category row.
+ * Uses a bare 25px Ionicon matching CategoryPill's exact icon height & label baseline.
+ */
 export function AskEviePill() {
   const router = useRouter();
   const colors = useColors();
@@ -14,16 +18,31 @@ export function AskEviePill() {
     <View style={styles.wrap}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Ask Evie, the support assistant"
-        onPress={() => router.push("/assistant?platform=EVENTIS" as any)}
-        style={({ pressed }) => [styles.item, { transform: [{ scale: pressed ? 0.92 : 1 }] }]}
+        accessibilityLabel="Ask Evie, the Eventis assistant"
+        onPress={() => {
+          hapticTick();
+          router.push("/assistant?platform=EVENTIS" as any);
+        }}
+        style={({ pressed }) => [
+          styles.item,
+          {
+            opacity: pressed ? 0.78 : 1,
+            transform: [{ scale: pressed ? 0.92 : 1 }],
+          },
+        ]}
       >
-        <View style={[styles.circle, { backgroundColor: colors.primary, shadowColor: colors.primary }]}>
-          <Ionicons name="sparkles" size={19} color={colors.primaryForeground} />
-        </View>
-        <Text numberOfLines={1} style={styles.label}>
+        <Ionicons
+          name="chatbubble-ellipses-outline"
+          size={25}
+          color={colors.primary}
+        />
+        <Text
+          numberOfLines={1}
+          style={[styles.label, { color: colors.primary }]}
+        >
           Ask Evie
         </Text>
+        <View style={styles.barSpacer} />
       </Pressable>
       <View style={styles.divider} />
     </View>
@@ -36,39 +55,32 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginRight: 10,
   },
-  // Matches CategoryPill's height so the labels line up.
   item: {
     alignItems: "center",
-    minWidth: 64,
+    justifyContent: "center",
+    minWidth: 58,
     paddingHorizontal: 6,
     paddingTop: 2,
-    paddingBottom: 9,
     gap: 5,
-  },
-  circle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    marginTop: -7,
-    marginBottom: -6,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.85,
-    shadowRadius: 9,
-    elevation: 8,
   },
   label: {
     fontSize: 11.5,
     lineHeight: 15,
     letterSpacing: -0.1,
     fontFamily: "Inter_700Bold",
-    color: "#FFFFFF",
+    textAlign: "center",
+  },
+  barSpacer: {
+    width: 20,
+    height: 2.5,
+    borderRadius: 999,
+    marginTop: 1,
+    backgroundColor: "transparent",
   },
   divider: {
     width: StyleSheet.hairlineWidth,
-    height: 34,
-    marginLeft: 10,
-    backgroundColor: "rgba(255, 255, 255, 0.18)",
+    height: 30,
+    marginLeft: 8,
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
   },
 });

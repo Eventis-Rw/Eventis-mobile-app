@@ -642,10 +642,14 @@ export default function CreateEventScreen() {
     if (
       form.isPaid &&
       form.ticketingMode === "in_app" &&
-      form.seatingType === "reserved" &&
+      (form.seatingType === "reserved" || form.seatingType === "mixed") &&
       !venueLayout
     ) {
-      setError("Choose a saved venue template or design your 3D venue map for reserved seating.");
+      setError(
+        form.seatingType === "mixed"
+          ? "Choose a saved venue template or design your 3D venue map for mixed seating."
+          : "Choose a saved venue template or design your 3D venue map for reserved seating.",
+      );
       return;
     }
     const input = toInput(form, venueLayout);
@@ -1327,8 +1331,8 @@ export default function CreateEventScreen() {
                         <View style={{ flex: 1, gap: 2 }}>
                           <Text style={[styles.venueCardTitle, { color: palette.text }]}>
                             3D Venue Designer{" "}
-                            <Text style={{ color: form.seatingType === "reserved" ? "#0A84FF" : palette.muted, fontFamily: "Inter_500Medium" }}>
-                              {form.seatingType === "reserved" ? "(Required)" : "(Reserved + GA)"}
+                            <Text style={{ color: "#0A84FF", fontFamily: "Inter_500Medium" }}>
+                              {form.seatingType === "reserved" ? "(Required)" : "(Required · Reserved + GA)"}
                             </Text>
                           </Text>
                           <Text style={[styles.venueCardSub, { color: palette.muted }]}>

@@ -1831,7 +1831,7 @@ interface ApiVenueLayoutItemWire {
   bookable: boolean;
   book_mode: string;
   seats: number;
-  min_occupancy?: number | null;
+  min_occupancy?: number;
   sold_seats?: number;
   held_seats?: number;
   pending_payment_seats?: number;
@@ -1855,6 +1855,7 @@ interface ApiVenueLayoutItemWire {
   row_label?: string | null;
   perk?: string | null;
   description?: string | null;
+  meta?: Record<string, unknown> | null;
 }
 
 interface ApiVenueLayoutWire {
@@ -1877,13 +1878,32 @@ interface ApiVenueLayoutWire {
   items: ApiVenueLayoutItemWire[];
 }
 
+function mapWireKindToMobile(raw: string, bookable: boolean): VenueItemKind {
+  if (raw === "seat_row") return "seating_row";
+  if (raw === "custom_object") return bookable ? "custom_bookable" : "custom_fixture";
+  return raw as VenueItemKind;
+}
+
+function mapWireShapeToMobile(raw?: string | null): VenueItem["shape"] | undefined {
+  if (!raw) return undefined;
+  if (raw === "round") return "circle";
+  if (raw === "circle" || raw === "square" || raw === "rectangle" || raw === "pill" || raw === "arc" || raw === "polygon") {
+    return raw;
+  }
+  return undefined;
+}
+
 function mapWireItemToVenueItem(it: ApiVenueLayoutItemWire, fallbackIdx: number): VenueItem {
+  const meta = it.meta && typeof it.meta === "object" ? it.meta : undefined;
+  const bookable = Boolean(it.bookable);
   return {
     id: it.id || it.client_key || `item_${fallbackIdx}`,
     code: it.code ?? it.label,
-    kind: it.kind as VenueItemKind,
+    kind: mapWireKindToMobile(it.kind, bookable),
     label: it.label,
-    shape: (it.shape as VenueItem["shape"]) ?? undefined,
+    shape:
+      mapWireShapeToMobile(it.shape) ??
+      mapWireShapeToMobile(typeof meta?.shape === "string" ? meta.shape : undefined),
     x: it.x,
     y: it.y,
     width: it.width,
@@ -1894,7 +1914,7 @@ function mapWireItemToVenueItem(it: ApiVenueLayoutItemWire, fallbackIdx: number)
       | 1
       | 2
       | 3,
-    bookable: Boolean(it.bookable),
+    bookable,
     bookMode: normalizeBookMode(it.book_mode),
     seats: it.seats ?? 0,
     minOccupancy: it.min_occupancy ?? undefined,
@@ -1907,58 +1927,138 @@ function mapWireItemToVenueItem(it: ApiVenueLayoutItemWire, fallbackIdx: number)
     price: Number(it.price_minor || 0),
     currency: it.currency || "RWF",
     ticketCategoryId: it.ticket_category_id ?? undefined,
-    ticketCategoryName: it.ticket_category_name ?? undefined,
-    sectionId: it.section_id ?? undefined,
+    ticketCategoryName:
+      it.ticket_category_name ??
+      (typeof meta?.ticket_category_name === "string" ? meta.ticket_category_name : undefined),
+    sectionId:
+      it.section_id ??
+      (typeof meta?.section_id === "string" ? meta.section_id : undefined),
     sectionName: it.section_name ?? undefined,
-    layerId: it.layer_id ?? undefined,
+    layerId:
+      it.layer_id ??
+      (typeof meta?.layer_id === "string" ? meta.layer_id : undefined),
     zIndex: it.z_index ?? fallbackIdx,
     groupId: it.group_id ?? undefined,
     locked: Boolean(it.locked),
-    visible: it.visible ?? true,
-    color: it.color ?? undefined,
+    visible: it.visible ?? (typeof meta?.visible === "boolean" ? meta.visible : true),
+    color:
+      it.color ??
+      (typeof meta?.color === "string" ? meta.color : undefined),
     availabilityStatus: it.availability_status ?? undefined,
-    curveAngle: it.curve_angle ?? undefined,
-    rowLabel: it.row_label ?? undefined,
+    curveAngle:
+      it.curve_angle ??
+      (typeof meta?.curve_angle === "number" ? meta.curve_angle : undefined),
+    rowLabel:
+      it.row_label ??
+      (typeof meta?.row_label === "string" ? meta.row_label : undefined),
     perk: it.perk ?? undefined,
     description: it.description ?? undefined,
   };
 }
 
+const VALID_WIRE_SHAPES = new Set(["round", "square", "rectangle", "polygon", "custom", "circle", "pill", "arc"]);
+
+function toWireTemplateId(templateId?: string | null): string {
+  switch (templateId) {
+    case "club_vip":
+    case "concert_stage":
+    case "gala_banquet":
+    case "conference":
+    case "restaurant":
+    case "lounge":
+    case "hotel_ballroom":
+    case "wedding_hall":
+    case "festival":
+    case "arena":
+    case "stadium":
+    case "blank":
+      return templateId;
+    case "festival_grounds":
+      return "festival";
+    case "arena_stadium":
+      return "arena";
+    default:
+      return "blank";
+  }
+}
+
+function toWireTemplateCategory(category?: VenueCategory | null): string {
+  switch (category) {
+    case "restaurant":
+    case "hotel":
+    case "conference":
+    case "festival":
+      return category;
+    case "club_lounge":
+      return "lounge";
+    case "wedding_hall":
+      return "wedding";
+    case "concert_hall":
+      return "concert";
+    case "arena_stadium":
+      return "arena";
+    default:
+      return "general";
+  }
+}
+
+function clampNum(value: number, min: number, max: number, fallback: number): number {
+  return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+}
+
 function mapVenueItemToWire(item: VenueItem, includeId: boolean): ApiVenueLayoutItemWire {
-  return {
-    ...(includeId ? { id: item.id } : {}),
-    client_key: item.id,
-    code: item.code ?? item.label,
-    kind: item.kind,
-    label: item.label,
-    shape: item.shape ?? null,
-    x: item.x,
-    y: item.y,
-    width: item.width,
-    height: item.height,
-    rotation: item.rotation ?? 0,
-    elevation: item.elevation ?? 0,
-    bookable: item.bookable,
-    book_mode: item.bookMode,
-    seats: item.seats,
-    min_occupancy: item.minOccupancy ?? null,
-    price_minor: String(Math.max(0, Math.round(item.price || 0))),
-    currency: item.currency || "RWF",
-    ticket_category_id: item.ticketCategoryId ?? null,
-    ticket_category_name: item.ticketCategoryName ?? null,
-    section_id: item.sectionId ?? null,
-    section_name: item.sectionName ?? null,
-    layer_id: item.layerId ?? null,
-    z_index: item.zIndex ?? 0,
-    group_id: item.groupId ?? null,
-    locked: Boolean(item.locked),
+  const safeLabel = (item.label || item.code || "Item").trim().slice(0, 80) || "Item";
+  const safeCode = (item.code ?? safeLabel).trim().slice(0, 40) || null;
+  const safeShape = item.shape && VALID_WIRE_SHAPES.has(item.shape) ? item.shape : undefined;
+  const safeMinOccupancy =
+    typeof item.minOccupancy === "number" && Number.isFinite(item.minOccupancy) && item.minOccupancy >= 1
+      ? Math.min(25000, Math.round(item.minOccupancy))
+      : undefined;
+  const safeCurrency = (item.currency || "RWF").trim().toUpperCase().slice(0, 3).padEnd(3, "F");
+  const safeTierId =
+    item.ticketCategoryId && UUID_PATTERN.test(item.ticketCategoryId)
+      ? item.ticketCategoryId
+      : null;
+  const safeElevation = clampNum(Math.round(item.elevation ?? 0), 0, 3, 0);
+  const safeZIndex = clampNum(Math.round(item.zIndex ?? 0), -100, 1000, 0);
+  const meta: Record<string, unknown> = {
+    ...(item.ticketCategoryName ? { ticket_category_name: item.ticketCategoryName } : {}),
+    ...(item.sectionId ? { section_id: item.sectionId } : {}),
+    ...(item.layerId ? { layer_id: item.layerId } : {}),
+    ...(item.color ? { color: item.color } : {}),
+    ...(item.curveAngle !== undefined ? { curve_angle: item.curveAngle } : {}),
+    ...(item.rowLabel ? { row_label: item.rowLabel } : {}),
+    ...(item.shape ? { shape: item.shape } : {}),
     visible: item.visible ?? true,
-    color: item.color ?? null,
-    availability_status: item.availabilityStatus ?? null,
-    curve_angle: item.curveAngle ?? undefined,
-    row_label: item.rowLabel ?? null,
-    perk: item.perk ?? null,
-    description: item.description ?? null,
+  };
+
+  return {
+    ...(includeId && item.id ? { id: item.id.slice(0, 80) } : {}),
+    client_key: item.id ? item.id.slice(0, 80) : null,
+    code: safeCode,
+    kind: item.kind,
+    label: safeLabel,
+    ...(safeShape ? { shape: safeShape } : {}),
+    x: clampNum(item.x, 0, 100, 50),
+    y: clampNum(item.y, 0, 100, 50),
+    width: clampNum(item.width, 0.5, 100, 8),
+    height: clampNum(item.height, 0.5, 100, 8),
+    rotation: clampNum(item.rotation ?? 0, -360, 360, 0),
+    elevation: safeElevation,
+    bookable: Boolean(item.bookable),
+    book_mode: item.bookMode || "table",
+    seats: clampNum(Math.round(item.seats || 0), 0, 25000, 0),
+    ...(safeMinOccupancy !== undefined ? { min_occupancy: safeMinOccupancy } : {}),
+    price_minor: String(Math.max(0, Math.round(item.price || 0))),
+    currency: safeCurrency,
+    ticket_category_id: safeTierId,
+    section_name: item.sectionName ? item.sectionName.trim().slice(0, 80) : null,
+    z_index: safeZIndex,
+    group_id: item.groupId ? item.groupId.trim().slice(0, 80) : null,
+    locked: Boolean(item.locked),
+    perk: item.perk ? item.perk.trim().slice(0, 200) : null,
+    description: item.description ? item.description.trim().slice(0, 500) : null,
+    meta,
   };
 }
 
@@ -2002,7 +2102,13 @@ export async function getEventVenueLayout(eventId: string): Promise<VenueLayout 
       }
       if (res && res.venue_layout === null) {
         const all = await readEventLayouts();
-        return all[eventId] ? normalizeVenueLayout(all[eventId]) : null;
+        if (eventId in all) {
+          delete all[eventId];
+          try {
+            await AsyncStorage.setItem(EVENT_LAYOUTS_KEY, JSON.stringify(all));
+          } catch {}
+        }
+        return null;
       }
     } catch {}
   }
@@ -2018,21 +2124,18 @@ export async function saveEventVenueLayout(layout: VenueLayout): Promise<VenueLa
   });
 
   const token = await getToken().catch(() => null);
-  if (token && layout.eventId !== "draft") {
+  const isServerEvent = Boolean(
+    token && layout.eventId !== "draft" && UUID_PATTERN.test(layout.eventId),
+  );
+  if (isServerEvent) {
     try {
       const res = await api.put<{ venue_layout?: ApiVenueLayoutWire }>(
         `/api/v1/events/${encodeURIComponent(layout.eventId)}/venue-layout`,
         {
-          name: next.name,
-          template_id: next.templateId,
-          venue_category: next.venueCategory ?? null,
-          schema_version: 2,
-          layout_version: next.layoutVersion,
-          source_template_id: next.sourceTemplateId ?? null,
-          aspect_ratio: next.aspectRatio,
-          dimensions: next.dimensions ?? null,
-          grid_size: next.gridSize ?? 2,
-          snap_to_grid: next.snapToGrid ?? true,
+          name: (next.name || "Venue Floor Plan").trim().slice(0, 120) || "Venue Floor Plan",
+          template_id: toWireTemplateId(next.templateId),
+          aspect_ratio: clampNum(next.aspectRatio || 1.05, 0.4, 3.0, 1.05),
+          ...(next.dimensions ? { dimensions: next.dimensions } : {}),
           layers: next.layers ?? [],
           sections: next.sections ?? [],
           promo_pricing_rules: next.promoPricingRules ?? [],
@@ -2042,7 +2145,12 @@ export async function saveEventVenueLayout(layout: VenueLayout): Promise<VenueLa
       if (res?.venue_layout) {
         next = mapApiVenueLayout(res.venue_layout);
       }
-    } catch {}
+    } catch (err) {
+      if (__DEV__) {
+        console.warn("[venueLayoutService] saveEventVenueLayout failed:", err);
+      }
+      throw err;
+    }
   }
 
   const all = await readEventLayouts();
@@ -2260,16 +2368,12 @@ export async function saveReusableVenueTemplate(
   if (token) {
     try {
       const res = await api.post<{ template?: ApiSavedTemplateWire }>("/api/v1/venues/templates", {
-        ...(options?.existingId ? { id: options.existingId } : {}),
-        name: template.name,
-        description: template.description ?? null,
-        venue_category: template.venueCategory ?? "custom",
-        tags: template.tags ?? [],
-        is_reusable_template: template.isReusableTemplate ?? true,
-        template_id: template.templateId,
-        schema_version: 2,
-        aspect_ratio: template.aspectRatio,
-        dimensions: template.dimensions ?? null,
+        name: template.name.trim().slice(0, 120) || "My Venue Design",
+        category: toWireTemplateCategory(template.venueCategory),
+        description: template.description ? template.description.trim().slice(0, 400) : null,
+        template_id: toWireTemplateId(template.templateId),
+        aspect_ratio: clampNum(template.aspectRatio || 1.05, 0.4, 3.0, 1.05),
+        ...(template.dimensions ? { dimensions: template.dimensions } : {}),
         layers: template.layers ?? [],
         sections: template.sections ?? [],
         items: template.items.map((item) => mapVenueItemToWire(item, false)),

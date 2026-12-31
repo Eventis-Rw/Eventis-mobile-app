@@ -1,5 +1,5 @@
-import { useRouter } from "expo-router";
-import React, { useEffect } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import React, { useCallback } from "react";
 import { View } from "react-native";
 
 import { GuestAuthGateScreen } from "@/components/GuestAuthGateScreen";
@@ -11,16 +11,18 @@ export default function CreateEntryScreen() {
   const { hasOrganiserAccess } = useOrganiserAccess();
   const router = useRouter();
 
-  // Safety net: if a signed-in user ever lands directly on create-entry without
-  // the tabPress listener intercepting, route them cleanly instead of a blank screen.
-  useEffect(() => {
-    if (isLoading || isRestoringOrganiser || !user) return;
-    if (user.isBusinessAccount || hasOrganiserAccess) {
-      router.replace("/business/create-event" as any);
-    } else {
-      router.replace("/organiser" as any);
-    }
-  }, [isLoading, isRestoringOrganiser, user, hasOrganiserAccess, router]);
+  // Safety net: only route when this tab is actually focused (never on eager
+  // background mount by NativeTabs, which would otherwise hijack Home).
+  useFocusEffect(
+    useCallback(() => {
+      if (isLoading || isRestoringOrganiser || !user) return;
+      if (user.isBusinessAccount || hasOrganiserAccess) {
+        router.replace("/business/create-event" as any);
+      } else {
+        router.replace("/organiser" as any);
+      }
+    }, [isLoading, isRestoringOrganiser, user, hasOrganiserAccess, router]),
+  );
 
   if (isLoading) return null;
   if (!user) {

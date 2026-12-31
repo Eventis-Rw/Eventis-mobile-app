@@ -1,13 +1,24 @@
-import { Redirect } from "expo-router";
-import React from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import React, { useCallback } from "react";
+import { View } from "react-native";
 
 import { GuestAuthGateScreen } from "@/components/GuestAuthGateScreen";
 import { useAuth } from "@/context/AuthContext";
 import { FIND_LOVE_ENABLED } from "@/services/findLoveService";
 
-// The tab is an entry point; signed-in users open /love, guests see a clean sign-in gate.
+// The tab is an entry point; signed-in users open /love via tabPress, guests see a clean sign-in gate.
+// Guard fallback redirect with useFocusEffect because NativeTabs mounts all tab screens eagerly.
 export default function FindLoveEntry() {
   const { user, isLoading } = useAuth();
+  const router = useRouter();
+
+  useFocusEffect(
+    useCallback(() => {
+      if (isLoading || !user) return;
+      router.replace((FIND_LOVE_ENABLED ? "/love" : "/(tabs)") as any);
+    }, [isLoading, user, router]),
+  );
+
   if (isLoading) return null;
   if (!user) {
     return (
@@ -18,5 +29,5 @@ export default function FindLoveEntry() {
       />
     );
   }
-  return <Redirect href={(FIND_LOVE_ENABLED ? "/love" : "/(tabs)") as any} />;
+  return <View style={{ flex: 1 }} />;
 }

@@ -1,5 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "@/utils/haptics";
+import { LinearGradient } from "expo-linear-gradient";
+import { useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
 import {
   FlatList,
@@ -88,6 +90,7 @@ export function DiscoveryFilters({
   hasActiveFilters?: boolean;
   onClear?: () => void;
 }) {
+  const router = useRouter();
   const ageSet = !isAnyAgeRange(filters.ageRange);
   const countryLabel = filters.country
     ? countryName(filters.country) ?? filters.country
@@ -95,7 +98,6 @@ export function DiscoveryFilters({
   const goalLabel = filters.relationshipGoal
     ? SHORT_GOAL_CHIP[filters.relationshipGoal] ?? filters.relationshipGoal
     : "Goal";
-  const allActive = !hasActiveFilters;
   const activeCount = activeFilterCount(filters);
 
   const items: ChipDef[] = [
@@ -235,7 +237,34 @@ export function DiscoveryFilters({
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.row}
     >
-      {/* 1. Leading All / Clear button */}
+      {/* 1. Leading Ask Evie pill (replaces "All", since all profiles show by default) */}
+      <Pressable
+        onPress={() => {
+          selectionHaptic();
+          router.push("/assistant?platform=FINDLOVE" as any);
+        }}
+        accessibilityRole="button"
+        accessibilityLabel="Ask Evie, the FindLove assistant"
+        style={({ pressed }) => [
+          styles.evieChipWrap,
+          {
+            opacity: pressed ? 0.85 : 1,
+            transform: [{ scale: pressed ? 0.94 : 1 }],
+          },
+        ]}
+      >
+        <LinearGradient
+          colors={["#FF5C97", "#FF1F6B", "#D40F55"]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.evieChip}
+        >
+          <Ionicons name="chatbubble-ellipses" size={13} color="#FFFFFF" />
+          <Text style={styles.evieChipText}>Ask Evie</Text>
+        </LinearGradient>
+      </Pressable>
+
+      {/* Clear pill only when filters are active */}
       {hasActiveFilters && onClear ? (
         <Chip
           label={activeCount > 1 ? `Clear (${activeCount})` : "Clear"}
@@ -248,16 +277,7 @@ export function DiscoveryFilters({
             onClear();
           }}
         />
-      ) : (
-        <Chip
-          label="All"
-          selected={allActive}
-          onPress={() => {
-            selectionHaptic();
-            onClear?.();
-          }}
-        />
-      )}
+      ) : null}
 
       {/* 2. Ordered filter chips (active filters first) */}
       {orderedItems.map((item) => (
@@ -565,6 +585,31 @@ export function FilterChoiceSheet({
 
 const styles = StyleSheet.create({
   row: { gap: 7, paddingVertical: 8, alignItems: "center" },
+  evieChipWrap: {
+    borderRadius: 999,
+    shadowColor: "#FF1F6B",
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.55,
+    shadowRadius: 8,
+    elevation: 5,
+  },
+  evieChip: {
+    height: 35,
+    paddingHorizontal: 13,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.34)",
+  },
+  evieChipText: {
+    color: "#FFFFFF",
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.1,
+  },
   chip: {
     height: 35,
     maxWidth: 160,

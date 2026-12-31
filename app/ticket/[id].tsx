@@ -100,7 +100,7 @@ export default function TicketScreen() {
               message="This pass may have been removed. Your active passes live in My Tickets."
               actionLabel="My tickets"
               onAction={() =>
-                router.replace({ pathname: "/(tabs)/profile", params: { tab: "tickets" } } as any)
+                router.replace({ pathname: "/profile", params: { tab: "tickets" } } as any)
               }
             />
           )}
@@ -339,7 +339,7 @@ export default function TicketScreen() {
               label="Rate this event"
               onPress={() => {
                 hapticTick();
-                router.push({ pathname: "/(tabs)/profile", params: { tab: "reviews" } } as any);
+                router.push({ pathname: "/profile", params: { tab: "reviews" } } as any);
               }}
             />
           ) : null}

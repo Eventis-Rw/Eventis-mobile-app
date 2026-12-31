@@ -76,7 +76,7 @@ export default function VerifyPhoneScreen() {
     } else if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace("/(tabs)/settings" as any);
+      router.replace("/settings" as any);
     }
   };
 

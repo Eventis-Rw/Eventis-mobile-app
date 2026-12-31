@@ -29,6 +29,11 @@ import { mainTabBarHeight } from "@/constants/tabLayout";
 import { AskEviePill } from "@/components/assistant/AskEviePill";
 import { CategoryPill } from "@/components/CategoryPill";
 import { EventCard } from "@/components/EventCard";
+import {
+  canUseLiquidGlass,
+  LiquidGlassBackdrop,
+  LiquidGlassGroup,
+} from "@/components/LiquidGlassSurface";
 import { getEventStart } from "@/constants/eventPresentation";
 import { useNotificationsOptional } from "@/context/NotificationsContext";
 import { EventCardSkeleton } from "@/components/SkeletonLoader";
@@ -415,18 +420,28 @@ export default function HomeScreen() {
   const categoryScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const categoryLayouts = useRef<Record<string, { x: number; width: number }>>({});
 
+  const visibleCategories = useMemo(
+    () => categories.filter((c) => c !== "All"),
+    [categories],
+  );
+
   const selectCategory = useCallback(
     (category: string) => {
       hapticTick();
       setVisibleCount(FEED_PAGE_SIZE);
-      setSelectedCategory(category);
-      const index = categories.indexOf(category);
-      const layout = categoryLayouts.current[category];
-      const fallbackX = index <= 0 ? 0 : Math.max(0, index * 85 - 20);
-      const targetX = layout ? (index <= 0 ? 0 : Math.max(0, layout.x - 20)) : fallbackX;
+      const next = category === "All" || selectedCategory === category ? "All" : category;
+      setSelectedCategory(next);
+      if (next === "All") {
+        categoryScrollRef.current?.scrollTo({ x: 0, animated: true });
+        return;
+      }
+      const index = visibleCategories.indexOf(next);
+      const layout = categoryLayouts.current[next];
+      const fallbackX = index <= 0 ? 0 : Math.max(0, (index + 1) * 76 - 20);
+      const targetX = layout ? Math.max(0, layout.x - 20) : fallbackX;
       categoryScrollRef.current?.scrollTo({ x: targetX, animated: true });
     },
-    [categories]
+    [selectedCategory, visibleCategories],
   );
   const organizerAvatarLookup = useMemo(() => {
     const byKey = new Map<string, string>();
@@ -515,7 +530,7 @@ export default function HomeScreen() {
             contentContainerStyle={styles.categoryScrollContent}
           >
             <AskEviePill />
-            {categories.map((cat) => (
+            {visibleCategories.map((cat) => (
               <View
                 key={cat}
                 onLayout={(e) => {
@@ -604,23 +619,12 @@ export default function HomeScreen() {
           },
         ]}
       >
-        {Platform.OS === "ios" ? (
-          <>
-            <BlurView
-              intensity={88}
-              tint="dark"
-              style={StyleSheet.absoluteFill}
-              pointerEvents="none"
-            />
-            <View
-              pointerEvents="none"
-              style={[
-                StyleSheet.absoluteFill,
-                { backgroundColor: "rgba(18, 18, 22, 0.44)" },
-              ]}
-            />
-          </>
-        ) : null}
+        <LiquidGlassBackdrop
+          glassStyle="regular"
+          colorScheme="dark"
+          fallbackIntensity={88}
+          fallbackTintColor="rgba(18, 18, 22, 0.44)"
+        />
         {!user ? (
           <View style={[styles.headerRow, { gap: 8 }]}>
             <Pressable
@@ -666,7 +670,7 @@ export default function HomeScreen() {
         ) : (
           <View style={styles.headerRow}>
             <Pressable
-              onPress={() => router.push("/(tabs)/profile" as any)}
+              onPress={() => router.push("/profile" as any)}
               style={({ pressed }) => [styles.leftActions, pressed && { opacity: 0.78 }]}
               accessibilityRole="button"
               accessibilityLabel={`Open profile for ${firstName}`}
@@ -722,7 +726,7 @@ export default function HomeScreen() {
               </View>
             </Pressable>
 
-            <View style={styles.headerActions}>
+            <LiquidGlassGroup spacing={8} style={styles.headerActions}>
               {organizerConfig ? (
                 <Pressable
                   onPress={handleOrganizerPress}
@@ -749,15 +753,29 @@ export default function HomeScreen() {
                 style={({ pressed }) => [
                   styles.iconBtn,
                   {
-                    backgroundColor: "rgba(255, 255, 255, 0.09)",
-                    borderColor: "rgba(255, 255, 255, 0.16)",
+                    backgroundColor: canUseLiquidGlass()
+                      ? "transparent"
+                      : "rgba(255, 255, 255, 0.09)",
+                    borderColor: canUseLiquidGlass()
+                      ? "transparent"
+                      : "rgba(255, 255, 255, 0.16)",
+                    borderWidth: canUseLiquidGlass() ? 0 : StyleSheet.hairlineWidth,
                     opacity: pressed ? 0.74 : 1,
                     transform: [{ scale: pressed ? 0.94 : 1 }],
+                    overflow: "hidden",
                   },
                 ]}
                 accessibilityRole="button"
                 accessibilityLabel="Search events"
               >
+                {canUseLiquidGlass() ? (
+                  <LiquidGlassBackdrop
+                    glassStyle="regular"
+                    interactive
+                    colorScheme="dark"
+                    borderRadius={999}
+                  />
+                ) : null}
                 <Ionicons name="search-outline" size={19} color={colors.foreground} />
               </Pressable>
 
@@ -766,8 +784,13 @@ export default function HomeScreen() {
                 style={({ pressed }) => [
                   styles.iconBtn,
                   {
-                    backgroundColor: "rgba(255, 255, 255, 0.09)",
-                    borderColor: "rgba(255, 255, 255, 0.16)",
+                    backgroundColor: canUseLiquidGlass()
+                      ? "transparent"
+                      : "rgba(255, 255, 255, 0.09)",
+                    borderColor: canUseLiquidGlass()
+                      ? "transparent"
+                      : "rgba(255, 255, 255, 0.16)",
+                    borderWidth: canUseLiquidGlass() ? 0 : StyleSheet.hairlineWidth,
                     opacity: pressed ? 0.74 : 1,
                     transform: [{ scale: pressed ? 0.94 : 1 }],
                   },
@@ -775,6 +798,14 @@ export default function HomeScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Notifications"
               >
+                {canUseLiquidGlass() ? (
+                  <LiquidGlassBackdrop
+                    glassStyle="regular"
+                    interactive
+                    colorScheme="dark"
+                    borderRadius={999}
+                  />
+                ) : null}
                 <Ionicons name="notifications-outline" size={19} color={colors.foreground} />
                 {unreadNotifications > 0 ? (
                   <View style={[styles.notifBadge, { backgroundColor: colors.primary, borderColor: colors.background }]}>
@@ -784,7 +815,7 @@ export default function HomeScreen() {
                   </View>
                 ) : null}
               </Pressable>
-            </View>
+            </LiquidGlassGroup>
           </View>
         )}
       </Animated.View>

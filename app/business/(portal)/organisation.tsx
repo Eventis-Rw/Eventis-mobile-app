@@ -112,7 +112,7 @@ export default function PortalOrganisationScreen() {
     void deleteOrganisation(org.id)
       .then(() => {
         if (organisations.length === 1) {
-          router.replace("/(tabs)/settings" as any);
+          router.replace("/settings" as any);
         }
       })
       .catch((error) => {

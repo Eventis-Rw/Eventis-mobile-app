@@ -1,11 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import { Redirect, Tabs } from "expo-router";
+import { NativeTabs } from "expo-router/native-tabs";
 import { type BottomTabBarProps } from "expo-router/tabs";
 import React, { useEffect, useRef, useState } from "react";
-import { Animated, Image, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Image, Platform, StyleSheet, Text, View } from "react-native";
 
-import { EvieFab } from "@/components/assistant/EvieFab";
+import { SlidingTabPillRow } from "@/components/SlidingTabPillRow";
 import { FindLoveIntro } from "@/components/love/FindLoveIntro";
 import { LoveHeader, useExitFindLove } from "@/components/love/LoveHeader";
 import { SectionState } from "@/components/profile/ProfileSection";
@@ -250,80 +251,68 @@ function FloatingLoveTabBar({
           />
         ) : null}
 
-        <View role="tablist" style={styles.floatingPillRow}>
-          {state.routes.map((route) => {
-            const tab = TABS.find((item) => item.name === route.name);
-            if (!tab) return null;
-            const descriptor = descriptors[route.key];
-            const options = descriptor?.options ?? {};
-            const focused = focusedRoute?.key === route.key;
-            const tint = focused ? colors.primary : colors.mutedForeground;
-            const label =
-              options.tabBarAccessibilityLabel ??
-              (typeof options.title === "string" ? options.title : tab.title);
+        <SlidingTabPillRow
+          accentColor={colors.primary}
+          isDark={isDark}
+          height={50}
+          items={state.routes
+            .map((route) => {
+              const tab = TABS.find((item) => item.name === route.name);
+              if (!tab) return null;
+              const descriptor = descriptors[route.key];
+              const options = descriptor?.options ?? {};
+              const focused = focusedRoute?.key === route.key;
+              const label =
+                options.tabBarAccessibilityLabel ??
+                (typeof options.title === "string" ? options.title : tab.title);
 
-            const handlePress = () => {
-              hapticTick();
-              const event = emitter.emit({
-                type: "tabPress",
-                target: route.key,
-                canPreventDefault: true,
-              });
-              if (!focused && !event.defaultPrevented) {
-                navigateToTab(route.key);
-              }
-            };
+              const handlePress = () => {
+                hapticTick();
+                const event = emitter.emit({
+                  type: "tabPress",
+                  target: route.key,
+                  canPreventDefault: true,
+                });
+                if (!focused && !event.defaultPrevented) {
+                  navigateToTab(route.key);
+                }
+              };
 
-            const handleLongPress = () => {
-              emitter.emit({
-                type: "tabLongPress",
-                target: route.key,
-              });
-            };
+              const handleLongPress = () => {
+                emitter.emit({
+                  type: "tabLongPress",
+                  target: route.key,
+                });
+              };
 
-            return (
-              <Pressable
-                key={route.key}
-                onPress={handlePress}
-                onLongPress={handleLongPress}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: focused }}
-                accessibilityLabel={label}
-                testID={options.tabBarButtonTestID}
-                style={({ pressed }) => [
-                  styles.pillTabButton,
-                  focused && {
-                    backgroundColor: isDark
-                      ? `${colors.primary}24`
-                      : `${colors.primary}14`,
-                  },
-                  pressed && {
-                    backgroundColor: isDark
-                      ? "rgba(255, 255, 255, 0.10)"
-                      : "rgba(15, 23, 42, 0.06)",
-                    transform: [{ scale: 0.94 }],
-                  },
-                ]}
-              >
-                <LoveTabIcon
-                  focused={focused}
-                  icon={tab.icon}
-                  activeIcon={tab.activeIcon}
-                  color={tint}
-                  label={tab.title}
-                  badgeCount={
-                    tab.name === "messages"
-                      ? inboxCount
-                      : tab.name === "connections"
-                        ? connectionsCount
-                        : undefined
-                  }
-                  avatarUrl={tab.name === "me" ? meAvatarUrl : undefined}
-                />
-              </Pressable>
-            );
-          })}
-        </View>
+              return {
+                key: route.key,
+                label,
+                testID: options.tabBarButtonTestID,
+                focused,
+                onPress: handlePress,
+                onLongPress: handleLongPress,
+                renderIcon: ({ focused: isFocused, hovered }: { focused: boolean; hovered: boolean }) => (
+                  <LoveTabIcon
+                    focused={isFocused || hovered}
+                    icon={tab.icon}
+                    activeIcon={tab.activeIcon}
+                    color={isFocused || hovered ? colors.primary : colors.mutedForeground}
+                    label={tab.title}
+                    badgeCount={
+                      tab.name === "messages"
+                        ? inboxCount
+                        : tab.name === "connections"
+                          ? connectionsCount
+                          : undefined
+                    }
+                    avatarUrl={tab.name === "me" ? meAvatarUrl : undefined}
+                  />
+                ),
+              };
+            })
+            .filter((item): item is NonNullable<typeof item> => item !== null)}
+        />
       </View>
     </View>
   );
@@ -340,13 +329,124 @@ function LoveTabs() {
   const inboxCount = totalUnread;
   const meAvatarUrl = myProfile?.photoUrls?.[0] || user?.avatarUrl || undefined;
   const insets = useAppSafeAreaInsets();
+  const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
   const bottomOffset = isWeb ? 14 : Math.max(insets.bottom, 12);
 
-  return (
-    <>
-      <Tabs
+  if (isIOS) {
+    const connectionsBadge =
+      connectionsCount > 99 ? "99+" : connectionsCount > 0 ? String(connectionsCount) : undefined;
+    const inboxBadge =
+      inboxCount > 99 ? "99+" : inboxCount > 0 ? String(inboxCount) : undefined;
+
+    return (
+      <NativeTabs
         backBehavior="history"
+        tintColor={colors.primary}
+        iconColor={{
+          default: colors.mutedForeground,
+          selected: colors.primary,
+        }}
+        badgeBackgroundColor={colors.primary}
+        blurEffect="systemChromeMaterialDark"
+        minimizeBehavior="never"
+        sidebarAdaptable={false}
+      >
+        <NativeTabs.Trigger
+          name="index"
+          disableAutomaticContentInsets
+          contentStyle={{ backgroundColor: colors.background }}
+        >
+          <NativeTabs.Trigger.Icon
+            renderingMode="template"
+            src={{
+              default: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="home-outline" />,
+              selected: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="home" />,
+            }}
+          />
+          <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>
+
+        <NativeTabs.Trigger
+          name="connections"
+          disableAutomaticContentInsets
+          accessibilityLabel="Connections"
+          contentStyle={{ backgroundColor: colors.background }}
+        >
+          <NativeTabs.Trigger.Icon
+            renderingMode="template"
+            src={{
+              default: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="people-outline" />,
+              selected: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="people" />,
+            }}
+          />
+          <NativeTabs.Trigger.Label>Connect</NativeTabs.Trigger.Label>
+          <NativeTabs.Trigger.Badge hidden={!connectionsBadge}>
+            {connectionsBadge}
+          </NativeTabs.Trigger.Badge>
+        </NativeTabs.Trigger>
+
+        <NativeTabs.Trigger
+          name="messages"
+          disableAutomaticContentInsets
+          contentStyle={{ backgroundColor: colors.background }}
+        >
+          <NativeTabs.Trigger.Icon
+            renderingMode="template"
+            src={{
+              default: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="chatbubbles-outline" />,
+              selected: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="chatbubbles" />,
+            }}
+          />
+          <NativeTabs.Trigger.Label>Inbox</NativeTabs.Trigger.Label>
+          <NativeTabs.Trigger.Badge hidden={!inboxBadge}>
+            {inboxBadge}
+          </NativeTabs.Trigger.Badge>
+        </NativeTabs.Trigger>
+
+        <NativeTabs.Trigger
+          name="eventis"
+          disabled
+          disableAutomaticContentInsets
+          contentStyle={{ backgroundColor: colors.background }}
+          listeners={{
+            tabPress: () => {
+              hapticTick();
+              exit();
+            },
+          }}
+        >
+          <NativeTabs.Trigger.Icon
+            renderingMode="template"
+            src={{
+              default: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="calendar-outline" />,
+              selected: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="calendar" />,
+            }}
+          />
+          <NativeTabs.Trigger.Label>Eventis</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>
+
+        <NativeTabs.Trigger
+          name="me"
+          disableAutomaticContentInsets
+          contentStyle={{ backgroundColor: colors.background }}
+        >
+          <NativeTabs.Trigger.Icon
+            renderingMode="template"
+            src={{
+              default: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="person-circle-outline" />,
+              selected: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="person-circle" />,
+            }}
+          />
+          <NativeTabs.Trigger.Label>Me</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>
+      </NativeTabs>
+    );
+  }
+
+  return (
+    <Tabs
+      backBehavior="history"
         safeAreaInsets={{ ...insets, bottom: 0 }}
         tabBar={(props) => (
           <FloatingLoveTabBar
@@ -387,8 +487,6 @@ function LoveTabs() {
           />
         ))}
       </Tabs>
-      <EvieFab platform="FINDLOVE" visible />
-    </>
   );
 }
 

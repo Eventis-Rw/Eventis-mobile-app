@@ -42,7 +42,7 @@ export function AccountSummary({ user, accountType }: { user: User; accountType:
 
   return (
     <Pressable
-      onPress={() => router.push("/(tabs)/profile" as any)}
+      onPress={() => router.push("/profile" as any)}
       style={({ pressed }) => [styles.summary, pressed && styles.summaryPressed]}
       accessibilityRole="button"
       accessibilityLabel={`${name}, ${ACCOUNT_LABEL[accountType]}. Open profile`}
