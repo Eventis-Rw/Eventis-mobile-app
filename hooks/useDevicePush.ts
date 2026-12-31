@@ -19,6 +19,7 @@ type PushPayloadData = {
   conversationId?: string;
   callId?: string;
   eventId?: string;
+  roomName?: string;
 };
 
 /**
@@ -42,6 +43,15 @@ export function useDevicePush(userId?: string) {
         );
       } else if (data.type === "live_host_request") {
         router.push("/(tabs)/live");
+      } else if (
+        data.type === "live_session_started" &&
+        typeof data.roomName === "string" &&
+        data.roomName
+      ) {
+        router.push({
+          pathname: "/live/[id]",
+          params: { id: data.roomName },
+        });
       } else if (typeof data.conversationId === "string" && data.conversationId) {
         void dismissNotificationsForConversation(data.conversationId);
         router.navigate({
