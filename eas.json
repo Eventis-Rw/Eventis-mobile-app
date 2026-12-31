@@ -23,7 +23,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "http://139.84.244.29:3000",
+        "EXPO_PUBLIC_API_URL": "https://api.eventis.today",
         "EXPO_PUBLIC_DEMO_AUTH": "false",
         "EXPO_PUBLIC_USE_EVENTS_API": "true",
         "EXPO_PUBLIC_USE_ORGANISER_API": "true",
@@ -41,7 +41,7 @@
       "distribution": "store",
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_API_URL": "http://139.84.244.29:3000",
+        "EXPO_PUBLIC_API_URL": "https://api.eventis.today",
         "EXPO_PUBLIC_DEMO_AUTH": "false",
         "EXPO_PUBLIC_USE_EVENTS_API": "true",
         "EXPO_PUBLIC_USE_ORGANISER_API": "true",
@@ -59,7 +59,7 @@
       "environment": "production",
       "distribution": "store",
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://api.eventis.rw",
+        "EXPO_PUBLIC_API_URL": "https://api.eventis.today",
         "EXPO_PUBLIC_DEMO_AUTH": "false",
         "EXPO_PUBLIC_USE_EVENTS_API": "true",
         "EXPO_PUBLIC_USE_ORGANISER_API": "true",
