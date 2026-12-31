@@ -3,7 +3,7 @@
     "name": "Eventis",
     "description": "Eventis: Connecting people with possibilities.",
     "slug": "eventis",
-    "owner": "travelis-technologies",
+    "owner": "flamanc",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon-blue.png",
@@ -51,9 +51,6 @@
           },
           {
             "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategorySystemBootTime",
-            "NSPrivacyAccessedAPITypes": [
-              "NSPrivacyAccessedAPICategorySystemBootTime"
-            ],
             "NSPrivacyAccessedAPITypeReasons": [
               "35F9.1"
             ]
@@ -221,7 +218,7 @@
         }
       },
       "eas": {
-        "projectId": "d4a67224-e3f8-4831-833a-138f939152a9"
+        "projectId": "309a0857-1317-43d9-a8df-6f7ef59a9702"
       }
     }
   }

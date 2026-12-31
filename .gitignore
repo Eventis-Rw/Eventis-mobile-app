@@ -39,3 +39,10 @@ package-lock.json
 
 # Locally packaged development builds
 artifacts/
+
+
+eas secret:create \
+  --scope project \
+  --name GOOGLE_SERVICE_INFO_PLIST \
+  --type file \
+  --value ./GoogleService-Info.plist
