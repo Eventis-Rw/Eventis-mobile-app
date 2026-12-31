@@ -26,6 +26,7 @@ import {
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { mainTabBarHeight } from "@/constants/tabLayout";
 
+import { AskEviePill } from "@/components/assistant/AskEviePill";
 import { CategoryPill } from "@/components/CategoryPill";
 import { EventCard } from "@/components/EventCard";
 import { getEventStart } from "@/constants/eventPresentation";
@@ -513,6 +514,7 @@ export default function HomeScreen() {
             style={styles.bleed}
             contentContainerStyle={styles.categoryScrollContent}
           >
+            <AskEviePill />
             {categories.map((cat) => (
               <View
                 key={cat}
@@ -1362,12 +1364,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: PAGE_PADDING,
   },
   categoryBarWrap: {
-    paddingTop: 10,
+    paddingTop: 2,
     paddingBottom: 14,
     borderBottomWidth: 0,
   },
   categoryScrollContent: {
     paddingHorizontal: 16,
+    paddingTop: 8,
     alignItems: "center",
   },
   state: {

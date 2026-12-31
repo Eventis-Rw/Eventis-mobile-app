@@ -36,6 +36,8 @@ const USE_NATIVE_DRIVER = Platform.OS !== "web";
 // Set to false to switch Live off: the tab then stays visible but greyed out and does nothing.
 const LIVE_ENABLED = true;
 
+// Tabs with the Evie button. Live, Chat and Create have their own floating controls.
+
 interface TabIconProps {
   color: ColorValue;
   focused: boolean;
@@ -686,6 +688,7 @@ function TabLayoutInner() {
         <Tabs.Screen name="settings" options={HIDDEN_TAB_OPTIONS} />
         <Tabs.Screen name="profile" options={HIDDEN_TAB_OPTIONS} />
       </Tabs>
+
 
       {/* Create / Organiser frosted bottom sheet */}
       <BlurredSheetModal

@@ -33,6 +33,9 @@ export interface GroupToolsFabProps {
   bottomOffset: number;
   activeCount?: number;
   accentColor?: string;
+  icon?: React.ComponentProps<typeof Ionicons>["name"];
+  label?: string;
+  hint?: string;
   onPress: () => void;
   onHide?: () => void;
 }
@@ -49,6 +52,9 @@ export function GroupToolsFab({
   bottomOffset,
   activeCount = 0,
   accentColor = "#0A84FF",
+  icon = "grid",
+  label = "Group tools: Polls and Lists",
+  hint = "Tap to open Polls and Lists, or drag to reposition or hide",
   onPress,
   onHide,
 }: GroupToolsFabProps) {
@@ -284,13 +290,13 @@ export function GroupToolsFab({
 
       <GestureDetector gesture={gesture}>
         <Animated.View
+          accessible
           accessibilityRole="button"
-          accessibilityLabel={
-            activeCount > 0
-              ? `Group tools: Polls and Lists, ${activeCount} active`
-              : "Group tools: Polls and Lists"
-          }
-          accessibilityHint="Tap to open Polls and Lists, or drag to reposition or hide"
+          accessibilityLabel={activeCount > 0 ? `${label}, ${activeCount} active` : label}
+          accessibilityHint={hint}
+          // Screen readers activate the view directly instead of through the gesture.
+          accessibilityActions={[{ name: "activate" }]}
+          onAccessibilityAction={onPress}
           style={[
             styles.fab,
             { backgroundColor: accentColor },
@@ -298,7 +304,7 @@ export function GroupToolsFab({
           ]}
         >
           <View style={styles.innerRing}>
-            <Ionicons name="grid" size={21} color="#FFFFFF" />
+            <Ionicons name={icon} size={21} color="#FFFFFF" />
           </View>
           {activeCount > 0 ? (
             <View style={[styles.badge, { borderColor: accentColor }]}>

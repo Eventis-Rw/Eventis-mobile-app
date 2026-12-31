@@ -130,6 +130,7 @@ function RootLayoutNav() {
       <Stack.Screen name="security" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="privacy-visibility" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="delete-account" options={{ animation: "slide_from_right", gestureEnabled: false }} />
+      <Stack.Screen name="assistant" options={{ animation: "slide_from_bottom" }} />
       <Stack.Screen name="help" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="report-problem" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="legal/[doc]" options={{ animation: "slide_from_right" }} />

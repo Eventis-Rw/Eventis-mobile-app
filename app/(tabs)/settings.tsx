@@ -137,6 +137,12 @@ export default function SettingsScreen() {
     <>
       <SettingsGroup title="Help">
         <SettingsRow
+          icon="chatbubble-ellipses-outline"
+          label="Chat with Evie"
+          sublabel="Instant answers from our assistant"
+          onPress={() => router.push("/assistant?platform=EVENTIS" as any)}
+        />
+        <SettingsRow
           icon="help-circle-outline"
           label="Help center"
           external
