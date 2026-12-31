@@ -28,6 +28,10 @@ interface Venue3DViewportProps {
   onSelectItem?: (item: VenueItem) => void;
   /** Reports whether the full engine is running; the basic fallback has no seat view. */
   onSeatViewSupport?: (supported: boolean) => void;
+  /** Optional fullscreen expand handler shown as a top-right control in the 3D viewport. */
+  onExpand?: () => void;
+  /** Show subtle first-time orbit/tap guidance pill until the user interacts. */
+  showGestureHint?: boolean;
   height?: number;
 }
 
@@ -67,9 +71,12 @@ export function Venue3DViewport({
   onFocusChange,
   onSelectItem,
   onSeatViewSupport,
+  onExpand,
+  showGestureHint = false,
   height = 350,
 }: Venue3DViewportProps) {
   const [activeCamera, setActiveCamera] = useState<Venue3DCameraPreset>("isometric");
+  const [hintDismissed, setHintDismissed] = useState(false);
   const venueKey = venue3DKey(layout);
   const [cameraVenueKey, setCameraVenueKey] = useState(venueKey);
   const [lightingMood, setLightingMood] = useState<Venue3DLightingMood>(() => defaultVenue3DMood(layout));
@@ -115,6 +122,7 @@ export function Venue3DViewport({
 
   const handleSelectCamera = (preset: Venue3DCameraPreset) => {
     hapticTick();
+    setHintDismissed(true);
     setActiveCamera(preset);
     frameRef.current?.send({
       type: "SET_CAMERA",
@@ -157,6 +165,7 @@ export function Venue3DViewport({
       }
       if (!item.bookable) return;
       hapticTick();
+      setHintDismissed(true);
       onFocusChange(
         msg.type === "SEAT_SELECTED"
           ? { itemId: item.id, seatId: msg.seatId, view: "seat" }
@@ -184,51 +193,79 @@ export function Venue3DViewport({
       ) : null}
 
       <View style={styles.topOverlay} pointerEvents="box-none">
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.cameraBar}
-        >
-          {focusItemId ? (
-            <Pressable
-              onPress={handleBack}
-              style={[styles.camPill, styles.camPillActive]}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel={focusView === "seat" ? "Back to section" : "Back to full venue"}
-            >
-              <Ionicons name="arrow-back" size={13} color="#FFFFFF" />
-              <Text style={[styles.camText, styles.camTextActive]}>Back</Text>
-            </Pressable>
-          ) : (
-            presets.map((cam) => {
-              const active = activeCamera === cam.preset;
-              return (
-                <Pressable
-                  key={cam.preset}
-                  onPress={() => handleSelectCamera(cam.preset)}
-                  style={[styles.camPill, active && styles.camPillActive]}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                >
-                  <Ionicons name={cam.icon} size={12} color={active ? "#FFFFFF" : "#E2E8F0"} />
-                  <Text style={[styles.camText, active && styles.camTextActive]}>{cam.label}</Text>
-                </Pressable>
-              );
-            })
-          )}
-
-          <Pressable
-            onPress={handleCycleLighting}
-            style={styles.lightPill}
-            accessibilityRole="button"
-            accessibilityLabel={`Lighting: ${currentLightingLabel}. Tap to change`}
+        <View style={styles.topBarRow} pointerEvents="box-none">
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.cameraBar}
+            style={styles.cameraScroll}
           >
-            <Ionicons name="sunny-outline" size={12} color="#0A84FF" />
-            <Text style={styles.lightText}>{currentLightingLabel}</Text>
-          </Pressable>
-        </ScrollView>
+            {focusItemId ? (
+              <Pressable
+                onPress={handleBack}
+                style={[styles.camPill, styles.camPillActive]}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={focusView === "seat" ? "Back to section" : "Back to full venue"}
+              >
+                <Ionicons name="arrow-back" size={13} color="#FFFFFF" />
+                <Text style={[styles.camText, styles.camTextActive]}>Back</Text>
+              </Pressable>
+            ) : (
+              presets.map((cam) => {
+                const active = activeCamera === cam.preset;
+                return (
+                  <Pressable
+                    key={cam.preset}
+                    onPress={() => handleSelectCamera(cam.preset)}
+                    style={[styles.camPill, active && styles.camPillActive]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                  >
+                    <Ionicons name={cam.icon} size={12} color={active ? "#FFFFFF" : "#E2E8F0"} />
+                    <Text style={[styles.camText, active && styles.camTextActive]}>{cam.label}</Text>
+                  </Pressable>
+                );
+              })
+            )}
+
+            <Pressable
+              onPress={handleCycleLighting}
+              style={styles.lightPill}
+              accessibilityRole="button"
+              accessibilityLabel={`Lighting: ${currentLightingLabel}. Tap to change`}
+            >
+              <Ionicons name="sunny-outline" size={12} color="#0A84FF" />
+              <Text style={styles.lightText}>{currentLightingLabel}</Text>
+            </Pressable>
+          </ScrollView>
+
+          {onExpand ? (
+            <Pressable
+              onPress={() => {
+                hapticTick();
+                setHintDismissed(true);
+                onExpand();
+              }}
+              style={({ pressed }) => [styles.expandBtn, pressed && { opacity: 0.78 }]}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Open full-screen 3D venue seat picker"
+            >
+              <Ionicons name="expand-outline" size={15} color="#FFFFFF" />
+            </Pressable>
+          ) : null}
+        </View>
       </View>
+
+      {showGestureHint && readyCount > 0 && !hintDismissed && !focusItemId ? (
+        <View style={styles.gestureHintWrap} pointerEvents="none">
+          <View style={styles.gestureHintPill}>
+            <Ionicons name="hand-left-outline" size={12} color="#64B5FF" />
+            <Text style={styles.gestureHintText}>Drag to orbit · Tap a section or seat</Text>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -245,6 +282,47 @@ const styles = StyleSheet.create({
     top: 8,
     left: 8,
     right: 8,
+  },
+  topBarRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  cameraScroll: {
+    flex: 1,
+  },
+  expandBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(10, 10, 14, 0.84)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+  },
+  gestureHintWrap: {
+    position: "absolute",
+    left: 10,
+    right: 10,
+    bottom: 10,
+    alignItems: "center",
+  },
+  gestureHintPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(10, 10, 14, 0.82)",
+    borderWidth: 1,
+    borderColor: "rgba(10, 132, 255, 0.30)",
+  },
+  gestureHintText: {
+    color: "rgba(255, 255, 255, 0.86)",
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
   },
   cameraBar: {
     gap: 6,

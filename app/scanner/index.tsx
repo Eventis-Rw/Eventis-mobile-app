@@ -1278,12 +1278,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: "rgba(69, 26, 3, 0.9)",
+    backgroundColor: "rgba(12, 25, 41, 0.92)",
     borderWidth: 1,
     borderColor: "#0A84FF",
   },
   offlineChipText: {
-    color: "#FDE68A",
+    color: "#64B5FF",
     fontSize: 12,
     fontFamily: "Inter_700Bold",
   },
@@ -1415,7 +1415,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   redirectLabel: {
-    color: "#FDE68A",
+    color: "#64B5FF",
     fontSize: 11,
     letterSpacing: 1,
     fontFamily: "Inter_800ExtraBold",

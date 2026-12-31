@@ -53,22 +53,32 @@ export function VenueFocusCard({
   const canChoose = Boolean(onChoose) && !soldOut && (needsSeat ? Boolean(seat) && seatOpen : true);
   const chooseLabel = needsSeat
     ? seatPicked
-      ? "Remove this seat"
-      : "Choose this seat"
+      ? "Remove seat"
+      : "Pick this seat"
     : wholeTable || item.bookMode === "variable"
-      ? "Choose this table"
-      : "Choose this area";
+      ? "Select table"
+      : "Select area";
 
   return (
     <View style={styles.card} accessibilityLiveRegion="polite">
       <View style={styles.row}>
         <View style={styles.info}>
-          <Text style={styles.title} numberOfLines={1}>
-            {item.label}
-            {seat ? ` · Seat ${seat.label}` : ""}
-          </Text>
+          <View style={styles.titleRow}>
+            <Text style={styles.title} numberOfLines={1}>
+              {item.label}
+              {seat ? ` · Seat ${seat.label}` : ""}
+            </Text>
+            {item.sectionName ? (
+              <View style={styles.sectionBadge}>
+                <Text style={styles.sectionBadgeText} numberOfLines={1}>
+                  {item.sectionName}
+                </Text>
+              </View>
+            ) : null}
+          </View>
           <Text style={[styles.meta, (soldOut || !seatOpen) && styles.metaOff]} numberOfLines={1}>
             {availability}
+            {item.perk ? ` · ${item.perk}` : ""}
           </Text>
         </View>
         <View style={styles.priceBox}>
@@ -99,20 +109,29 @@ export function VenueFocusCard({
               style={({ pressed }) => [styles.viewBtn, pressed && styles.pressed]}
               accessibilityRole="button"
             >
-              <Ionicons name="eye-outline" size={14} color="#0A84FF" />
-              <Text style={styles.viewText}>See the view</Text>
+              <Ionicons name="eye-outline" size={14} color="#64B5FF" />
+              <Text style={styles.viewText}>Seat view</Text>
             </Pressable>
           ) : null}
           {canChoose ? (
             <Pressable
               onPress={onChoose}
-              style={({ pressed }) => [styles.chooseBtn, pressed && styles.pressed]}
+              style={({ pressed }) => [
+                styles.chooseBtn,
+                seatPicked && styles.chooseBtnPicked,
+                pressed && styles.pressed,
+              ]}
               accessibilityRole="button"
             >
+              <Ionicons
+                name={seatPicked ? "checkmark-circle" : "ticket-outline"}
+                size={14}
+                color="#FFFFFF"
+              />
               <Text style={styles.chooseText}>{chooseLabel}</Text>
             </Pressable>
           ) : needsSeat && !seat && !soldOut ? (
-            <Text style={styles.hint}>Tap a seat to try it</Text>
+            <Text style={styles.hint}>Tap an available seat in 3D to select it</Text>
           ) : null}
         </View>
       ) : null}
@@ -135,7 +154,21 @@ const styles = StyleSheet.create({
   },
   row: { flexDirection: "row", alignItems: "center", gap: 10 },
   info: { flex: 1, gap: 2 },
-  title: { color: "#FFFFFF", fontSize: 14, fontFamily: "Inter_700Bold" },
+  titleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  title: { color: "#FFFFFF", fontSize: 14, fontFamily: "Inter_700Bold", flexShrink: 1 },
+  sectionBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(10, 132, 255, 0.35)",
+  },
+  sectionBadgeText: {
+    color: "#64B5FF",
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+  },
   meta: { color: "#32D74B", fontSize: 12, fontFamily: "Inter_500Medium" },
   metaOff: { color: "#CBD5E1" },
   priceBox: { alignItems: "flex-end" },
@@ -158,14 +191,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(10, 132, 255, 0.45)",
   },
-  viewText: { color: "#0A84FF", fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  viewText: { color: "#64B5FF", fontSize: 13, fontFamily: "Inter_600SemiBold" },
   chooseBtn: {
     flex: 1,
     height: 40,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    gap: 6,
     borderRadius: 999,
     backgroundColor: "#0A84FF",
+  },
+  chooseBtnPicked: {
+    backgroundColor: "#2C2C32",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.22)",
   },
   chooseText: { color: "#FFFFFF", fontSize: 13, fontFamily: "Inter_700Bold" },
   hint: {

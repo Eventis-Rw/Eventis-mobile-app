@@ -119,8 +119,8 @@ export default function PresentationSplashScreen() {
       <StatusBar style="light" />
       <Animated.View style={[styles.center, animatedLogoStyle]}>
         <Image
-          source={require("../assets/images/logo-white.png")}
-          style={[styles.logo, { tintColor: "#0A84FF" }]}
+          source={require("../assets/images/logo-primary.png")}
+          style={styles.logo}
           resizeMode="contain"
           accessibilityLabel="Eventis"
         />

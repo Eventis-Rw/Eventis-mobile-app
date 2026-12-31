@@ -80,6 +80,12 @@ interface VenueMapCanvasProps {
   gridSize?: number;
   showMeasurements?: boolean;
   overlappingIds?: Set<string>;
+  /** Optional fullscreen expand button shown inside the 3D viewport. */
+  onExpand3D?: () => void;
+  /** Show subtle first-time orbit/tap hint in the 3D viewport. */
+  showGestureHint?: boolean;
+  /** Compact 3-state customer legend vs full 6-state legend. */
+  legendVariant?: "compact" | "full";
   height?: number;
   showLegend?: boolean;
 }
@@ -125,6 +131,9 @@ export function VenueMapCanvas({
   gridSize,
   showMeasurements = false,
   overlappingIds,
+  onExpand3D,
+  showGestureHint = false,
+  legendVariant,
   height = 330,
   showLegend = true,
 }: VenueMapCanvasProps) {
@@ -766,6 +775,8 @@ export function VenueMapCanvas({
               focus={mode === "select" ? focus : undefined}
               onFocusChange={mode === "select" ? setFocus : undefined}
               onSeatViewSupport={setSeatViewSupported}
+              onExpand={onExpand3D}
+              showGestureHint={showGestureHint}
               onSelectItem={(item) => {
                 onSelectionChange?.([item.id]);
                 onSelectItem?.(item);
@@ -1035,9 +1046,17 @@ export function VenueMapCanvas({
       {/* Non-Color-Only Status Legend (Symbol + Color + Label) */}
       {showLegend ? (
         <View style={styles.legend}>
-          {(["available", "selected", "temporarily_reserved", "payment_pending", "sold_paid", "blocked"] as SeatAvailabilityStatus[]).map(
+          {(
+            (legendVariant ?? (mode === "select" ? "compact" : "full")) === "compact"
+              ? (["available", "selected", "sold_paid"] as SeatAvailabilityStatus[])
+              : (["available", "selected", "temporarily_reserved", "payment_pending", "sold_paid", "blocked"] as SeatAvailabilityStatus[])
+          ).map(
             (st) => {
               const spec = SEAT_STATUS_SPECS[st];
+              const displayLabel =
+                (legendVariant ?? (mode === "select" ? "compact" : "full")) === "compact" && st === "sold_paid"
+                  ? "Unavailable"
+                  : spec.shortLabel;
               return (
                 <View key={st} style={styles.legendItem}>
                   <View
@@ -1050,7 +1069,7 @@ export function VenueMapCanvas({
                       {spec.symbol}
                     </Text>
                   </View>
-                  <Text style={styles.legendLabel}>{spec.shortLabel}</Text>
+                  <Text style={styles.legendLabel}>{displayLabel}</Text>
                 </View>
               );
             },
@@ -1300,7 +1319,7 @@ function VenueItemSvg({
             cy={item.y + depth}
             rx={r}
             ry={r * 0.95}
-            fill={isSelected ? "rgba(180, 83, 9, 0.72)" : "rgba(0, 0, 0, 0.72)"}
+            fill={isSelected ? "rgba(10, 132, 255, 0.45)" : "rgba(0, 0, 0, 0.72)"}
           />
         ) : null}
 
@@ -1342,7 +1361,7 @@ function VenueItemSvg({
         <SvgText
           x={item.x}
           y={item.y + 2.9}
-          fill={isSelected ? "rgba(20,17,8,0.8)" : statusSpec.stroke}
+          fill={isSelected ? "rgba(255,255,255,0.88)" : statusSpec.stroke}
           fontSize={1.75}
           fontWeight="700"
           textAnchor="middle"
@@ -1416,7 +1435,7 @@ function VenueItemSvg({
         <SvgText
           x={item.x}
           y={item.y + 2.8}
-          fill={isSelected ? "rgba(20,17,8,0.8)" : statusSpec.stroke}
+          fill={isSelected ? "rgba(255,255,255,0.88)" : statusSpec.stroke}
           fontSize={1.7}
           fontWeight="700"
           textAnchor="middle"
@@ -1438,7 +1457,7 @@ function VenueItemSvg({
           width={item.width}
           height={item.height}
           rx={3.2}
-          fill={isSelected ? "rgba(180, 83, 9, 0.72)" : "rgba(0, 0, 0, 0.62)"}
+          fill={isSelected ? "rgba(10, 132, 255, 0.45)" : "rgba(0, 0, 0, 0.62)"}
         />
       ) : null}
       <Rect
@@ -1458,7 +1477,7 @@ function VenueItemSvg({
         <Path
           d={`M ${left + 2.0} ${top + item.height - 2.0} L ${left + 2.0} ${top + 2.0} L ${left + item.width - 2.0} ${top + 2.0} L ${left + item.width - 2.0} ${top + item.height - 2.0}`}
           fill="none"
-          stroke={isSelected ? "rgba(20,17,8,0.32)" : "rgba(10, 132, 255,0.35)"}
+          stroke={isSelected ? "rgba(255,255,255,0.42)" : "rgba(10, 132, 255,0.35)"}
           strokeWidth={0.5}
         />
       ) : null}

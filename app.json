@@ -6,12 +6,12 @@
     "owner": "travelis-technologies",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/icon-blue.png",
     "scheme": "mobile",
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "today.eventis.app",
-      "icon": "./assets/images/icon-ios.png",
+      "icon": "./assets/images/icon-ios-blue.png",
       "supportsTablet": false,
       "usesAppleSignIn": true,
       "infoPlist": {
@@ -92,14 +92,14 @@
         "android.permission.USE_FULL_SCREEN_INTENT"
       ],
       "adaptiveIcon": {
-        "foregroundImage": "./assets/images/adaptive-icon-foreground.png",
-        "backgroundColor": "#08080A"
+        "foregroundImage": "./assets/images/adaptive-icon-foreground-blue.png",
+        "backgroundColor": "#000000"
       },
       "package": "com.eventis.app",
       "softwareKeyboardLayoutMode": "resize"
     },
     "web": {
-      "favicon": "./assets/images/icon.png"
+      "favicon": "./assets/images/icon-blue.png"
     },
     "plugins": [
       "expo-router",
@@ -160,13 +160,13 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/splash-icon-gold.png",
+          "image": "./assets/images/splash-icon-blue.png",
           "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#08080A",
+          "backgroundColor": "#000000",
           "dark": {
-            "backgroundColor": "#08080A",
-            "image": "./assets/images/splash-icon-gold.png"
+            "backgroundColor": "#000000",
+            "image": "./assets/images/splash-icon-blue.png"
           }
         }
       ],
@@ -191,7 +191,7 @@
       [
         "expo-notifications",
         {
-          "color": "#F5B82E",
+          "color": "#0A84FF",
           "defaultChannel": "messages",
           "enableRemoteNotifications": true,
           "enableBackgroundRemoteNotifications": true,

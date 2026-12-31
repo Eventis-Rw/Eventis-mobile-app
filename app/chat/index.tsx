@@ -33,6 +33,7 @@ import {
   SwipeableInboxRow,
   type InboxSwipeAction,
 } from "@/components/SwipeableInboxRow";
+import { useAuth } from "@/context/AuthContext";
 import { useChat } from "@/context/ChatContext";
 import { useChatColors } from "@/hooks/useChatColors";
 import {
@@ -173,6 +174,7 @@ export default function ChatScreen() {
   const colors = useChatColors();
   const insets = useAppSafeAreaInsets();
   const router = useRouter();
+  const { user } = useAuth();
   const chat = useChat();
   const { settings: awayReply, update: updateAwayReply } = useAwayReplySettings();
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
@@ -291,13 +293,14 @@ export default function ChatScreen() {
     () =>
       chat.contacts.filter(
         (c) =>
+          (!user?.id || c.id !== user.id) &&
           !c.blocked &&
           !c.isGroup &&
           !c.id.startsWith("group:") &&
           !c.id.startsWith("phone:") &&
           c.isEventisUser !== false,
       ),
-    [chat.contacts],
+    [chat.contacts, user?.id],
   );
 
   // Known contacts by default; once the admin searches, show every matching Eventis account.
@@ -311,9 +314,11 @@ export default function ChatScreen() {
         (c.username && c.username.toLowerCase().includes(needle)) ||
         (c.phone && c.phone.includes(needle)),
       ),
-      ...memberSearchResults.filter((c) => !c.blocked && !known.has(c.id)),
+      ...memberSearchResults.filter(
+        (c) => (!user?.id || c.id !== user.id) && !c.blocked && !known.has(c.id),
+      ),
     ];
-  }, [availableContacts, memberSearchQuery, memberSearchResults]);
+  }, [availableContacts, memberSearchQuery, memberSearchResults, user?.id]);
 
   const pickGroupAvatar = async () => {
     try {
@@ -493,28 +498,45 @@ export default function ChatScreen() {
     [chat.conversations],
   );
 
-  // Real data: only include contacts who are genuinely online and not blocked
+  // Real data: only include other contacts who are genuinely online and not blocked
   const activeContacts = useMemo(() => {
     const list: ChatContact[] = [];
     const seen = new Set<string>();
+    const selfId = user?.id;
 
     for (const c of chat.contacts) {
-      if (c.isOnline && !c.blocked && !seen.has(c.id)) {
+      if (
+        c.isOnline &&
+        !c.blocked &&
+        !c.isGroup &&
+        !c.id.startsWith("group:") &&
+        (!selfId || c.id !== selfId) &&
+        !seen.has(c.id)
+      ) {
         seen.add(c.id);
         list.push(c);
       }
     }
 
     for (const conv of chat.conversations) {
+      if (conv.isGroup) continue;
       const c = chat.getContact(conv.contactId);
-      if (c && c.isOnline && !c.blocked && !seen.has(c.id)) {
+      if (
+        c &&
+        c.isOnline &&
+        !c.blocked &&
+        !c.isGroup &&
+        !c.id.startsWith("group:") &&
+        (!selfId || c.id !== selfId) &&
+        !seen.has(c.id)
+      ) {
         seen.add(c.id);
         list.push(c);
       }
     }
 
     return list;
-  }, [chat.contacts, chat.conversations, chat.getContact]);
+  }, [chat.contacts, chat.conversations, chat.getContact, user?.id]);
 
   const syncContacts = async () => {
     if (syncing) return;
@@ -549,10 +571,13 @@ export default function ChatScreen() {
   };
 
   const conversations = useMemo(() => {
-    if (filter === "unread") return chat.conversations.filter((item) => item.unreadCount > 0);
-    if (filter === "groups") return chat.conversations.filter((item) => Boolean(item.isGroup));
-    return chat.conversations;
-  }, [chat.conversations, filter]);
+    const base = chat.conversations.filter(
+      (item) => item.isGroup || !user?.id || item.contactId !== user.id,
+    );
+    if (filter === "unread") return base.filter((item) => item.unreadCount > 0);
+    if (filter === "groups") return base.filter((item) => Boolean(item.isGroup));
+    return base;
+  }, [chat.conversations, filter, user?.id]);
 
   const {
     getContact: chatGetContact,

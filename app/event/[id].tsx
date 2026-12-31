@@ -38,6 +38,7 @@ import Animated, {
 import { EventInteractions } from "@/components/EventInteractions";
 import { EventLocationMapCard } from "@/components/EventLocationMapCard";
 import { LumaCheckoutSheet } from "@/components/ticketing/LumaCheckoutSheet";
+import { Venue3DExplorerModal } from "@/components/ticketing/Venue3DExplorerModal";
 import { VenueMapCanvas } from "@/components/ticketing/VenueMapCanvas";
 import { useBookings } from "@/context/BookingsContext";
 import {
@@ -47,11 +48,16 @@ import {
   type EventTicketingConfig,
 } from "@/services/ticketingService";
 import {
+  availableSeatsForItem,
   getEventVenueLayout,
+  isVenueItemSoldOut,
   sanitizeVenueLayoutForCustomer,
   summarizeVenueLayout,
+  type VenueItem,
   type VenueLayout,
 } from "@/services/venueLayoutService";
+import type { VenueSeat } from "@/types/venue";
+import { resolveEffectiveItemPrice } from "@/utils/venueGeometry";
 import {
   applyVenueAvailabilityPatch,
   useVenueRealtimeSync,
@@ -229,6 +235,8 @@ export default function EventDetailScreen() {
   const [venueLayout, setVenueLayout] = useState<VenueLayout | null>(null);
   const [previewTableId, setPreviewTableId] = useState<string | null>(null);
   const [previewSeatIds, setPreviewSeatIds] = useState<string[]>([]);
+  const [previewCategoryFilter, setPreviewCategoryFilter] = useState<string | null>(null);
+  const [showFullScreen3D, setShowFullScreen3D] = useState(false);
   const [showCheckoutSheet, setShowCheckoutSheet] = useState(false);
 
   const safeCustomerVenueLayout = useMemo(
@@ -239,6 +247,91 @@ export default function EventDetailScreen() {
     () => (safeCustomerVenueLayout ? summarizeVenueLayout(safeCustomerVenueLayout) : null),
     [safeCustomerVenueLayout],
   );
+
+  const previewVenueCategories = useMemo(() => {
+    if (!safeCustomerVenueLayout) return [];
+    const map = new Map<string, { name: string; minPrice: number }>();
+    for (const item of safeCustomerVenueLayout.items) {
+      if (!item.bookable || item.visible === false) continue;
+      const cat = (item.ticketCategoryName || item.sectionName || "").trim();
+      if (!cat) continue;
+      const { price } = resolveEffectiveItemPrice(item, safeCustomerVenueLayout);
+      const prev = map.get(cat);
+      if (!prev) {
+        map.set(cat, { name: cat, minPrice: price });
+      } else {
+        map.set(cat, { name: cat, minPrice: Math.min(prev.minPrice, price) });
+      }
+    }
+    return Array.from(map.values());
+  }, [safeCustomerVenueLayout]);
+
+  const filteredPreviewVenueLayout = useMemo<VenueLayout | null>(() => {
+    if (!safeCustomerVenueLayout) return null;
+    if (!previewCategoryFilter) return safeCustomerVenueLayout;
+    return {
+      ...safeCustomerVenueLayout,
+      items: safeCustomerVenueLayout.items.map((item) => {
+        if (!item.bookable) return item;
+        const cat = (item.ticketCategoryName || item.sectionName || "").trim();
+        return cat === previewCategoryFilter ? item : { ...item, visible: false };
+      }),
+    };
+  }, [safeCustomerVenueLayout, previewCategoryFilter]);
+
+  const handlePreviewSelectItem = useCallback((item: VenueItem) => {
+    if (isVenueItemSoldOut(item)) return;
+    setPreviewTableId(item.id);
+    setPreviewSeatIds([]);
+  }, []);
+
+  const handlePreviewToggleSeat = useCallback((item: VenueItem, seat: VenueSeat) => {
+    if (isVenueItemSoldOut(item)) return;
+    if (seat.status !== "available" && seat.status !== "selected") return;
+    setPreviewTableId((prevTable) => {
+      if (prevTable !== item.id) {
+        setPreviewSeatIds([seat.id]);
+        return item.id;
+      }
+      setPreviewSeatIds((prev) => {
+        if (prev.includes(seat.id)) return prev.filter((id) => id !== seat.id);
+        if (prev.length >= 10) return prev;
+        return [...prev, seat.id];
+      });
+      return prevTable;
+    });
+  }, []);
+
+  const handleClearPreviewSelection = useCallback(() => {
+    setPreviewTableId(null);
+    setPreviewSeatIds([]);
+  }, []);
+
+  const previewSelectionSummary = useMemo(() => {
+    if (!safeCustomerVenueLayout || !previewTableId) return null;
+    const item = safeCustomerVenueLayout.items.find((i) => i.id === previewTableId);
+    if (!item || isVenueItemSoldOut(item)) return null;
+    const { price } = resolveEffectiveItemPrice(item, safeCustomerVenueLayout);
+    const cur = item.currency || event?.currency || "RWF";
+    if (item.bookMode === "seat") {
+      if (previewSeatIds.length === 0) return null;
+      return {
+        label: `${item.label} · ${previewSeatIds.length} ${previewSeatIds.length === 1 ? "seat" : "seats"}`,
+        priceText: price > 0 ? `${cur} ${(price * previewSeatIds.length).toLocaleString()}` : "Free",
+      };
+    }
+    if (item.bookMode === "table") {
+      return {
+        label: `${item.label} · Whole table (${item.seats} seats)`,
+        priceText: price > 0 ? `${cur} ${price.toLocaleString()}` : "Free",
+      };
+    }
+    const minGuests = Math.max(1, Math.min(item.minOccupancy ?? 1, availableSeatsForItem(item)));
+    return {
+      label: `${item.label} · ${minGuests}+ guests`,
+      priceText: price > 0 ? `${cur} ${(price * minGuests).toLocaleString()}` : "Free",
+    };
+  }, [safeCustomerVenueLayout, previewTableId, previewSeatIds, event?.currency]);
 
   // Real-time Socket.IO availability sync for customers browsing the event page / checkout
   useVenueRealtimeSync(event?.id, {
@@ -255,7 +348,7 @@ export default function EventDetailScreen() {
       }
     },
     onPollRefresh: () => {
-      if (event?.id && showCheckoutSheet) {
+      if (event?.id && (showCheckoutSheet || showFullScreen3D)) {
         void getEventVenueLayout(event.id).then((v) => {
           if (v) setVenueLayout(v);
         });
@@ -264,6 +357,10 @@ export default function EventDetailScreen() {
   });
 
   useEffect(() => {
+    setPreviewTableId(null);
+    setPreviewSeatIds([]);
+    setPreviewCategoryFilter(null);
+    setShowFullScreen3D(false);
     if (!event?.id) {
       setSavedTicketingCfg(null);
       setVenueLayout(null);
@@ -927,48 +1024,143 @@ export default function EventDetailScreen() {
             </View>
           </View>
 
-          {/* SECTION: INTERACTIVE 2D / 3D VENUE SEATING PREVIEW */}
-          {safeCustomerVenueLayout && venueSummary && venueSummary.totalBookable > 0 && timing.kind !== "ended" ? (
+          {/* SECTION: INTERACTIVE 3D VENUE SEAT PICKER */}
+          {safeCustomerVenueLayout && filteredPreviewVenueLayout && venueSummary && venueSummary.totalBookable > 0 && timing.kind !== "ended" ? (
             <View style={styles.venuePreviewSection}>
               <View style={styles.venuePreviewHeader}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={styles.venuePreviewEyebrow}>INTERACTIVE VENUE MAP</Text>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <View style={styles.venuePreviewEyebrowRow}>
+                    <Ionicons name="cube-outline" size={12} color="#64B5FF" />
+                    <Text style={styles.venuePreviewEyebrow}>3D VENUE SEAT PICKER</Text>
+                  </View>
                   <Text style={styles.venuePreviewTitle} numberOfLines={1}>
                     {safeCustomerVenueLayout.name}
                   </Text>
                   <Text style={styles.venuePreviewSub}>
-                    {venueSummary.availableSeats.toLocaleString()} seats available · {venueSummary.availableTables} of {venueSummary.totalBookable} units open
+                    {venueSummary.availableSeats.toLocaleString()} seats available · {venueSummary.availableTables} of {venueSummary.totalBookable} open
                     {venueSummary.lowestPrice ? ` · From ${event.currency || "RWF"} ${venueSummary.lowestPrice.toLocaleString()}` : ""}
                   </Text>
                 </View>
                 <Pressable
-                  onPress={openLumaCheckout}
-                  style={({ pressed }) => [styles.venuePreviewCta, pressed && { opacity: 0.85 }]}
+                  onPress={() => {
+                    triggerLightHaptic();
+                    setShowFullScreen3D(true);
+                  }}
+                  style={({ pressed }) => [styles.venuePreviewExpandBtn, pressed && { opacity: 0.82 }]}
                   accessibilityRole="button"
+                  accessibilityLabel="Expand 3D venue seat picker to full screen"
                 >
-                  <Ionicons name="ticket-outline" size={14} color="#FFFFFF" />
-                  <Text style={styles.venuePreviewCtaText}>Pick Seat</Text>
+                  <Ionicons name="expand-outline" size={14} color="#FFFFFF" />
+                  <Text style={styles.venuePreviewExpandText}>Full Screen</Text>
                 </Pressable>
               </View>
 
-              <VenueMapCanvas
-                layout={safeCustomerVenueLayout}
-                mode="select"
-                selectedId={previewTableId}
-                onSelectItem={(item) => {
-                  setPreviewTableId(item.id);
-                  setPreviewSeatIds([]);
-                  openLumaCheckout();
-                }}
-                onSelectSeat={(item, seat) => {
-                  setPreviewTableId(item.id);
-                  setPreviewSeatIds([seat.id]);
-                  openLumaCheckout();
-                }}
-                confirmSelection
-                height={380}
-                showLegend
-              />
+              {previewVenueCategories.length > 1 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.venueZoneFilterRow}
+                >
+                  <Pressable
+                    onPress={() => {
+                      triggerLightHaptic();
+                      setPreviewCategoryFilter(null);
+                    }}
+                    style={[
+                      styles.venueZoneChip,
+                      previewCategoryFilter === null && styles.venueZoneChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.venueZoneChipText,
+                        previewCategoryFilter === null && styles.venueZoneChipTextActive,
+                      ]}
+                    >
+                      All zones
+                    </Text>
+                  </Pressable>
+                  {previewVenueCategories.map((cat) => {
+                    const active = previewCategoryFilter === cat.name;
+                    return (
+                      <Pressable
+                        key={cat.name}
+                        onPress={() => {
+                          triggerLightHaptic();
+                          setPreviewCategoryFilter(active ? null : cat.name);
+                        }}
+                        style={[
+                          styles.venueZoneChip,
+                          active && styles.venueZoneChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.venueZoneChipText,
+                            active && styles.venueZoneChipTextActive,
+                          ]}
+                        >
+                          {cat.name}
+                          {cat.minPrice > 0 ? ` · ${event.currency || "RWF"} ${cat.minPrice.toLocaleString()}` : ""}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              ) : null}
+
+              {showFullScreen3D || showCheckoutSheet ? (
+                <View style={styles.venuePreviewPaused}>
+                  <Ionicons name="cube-outline" size={26} color="#64B5FF" />
+                  <Text style={styles.venuePreviewPausedText}>
+                    3D Seat Picker active
+                  </Text>
+                </View>
+              ) : (
+                <VenueMapCanvas
+                  layout={filteredPreviewVenueLayout}
+                  mode="select"
+                  selectedId={previewTableId}
+                  pickedSeatIds={previewSeatIds}
+                  onSelectItem={handlePreviewSelectItem}
+                  onSelectSeat={handlePreviewToggleSeat}
+                  onExpand3D={() => setShowFullScreen3D(true)}
+                  confirmSelection
+                  showGestureHint
+                  legendVariant="compact"
+                  height={360}
+                  showLegend
+                />
+              )}
+
+              {previewSelectionSummary ? (
+                <View style={styles.venueSelectedTray}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.venueSelectedLabel} numberOfLines={1}>
+                      {previewSelectionSummary.label}
+                    </Text>
+                    <Text style={styles.venueSelectedPrice}>
+                      {previewSelectionSummary.priceText}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={handleClearPreviewSelection}
+                    style={({ pressed }) => [styles.venueSelectedClearBtn, pressed && { opacity: 0.78 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear selected seat"
+                  >
+                    <Ionicons name="close" size={16} color="rgba(255,255,255,0.78)" />
+                  </Pressable>
+                  <Pressable
+                    onPress={openLumaCheckout}
+                    style={({ pressed }) => [styles.venuePreviewCta, pressed && { opacity: 0.88 }]}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons name="ticket" size={14} color="#FFFFFF" />
+                    <Text style={styles.venuePreviewCtaText}>Continue</Text>
+                  </Pressable>
+                </View>
+              ) : null}
             </View>
           ) : null}
 
@@ -1489,6 +1681,26 @@ export default function EventDetailScreen() {
           );
         })()}
       </View>
+
+      {/* FULL-SCREEN 3D VENUE SEAT PICKER */}
+      {safeCustomerVenueLayout && venueSummary && venueSummary.totalBookable > 0 ? (
+        <Venue3DExplorerModal
+          visible={showFullScreen3D}
+          layout={safeCustomerVenueLayout}
+          eventTitle={event.title}
+          currency={event.currency || "RWF"}
+          selectedTableId={previewTableId}
+          selectedSeatIds={previewSeatIds}
+          onSelectItem={handlePreviewSelectItem}
+          onToggleSeat={handlePreviewToggleSeat}
+          onClearSelection={handleClearPreviewSelection}
+          onClose={() => setShowFullScreen3D(false)}
+          onContinueToCheckout={() => {
+            setShowFullScreen3D(false);
+            openLumaCheckout();
+          }}
+        />
+      ) : null}
 
       {/* LUMA-STYLE FROSTED BOTTOM-SHEET TICKET CHECKOUT */}
       {ticketingConfig ? (
@@ -2277,6 +2489,11 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     justifyContent: "space-between",
     gap: 10,
   },
+  venuePreviewEyebrowRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
   venuePreviewEyebrow: {
     color: "#64B5FF",
     fontSize: 10,
@@ -2293,18 +2510,103 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     fontSize: 12,
     fontFamily: "Inter_500Medium",
   },
-  venuePreviewCta: {
+  venuePreviewExpandBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    paddingHorizontal: 13,
+    paddingHorizontal: 12,
     height: 34,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+  },
+  venuePreviewExpandText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+  },
+  venueZoneFilterRow: {
+    gap: 7,
+    paddingVertical: 1,
+  },
+  venueZoneChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.10)",
+  },
+  venueZoneChipActive: {
+    backgroundColor: "rgba(10, 132, 255, 0.18)",
+    borderColor: "#0A84FF",
+  },
+  venueZoneChipText: {
+    color: "rgba(255, 255, 255, 0.74)",
+    fontSize: 11.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  venueZoneChipTextActive: {
+    color: "#FFFFFF",
+    fontFamily: "Inter_700Bold",
+  },
+  venuePreviewPaused: {
+    height: 360,
+    borderRadius: 20,
+    backgroundColor: "#0C0C10",
+    borderWidth: 1,
+    borderColor: "rgba(10, 132, 255, 0.22)",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  venuePreviewPausedText: {
+    color: "rgba(255, 255, 255, 0.68)",
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+  },
+  venueSelectedTray: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(10, 132, 255, 0.32)",
+  },
+  venueSelectedLabel: {
+    color: "rgba(255, 255, 255, 0.80)",
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+  },
+  venueSelectedPrice: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+  },
+  venueSelectedClearBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+  },
+  venuePreviewCta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 15,
+    height: 36,
     borderRadius: 999,
     backgroundColor: "#0A84FF",
   },
   venuePreviewCtaText: {
     color: "#FFFFFF",
-    fontSize: 12,
+    fontSize: 12.5,
     fontFamily: "Inter_700Bold",
   },
   locationMapSectionWrap: {
