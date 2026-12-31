@@ -7,7 +7,7 @@ import { QrCodeSvg } from "@/components/ticketing/QrCodeSvg";
 import { getEventImage } from "@/constants/eventImages";
 import type { Booking, TicketPalette } from "@/context/BookingsContext";
 
-const EVENTIS_LOGO = require("../../assets/images/splash-icon-gold.png");
+const EVENTIS_LOGO = require("../../assets/images/splash-icon-blue.png");
 
 const FALLBACK_PALETTES: readonly TicketPalette[] = [
   {

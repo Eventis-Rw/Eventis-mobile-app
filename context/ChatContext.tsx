@@ -575,7 +575,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       if (source !== serviceRef.current) return true;
       const nowIso = new Date().toISOString();
       const prevById = new Map(contactsRef.current.map((c) => [c.id, c]));
-      const mergedContacts = snapshot.contacts.map((c) => {
+      const selfId = user?.id;
+      const mergedContacts = snapshot.contacts
+        .filter((c) => !selfId || c.id !== selfId)
+        .map((c) => {
         const prev = prevById.get(c.id);
         const transitionedOffline = Boolean(prev?.isOnline && !c.isOnline);
         const bestLastSeen = rememberLastSeen(
@@ -619,14 +622,17 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         }
         return changed ? next : current;
       });
+      const visibleConversations = snapshot.conversations.filter(
+        (item) => item.isGroup || !selfId || item.contactId !== selfId,
+      );
       setConversations(current => {
         const pending = new Map(current.filter(item => item.lastMessageStatus === "pending").map(item => [item.id, item]));
-        const snapshotIds = new Set(snapshot.conversations.map(item => item.id));
+        const snapshotIds = new Set(visibleConversations.map(item => item.id));
         const activeOrPendingMissing = current.filter(
           item => (item.id === activeConversation.current || item.lastMessageStatus === "pending") && !snapshotIds.has(item.id),
         );
-        if (!pending.size && !activeOrPendingMissing.length) return snapshot.conversations;
-        const updated = snapshot.conversations.map(item => {
+        if (!pending.size && !activeOrPendingMissing.length) return visibleConversations;
+        const updated = visibleConversations.map(item => {
           const sending = pending.get(item.id);
           return sending ? { ...item, lastMessage: sending.lastMessage, lastMessageAt: sending.lastMessageAt, lastMessageStatus: sending.lastMessageStatus } : item;
         });
@@ -813,10 +819,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   const upsertContacts = useCallback((incoming: ChatContact[]) => {
     if (!incoming.length) return;
+    const selfId = user?.id;
     setContacts((current) => {
       const byId = new Map(current.map((c) => [c.id, c]));
       let changed = false;
       for (const next of incoming) {
+        if (selfId && next.id === selfId) continue;
         const existing = byId.get(next.id);
         if (!existing) {
           byId.set(next.id, next);
@@ -859,7 +867,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       }
       return changed ? Array.from(byId.values()) : current;
     });
-  }, []);
+  }, [user?.id]);
 
   const startConversation = useCallback(async (contactId: string) => {
     const conversation = await serviceRef.current.startConversation(contactId);

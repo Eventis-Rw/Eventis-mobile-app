@@ -478,6 +478,9 @@ export class ApiChatService implements ChatService {
     }
     for (const blockedId of blocks.userIds) this.blockedIds.add(blockedId);
     for (const alias of aliases.items) {
+      if (alias.contactUserId && alias.contactUserId === this.currentUserId()) {
+        continue;
+      }
       const contact = aliasContact(alias);
       if (this.invitedPhones.has(normalizePhone(alias.phone))) {
         contact.invited = true;
@@ -492,9 +495,15 @@ export class ApiChatService implements ChatService {
   }
 
   private mapInbox(conversations: ApiConversation[]): ChatSnapshot {
-    const mapped = conversations.map((conversation) =>
-      this.mapConversation(conversation),
-    );
+    const selfId = this.currentUserId();
+    const mapped = conversations
+      .filter((conversation) => {
+        if (conversation.type === "GROUP") return true;
+        if (!selfId) return true;
+        // Hide accidental self-only direct conversations from the chat list
+        return conversation.participants.some((p) => p.userId !== selfId);
+      })
+      .map((conversation) => this.mapConversation(conversation));
     mapped.sort(
       (first, second) =>
         Date.parse(second.lastMessageAt) - Date.parse(first.lastMessageAt),
@@ -544,8 +553,9 @@ export class ApiChatService implements ChatService {
     settings?: GroupSettingsInput,
   ): Promise<ChatConversation> {
     const groupName = title.trim() || "Eventis Group";
+    const selfId = this.currentUserId();
     const userIds = memberContactIds.filter(
-      (id) => !id.startsWith("phone:") && !id.startsWith("group:"),
+      (id) => !id.startsWith("phone:") && !id.startsWith("group:") && id !== selfId,
     );
 
     if (memberContactIds.length > 0 && userIds.length === 0) {
@@ -584,8 +594,9 @@ export class ApiChatService implements ChatService {
   }
 
   async addMembersToGroup(conversationId: string, contactIds: string[]): Promise<ChatConversation> {
+    const selfId = this.currentUserId();
     const userIds = contactIds.filter(
-      (id) => !id.startsWith("phone:") && !id.startsWith("group:"),
+      (id) => !id.startsWith("phone:") && !id.startsWith("group:") && id !== selfId,
     );
     if (userIds.length === 0) {
       throw new Error("Select at least one Eventis user to add to the group.");
@@ -1796,9 +1807,11 @@ export class ApiChatService implements ChatService {
     const activeParticipants = conversation.participants.filter(
       (participant) => participant.status === "ACTIVE",
     );
-    // Index every participant into contacts cache so avatars & names are accessible everywhere
+    // Index other participants into contacts cache so avatars & names are accessible everywhere
+    // (never index the current user into contacts, otherwise self appears in member pickers & online lists)
+    const selfUserId = this.currentUserId();
     for (const participant of conversation.participants) {
-      if (participant.userId) {
+      if (participant.userId && participant.userId !== selfUserId) {
         const pProfile = participant.profile || (participant as any).user;
         const pAvatar = extractAvatarFromProfile(pProfile) || extractAvatarFromProfile(participant);
         const pLastSeen = this.pickLatestIso(
