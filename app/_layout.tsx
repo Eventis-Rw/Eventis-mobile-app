@@ -109,6 +109,10 @@ function RootLayoutNav() {
       <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
       <Stack.Screen name="presentation-splash" options={{ gestureEnabled: false, animation: "fade" }} />
       <Stack.Screen name="(tabs)" options={{ animation: "none" }} />
+      <Stack.Screen name="profile/index" options={{ animation: "slide_from_right" }} />
+      <Stack.Screen name="profile/edit" options={{ animation: "slide_from_right" }} />
+      <Stack.Screen name="settings" options={{ animation: "slide_from_right" }} />
+      <Stack.Screen name="tickets" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="notifications" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="search" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="auth" options={{ animation: "none" }} />
@@ -130,7 +134,13 @@ function RootLayoutNav() {
       <Stack.Screen name="security" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="privacy-visibility" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="delete-account" options={{ animation: "slide_from_right", gestureEnabled: false }} />
-      <Stack.Screen name="assistant" options={{ animation: "slide_from_bottom" }} />
+      <Stack.Screen
+        name="assistant"
+        options={{
+          presentation: "modal",
+          animation: "slide_from_bottom",
+        }}
+      />
       <Stack.Screen name="help" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="report-problem" options={{ animation: "slide_from_right" }} />
       <Stack.Screen name="legal/[doc]" options={{ animation: "slide_from_right" }} />

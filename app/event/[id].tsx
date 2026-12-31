@@ -37,6 +37,11 @@ import Animated, {
 
 import { EventInteractions } from "@/components/EventInteractions";
 import { EventLocationMapCard } from "@/components/EventLocationMapCard";
+import {
+  canUseLiquidGlass,
+  LiquidGlassBackdrop,
+  LiquidGlassGroup,
+} from "@/components/LiquidGlassSurface";
 import { LumaCheckoutSheet } from "@/components/ticketing/LumaCheckoutSheet";
 import { Venue3DExplorerModal } from "@/components/ticketing/Venue3DExplorerModal";
 import { VenueMapCanvas } from "@/components/ticketing/VenueMapCanvas";
@@ -364,27 +369,41 @@ export default function EventDetailScreen() {
     if (!event?.id) {
       setSavedTicketingCfg(null);
       setVenueLayout(null);
-      return;
     }
-    let active = true;
-    void Promise.all([
-      getEventTicketingConfig(event.id),
-      getEventVenueLayout(event.id),
-    ]).then(([cfg, vLayout]) => {
-      if (active) {
-        setSavedTicketingCfg(cfg);
-        setVenueLayout(vLayout);
-      }
-    });
-    return () => {
-      active = false;
-    };
   }, [event?.id]);
+
+  // Reload ticketing config & 3D venue seating whenever the screen gains focus
+  // so edits saved by the organiser appear immediately on Event Detail.
+  useFocusEffect(
+    useCallback(() => {
+      if (!event?.id) return;
+      let active = true;
+      void Promise.all([
+        getEventTicketingConfig(event.id),
+        getEventVenueLayout(event.id),
+      ]).then(([cfg, vLayout]) => {
+        if (active) {
+          setSavedTicketingCfg(cfg);
+          setVenueLayout(vLayout);
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }, [event?.id]),
+  );
 
   const ticketingConfig = useMemo(
     () => (event ? resolveEventTicketing(event, savedTicketingCfg) : null),
     [event, savedTicketingCfg],
   );
+  const effectiveSeatingType = useMemo(() => {
+    if (savedTicketingCfg?.seatingType) return savedTicketingCfg.seatingType;
+    if (safeCustomerVenueLayout && venueSummary && venueSummary.totalBookable > 0) {
+      return "reserved";
+    }
+    return "standard";
+  }, [savedTicketingCfg?.seatingType, safeCustomerVenueLayout, venueSummary]);
 
   const activeUserBookings = useMemo(
     () =>
@@ -973,8 +992,8 @@ export default function EventDetailScreen() {
                         : `${activeUserBooking.attendeeName ? `${activeUserBooking.attendeeName} · ` : ""}${activeUserBooking.tierName ?? (activeUserBooking.isPaid ? "Pass" : "RSVP")} · ${activeUserBooking.ticketCode}`
                       : useInAppTicketing
                         ? event.isPaid
-                          ? venueLayout
-                            ? `${venueLayout.name} · Choose your table in 3D (${summarizeVenueLayout(venueLayout).availableTables} open)`
+                          ? venueLayout && effectiveSeatingType !== "standard"
+                            ? `${effectiveSeatingType === "mixed" ? "Mixed seating (Reserved 3D + GA)" : "Reserved seating"} · ${venueLayout.name} (${summarizeVenueLayout(venueLayout).availableTables} open)`
                             : `${ticketingConfig && ticketingConfig.tiers.length > 1 ? `${ticketingConfig.tiers.length} ticket tiers · ` : ""}MTN MoMo & Airtel Money · Instant QR pass`
                           : "1-tap RSVP · Instant digital QR pass"
                         : event.isPaid
@@ -1024,14 +1043,23 @@ export default function EventDetailScreen() {
             </View>
           </View>
 
-          {/* SECTION: INTERACTIVE 3D VENUE SEAT PICKER */}
-          {safeCustomerVenueLayout && filteredPreviewVenueLayout && venueSummary && venueSummary.totalBookable > 0 && timing.kind !== "ended" ? (
+          {/* SECTION: INTERACTIVE 3D VENUE SEAT PICKER (Reserved & Mixed seating) */}
+          {effectiveSeatingType !== "standard" &&
+          safeCustomerVenueLayout &&
+          filteredPreviewVenueLayout &&
+          venueSummary &&
+          venueSummary.totalBookable > 0 &&
+          timing.kind !== "ended" ? (
             <View style={styles.venuePreviewSection}>
               <View style={styles.venuePreviewHeader}>
                 <View style={{ flex: 1, gap: 3 }}>
                   <View style={styles.venuePreviewEyebrowRow}>
                     <Ionicons name="cube-outline" size={12} color="#64B5FF" />
-                    <Text style={styles.venuePreviewEyebrow}>3D VENUE SEAT PICKER</Text>
+                    <Text style={styles.venuePreviewEyebrow}>
+                      {effectiveSeatingType === "mixed"
+                        ? "MIXED SEATING · RESERVED + GA"
+                        : "RESERVED SEATING · 3D VENUE"}
+                    </Text>
                   </View>
                   <Text style={styles.venuePreviewTitle} numberOfLines={1}>
                     {safeCustomerVenueLayout.name}
@@ -1054,6 +1082,35 @@ export default function EventDetailScreen() {
                   <Text style={styles.venuePreviewExpandText}>Full Screen</Text>
                 </Pressable>
               </View>
+
+              {effectiveSeatingType === "mixed" &&
+              ticketingConfig &&
+              ticketingConfig.tiers.length > 0 ? (
+                <View style={styles.mixedGaBanner}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.mixedGaTitle}>
+                      General Admission also available
+                    </Text>
+                    <Text style={styles.mixedGaSub} numberOfLines={1}>
+                      {ticketingConfig.tiers
+                        .slice(0, 3)
+                        .map((t) =>
+                          t.price > 0
+                            ? `${t.name} (${t.currency || event.currency || "RWF"} ${t.price.toLocaleString()})`
+                            : t.name,
+                        )
+                        .join(" · ")}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={openLumaCheckout}
+                    style={({ pressed }) => [styles.mixedGaBtn, pressed && { opacity: 0.84 }]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.mixedGaBtnText}>GA Tickets</Text>
+                  </Pressable>
+                </View>
+              ) : null}
 
               {previewVenueCategories.length > 1 ? (
                 <ScrollView
@@ -1415,7 +1472,7 @@ export default function EventDetailScreen() {
           collapsedPillsAnimStyle,
         ]}
       >
-        <View style={styles.collapsedPillsRow}>
+        <LiquidGlassGroup spacing={8} style={styles.collapsedPillsRow}>
           <Pressable
             onPress={() => {
               triggerLightHaptic();
@@ -1423,15 +1480,21 @@ export default function EventDetailScreen() {
             }}
             style={({ pressed }) => [
               styles.collapsedPillBtn,
+              canUseLiquidGlass() && { backgroundColor: "transparent", borderWidth: 0 },
               webBlurStyle,
               pressed && { opacity: 0.78, transform: [{ scale: 0.95 }] },
             ]}
             accessibilityRole="button"
             accessibilityLabel="Get directions"
           >
-            {Platform.OS === "ios" ? (
-              <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} pointerEvents="none" />
-            ) : null}
+            <LiquidGlassBackdrop
+              glassStyle="regular"
+              interactive
+              colorScheme="dark"
+              borderRadius={999}
+              fallbackIntensity={45}
+              fallbackTintColor="rgba(18, 18, 24, 0.36)"
+            />
             <Ionicons name="navigate-outline" size={14} color="#FFFFFF" />
             <Text style={styles.collapsedPillText} numberOfLines={1}>Directions</Text>
           </Pressable>
@@ -1443,15 +1506,21 @@ export default function EventDetailScreen() {
             }}
             style={({ pressed }) => [
               styles.collapsedPillBtn,
+              canUseLiquidGlass() && { backgroundColor: "transparent", borderWidth: 0 },
               webBlurStyle,
               pressed && { opacity: 0.78, transform: [{ scale: 0.95 }] },
             ]}
             accessibilityRole="button"
             accessibilityLabel="Share event"
           >
-            {Platform.OS === "ios" ? (
-              <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} pointerEvents="none" />
-            ) : null}
+            <LiquidGlassBackdrop
+              glassStyle="regular"
+              interactive
+              colorScheme="dark"
+              borderRadius={999}
+              fallbackIntensity={45}
+              fallbackTintColor="rgba(18, 18, 24, 0.36)"
+            />
             <EventisShareIcon size={14} color="#FFFFFF" />
             <Text style={styles.collapsedPillText} numberOfLines={1}>Share</Text>
           </Pressable>
@@ -1463,19 +1532,25 @@ export default function EventDetailScreen() {
             }}
             style={({ pressed }) => [
               styles.collapsedPillBtn,
+              canUseLiquidGlass() && { backgroundColor: "transparent", borderWidth: 0 },
               webBlurStyle,
               pressed && { opacity: 0.78, transform: [{ scale: 0.95 }] },
             ]}
             accessibilityRole="button"
             accessibilityLabel="View host"
           >
-            {Platform.OS === "ios" ? (
-              <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} pointerEvents="none" />
-            ) : null}
+            <LiquidGlassBackdrop
+              glassStyle="regular"
+              interactive
+              colorScheme="dark"
+              borderRadius={999}
+              fallbackIntensity={45}
+              fallbackTintColor="rgba(18, 18, 24, 0.36)"
+            />
             <Ionicons name="person-outline" size={14} color="#FFFFFF" />
             <Text style={styles.collapsedPillText} numberOfLines={1}>Host</Text>
           </Pressable>
-        </View>
+        </LiquidGlassGroup>
       </Animated.View>
 
       {/* LAYER 3: PINNED FLOATING TOP NAVIGATION BAR */}
@@ -1580,8 +1655,9 @@ export default function EventDetailScreen() {
                   : "Register"
                 : "Share";
 
+          const useNativeGlass = canUseLiquidGlass();
           return (
-            <View style={styles.stickyBottomRow}>
+            <LiquidGlassGroup spacing={12} style={styles.stickyBottomRow}>
               <View style={styles.stickyBtnSlot}>
                 <Pressable
                   onPress={handleSave}
@@ -1590,14 +1666,21 @@ export default function EventDetailScreen() {
                   style={({ pressed }) => [
                     styles.stickyBtnBase,
                     styles.stickyBookmarkBtn,
+                    useNativeGlass && { backgroundColor: "transparent", borderWidth: 0 },
                     webBlurStyle,
-                    isSaved && styles.stickyBookmarkBtnActive,
+                    isSaved && !useNativeGlass && styles.stickyBookmarkBtnActive,
                     pressed && { opacity: 0.84, transform: [{ scale: 0.96 }] },
                   ]}
                 >
-                  {Platform.OS === "ios" ? (
-                    <BlurView tint="dark" intensity={75} style={StyleSheet.absoluteFill} pointerEvents="none" />
-                  ) : null}
+                  <LiquidGlassBackdrop
+                    glassStyle="regular"
+                    interactive
+                    tintColor={isSaved ? "rgba(10, 132, 255, 0.28)" : undefined}
+                    colorScheme="dark"
+                    borderRadius={999}
+                    fallbackIntensity={75}
+                    fallbackTintColor="rgba(18, 18, 24, 0.42)"
+                  />
                   <EventisSaveIcon
                     saved={isSaved}
                     size={18}
@@ -1649,11 +1732,20 @@ export default function EventDetailScreen() {
                     styles.stickyBtnBase,
                     isEnded && webBlurStyle,
                     isEnded ? styles.stickyPrimaryCtaEnded : styles.stickyPrimaryCtaActive,
+                    useNativeGlass && { backgroundColor: "transparent", borderWidth: 0 },
                     pressed && !isEnded && { opacity: 0.9, transform: [{ scale: 0.975 }] },
                   ]}
                 >
-                  {isEnded && Platform.OS === "ios" ? (
-                    <BlurView tint="dark" intensity={70} style={StyleSheet.absoluteFill} pointerEvents="none" />
+                  {useNativeGlass || isEnded ? (
+                    <LiquidGlassBackdrop
+                      glassStyle="regular"
+                      interactive={!isEnded}
+                      tintColor={isEnded ? undefined : "#0A84FF"}
+                      colorScheme="dark"
+                      borderRadius={999}
+                      fallbackIntensity={70}
+                      fallbackTintColor="rgba(18, 18, 24, 0.48)"
+                    />
                   ) : null}
 
                   {isEnded ? (
@@ -1677,7 +1769,7 @@ export default function EventDetailScreen() {
                   </Text>
                 </Pressable>
               </View>
-            </View>
+            </LiquidGlassGroup>
           );
         })()}
       </View>
@@ -2128,6 +2220,7 @@ function FrostedIconButton({
 }) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const useNativeGlass = canUseLiquidGlass();
   return (
     <Pressable
       accessibilityRole="button"
@@ -2140,13 +2233,20 @@ function FrostedIconButton({
       }}
       style={({ pressed }) => [
         styles.frostedCircleBtn,
-        active && styles.frostedCircleBtnActive,
+        useNativeGlass && { backgroundColor: "transparent", borderWidth: 0 },
+        active && !useNativeGlass && styles.frostedCircleBtnActive,
         pressed && { opacity: 0.8, transform: [{ scale: 0.94 }] },
       ]}
     >
-      {Platform.OS !== "web" ? (
-        <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} pointerEvents="none" />
-      ) : null}
+      <LiquidGlassBackdrop
+        glassStyle="regular"
+        interactive
+        tintColor={active ? "rgba(10, 132, 255, 0.30)" : undefined}
+        colorScheme="dark"
+        borderRadius={999}
+        fallbackIntensity={45}
+        fallbackTintColor="rgba(18, 18, 24, 0.36)"
+      />
       {customIcon ?? (icon ? <Ionicons name={icon} size={20} color={iconColor} /> : null)}
     </Pressable>
   );
@@ -2509,6 +2609,40 @@ const createStyles = (colors: ReturnType<typeof useColors>) => StyleSheet.create
     color: "rgba(255,255,255,0.62)",
     fontSize: 12,
     fontFamily: "Inter_500Medium",
+  },
+  mixedGaBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: "rgba(10, 132, 255, 0.12)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(10, 132, 255, 0.34)",
+  },
+  mixedGaTitle: {
+    color: "#FFFFFF",
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
+  },
+  mixedGaSub: {
+    color: "rgba(255, 255, 255, 0.68)",
+    fontSize: 11.5,
+    fontFamily: "Inter_500Medium",
+  },
+  mixedGaBtn: {
+    paddingHorizontal: 12,
+    height: 32,
+    borderRadius: 999,
+    backgroundColor: "#0A84FF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  mixedGaBtnText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
   },
   venuePreviewExpandBtn: {
     flexDirection: "row",

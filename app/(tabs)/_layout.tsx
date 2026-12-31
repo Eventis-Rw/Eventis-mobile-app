@@ -3,6 +3,7 @@ import { ChromeVisibilityProvider, useChromeVisibility } from "@/context/ChromeV
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import { Tabs, useRouter } from "expo-router";
+import { NativeTabs } from "expo-router/native-tabs";
 import { type BottomTabBarProps } from "expo-router/tabs";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
@@ -22,6 +23,7 @@ import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { mainTabBarHeight } from "@/constants/tabLayout";
 
 import { BlurredSheetModal, BlurredSheetSurface } from "@/components/BlurredSheet";
+import { SlidingTabPillRow } from "@/components/SlidingTabPillRow";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
 import { useColors } from "@/hooks/useColors";
@@ -401,21 +403,16 @@ function FloatingPillTabBar({
         >
           {renderPillBackdrop()}
 
-          <View
-            role="tablist"
-            style={[
-              styles.floatingPillRow,
-              isCompact && styles.floatingPillRowCompact,
-            ]}
-          >
-            {visibleRoutes.map((route) => {
+          <SlidingTabPillRow
+            accentColor={isCompact ? colors.foreground : colors.primary}
+            isDark={isDark}
+            isCompact={isCompact}
+            height={50}
+            items={visibleRoutes.map((route) => {
               const descriptor = descriptors[route.key];
               const options = descriptor?.options ?? {};
               const focused = focusedRoute?.key === route.key;
-              const activeTint = isCompact
-                ? colors.foreground
-                : colors.primary;
-              const tint = focused ? activeTint : colors.mutedForeground;
+              const activeTint = isCompact ? colors.foreground : colors.primary;
               const label =
                 options.tabBarAccessibilityLabel ??
                 (typeof options.title === "string" ? options.title : route.name);
@@ -439,42 +436,22 @@ function FloatingPillTabBar({
                 });
               };
 
-              return (
-                <Pressable
-                  key={route.key}
-                  onPress={handlePress}
-                  onLongPress={handleLongPress}
-                  hitSlop={6}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: focused }}
-                  accessibilityLabel={label}
-                  testID={options.tabBarButtonTestID}
-                  style={({ pressed }) => [
-                    styles.pillTabButton,
-                    isCompact && styles.pillTabButtonCompact,
-                    focused &&
-                      !isCompact && {
-                        backgroundColor: isDark
-                          ? `${activeTint}22`
-                          : `${activeTint}14`,
-                      },
-                    pressed && {
-                      backgroundColor: isDark
-                        ? "rgba(255, 255, 255, 0.10)"
-                        : "rgba(15, 23, 42, 0.06)",
-                      transform: [{ scale: 0.94 }],
-                    },
-                  ]}
-                >
-                  {options.tabBarIcon?.({
-                    focused,
-                    color: tint,
+              return {
+                key: route.key,
+                label,
+                testID: options.tabBarButtonTestID,
+                focused,
+                onPress: handlePress,
+                onLongPress: handleLongPress,
+                renderIcon: ({ focused: isFocused, hovered }) =>
+                  options.tabBarIcon?.({
+                    focused: isFocused || hovered,
+                    color: isFocused || hovered ? activeTint : colors.mutedForeground,
                     size: 21,
-                  })}
-                </Pressable>
-              );
+                  }),
+              };
             })}
-          </View>
+          />
         </Animated.View>
 
         {canCollapseToHome && homeRoute ? (
@@ -539,155 +516,315 @@ function TabLayoutInner() {
     ? conversations.filter((item) => (item.unreadCount || 0) > 0).length
     : 0;
   const colors = useColors();
+  const { scheme } = useTheme();
   const insets = useAppSafeAreaInsets();
+  const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
   const bottomOffset = isWeb ? 14 : Math.max(insets.bottom, 12);
+  const unreadBadge = unread > 99 ? "99+" : unread > 0 ? String(unread) : undefined;
+
+  const openChatTab = () => {
+    if (!user) return;
+    hapticTick();
+    router.navigate("/chat");
+  };
+
+  const openCreateTab = () => {
+    if (!user) return;
+    hapticTick();
+    if (isRestoringOrganiser || user?.isBusinessAccount || hasOrganiserAccess) {
+      setShowOrganizerSheet(true);
+    } else {
+      openOrganiserFlow();
+    }
+  };
+
+  const openFindLoveTab = () => {
+    if (!FIND_LOVE_ENABLED || !user) return;
+    hapticTick();
+    router.push("/love" as any);
+  };
+
   return (
     <>
-      <Tabs
-        safeAreaInsets={{ ...insets, bottom: 0 }}
-        tabBar={(props) => (
-          <FloatingPillTabBar
-            {...props}
-            bottomOffset={bottomOffset}
-            isSignedIn={Boolean(user)}
+      {isIOS ? (
+        <NativeTabs
+          tintColor={colors.primary}
+          iconColor={{
+            default: colors.mutedForeground,
+            selected: colors.primary,
+          }}
+          badgeBackgroundColor={colors.primary}
+          blurEffect={
+            scheme === "dark"
+              ? "systemChromeMaterialDark"
+              : "systemChromeMaterialLight"
+          }
+          minimizeBehavior={user ? "never" : "onScrollDown"}
+          sidebarAdaptable={false}
+        >
+          <NativeTabs.Trigger
+            name="index"
+            disableAutomaticContentInsets
+            contentStyle={{ backgroundColor: colors.background }}
+          >
+            <NativeTabs.Trigger.Icon
+              renderingMode="template"
+              src={{
+                default: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="home-outline" />,
+                selected: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="home" />,
+              }}
+            />
+            <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
+          </NativeTabs.Trigger>
+
+          <NativeTabs.Trigger
+            name="chat-entry"
+            disabled={Boolean(user)}
+            disableAutomaticContentInsets
+            contentStyle={{ backgroundColor: colors.background }}
+            listeners={{
+              tabPress: openChatTab,
+            }}
+          >
+            <NativeTabs.Trigger.Icon
+              renderingMode="template"
+              src={{
+                default: (
+                  <NativeTabs.Trigger.VectorIcon
+                    family={Ionicons}
+                    name="chatbubble-ellipses-outline"
+                  />
+                ),
+                selected: (
+                  <NativeTabs.Trigger.VectorIcon
+                    family={Ionicons}
+                    name="chatbubble-ellipses"
+                  />
+                ),
+              }}
+            />
+            <NativeTabs.Trigger.Label>Chat</NativeTabs.Trigger.Label>
+            <NativeTabs.Trigger.Badge hidden={!unreadBadge}>
+              {unreadBadge}
+            </NativeTabs.Trigger.Badge>
+          </NativeTabs.Trigger>
+
+          <NativeTabs.Trigger
+            name="create-entry"
+            disabled={Boolean(user)}
+            disableAutomaticContentInsets
+            contentStyle={{ backgroundColor: colors.background }}
+            listeners={{
+              tabPress: openCreateTab,
+            }}
+          >
+            <NativeTabs.Trigger.Icon
+              renderingMode="template"
+              src={{
+                default: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="add-circle-outline" />,
+                selected: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="add-circle" />,
+              }}
+            />
+            <NativeTabs.Trigger.Label>Create</NativeTabs.Trigger.Label>
+          </NativeTabs.Trigger>
+
+          <NativeTabs.Trigger
+            name="findlove"
+            disabled={!FIND_LOVE_ENABLED || Boolean(user)}
+            disableAutomaticContentInsets
+            accessibilityLabel={
+              FIND_LOVE_ENABLED ? "FindLove" : "FindLove, temporarily unavailable"
+            }
+            contentStyle={{ backgroundColor: colors.background }}
+            listeners={{
+              tabPress: openFindLoveTab,
+            }}
+          >
+            <NativeTabs.Trigger.Icon
+              renderingMode="template"
+              src={{
+                default: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="heart-outline" />,
+                selected: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="heart" />,
+              }}
+            />
+            <NativeTabs.Trigger.Label>
+              {FIND_LOVE_ENABLED ? "FindLove" : "Love · Soon"}
+            </NativeTabs.Trigger.Label>
+          </NativeTabs.Trigger>
+
+          <NativeTabs.Trigger
+            name="live"
+            disabled={!LIVE_ENABLED}
+            disableAutomaticContentInsets
+            accessibilityLabel={
+              LIVE_ENABLED ? "Live" : "Live, temporarily unavailable"
+            }
+            contentStyle={{ backgroundColor: colors.background }}
+          >
+            <NativeTabs.Trigger.Icon
+              renderingMode="template"
+              src={{
+                default: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="videocam-outline" />,
+                selected: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="videocam" />,
+              }}
+            />
+            <NativeTabs.Trigger.Label>
+              {LIVE_ENABLED ? "Live" : "Live · Soon"}
+            </NativeTabs.Trigger.Label>
+            <NativeTabs.Trigger.Badge
+              hidden={!(LIVE_ENABLED && isLiveNow)}
+              selectedBackgroundColor="#EF4444"
+            >
+              LIVE
+            </NativeTabs.Trigger.Badge>
+          </NativeTabs.Trigger>
+        </NativeTabs>
+      ) : (
+        <Tabs
+          safeAreaInsets={{ ...insets, bottom: 0 }}
+          tabBar={(props) => (
+            <FloatingPillTabBar
+              {...props}
+              bottomOffset={bottomOffset}
+              isSignedIn={Boolean(user)}
+            />
+          )}
+          screenOptions={{
+            headerShown: false,
+            sceneStyle: { backgroundColor: colors.background },
+            tabBarShowLabel: false,
+            tabBarActiveTintColor: colors.primary,
+            tabBarInactiveTintColor: colors.mutedForeground,
+          }}
+        >
+          <Tabs.Screen
+            name="index"
+            options={{
+              title: "Home",
+              tabBarIcon: ({ color, focused }) => (
+                <TabIcon
+                  activeIcon="home"
+                  inactiveIcon="home-outline"
+                  color={color}
+                  focused={focused}
+                  label="Home"
+                />
+              ),
+            }}
           />
-        )}
-        screenOptions={{
-          headerShown: false,
-          sceneStyle: { backgroundColor: colors.background },
-          tabBarShowLabel: false,
-          tabBarActiveTintColor: colors.primary,
-          tabBarInactiveTintColor: colors.mutedForeground,
-        }}
-      >
-        <Tabs.Screen
-          name="index"
-          options={{
-            title: "Home",
-            tabBarIcon: ({ color, focused }) => (
-              <TabIcon
-                activeIcon="home"
-                inactiveIcon="home-outline"
-                color={color}
-                focused={focused}
-                label="Home"
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="chat-entry"
-          listeners={{
-            tabPress: (event) => {
-              if (!user) return;
-              event.preventDefault();
-              router.navigate("/chat");
-            },
-          }}
-          options={{
-            title: "Chat",
-            tabBarIcon: ({ color, focused }) => (
-              <TabIcon
-                activeIcon="chatbubble-ellipses"
-                inactiveIcon="chatbubble-ellipses-outline"
-                color={color}
-                focused={focused}
-                badgeCount={unread}
-                label="Chat"
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="create-entry"
-          listeners={{
-            tabPress: (event) => {
-              if (!user) return;
-              event.preventDefault();
-              if (isRestoringOrganiser || user?.isBusinessAccount || hasOrganiserAccess) {
-                setShowOrganizerSheet(true);
-              } else {
-                openOrganiserFlow();
-              }
-            },
-          }}
-          options={{
-            title: "Create",
-            tabBarIcon: ({ color, focused }) => (
-              <TabIcon
-                isCreate
-                activeIcon="add"
-                inactiveIcon="add"
-                color={color}
-                focused={focused}
-                label="Create"
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen
-          name="findlove"
-          listeners={{
-            tabPress: (event) => {
-              if (!FIND_LOVE_ENABLED) {
+          <Tabs.Screen
+            name="chat-entry"
+            listeners={{
+              tabPress: (event) => {
+                if (!user) return;
                 event.preventDefault();
-                return;
-              }
-              if (!user) return;
-              event.preventDefault();
-              router.push("/love" as any);
-            },
-          }}
-          options={{
-            title: FIND_LOVE_ENABLED ? "FindLove" : "Love · Soon",
-            tabBarAccessibilityLabel: FIND_LOVE_ENABLED
-              ? "FindLove"
-              : "FindLove, temporarily unavailable",
-            tabBarItemStyle: [
-              styles.item,
-              !FIND_LOVE_ENABLED && styles.disabledItem,
-            ],
-            tabBarIcon: ({ color, focused }) => (
-              <TabIcon
-                activeIcon="heart"
-                inactiveIcon="heart-outline"
-                color={color}
-                focused={FIND_LOVE_ENABLED && focused}
-                isDisabled={!FIND_LOVE_ENABLED}
-                label="FindLove"
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen name="tickets" options={HIDDEN_TAB_OPTIONS} />
-        <Tabs.Screen
-          name="live"
-          listeners={{
-            tabPress: (event) => {
-              if (!LIVE_ENABLED) event.preventDefault();
-            },
-          }}
-          options={{
-            title: LIVE_ENABLED ? "Live" : "Live · Soon",
-            tabBarAccessibilityLabel: LIVE_ENABLED ? "Live" : "Live, temporarily unavailable",
-            tabBarItemStyle: [styles.item, !LIVE_ENABLED && styles.disabledItem],
-            tabBarIcon: ({ color, focused }) => (
-              <TabIcon
-                activeIcon="videocam"
-                inactiveIcon="videocam-outline"
-                color={color}
-                focused={LIVE_ENABLED && focused}
-                isDisabled={!LIVE_ENABLED}
-                label="Live"
-                isLiveNow={LIVE_ENABLED && isLiveNow}
-              />
-            ),
-          }}
-        />
-        <Tabs.Screen name="settings" options={HIDDEN_TAB_OPTIONS} />
-        <Tabs.Screen name="profile" options={HIDDEN_TAB_OPTIONS} />
-      </Tabs>
+                router.navigate("/chat");
+              },
+            }}
+            options={{
+              title: "Chat",
+              tabBarIcon: ({ color, focused }) => (
+                <TabIcon
+                  activeIcon="chatbubble-ellipses"
+                  inactiveIcon="chatbubble-ellipses-outline"
+                  color={color}
+                  focused={focused}
+                  badgeCount={unread}
+                  label="Chat"
+                />
+              ),
+            }}
+          />
+          <Tabs.Screen
+            name="create-entry"
+            listeners={{
+              tabPress: (event) => {
+                if (!user) return;
+                event.preventDefault();
+                if (isRestoringOrganiser || user?.isBusinessAccount || hasOrganiserAccess) {
+                  setShowOrganizerSheet(true);
+                } else {
+                  openOrganiserFlow();
+                }
+              },
+            }}
+            options={{
+              title: "Create",
+              tabBarIcon: ({ color, focused }) => (
+                <TabIcon
+                  isCreate
+                  activeIcon="add"
+                  inactiveIcon="add"
+                  color={color}
+                  focused={focused}
+                  label="Create"
+                />
+              ),
+            }}
+          />
+          <Tabs.Screen
+            name="findlove"
+            listeners={{
+              tabPress: (event) => {
+                if (!FIND_LOVE_ENABLED) {
+                  event.preventDefault();
+                  return;
+                }
+                if (!user) return;
+                event.preventDefault();
+                router.push("/love" as any);
+              },
+            }}
+            options={{
+              title: FIND_LOVE_ENABLED ? "FindLove" : "Love · Soon",
+              tabBarAccessibilityLabel: FIND_LOVE_ENABLED
+                ? "FindLove"
+                : "FindLove, temporarily unavailable",
+              tabBarItemStyle: [
+                styles.item,
+                !FIND_LOVE_ENABLED && styles.disabledItem,
+              ],
+              tabBarIcon: ({ color, focused }) => (
+                <TabIcon
+                  activeIcon="heart"
+                  inactiveIcon="heart-outline"
+                  color={color}
+                  focused={FIND_LOVE_ENABLED && focused}
+                  isDisabled={!FIND_LOVE_ENABLED}
+                  label="FindLove"
+                />
+              ),
+            }}
+          />
+          <Tabs.Screen
+            name="live"
+            listeners={{
+              tabPress: (event) => {
+                if (!LIVE_ENABLED) event.preventDefault();
+              },
+            }}
+            options={{
+              title: LIVE_ENABLED ? "Live" : "Live · Soon",
+              tabBarAccessibilityLabel: LIVE_ENABLED
+                ? "Live"
+                : "Live, temporarily unavailable",
+              tabBarItemStyle: [styles.item, !LIVE_ENABLED && styles.disabledItem],
+              tabBarIcon: ({ color, focused }) => (
+                <TabIcon
+                  activeIcon="videocam"
+                  inactiveIcon="videocam-outline"
+                  color={color}
+                  focused={LIVE_ENABLED && focused}
+                  isDisabled={!LIVE_ENABLED}
+                  label="Live"
+                  isLiveNow={LIVE_ENABLED && isLiveNow}
+                />
+              ),
+            }}
+          />
+        </Tabs>
+      )}
 
 
       {/* Create / Organiser frosted bottom sheet */}

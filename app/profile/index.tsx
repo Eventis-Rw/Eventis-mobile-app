@@ -118,7 +118,7 @@ export default function ProfileScreen() {
   const openSettings = () => selectTab("settings");
   const openEditProfile = () => router.push("/profile/edit" as any);
   const openSettingsSection = (section: "notifications" | "privacy" | "organiser" | "support") =>
-    router.push({ pathname: "/(tabs)/settings", params: { section } } as any);
+    router.push({ pathname: "/settings", params: { section } } as any);
 
   const heroStats = useMemo<ProfileHeroStat[]>(() => {
     const stats: ProfileHeroStat[] = [

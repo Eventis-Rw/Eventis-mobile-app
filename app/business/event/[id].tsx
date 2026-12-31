@@ -22,6 +22,7 @@ import { OrganiserAtmosphere } from "@/components/OrganiserAtmosphere";
 import { PortalScreenHeader } from "@/components/PortalScreenHeader";
 import { InlineError, SectionState } from "@/components/profile/ProfileSection";
 import { PromotionSheet } from "@/components/profile/PromotionSheet";
+import { VenueMapCanvas } from "@/components/ticketing/VenueMapCanvas";
 import { getEventImage } from "@/constants/eventImages";
 import { formatEventLocation } from "@/constants/eventPresentation";
 import { useAuth } from "@/context/AuthContext";
@@ -48,6 +49,15 @@ import {
   setPublisherEventStatus,
   type PublisherEvent,
 } from "@/services/publisherService";
+import {
+  getEventTicketingConfig,
+  type EventTicketingConfig,
+} from "@/services/ticketingService";
+import {
+  getEventVenueLayout,
+  summarizeVenueLayout,
+  type VenueLayout,
+} from "@/services/venueLayoutService";
 import { admissionLabel } from "@/utils/admission";
 import { localToday } from "@/utils/dates";
 
@@ -127,6 +137,8 @@ export default function ManageEventScreen() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [promoting, setPromoting] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const [ticketingConfig, setTicketingConfig] = useState<EventTicketingConfig | null>(null);
+  const [venueLayout, setVenueLayout] = useState<VenueLayout | null>(null);
 
   // Live engagement & comments state
   const [liveLikes, setLiveLikes] = useState<number | null>(null);
@@ -187,6 +199,13 @@ export default function ManageEventScreen() {
       setEvent(loaded);
       if (loaded) {
         void loadCommentsAndInteractions(loaded.id);
+        void Promise.all([
+          getEventTicketingConfig(loaded.id),
+          getEventVenueLayout(loaded.id),
+        ]).then(([cfg, layout]) => {
+          setTicketingConfig(cfg);
+          setVenueLayout(layout);
+        });
       }
     } catch (err) {
       setLoadError(describeProfileError(err, "We couldn't load this event."));
@@ -218,6 +237,19 @@ export default function ManageEventScreen() {
   const visibleComments = useMemo(
     () => (showAllComments ? comments : comments.slice(0, INITIAL_VISIBLE_COMMENTS)),
     [comments, showAllComments],
+  );
+  const venueSummary = useMemo(
+    () => (venueLayout ? summarizeVenueLayout(venueLayout) : null),
+    [venueLayout],
+  );
+  const effectiveSeatingType =
+    ticketingConfig?.seatingType ??
+    (venueLayout && venueSummary && venueSummary.totalBookable > 0 ? "reserved" : "standard");
+  const showSeatingSection = Boolean(
+    event?.isPaid &&
+      (effectiveSeatingType === "reserved" ||
+        effectiveSeatingType === "mixed" ||
+        (venueLayout && venueSummary && venueSummary.totalBookable > 0)),
   );
 
   if (isLoading || loadError || !event) {
@@ -769,6 +801,129 @@ export default function ManageEventScreen() {
               <Text style={[styles.controlBtnText, { color: palette.danger }]}>Delete</Text>
             </Pressable>
           </View>
+
+          {/* Reserved / Mixed Seating & 3D Floor Plan Preview */}
+          {showSeatingSection ? (
+            <View
+              style={[
+                styles.seatingCard,
+                { backgroundColor: palette.surface, borderColor: palette.line },
+              ]}
+            >
+              <View style={styles.seatingHeader}>
+                <View style={{ flex: 1, gap: 4 }}>
+                  <View style={styles.seatingBadgeRow}>
+                    <Ionicons name="cube-outline" size={14} color="#0A84FF" />
+                    <View style={styles.seatingModePill}>
+                      <Text style={styles.seatingModePillText}>
+                        {effectiveSeatingType === "mixed"
+                          ? "Mixed Seating · Reserved + GA"
+                          : "Reserved Seating"}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={[styles.seatingTitle, { color: palette.text }]} numberOfLines={1}>
+                    {venueLayout?.name || "3D Venue Seating"}
+                  </Text>
+                  <Text style={[styles.seatingSub, { color: palette.muted }]}>
+                    {venueSummary && venueSummary.totalBookable > 0
+                      ? `${venueSummary.availableSeats.toLocaleString()} / ${venueSummary.totalSeats.toLocaleString()} seats open · ${venueSummary.availableTables} of ${venueSummary.totalBookable} units available${venueSummary.lowestPrice ? ` · From ${event.currency || "RWF"} ${venueSummary.lowestPrice.toLocaleString()}` : ""}`
+                      : "No 3D floor plan attached yet — add one so buyers can pick seats."}
+                  </Text>
+                </View>
+              </View>
+
+              {effectiveSeatingType === "mixed" &&
+              ticketingConfig &&
+              ticketingConfig.tiers.length > 0 ? (
+                <View style={styles.gaTiersBlock}>
+                  <Text style={[styles.gaTiersLabel, { color: palette.muted }]}>
+                    GENERAL ADMISSION TIERS
+                  </Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.gaTiersRow}
+                  >
+                    {ticketingConfig.tiers.map((tier) => (
+                      <View
+                        key={tier.id}
+                        style={[
+                          styles.gaTierChip,
+                          { backgroundColor: palette.surfaceRaised, borderColor: palette.line },
+                        ]}
+                      >
+                        <Text style={[styles.gaTierName, { color: palette.text }]} numberOfLines={1}>
+                          {tier.name}
+                        </Text>
+                        <Text style={styles.gaTierPrice}>
+                          {tier.price > 0
+                            ? `${tier.currency || event.currency || "RWF"} ${tier.price.toLocaleString()}`
+                            : "Free"}
+                        </Text>
+                      </View>
+                    ))}
+                  </ScrollView>
+                </View>
+              ) : null}
+
+              {venueLayout && venueSummary && venueSummary.totalBookable > 0 ? (
+                <VenueMapCanvas
+                  layout={venueLayout}
+                  mode="select"
+                  confirmSelection
+                  legendVariant="compact"
+                  height={320}
+                  showLegend
+                />
+              ) : null}
+
+              <View style={styles.seatingActionsRow}>
+                <Pressable
+                  onPress={() =>
+                    router.push({
+                      pathname: "/business/venue-builder",
+                      params: { eventId: event.id },
+                    } as any)
+                  }
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.seatingActionBtn,
+                    { backgroundColor: palette.blue, opacity: pressed ? 0.85 : 1 },
+                  ]}
+                >
+                  <Ionicons name="create-outline" size={15} color="#FFFFFF" />
+                  <Text style={styles.seatingActionPrimaryText}>
+                    {venueLayout ? "Edit 3D Floor Plan" : "Design 3D Venue"}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() =>
+                    router.push({
+                      pathname: "/business/guests/[id]",
+                      params: { id: event.id, tab: "venue" },
+                    } as any)
+                  }
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.seatingActionBtn,
+                    {
+                      backgroundColor: palette.surfaceRaised,
+                      borderColor: palette.line,
+                      borderWidth: 1,
+                      opacity: pressed ? 0.82 : 1,
+                    },
+                  ]}
+                >
+                  <Ionicons name="grid-outline" size={15} color={palette.text} />
+                  <Text style={[styles.seatingActionSecondaryText, { color: palette.text }]}>
+                    Live Seating
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
 
           {/* Comments & Admin Replies Section */}
           <View
@@ -1519,6 +1674,98 @@ const styles = StyleSheet.create({
   },
   toggleMoreText: {
     fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  seatingCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 16,
+    gap: 14,
+  },
+  seatingHeader: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  seatingBadgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  seatingModePill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: "rgba(10, 132, 255, 0.16)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(10, 132, 255, 0.38)",
+  },
+  seatingModePillText: {
+    color: "#64B5FF",
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.2,
+  },
+  seatingTitle: {
+    fontSize: 17,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
+  },
+  seatingSub: {
+    fontSize: 12.5,
+    lineHeight: 17,
+    fontFamily: "Inter_500Medium",
+  },
+  gaTiersBlock: {
+    gap: 6,
+  },
+  gaTiersLabel: {
+    fontSize: 10.5,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.7,
+  },
+  gaTiersRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  gaTierChip: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    gap: 2,
+    minWidth: 110,
+  },
+  gaTierName: {
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+  },
+  gaTierPrice: {
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+    color: "#64B5FF",
+  },
+  seatingActionsRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  seatingActionBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  seatingActionPrimaryText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+  },
+  seatingActionSecondaryText: {
+    fontSize: 13,
     fontFamily: "Inter_600SemiBold",
   },
 });

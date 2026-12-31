@@ -13,6 +13,11 @@ import {
 } from "react-native";
 
 import { EVENTIS_TOKENS } from "@/constants/eventisDesign";
+import {
+  canUseLiquidGlass,
+  LiquidGlassBackdrop,
+  LiquidGlassGroup,
+} from "@/components/LiquidGlassSurface";
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useColors } from "@/hooks/useColors";
 
@@ -41,6 +46,7 @@ export function EventisIconButton({
   style,
 }: EventisIconButtonProps) {
   const colors = useColors();
+  const useLiquidGlass = canUseLiquidGlass();
 
   return (
     <Pressable
@@ -51,26 +57,36 @@ export function EventisIconButton({
       style={({ pressed }) => [
         styles.iconBtn,
         {
-          backgroundColor: active
-            ? `${colors.primary}22`
-            : Platform.OS === "ios"
-              ? "rgba(18, 19, 28, 0.44)"
-              : "rgba(18, 19, 28, 0.72)",
-          borderColor: active ? colors.primary : "rgba(255, 255, 255, 0.22)",
+          backgroundColor: useLiquidGlass
+            ? "transparent"
+            : active
+              ? `${colors.primary}22`
+              : Platform.OS === "ios"
+                ? "rgba(18, 19, 28, 0.44)"
+                : "rgba(18, 19, 28, 0.72)",
+          borderColor: useLiquidGlass
+            ? active
+              ? colors.primary
+              : "transparent"
+            : active
+              ? colors.primary
+              : "rgba(255, 255, 255, 0.22)",
+          borderWidth: useLiquidGlass && !active ? 0 : StyleSheet.hairlineWidth,
           opacity: pressed ? 0.74 : 1,
           transform: [{ scale: pressed ? 0.94 : 1 }],
         },
         style,
       ]}
     >
-      {Platform.OS !== "web" ? (
-        <BlurView
-          intensity={60}
-          tint="dark"
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
-      ) : null}
+      <LiquidGlassBackdrop
+        glassStyle="regular"
+        interactive
+        tintColor={active ? `${colors.primary}38` : undefined}
+        colorScheme="dark"
+        borderRadius={999}
+        fallbackIntensity={60}
+        fallbackTintColor="rgba(18, 19, 28, 0.36)"
+      />
       <Ionicons
         name={icon}
         size={size}
@@ -192,18 +208,25 @@ export function EventisHeader({
       <View style={styles.row}>
         {align === "center" ? (
           <>
-            <View style={styles.sideSlot}>{leftNode}</View>
+            <LiquidGlassGroup spacing={8} style={styles.sideSlot}>{leftNode}</LiquidGlassGroup>
             <View style={styles.centerTitleWrap}>
               {title ? (
-                <View style={styles.centerTitlePill}>
-                  {Platform.OS !== "web" ? (
-                    <BlurView
-                      intensity={60}
-                      tint="dark"
-                      style={StyleSheet.absoluteFill}
-                      pointerEvents="none"
-                    />
-                  ) : null}
+                <View
+                  style={[
+                    styles.centerTitlePill,
+                    canUseLiquidGlass() && {
+                      backgroundColor: "transparent",
+                      borderWidth: 0,
+                    },
+                  ]}
+                >
+                  <LiquidGlassBackdrop
+                    glassStyle="regular"
+                    colorScheme="dark"
+                    borderRadius={999}
+                    fallbackIntensity={60}
+                    fallbackTintColor="rgba(18, 19, 28, 0.36)"
+                  />
                   <Text
                     numberOfLines={1}
                     accessibilityRole="header"
@@ -226,7 +249,7 @@ export function EventisHeader({
                 </View>
               ) : null}
             </View>
-            <View style={[styles.sideSlot, styles.sideSlotRight]}>{rightNode}</View>
+            <LiquidGlassGroup spacing={8} style={[styles.sideSlot, styles.sideSlotRight]}>{rightNode}</LiquidGlassGroup>
           </>
         ) : (
           <>

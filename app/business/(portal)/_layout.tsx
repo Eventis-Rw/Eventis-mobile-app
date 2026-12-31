@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import { Tabs } from "expo-router";
+import { NativeTabs } from "expo-router/native-tabs";
 import { type BottomTabBarProps } from "expo-router/tabs";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -12,6 +13,8 @@ import {
   Text,
   View,
 } from "react-native";
+
+import { SlidingTabPillRow } from "@/components/SlidingTabPillRow";
 
 import { useAppSafeAreaInsets } from "@/hooks/useAppSafeAreaInsets";
 import { useOrganiserPalette } from "@/hooks/useOrganiserPalette";
@@ -174,12 +177,14 @@ function FloatingPortalTabBar({
           />
         ) : null}
 
-        <View role="tablist" style={styles.floatingPillRow}>
-          {visibleRoutes.map((route) => {
+        <SlidingTabPillRow
+          accentColor={palette.blue}
+          isDark={isDark}
+          height={54}
+          items={visibleRoutes.map((route) => {
             const descriptor = descriptors[route.key];
             const options = descriptor?.options ?? {};
             const focused = focusedRoute?.key === route.key;
-            const tint = focused ? palette.blue : palette.muted;
             const label =
               options.tabBarAccessibilityLabel ??
               (typeof options.title === "string" ? options.title : route.name);
@@ -202,34 +207,22 @@ function FloatingPortalTabBar({
               });
             };
 
-            return (
-              <Pressable
-                key={route.key}
-                onPress={handlePress}
-                onLongPress={handleLongPress}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: focused }}
-                accessibilityLabel={label}
-                testID={options.tabBarButtonTestID}
-                style={({ pressed }) => [
-                  styles.pillTabButton,
-                  pressed && {
-                    backgroundColor: isDark
-                      ? "rgba(255, 255, 255, 0.08)"
-                      : "rgba(0, 0, 0, 0.05)",
-                    transform: [{ scale: 0.94 }],
-                  },
-                ]}
-              >
-                {options.tabBarIcon?.({
-                  focused,
-                  color: tint,
+            return {
+              key: route.key,
+              label,
+              testID: options.tabBarButtonTestID,
+              focused,
+              onPress: handlePress,
+              onLongPress: handleLongPress,
+              renderIcon: ({ focused: isFocused, hovered }) =>
+                options.tabBarIcon?.({
+                  focused: isFocused || hovered,
+                  color: isFocused || hovered ? palette.blue : palette.muted,
                   size: 22,
-                })}
-              </Pressable>
-            );
+                }),
+            };
           })}
-        </View>
+        />
       </View>
     </View>
   );
@@ -238,8 +231,92 @@ function FloatingPortalTabBar({
 export default function OrganiserPortalLayout() {
   const palette = useOrganiserPalette();
   const insets = useAppSafeAreaInsets();
+  const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
   const bottomOffset = isWeb ? 14 : Math.max(insets.bottom - 4, 12);
+
+  if (isIOS) {
+    return (
+      <NativeTabs
+        tintColor={palette.blue}
+        iconColor={{
+          default: palette.muted,
+          selected: palette.blue,
+        }}
+        blurEffect={
+          palette.dark ? "systemChromeMaterialDark" : "systemChromeMaterialLight"
+        }
+        minimizeBehavior="never"
+        sidebarAdaptable={false}
+      >
+        <NativeTabs.Trigger
+          name="dashboard"
+          testID="organiser-tab-dashboard"
+          disableAutomaticContentInsets
+          contentStyle={{ backgroundColor: palette.canvas }}
+        >
+          <NativeTabs.Trigger.Icon
+            renderingMode="template"
+            src={{
+              default: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="grid-outline" />,
+              selected: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="grid" />,
+            }}
+          />
+          <NativeTabs.Trigger.Label>Overview</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>
+
+        <NativeTabs.Trigger
+          name="events"
+          testID="organiser-tab-events"
+          disableAutomaticContentInsets
+          contentStyle={{ backgroundColor: palette.canvas }}
+        >
+          <NativeTabs.Trigger.Icon
+            renderingMode="template"
+            src={{
+              default: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="calendar-outline" />,
+              selected: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="calendar" />,
+            }}
+          />
+          <NativeTabs.Trigger.Label>Events</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>
+
+        <NativeTabs.Trigger
+          name="insights"
+          testID="organiser-tab-insights"
+          disableAutomaticContentInsets
+          contentStyle={{ backgroundColor: palette.canvas }}
+        >
+          <NativeTabs.Trigger.Icon
+            renderingMode="template"
+            src={{
+              default: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="stats-chart-outline" />,
+              selected: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="stats-chart" />,
+            }}
+          />
+          <NativeTabs.Trigger.Label>Insights</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>
+
+        <NativeTabs.Trigger
+          name="organisation"
+          testID="organiser-tab-organisation"
+          disableAutomaticContentInsets
+          contentStyle={{ backgroundColor: palette.canvas }}
+        >
+          <NativeTabs.Trigger.Icon
+            renderingMode="template"
+            src={{
+              default: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="briefcase-outline" />,
+              selected: <NativeTabs.Trigger.VectorIcon family={Ionicons} name="briefcase" />,
+            }}
+          />
+          <NativeTabs.Trigger.Label>Organisation</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>
+
+        <NativeTabs.Trigger name="create" hidden />
+      </NativeTabs>
+    );
+  }
 
   return (
     <Tabs

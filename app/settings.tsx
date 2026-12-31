@@ -96,7 +96,7 @@ export default function SettingsScreen() {
     if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace("/(tabs)/profile" as any);
+      router.replace("/profile" as any);
     }
   };
 

@@ -411,12 +411,20 @@ export default function VenueBuilderScreen() {
   };
 
   const handleSaveRoom = async () => {
-    hapticRefreshDone();
     const toSave: VenueLayout = { ...layout, snapToGrid };
     await saveDraftVenueLayout(toSave);
     if (eventId && eventId !== "draft") {
-      await saveEventVenueLayout({ ...toSave, eventId });
+      try {
+        await saveEventVenueLayout({ ...toSave, eventId });
+      } catch (err) {
+        hapticWarning();
+        if (__DEV__) {
+          console.warn("[venue-builder] saveEventVenueLayout failed:", err);
+        }
+        return;
+      }
     }
+    hapticRefreshDone();
     await clearVenueAutosaveDraft(scopeKey);
     leave();
   };

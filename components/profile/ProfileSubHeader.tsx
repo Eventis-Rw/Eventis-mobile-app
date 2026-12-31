@@ -10,7 +10,7 @@ export function ProfileSubHeader({ title, right }: { title: string; right?: Reac
     <EventisHeader
       title={title}
       align="center"
-      onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))}
+      onBack={() => (router.canGoBack() ? router.back() : router.replace("/profile" as any))}
       right={right}
     />
   );

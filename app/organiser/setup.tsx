@@ -125,7 +125,7 @@ export default function OrganisationSetupScreen() {
                 <Ionicons name="grid-outline" size={18} color="#fff" />
                 <Text style={styles.primaryBtnText}>Open organiser overview</Text>
               </Pressable>
-              <Pressable onPress={() => router.dismissTo("/(tabs)" as any)} style={styles.secondaryBtn} accessibilityRole="button">
+              <Pressable onPress={() => router.replace("/(tabs)" as any)} style={styles.secondaryBtn} accessibilityRole="button">
                 <Text style={[styles.secondaryBtnText, { color: palette.muted }]}>Back to Eventis</Text>
               </Pressable>
             </View>
